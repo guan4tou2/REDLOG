@@ -412,7 +412,7 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
       ) : null}
       <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn testId="export-inclusion-operatorExcluded" />
       {/* Of those, the periodic screenshots nobody picked (owner ruling 2026-12-25 §3). */}
-      <PreviewRow label={t('export.inclusion.periodic')} value={counts.periodicScreenshots ?? 0} testId="export-inclusion-periodic" />
+      <PreviewRow label={t('export.inclusion.automatic')} value={counts.automaticScreenshots ?? 0} testId="export-inclusion-automatic" />
       <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn testId="export-inclusion-cleared" />
       <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn testId="export-inclusion-reclassified" />
     </div>

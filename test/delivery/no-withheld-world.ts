@@ -135,8 +135,10 @@ export function worldArb(db: boolean): fc.Arbitrary<World> {
 // ── 2. building rows from a world ───────────────────────────────────────────
 
 const T0 = 1_700_000_000_000
-/** Top-level `data` keys whose strings are left as the writer wrote them. */
-const KEEP = ['subtype', 'agent', 'shell', 'source', 'encoding', 'distance', 'tool_name', '_ingest', '_causes']
+/** Top-level `data` keys whose strings are left as the writer wrote them.
+ *  `trigger` decides whether a screenshot is delivered without a pick (owner
+ *  ruling on #319), so a canary in its place would make every one automatic. */
+const KEEP = ['subtype', 'agent', 'shell', 'source', 'encoding', 'distance', 'tool_name', 'trigger', '_ingest', '_causes']
 const IDENTITY = ['command_id', 'tool_use_id', 'session_id', 'terminalId', 'flow_id', 'transcript_uuid']
 
 export const bodyText = (i: number): string => `cnry-r${i}-body-z`

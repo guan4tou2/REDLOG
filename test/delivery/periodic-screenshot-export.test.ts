@@ -101,93 +101,118 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
   }
 
   it('a JSON export leaves a periodic screenshot out, keeps a manual one, and the plan counts it', async () => {
-    const periodic = shot('periodic', 'p1_periodic.jpg')
-    const manual = shot('manual', 'm1_manual.jpg')
+    const periodic = shot('periodic', '2026-12-25T10-08-00-000Z_periodic.jpg')
+    const manual = shot('manual', '2026-12-25T10-07-00-000Z_manual.jpg')
     const plan = await resolve('json')
-    expect(plan.counts.periodicScreenshots).toBe(1)
+    expect(plan.counts.automaticScreenshots).toBe(1)
     const out = await exported('json')
     expect(out.text).not.toContain(periodic)
-    expect(out.text).not.toContain('p1_periodic.jpg')
+    expect(out.text).not.toContain('2026-12-25T10-08-00-000Z_periodic.jpg')
     expect(out.text).toContain(manual)
   })
 
   it('a bundle carries neither the periodic row nor its file', async () => {
-    const periodic = shot('periodic', 'p1_periodic.jpg')
-    shot('manual', 'm1_manual.jpg')
+    const periodic = shot('periodic', '2026-12-25T10-08-00-000Z_periodic.jpg')
+    shot('manual', '2026-12-25T10-07-00-000Z_manual.jpg')
     const out = await exported('bundle')
-    expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(false)
-    expect(out.files.some((f) => f.endsWith('m1_manual.jpg'))).toBe(true)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-08-00-000Z_periodic.jpg'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-07-00-000Z_manual.jpg'))).toBe(true)
     // A chained row withheld leaves a stub in its place (FR-042): its id and
     // reason, none of its data — the file's name is nowhere in the bundle.
-    expect(out.text).not.toContain('p1_periodic.jpg')
+    expect(out.text).not.toContain('2026-12-25T10-08-00-000Z_periodic.jpg')
     expect(out.text).toMatch(new RegExp(`"id":"${periodic}"[^\\n]*"withheld":"operator-excluded"|"withheld":"operator-excluded"[^\\n]*"id":"${periodic}"`))
   })
 
   it('a HAR carries no screenshot at all', async () => {
-    shot('periodic', 'p1_periodic.jpg')
+    shot('periodic', '2026-12-25T10-08-00-000Z_periodic.jpg')
     const out = await exported('har')
-    expect(out.text).not.toContain('p1_periodic.jpg')
+    expect(out.text).not.toContain('2026-12-25T10-08-00-000Z_periodic.jpg')
   })
 
   it('the inspector switch picks one periodic screenshot and puts it back', async () => {
-    const one = shot('periodic', 'p1_periodic.jpg')
-    const other = shot('periodic', 'p2_periodic.jpg')
-    expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: true, ruleLocked: false, periodic: true })
+    const one = shot('periodic', '2026-12-25T10-08-00-000Z_periodic.jpg')
+    const other = shot('periodic', '2026-12-25T10-09-00-000Z_periodic.jpg')
+    expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: true, ruleLocked: false, automatic: true })
 
     // Off is the pick: a `deliver` mark for this row alone.
     expect(call('delivery:setExcluded', one, false)).toBe(false)
-    expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: false, ruleLocked: false, periodic: true })
+    expect(call('delivery:isExcluded', one, true)).toEqual({ excluded: false, ruleLocked: false, automatic: true })
     expect(call('delivery:isExcluded', other)).toBe(true)
     const marks = queryEvents({ agentType: 'system', limit: 100 }).filter((e) => e.data.subtype === 'delivery_mark')
     expect(marks.map((m) => [m.data.decision, (m.data.selector as { ids: string[] }).ids])).toEqual([['deliver', [one]]])
-    expect((await resolve('json')).counts.periodicScreenshots).toBe(1)
+    expect((await resolve('json')).counts.automaticScreenshots).toBe(1)
     let out = await exported('bundle')
-    expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(true)
-    expect(out.files.some((f) => f.endsWith('p2_periodic.jpg'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-08-00-000Z_periodic.jpg'))).toBe(true)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-09-00-000Z_periodic.jpg'))).toBe(false)
 
     // On again: `clear`, and the row is back to its default.
     expect(call('delivery:setExcluded', one, true)).toBe(true)
     expect(call('delivery:isExcluded', one)).toBe(true)
     out = await exported('bundle')
-    expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-08-00-000Z_periodic.jpg'))).toBe(false)
   })
 
   // Security review of C1.5: the bundle copies files with no row as
   // "unattributed". A periodic file has none when the timer wrote it after the
   // export's snapshot, or when the app stopped between the write and the row.
   it('a periodic file no row names stays out of a planned bundle and of the direct writer', async () => {
-    shot('manual', 'm1_manual.jpg')
+    shot('manual', '2026-12-25T10-07-00-000Z_manual.jpg')
     const shots = path.join(dir, 'screenshots')
-    fs.writeFileSync(path.join(shots, 'orphan_periodic.jpg'), 'jpeg-orphan')
-    fs.writeFileSync(path.join(shots, 'orphan_periodic-2.jpg'), 'jpeg-orphan-2')
-    fs.writeFileSync(path.join(shots, 'orphan_manual.jpg'), 'jpeg-orphan-manual')
+    fs.writeFileSync(path.join(shots, '2026-12-25T10-01-00-000Z_periodic.jpg'), 'jpeg-orphan')
+    fs.writeFileSync(path.join(shots, '2026-12-25T10-00-00-000Z_periodic-2.jpg'), 'jpeg-orphan-2')
+    fs.writeFileSync(path.join(shots, '2026-12-25T10-02-00-000Z_manual.jpg'), 'jpeg-orphan-manual')
     const planned = await exported('bundle')
     expect(planned.files.filter((f) => f.includes('_periodic'))).toEqual([])
-    expect(planned.files.some((f) => f.endsWith('m1_manual.jpg'))).toBe(true)
+    expect(planned.files.some((f) => f.endsWith('2026-12-25T10-07-00-000Z_manual.jpg'))).toBe(true)
 
     const { exportBundle } = await import('../../src/core/bundle-export')
     const direct = exportBundle('eng-1', { outRoot: path.join(dir, 'exports-direct') })
     const names = fs.existsSync(path.join(direct.outDir, 'screenshots')) ? fs.readdirSync(path.join(direct.outDir, 'screenshots')) : []
     expect(names.filter((f) => f.includes('_periodic'))).toEqual([])
     // A file of another kind with no row is still carried as unattributed, as before.
-    expect(names).toContain('orphan_manual.jpg')
+    expect(names).toContain('2026-12-25T10-02-00-000Z_manual.jpg')
   })
 
   it('a periodic frame recorded after the snapshot is not carried by the direct writer', async () => {
-    shot('manual', 'm1_manual.jpg')
+    shot('manual', '2026-12-25T10-07-00-000Z_manual.jpg')
     const { getDB } = await import('../../src/core/db/index')
     const max = (t: string): number => (getDB().prepare(`SELECT COALESCE(MAX(rowid), 0) AS n FROM ${t}`).get() as { n: number }).n
     const snapshot = { chainedMaxRowId: max('events'), loggedMaxRowId: max('events_logged'), takenAt: Date.now() }
-    const one = shot('periodic', 'late_periodic.jpg')
+    const one = shot('periodic', '2026-12-25T10-03-00-000Z_periodic.jpg')
     call('delivery:setExcluded', one, false)
     const { exportBundle } = await import('../../src/core/bundle-export')
     const direct = exportBundle('eng-1', { outRoot: path.join(dir, 'exports-late'), snapshot })
     const names = fs.existsSync(path.join(direct.outDir, 'screenshots')) ? fs.readdirSync(path.join(direct.outDir, 'screenshots')) : []
-    expect(names).not.toContain('late_periodic.jpg')
+    expect(names).not.toContain('2026-12-25T10-03-00-000Z_periodic.jpg')
+  })
+
+  it('an old on-command-end screenshot is left out and counted like a periodic one', async () => {
+    const command = shot('command', '2026-12-25T10-10-00-000Z_command.jpg')
+    const idle = shot('idle', '2026-12-25T10-11-00-000Z_idle.jpg')
+    shot('manual', '2026-12-25T10-07-00-000Z_manual.jpg')
+    expect((await resolve('json')).counts.automaticScreenshots).toBe(2)
+    const out = await exported('bundle')
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-10-00-000Z_command.jpg') || f.endsWith('2026-12-25T10-11-00-000Z_idle.jpg'))).toBe(false)
+    expect(out.files.some((f) => f.endsWith('2026-12-25T10-07-00-000Z_manual.jpg'))).toBe(true)
+    expect(call('delivery:isExcluded', command, true)).toEqual({ excluded: true, ruleLocked: false, automatic: true })
+    expect(call('delivery:setExcluded', idle, false)).toBe(false)
+    expect((await exported('bundle')).files.some((f) => f.endsWith('2026-12-25T10-11-00-000Z_idle.jpg'))).toBe(true)
+  })
+
+  it('an old command or idle file no row names stays out of the direct writer', async () => {
+    const shots = path.join(dir, 'screenshots')
+    fs.mkdirSync(shots, { recursive: true })
+    fs.writeFileSync(path.join(shots, '2026-12-25T10-04-00-000Z_command.jpg'), 'jpeg-x')
+    fs.writeFileSync(path.join(shots, '2026-12-25T10-05-00-000Z_idle-2.jpg'), 'jpeg-y')
+    fs.writeFileSync(path.join(shots, '2026-12-25T10-06-00-000Z_mcp.jpg'), 'jpeg-z')
+    const { exportBundle } = await import('../../src/core/bundle-export')
+    const direct = exportBundle('eng-1', { outRoot: path.join(dir, 'exports-old') })
+    const names = fs.existsSync(path.join(direct.outDir, 'screenshots')) ? fs.readdirSync(path.join(direct.outDir, 'screenshots')) : []
+    expect(names).toEqual([])
   })
 
   it('a screenshot someone asked for is not reported as periodic', () => {
-    const manual = shot('manual', 'm1_manual.jpg')
-    expect(call('delivery:isExcluded', manual, true)).toEqual({ excluded: false, ruleLocked: false, periodic: false })
+    const manual = shot('manual', '2026-12-25T10-07-00-000Z_manual.jpg')
+    expect(call('delivery:isExcluded', manual, true)).toEqual({ excluded: false, ruleLocked: false, automatic: false })
   })
 })

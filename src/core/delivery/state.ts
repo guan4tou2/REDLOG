@@ -44,11 +44,11 @@ import type { RuleDecision } from './rules'
 export type DeliveryState =
   | { state: 'deliver'; reason: 'in-scope' | 'answer' | 'rule' | 'included-this-export' }
   | { state: 'withhold'; reason: 'operator-excluded' | 'out-of-scope' | 'cleared' }
-  /** A periodic screenshot nobody picked (`isPeriodicScreenshot`). The reason
-   *  is the operator's: they turned periodic capture on, and those frames stay
-   *  local unless picked. The flag lets the summary count them on their own;
-   *  a stub carries the reason alone. */
-  | { state: 'withhold'; reason: 'operator-excluded'; periodic: true }
+  /** An automatic screenshot nobody picked (`isAutomaticScreenshot`). The reason
+   *  is the operator's: they turned the capture on, and those frames stay local
+   *  unless picked. The flag lets the summary count them on their own; a stub
+   *  carries the reason alone. */
+  | { state: 'withhold'; reason: 'operator-excluded'; automatic: true }
   | { state: 'ask'; reason: 'undetermined' }
   | { state: 'ask'; reason: 'target-conflict'; name: string; address: string }
   | Extract<RuleDecision, { state: 'ask' }>
@@ -311,15 +311,16 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
   // An annotation cannot withhold an audit row even if it names its id.
   const effect = isDeliveryAudit(row) ? 'none' : context.marks.effectOn(row)
   if (effect === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
-  // Owner ruling 2026-12-25 §3: a frame the timer took leaves only when the
-  // operator picked that one frame — a `deliver` mark naming its id. Not a
+  // Owner ruling 2026-12-25 §3 (and on #319 for the old command and idle
+  // captures): a frame nobody asked for leaves only when the operator picked
+  // that one frame — a `deliver` mark naming its id. Not a
   // rule, not its target's scope, not "include out of scope this time", not
   // a mark over a producer, terminal, host or time range, and never `ask`
   // (a mark this build cannot read included), so answering a question group
   // cannot take it either. Checked before `ask` for that reason.
-  if (isPeriodicScreenshot(row)) {
+  if (isAutomaticScreenshot(row)) {
     if (effect !== 'deliver' || context.marks.pickedOne?.(row) !== true) {
-      return { state: 'withhold', reason: 'operator-excluded', periodic: true }
+      return { state: 'withhold', reason: 'operator-excluded', automatic: true }
     }
     // Picked. The pick says "this frame is evidence", not "deliver it past
     // the scope": a withhold rule and an out-of-scope target still hold it
@@ -340,12 +341,27 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
   return context.ruleOf?.(row.id) ?? scopeState(row, systemPass, context)
 }
 
-/** A screenshot the periodic timer took (`screenshot-agent.ts`), as opposed to
- *  one someone asked for (`manual`, `paste`, `api`). Rows written before
- *  2026-11-18, when the timer last ran, carry the same trigger and are judged
- *  the same way. */
-export function isPeriodicScreenshot(row: DeliveryRow): boolean {
-  return row.agentType === 'screenshot' && row.data.trigger === 'periodic'
+/** The triggers of a screenshot someone asked for, and the only ones a
+ *  standard export delivers without a pick (owner ruling on #319, 2026-12-25).
+ *  An allowlist, so a trigger nobody listed here is excluded by default.
+ *  Every value the app has written, from its git history:
+ *  - `manual`: the shortcut, the palette, a marker
+ *  - `paste`: a clipboard image
+ *  - `api`: `POST /api/screenshot`
+ *  - `periodic`: the timer (this change, and before 2026-11-18)
+ *  - `command`, `idle`: on command end and on idle, before 2026-11-18
+ *  - `mcp`: the app-hosted MCP server, 2026-07-28 to 2026-08-23 (an agent's
+ *    request, not the operator's) */
+export const DELIBERATE_SCREENSHOT_TRIGGERS: readonly string[] = ['manual', 'paste', 'api']
+
+/** A screenshot nobody asked for: a trigger outside
+ *  `DELIBERATE_SCREENSHOT_TRIGGERS`, anything that is not a string included.
+ *  A row with no trigger at all is judged as before: every revision of the
+ *  app's writer stores one (from 158600f0 on), so such a row was posted by an
+ *  outside tool to `POST /api/events`, the same act as `api`. */
+export function isAutomaticScreenshot(row: DeliveryRow): boolean {
+  if (row.agentType !== 'screenshot' || row.data.trigger === undefined || row.data.trigger === null) return false
+  return !(typeof row.data.trigger === 'string' && DELIBERATE_SCREENSHOT_TRIGGERS.includes(row.data.trigger))
 }
 
 /** A derived row: one the pipeline made from another (a companion, a loot row),

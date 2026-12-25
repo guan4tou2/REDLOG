@@ -211,27 +211,48 @@ describeDB('artifact store size-pressure eviction', () => {
   // only when picked, so scope does not make it evidence.
   it('evicts periodic screenshots before a manual one with no target, even an older manual one', () => {
     const MIN = 60_000
-    const manual = write('screenshots', 'm1_manual.jpg', 1000, 100 * MIN)
+    const manual = write('screenshots', '2026-12-25T10-07-00-000Z_manual.jpg', 1000, 100 * MIN)
     seedShot(manual, null)
     const periodicShot = (name: string, age: number, target: string | null = null): void => {
       const p = write('screenshots', name, 1000, age)
       insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, { ...OPTS, targetId: target ?? undefined })
     }
     // The cap is full: four periodic frames and the manual one.
-    periodicShot('t1_periodic.jpg', 90 * MIN, 'in.example')
-    periodicShot('t2_periodic.jpg', 80 * MIN)
-    periodicShot('t3_periodic.jpg', 70 * MIN)
-    periodicShot('t4_periodic.jpg', 60 * MIN)
+    periodicShot('2026-12-25T10-12-00-000Z_periodic.jpg', 90 * MIN, 'in.example')
+    periodicShot('2026-12-25T10-13-00-000Z_periodic.jpg', 80 * MIN)
+    periodicShot('2026-12-25T10-14-00-000Z_periodic.jpg', 70 * MIN)
+    periodicShot('2026-12-25T10-15-00-000Z_periodic.jpg', 60 * MIN)
     const cfg = { retention: { screenshots: { maxBytes: 5000 } }, scope: { targets: ['in.example'] } }
     expect(sweepArtifactStore('screenshot', cfg, OPTS).evicted).toBe(0)
     // Two more periodic frames.
-    periodicShot('t5_periodic.jpg', 2 * MIN)
-    periodicShot('t6_periodic-2.jpg', 1 * MIN)
+    periodicShot('2026-12-25T10-16-00-000Z_periodic.jpg', 2 * MIN)
+    periodicShot('2026-12-25T10-17-00-000Z_periodic-2.jpg', 1 * MIN)
     const r = sweepArtifactStore('screenshot', cfg, OPTS)
     expect(r.evicted).toBe(2)
     const left = fs.readdirSync(path.join(dir, 'screenshots')).sort()
-    expect(left).toContain('m1_manual.jpg')
-    expect(left).toEqual(['m1_manual.jpg', 't3_periodic.jpg', 't4_periodic.jpg', 't5_periodic.jpg', 't6_periodic-2.jpg'])
+    expect(left).toContain('2026-12-25T10-07-00-000Z_manual.jpg')
+    expect(left).toEqual(['2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-14-00-000Z_periodic.jpg', '2026-12-25T10-15-00-000Z_periodic.jpg', '2026-12-25T10-16-00-000Z_periodic.jpg', '2026-12-25T10-17-00-000Z_periodic-2.jpg'])
+  })
+
+  // Owner ruling on #319: old automatic shots (command, idle) go first too.
+  it('evicts unpicked command and idle shots before a manual one with no target', () => {
+    const MIN = 60_000
+    const manual = write('screenshots', '2026-12-25T10-07-00-000Z_manual.jpg', 1000, 100 * MIN)
+    seedShot(manual, null)
+    const auto = (name: string, trigger: string, age: number): void => {
+      const p = write('screenshots', name, 1000, age)
+      insertEvent('screenshot', { trigger, filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS)
+    }
+    auto('2026-12-25T10-19-00-000Z_command.jpg', 'command', 90 * MIN)
+    auto('2026-12-25T10-20-00-000Z_idle.jpg', 'idle', 80 * MIN)
+    auto('2026-12-25T10-21-00-000Z_command-2.jpg', 'command', 70 * MIN)
+    auto('2026-12-25T10-22-00-000Z_periodic.jpg', 'periodic', 60 * MIN)
+    auto('2026-12-25T10-23-00-000Z_periodic.jpg', 'periodic', 1 * MIN)
+    auto('2026-12-25T10-24-00-000Z_periodic.jpg', 'periodic', 1 * MIN)
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 5000 } } }, OPTS)
+    expect(r.evicted).toBe(2)
+    const left = fs.readdirSync(path.join(dir, 'screenshots')).sort()
+    expect(left).toEqual(['2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-21-00-000Z_command-2.jpg', '2026-12-25T10-22-00-000Z_periodic.jpg', '2026-12-25T10-23-00-000Z_periodic.jpg', '2026-12-25T10-24-00-000Z_periodic.jpg'])
   })
 
   // Lead decision on #319: a periodic frame the operator picked (a deliver
@@ -243,18 +264,18 @@ describeDB('artifact store size-pressure eviction', () => {
       const p = write('screenshots', name, 1000, age)
       return insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS).id
     }
-    const manual = write('screenshots', 'm1_manual.jpg', 1000, 100 * MIN)
+    const manual = write('screenshots', '2026-12-25T10-07-00-000Z_manual.jpg', 1000, 100 * MIN)
     seedShot(manual, null)
-    const pickedId = periodicShot('t1_periodic.jpg', 95 * MIN)
-    periodicShot('t2_periodic.jpg', 80 * MIN)
-    periodicShot('t3_periodic.jpg', 70 * MIN)
-    periodicShot('t4_periodic.jpg', 60 * MIN)
+    const pickedId = periodicShot('2026-12-25T10-12-00-000Z_periodic.jpg', 95 * MIN)
+    periodicShot('2026-12-25T10-13-00-000Z_periodic.jpg', 80 * MIN)
+    periodicShot('2026-12-25T10-14-00-000Z_periodic.jpg', 70 * MIN)
+    periodicShot('2026-12-25T10-15-00-000Z_periodic.jpg', 60 * MIN)
     writeDeliveryMark({ decision: 'deliver', reason: 'answer', selector: { t: 'ids', ids: [pickedId] } }, OPTS)
-    periodicShot('t5_periodic.jpg', 2 * MIN)
-    periodicShot('t6_periodic.jpg', 1 * MIN)
+    periodicShot('2026-12-25T10-16-00-000Z_periodic.jpg', 2 * MIN)
+    periodicShot('2026-12-25T10-18-00-000Z_periodic.jpg', 1 * MIN)
     const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 5000 } } }, OPTS)
     expect(r.evicted).toBe(2)
     const left = fs.readdirSync(path.join(dir, 'screenshots')).sort()
-    expect(left).toEqual(['m1_manual.jpg', 't1_periodic.jpg', 't4_periodic.jpg', 't5_periodic.jpg', 't6_periodic.jpg'])
+    expect(left).toEqual(['2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-12-00-000Z_periodic.jpg', '2026-12-25T10-15-00-000Z_periodic.jpg', '2026-12-25T10-16-00-000Z_periodic.jpg', '2026-12-25T10-18-00-000Z_periodic.jpg'])
   })
 })

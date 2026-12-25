@@ -1497,6 +1497,10 @@
     "src/core/resumable-sha256.ts#INIT": {
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
+    },
+    "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
+      "class": "constant",
+      "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."
     }
   }
 }

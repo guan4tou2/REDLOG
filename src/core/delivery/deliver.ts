@@ -154,11 +154,11 @@ export interface DeliverySummary {
   /** Delivered rows that are in scope by judgement (`in-scope`) and whose target
    *  is one of this machine's own addresses (D39). Present only when above 0. */
   localInScope?: number
-  /** Of the withheld rows, the periodic screenshots nobody picked (owner ruling
+  /** Of the withheld rows, the automatic screenshots nobody picked (owner ruling
    *  2026-12-25 §3); they are also in `withheld.operatorExcluded`. Present only
    *  when above 0. In memory and in the export preview only: the bundle's
    *  manifest keeps its four withheld counts. */
-  periodicScreenshots?: number
+  automaticScreenshots?: number
   redacted: number
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>
   marks: MarkSummary
@@ -198,7 +198,7 @@ function summarise(
   includedOutOfScope: number,
   deliveredByDecision: number,
   localInScope: number,
-  periodicScreenshots: number,
+  automaticScreenshots: number,
   redacted: number,
   marks: MarkSummary,
   deliveredIds: readonly string[],
@@ -217,7 +217,7 @@ function summarise(
     includedOutOfScope,
     deliveredByDecision,
     ...(localInScope > 0 ? { localInScope } : {}),
-    ...(periodicScreenshots > 0 ? { periodicScreenshots } : {}),
+    ...(automaticScreenshots > 0 ? { automaticScreenshots } : {}),
     redacted,
     tiers,
     marks,
@@ -256,7 +256,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
   let includedOutOfScope = 0
   let deliveredByDecision = 0
   let localInScope = 0
-  let periodicScreenshots = 0
+  let automaticScreenshots = 0
   // Asked once: with no local address in scope, no row below can be an in-scope
   // local row, and the target of each delivered row is not resolved a second time.
   const countLocal = scopeListsLocalTraffic(request.scope.targets)
@@ -287,7 +287,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
 
     const withheld: WithheldReason = state.state === 'withhold' ? state.reason : 'unanswered'
     countWithheld(tiers[row.tier].withheld, withheld)
-    if (state.state === 'withhold' && 'periodic' in state) periodicScreenshots += 1
+    if (state.state === 'withhold' && 'automatic' in state) automaticScreenshots += 1
     // A logged row has no chain position to hold (FR-042 item 5).
     if (row.tier === 'logged') continue
     stubIds.push(row.id)
@@ -301,5 +301,5 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     yield stub
   }
 
-  yield summarise(tiers, includedOutOfScope, deliveredByDecision, localInScope, periodicScreenshots, redacted, context.marks.summary, deliveredIds, stubIds)
+  yield summarise(tiers, includedOutOfScope, deliveredByDecision, localInScope, automaticScreenshots, redacted, context.marks.summary, deliveredIds, stubIds)
 }

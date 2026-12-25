@@ -4,8 +4,10 @@
   Nothing is taken while recording is paused, and the screenshot storage limit
   applies after each frame. Periodic screenshots are left out of every export;
   to include one, select it on the Timeline and turn off "Excluded from
-  export". The export preview says how many were left out. A project file from
+  export". The export preview says how many automatic screenshots were left out. A project file from
   before 2026-11-18 that still has `screenshot.intervalSec` does not start
-  capturing after an upgrade. Screenshots taken before 2026-11-18 with the
-  `periodic` trigger are now left out of exports as well. (C1.5, owner ruling
-  2026-12-25 §3)
+  capturing after an upgrade. Automatic screenshots taken before 2026-11-18
+  (periodic, on command end, and on idle) are now left out of exports in the
+  same way, and are removed first when the screenshot storage limit is
+  reached, unless picked.
+  (C1.5, owner ruling 2026-12-25 §3 and on #319)

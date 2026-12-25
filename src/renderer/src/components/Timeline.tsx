@@ -231,7 +231,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // loaded back to and opened exactly like an explicit "open in Timeline".
   const [restoreFocusId, setRestoreFocusId] = useState<string | undefined>(undefined)
   const [deliveryRevision, setDeliveryRevision] = useState(0)
-  const [{ excluded: dneFlag, ruleLocked, periodic: exportPeriodic }, setExclusionStatus] = useState<{ excluded: boolean; ruleLocked: boolean; periodic?: boolean }>({ excluded: false, ruleLocked: false })
+  const [{ excluded: dneFlag, ruleLocked, automatic: exportAutomatic }, setExclusionStatus] = useState<{ excluded: boolean; ruleLocked: boolean; automatic?: boolean }>({ excluded: false, ruleLocked: false })
   // §6: the Inspector is a separate layer from the selection. They used to be
   // the same state, so an operator could not walk the timeline by keyboard
   // without a panel covering a third of it — and closing the panel lost their
@@ -1301,7 +1301,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             tierChip={tierChip}
             doNotExport={dneFlag}
             exportRuleLocked={ruleLocked}
-            exportPeriodic={exportPeriodic === true}
+            exportAutomatic={exportAutomatic === true}
             onToggleDoNotExport={() => toggleDoNotExport(selectedEvent.id, !dneFlag)}
             onAround={() => setSharedTimeRange(windowAround(selectedEvent.timestamp))}
             operatorLabel={operatorLabel}

@@ -41,12 +41,12 @@ const context = (rows: DeliveryRow[], marks: ParsedMark[] = [], extra: Partial<D
 describe('a periodic screenshot is withheld by default', () => {
   it('with no target', () => {
     const r = shot('p1', 'periodic')
-    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', periodic: true })
+    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
   })
 
   it('in scope', () => {
     const r = shot('p1', 'periodic', IN)
-    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', periodic: true })
+    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
   })
 
   it('when this export includes out-of-scope rows', () => {
@@ -101,7 +101,7 @@ describe('only a mark naming the frame by id picks it', () => {
 
   it('a host mark the reader cannot resolve does not make it ask', () => {
     const r = shot('p1', 'periodic', IN)
-    expect(deliveryOf(r, context([r], [mark(1, 'withhold', { t: 'host', hostSaltedSha256: 'b'.repeat(64) })]))).toEqual({ state: 'withhold', reason: 'operator-excluded', periodic: true })
+    expect(deliveryOf(r, context([r], [mark(1, 'withhold', { t: 'host', hostSaltedSha256: 'b'.repeat(64) })]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
     const other = mark(1, 'deliver', { t: 'host', hostSaltedSha256: 'b'.repeat(64) })
     expect(deliveryOf(r, context([r], [other])).state).toBe('withhold')
   })
@@ -109,7 +109,7 @@ describe('only a mark naming the frame by id picks it', () => {
   it('a mark this build cannot read does not make it ask', () => {
     const r = shot('p1', 'periodic')
     const unknown = parseMark({ v: 99, decision: 'deliver', reason: 'answer', selector: { t: 'future', x: 1 } }, 1)
-    expect(deliveryOf(r, context([r], [unknown]))).toEqual({ state: 'withhold', reason: 'operator-excluded', periodic: true })
+    expect(deliveryOf(r, context([r], [unknown]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
   })
 
   it('a deliver mark over its producer is not a pick', () => {
@@ -127,6 +127,47 @@ describe('only a mark naming the frame by id picks it', () => {
     const r = shot('p1', 'periodic', IN)
     const ruleOf = (): { state: 'withhold'; reason: 'operator-excluded' } => ({ state: 'withhold', reason: 'operator-excluded' })
     expect(deliveryOf(r, context([r], [pick(1, 'p1')], { ruleOf })).state).toBe('withhold')
+  })
+})
+
+// Owner ruling on #319 (2026-12-25): the automatic screenshots of before
+// 2026-11-18 — on command end (`command`) and on idle (`idle`) — are excluded
+// by the same check as `periodic`, counted with them, and picked the same way.
+describe('an old automatic screenshot is judged as a periodic one', () => {
+  it.each(['command', 'idle'])('%s, in scope, is withheld and counted', (trigger) => {
+    const r = shot('a1', trigger, IN)
+    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
+    const items = [...deliver({ rows: [r], snapshot: [r], marks: [], scope: SCOPED, includeOutOfScope: false, isCleared: () => false, replacementsOf: () => ({}) })]
+    expect((items[items.length - 1] as DeliverySummary).automaticScreenshots).toBe(1)
+  })
+
+  it.each(['command', 'idle'])('%s, picked by id, leaves', (trigger) => {
+    const r = shot('a1', trigger, IN)
+    expect(deliveryOf(r, context([r], [pick(1, 'a1')]))).toEqual({ state: 'deliver', reason: 'answer' })
+  })
+})
+
+// Lead on #319: an allowlist. Only manual, paste and api are delivered without
+// a pick; `mcp` (the MCP server of 2026-07/08, an agent's request), a trigger
+// nobody has written yet, and a row with none are excluded by default.
+describe('a trigger outside the allowlist is excluded by default', () => {
+  it.each(['mcp', 'some-future-trigger', ''])('trigger %j', (trigger) => {
+    const r = shot('u1', trigger, IN)
+    expect(deliveryOf(r, context([r]))).toEqual({ state: 'withhold', reason: 'operator-excluded', automatic: true })
+  })
+
+  // Every app writer stores a trigger; a row with none was posted by an
+  // outside tool, like `api`, and is judged as before.
+  it('no trigger at all: posted by an outside tool, judged as before', () => {
+    const r = shot('u1', 'manual', IN)
+    delete (r.data as Record<string, unknown>).trigger
+    expect(deliveryOf(r, context([r]))).toEqual({ state: 'deliver', reason: 'in-scope' })
+  })
+
+  it('a trigger that is not a string', () => {
+    const r = shot('u1', 'manual', IN)
+    ;(r.data as Record<string, unknown>).trigger = 7
+    expect(deliveryOf(r, context([r])).state).toBe('withhold')
   })
 })
 
@@ -168,17 +209,17 @@ describe('deliver()', () => {
     ])
     expect(summary.delivered).toBe(1)
     expect(summary.withheld.operatorExcluded).toBe(2)
-    expect(summary.periodicScreenshots).toBe(2)
+    expect(summary.automaticScreenshots).toBe(2)
   })
 
   it('a picked one leaves and is not counted', () => {
     const { summary } = run([shot('p1', 'periodic', IN), shot('p2', 'periodic')], [pick(1, 'p1')])
     expect(summary.delivered).toBe(1)
-    expect(summary.periodicScreenshots).toBe(1)
+    expect(summary.automaticScreenshots).toBe(1)
   })
 
   it('no periodic screenshot: the count is absent, as localInScope is', () => {
     const { summary } = run([shot('m1', 'manual', IN)])
-    expect(summary).not.toHaveProperty('periodicScreenshots')
+    expect(summary).not.toHaveProperty('automaticScreenshots')
   })
 })

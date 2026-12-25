@@ -45,7 +45,7 @@ export interface BodyEntry {
   /** True if any referencing event is in-scope or evidence-flagged. Pinned
    *  bodies are never evicted. */
   pinned: boolean
-  /** Goes before every other candidate, oldest first: a periodic screenshot,
+  /** Goes before every other candidate, oldest first: a automatic screenshot,
    *  so it never pushes out a deliverable one (owner ruling 2026-12-25 §3). */
   evictFirst?: boolean
 }

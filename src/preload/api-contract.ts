@@ -124,7 +124,7 @@ export interface ResolvedExportPlan extends ExportPlanScopeFile {
     includedOutOfScope: number
     deliveredByDecision: number
     localInScope?: number
-    periodicScreenshots?: number
+    automaticScreenshots?: number
     unanswered: number
     operatorExcluded: number
     cleared: number
@@ -412,7 +412,7 @@ export interface RedLogAPI {
     listRules: () => Promise<Array<{ id: string; action: 'deliver' | 'withhold'; scope: 'project' | 'machine'; match: { kind: 'host' | 'command' | 'path'; pattern: string } }> | null>
     removeRule: (id: string, scope: 'project' | 'machine') => Promise<boolean>
     setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
-    exclusionStatus: (eventId: string) => Promise<{ excluded: boolean; ruleLocked: boolean; periodic?: boolean }>
+    exclusionStatus: (eventId: string) => Promise<{ excluded: boolean; ruleLocked: boolean; automatic?: boolean }>
   }
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>

@@ -143,15 +143,15 @@ sqlite.describe('the inspector toggle writes delivery marks (Spec 077 ruling 28)
       '', 'delivery:', '  rules:', '    - id: folder', '      action: withhold',
       '      match: { kind: path, pattern: /work }', '      since: 0', '      salt: test-rule'
     ].join('\n'))
-    expect(call('delivery:isExcluded', one.end, true)).toEqual({ excluded: true, ruleLocked: true, periodic: false })
+    expect(call('delivery:isExcluded', one.end, true)).toEqual({ excluded: true, ruleLocked: true, automatic: false })
     expect(call('delivery:setExcluded', one.end, false)).toBeNull()
     expect(marks()).toBe(0)
 
     expect(call('delivery:setExcluded', one.start, true)).toBe(true)
-    expect(call('delivery:isExcluded', one.end, true)).toEqual({ excluded: true, ruleLocked: false, periodic: false })
+    expect(call('delivery:isExcluded', one.end, true)).toEqual({ excluded: true, ruleLocked: false, automatic: false })
     expect(call('delivery:setExcluded', one.end, false)).toBe(true)
     expect(marks()).toBe(2)
-    expect(call('delivery:isExcluded', one.start, true)).toEqual({ excluded: true, ruleLocked: true, periodic: false })
+    expect(call('delivery:isExcluded', one.start, true)).toEqual({ excluded: true, ruleLocked: true, automatic: false })
   })
 
   it('a mark written on command_end is cleared from command_start, for both rows', async () => {

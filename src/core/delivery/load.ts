@@ -63,7 +63,7 @@ import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closu
 import { deliveryContext, type DeliverableRow, type DeliveryRequest, type ScopeBasis } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
-import { deliveryOf, isPeriodicScreenshot, type DeliveryState } from './state'
+import { deliveryOf, isAutomaticScreenshot, type DeliveryState } from './state'
 import type { ChainHead } from './record'
 import { readScopeVersions, scopeVersionAt, type ScopeVersionRef } from '../scope-version'
 import { replayScopeVersions, scopeThenLabel, type ScopeHistory } from './scope-history'
@@ -370,16 +370,16 @@ export function activitySelectionStatus(ids: readonly string[]): {
  *  rows withheld the command at export, and this said the command was not
  *  excluded (review of ruling 56, 2026-12-10). The closure is the set
  *  `closure.property.test.ts` holds equal to the whole project. */
-export function exclusionStatus(id: string): { excluded: boolean; ruleLocked: boolean; periodic: boolean } {
+export function exclusionStatus(id: string): { excluded: boolean; ruleLocked: boolean; automatic: boolean } {
   const { rules, scope } = readDeliveryPolicy(getProjectDir())
   const event = queryEventById(id)
-  if (!event) return { excluded: false, ruleLocked: false, periodic: false }
-  // A periodic screenshot is excluded until picked; the switch's "off" is the
+  if (!event) return { excluded: false, ruleLocked: false, automatic: false }
+  // An automatic screenshot is excluded until picked; the switch's "off" is the
   // pick (`delivery:setExcluded`).
-  const periodic = isPeriodicScreenshot(event)
+  const automatic = isAutomaticScreenshot(event)
   const basis = takeExportSnapshot()
   const context = deliveryContext(loadClosureRequest({ rows: [event], basis, rules, scope, includeOutOfScope: false }))
   const excluded = operatorExcluded(deliveryOf(event, context))
   const ruleLocked = excluded && !operatorExcluded(deliveryOf(event, { ...context, ruleOf: undefined }))
-  return { excluded, ruleLocked, periodic }
+  return { excluded, ruleLocked, automatic }
 }

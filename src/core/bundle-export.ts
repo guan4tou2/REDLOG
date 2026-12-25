@@ -22,7 +22,7 @@ import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash, operato
 import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
-import { isAttachmentId, isPeriodicShotFile, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
+import { isAttachmentId, isAutomaticShotFile, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
 import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
 import { fileDeliveryMask, fileDeliveryPolicy } from './delivery/file-mask'
@@ -827,9 +827,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     for (const r of shotRows) {
       if (r.filename) shotFilenameToTarget.set(r.filename, r.target_id)
     }
-    // The screenshot files a row inside the snapshot names. A periodic file
+    // The screenshot files a row inside the snapshot names. An automatic file
     // with none is not judged by any row, so it is not delivered (owner
-    // ruling 2026-12-25 §3); `isPeriodicShotFile` says why.
+    // ruling 2026-12-25 §3); `isAutomaticShotFile` says why.
     const shotsInSnapshot = new Set((db.prepare(
       `SELECT json_extract(data, '$.filename') AS filename
        FROM events WHERE agent_type = 'screenshot' AND rowid <= ?`
@@ -847,7 +847,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         omitReason.set(`screenshots/${name}`, reason)
         continue
       }
-      if (isPeriodicShotFile(name) && !shotsInSnapshot.has(name)) {
+      if (isAutomaticShotFile(name) && !shotsInSnapshot.has(name)) {
         omitReason.set(`screenshots/${name}`, 'operator-excluded')
         continue
       }

@@ -162,7 +162,7 @@ export function registerDataExportIpc(
   // The inspector's 「不匯出」 toggle (ruling 28): on writes a `withhold` mark for
   // the row. Off clears a manual decision. A rule-only exclusion stays locked.
   //
-  // A periodic screenshot is excluded until the operator picks it (owner
+  // An automatic screenshot is excluded until the operator picks it (owner
   // ruling 2026-12-25 §3), so for one the switch is the pick: off writes a
   // `deliver` mark naming that row alone, and on writes `clear`, which puts it
   // back to its default. A `clear` alone would leave it excluded.
@@ -174,9 +174,9 @@ export function registerDataExportIpc(
     try {
       const before = exclusionStatus(eventId)
       if (!excluded && before.ruleLocked) return null
-      const picked = before.periodic && !excluded
+      const picked = before.automatic && !excluded
       writeDeliveryMark({
-        decision: picked ? 'deliver' : excluded && !before.periodic ? 'withhold' : 'clear',
+        decision: picked ? 'deliver' : excluded && !before.automatic ? 'withhold' : 'clear',
         reason: picked ? 'answer' : 'operator-excluded',
         selector: { t: 'ids', ids: [eventId] }
       }, { engagementId, operatorId })
