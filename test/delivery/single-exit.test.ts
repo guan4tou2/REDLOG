@@ -249,6 +249,9 @@ const READ_MODULES = [
   'src/core/db/event-aggregates.ts',
   'src/core/db/dataset-snapshot.ts',
   'src/core/db/stored-links.ts',
+  // The evidence basket's side table. It reads the event tables only to keep
+  // a pin to a stored row; what it hands out is ids (C3.3b).
+  'src/core/db/event-pins.ts',
 ]
 
 /** A barrel of `export * from`. Resolved, never treated as a module of its own. */
@@ -883,6 +886,7 @@ const ROUTES: Record<string, Label> = {
   'GET /api/events/search': 'deliver',
   'GET /api/export/har': 'deliver',
   'GET /api/http-body/:sha': 'deliver',
+  'GET /api/http/flows': 'deliver',
   'POST /api/terminal/replay': 'deliver',
   'POST /api/export/bundle': 'deliver',
 
@@ -1123,11 +1127,17 @@ const CLI_LABELS: Record<string, Label> = {
   events: 'deliver',
   replay: 'deliver',
   export: 'deliver',
+  query: 'deliver',
+  target: 'deliver',
+  http: 'deliver',
+  body: 'deliver',
+  // `loot` and `loot list` read recorded loot; `loot scan <text>` is a write,
+  // tabled in CLI_ALSO_CAPTURES below.
+  loot: 'deliver',
 
   // ── capture: a write entry ──────────────────────────────────────────────
   log: 'capture',
   mark: 'capture',
-  loot: 'capture',
   screenshot: 'capture',
 
   // ── no-event-content ────────────────────────────────────────────────────
@@ -1138,6 +1148,12 @@ const CLI_LABELS: Record<string, Label> = {
   whoami: 'no-event-content:the caller\'s own operator record and engagement id',
   operators: 'no-event-content:the operator table, not event rows',
   chain: 'no-event-content:chain length, anchors, verification verdicts and the .ots receipt'
+}
+
+/** Subcommands labelled `deliver` that also have a write path, with the form
+ *  that writes. A deliver label alone would hide the write from this table. */
+const CLI_ALSO_CAPTURES: Record<string, string> = {
+  loot: '`loot scan <text>` posts the text to POST /api/loot/scan, which records what it finds as loot rows'
 }
 
 describe('the exit table (Spec 077 FR-113 items 1-2, T021): every CLI subcommand is listed and labelled', () => {
@@ -1184,6 +1200,15 @@ describe('the exit table (Spec 077 FR-113 items 1-2, T021): every CLI subcommand
       }
       if (label !== 'deliver' && deliverCalls.length > 0) {
         problems.push(`${sub.name}: labelled ${label} but calls a deliver route: ${deliverCalls.join(', ')}`)
+      }
+      // A deliver subcommand that also writes says which form writes, and a
+      // tabled one still does.
+      const captureCalls = keys.filter((k) => ROUTES[k] === 'capture')
+      if (label === 'deliver' && captureCalls.length > 0 && !CLI_ALSO_CAPTURES[sub.name]) {
+        problems.push(`${sub.name}: labelled deliver but also calls a capture route (${captureCalls.join(', ')}): add it to CLI_ALSO_CAPTURES with the form that writes`)
+      }
+      if (CLI_ALSO_CAPTURES[sub.name] !== undefined && (label !== 'deliver' || captureCalls.length === 0)) {
+        problems.push(`${sub.name}: stale entry in CLI_ALSO_CAPTURES — it is not a deliver subcommand that calls a capture route`)
       }
     }
     expect(problems, problems.join('\n')).toEqual([])
@@ -1349,6 +1374,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    IPC_READS_WITHOUT_CONTENT saying why its response still holds none. ──
   'agents:causeBridge': 'no-event-content:whether Claude Code\'s settings hold the #15 cause bridge hooks, and the settings path, no rows',
   'agents:sessions': 'no-event-content:live capture sessions read from the running tailers — agent kind, session id, working directory and whether each is recording, no rows',
+  'environment:scan': 'no-event-content:C2.1 read-only scan: which shells have a hook, whether tmux is on PATH, whether 127.0.0.1:8080 listens and its holder, and whether the AI tools\' directories exist, no rows',
   'agents:setCauseBridge': 'no-event-content:adds or removes the #15 cause bridge hooks in Claude Code\'s settings and returns the same state, no rows',
   'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
   'app:autoCheckForUpdates': 'no-event-content:the unasked app-update check; the response is empty',
@@ -1397,6 +1423,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
   'debug:status': 'no-event-content:whether debug logging is on and where its file is',
   'events:annotatedIds': 'no-event-content:the ids of rows that carry a note, no rows',
+  'events:pins': 'no-event-content:the ids of pinned rows and whether the project is read-only, no rows',
+  'events:setPinned': 'no-event-content:writes the local pin side table, off the chain; returns the pinned ids, no rows',
   'events:attributionStats': 'no-event-content:attempted and resolved counts, no rows',
   'events:bodyIndexStatus': 'no-event-content:indexed and pending body counts, no rows',
   'events:commandEvidence': 'no-event-content:two booleans: whether builtin and external shell evidence exist',
@@ -1498,7 +1526,6 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  stale when its block names no primitive, when the channel is `operator` or
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
-  'events:excludeActivityMatches': 'queryActivityMatchingIds reads only event IDs for a local delivery mark and the handler replies with a boolean or PROJECT_CHANGED',
   // A count, a boolean, an id list or a span taken from the stores.
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
   'events:count': 'reads the event tables (countEvents); the response is a number',
@@ -1509,6 +1536,8 @@ const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
   'events:streamCompletion': 'reads the stream segments (queryStreamSegments); the response is saved, observed and missing counts for a flow, no rows',
   'loot:countIsPartial': 'reads the loot count (lootCountIsPartial); the response is a boolean, whether the count was truncated',
   'loot:getCount': 'reads the loot table (getLootCount); the response is a count of matches, no rows',
+  'events:pins': 'reads the pin side table, joined to the event tables to drop pins of rows no longer stored (getPinnedIds); the response is the pinned ids and a boolean, no rows',
+  'events:setPinned': 'checks the event tables that a pinned id is a stored row (setPinned) and writes the local pin side table; the response is the pinned ids, no rows',
 
   // The row it just created, read back to stamp the target on it.
   'marker:create': 'reads the cited row (queryEventById) to take its target; the response is the marker row it created'

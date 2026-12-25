@@ -261,6 +261,9 @@ export interface EventQueryOptions extends Omit<EventFilter, 'tier'> {
    *  with a lower bound return the rows nearest that bound. Rows come back in
    *  the order asked for. */
   order?: 'newest' | 'oldest'
+  /** Newest first only: rows strictly after this key in the display order, the
+   *  keyset an API page hands back as its cursor (query-page.ts). */
+  after?: CursorKey
 }
 
 export interface HttpFlowPage {
@@ -396,6 +399,12 @@ export function queryEvents(opts: EventQueryOptions): RedLogEvent[] {
   chainedParams.push(...params)
   loggedConds.push(...conditions)
   loggedParams.push(...params)
+  if (opts.after) {
+    if (order !== 'DESC') throw new Error('queryEvents: after needs newest-first order')
+    const c = buildPerArmCursorWhere(opts.after, 'chained'), l = buildPerArmCursorWhere(opts.after, 'logged')
+    chainedConds.push(c.sql); chainedParams.push(...c.params)
+    loggedConds.push(l.sql); loggedParams.push(...l.params)
+  }
   if (snap) {
     chainedConds.push('rowid <= ?')
     chainedParams.push(snap.chainedMaxRowId)

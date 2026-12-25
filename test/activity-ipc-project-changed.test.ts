@@ -14,6 +14,7 @@ import type { ActivityPage } from '../src/core/activity-contract'
 import { PROJECT_CHANGED } from '../src/core/ipc-outcome'
 import { seedTimelineFixture } from './helpers/timeline-query-fixture'
 import { parseQuery } from '../src/core/query/contract'
+import { directActivityRead } from './helpers/direct-activity-read'
 
 type Handler = (_event: unknown, ...args: unknown[]) => unknown
 
@@ -33,7 +34,8 @@ describe('Activity IPC when the project changed', () => {
     const ctx = {
       getActiveProject: () => active,
       getCurrentEngagementId: () => active?.id ?? null,
-      getCurrentOperatorId: () => operator
+      getCurrentOperatorId: () => operator,
+      readActivity: directActivityRead
     } as unknown as IpcContext
     registerEventsIpc(ipcMain as never, ctx)
     seedTimelineFixture({ total: 20, newestShell: 5 })
@@ -47,9 +49,9 @@ describe('Activity IPC when the project changed', () => {
 
   const call = (channel: string, ...args: unknown[]): unknown => handlers.get(channel)!({}, ...args)
 
-  it('reads the open project', () => {
+  it('reads the open project', async () => {
     const parsed = parseQuery(''); if (!parsed.ok) throw new Error('fixture')
-    const page = call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, limit: 10 }) as ActivityPage
+    const page = await call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, limit: 10 }) as ActivityPage
     expect(page.items.length).toBeGreaterThan(0)
     expect(call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toHaveProperty('items')
   })
@@ -68,10 +70,10 @@ describe('Activity IPC when the project changed', () => {
     expect(call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toEqual(PROJECT_CHANGED)
   })
 
-  it('keeps false for the refusals that are not a project change', () => {
+  it('keeps false for the refusals that are not a project change', async () => {
     operator = null
-    expect(call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 'cmd:nmap')).toBe(false)
+    expect(await call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 'cmd:nmap')).toBe(false)
     operator = 'op-1'
-    expect(call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 42)).toBe(false)
+    expect(await call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 42)).toBe(false)
   })
 })
