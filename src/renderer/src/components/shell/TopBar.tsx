@@ -81,13 +81,15 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
         </ControlBoundary>
       </div>
       {!narrow && <div style={NO_DRAG} className="shrink-0"><ViewTabs view={view} projectId={project.id} onNavigate={onNavigate} /></div>}
+      {/* At its narrowest the omnibar clips its own contents (a long Ctrl+K
+          hint) rather than draw them over its focus ring. */}
       <button
         type="button"
         data-testid="omnibar"
         style={NO_DRAG}
         onClick={onOpenPalette}
         aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
-        className={`flex h-7 min-w-[2.25rem] max-w-[28rem] ${narrow ? 'shrink-0' : 'flex-1'} items-center gap-2 rounded border border-redlog-border bg-redlog-elevated px-2 text-sm text-redlog-muted hover:text-redlog-text-dim ${FIELD_FOCUS_RING}`}
+        className={`flex h-7 min-w-[2.25rem] max-w-[28rem] ${narrow ? 'shrink-0' : 'flex-1'} items-center gap-2 overflow-hidden rounded border border-redlog-border bg-redlog-elevated px-2 text-sm text-redlog-muted hover:text-redlog-text-dim ${FIELD_FOCUS_RING}`}
       >
         <Search size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
         <span className={narrow ? 'sr-only' : 'min-w-0 flex-1 truncate text-left max-[1000px]:sr-only'}>{t('shell.omnibar')}</span>
@@ -165,7 +167,13 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
     // Edges are content boxes': the right group's end padding is the OS
     // window buttons' room (pr-caption), so its last control past that
     // edge is under them, whatever the group's own box does.
-    const contentRight = (box: HTMLElement): number => box.getBoundingClientRect().right - (parseFloat(getComputedStyle(box).paddingRight) || 0)
+    // Rects are in zoomed pixels and computed padding is not (the body is
+    // zoomed): scale the padding by the box's own rect-to-layout ratio.
+    const contentRight = (box: HTMLElement): number => {
+      const r = box.getBoundingClientRect()
+      const scale = box.offsetWidth > 0 ? r.width / box.offsetWidth : 1
+      return r.right - (parseFloat(getComputedStyle(box).paddingRight) || 0) * scale
+    }
     const group = right.current
     const last = group?.lastElementChild?.getBoundingClientRect().right ?? 0
     const over = (group !== null && (group.getBoundingClientRect().right > contentRight(el) + 1 || last > contentRight(group) + 1))
