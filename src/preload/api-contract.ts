@@ -335,6 +335,11 @@ export interface RedLogAPI {
     /** Add or remove them; machine-wide, not per project. */
     setCauseBridge: (on: boolean) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   }
+  /** C2.1: what this machine has that RedLog can record. Read-only; runs only
+   *  when asked. A result says "detected" or "set up", never "verified". */
+  environment: {
+    scan: () => Promise<import('../core/environment-scan').EnvironmentScan>
+  }
   hookConfig: {
     get: () => Promise<{ excludedPaths: string[] }>
     save: (cfg: { excludedPaths?: string[] }) => Promise<boolean>
