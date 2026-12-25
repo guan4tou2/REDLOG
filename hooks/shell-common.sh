@@ -1098,12 +1098,13 @@ $f1$f2$f3$f4$f5$f6$f7$f8$f9$f10$f11$f12$f13$f14$f15$f16$f17
 # behind at the last prompt.
 _redlog_outbox_poll() {
   [[ -n "$_REDLOG_OUTBOX" ]] || return 0
-  local want=${1:-0} line seq gen off ok drop reason sseq target start="" waited=""
+  local want=${1:-0} seq gen off ok drop reason sseq target start="" waited=""
   while :; do
-    line=""
-    { IFS= read -r line <"$_REDLOG_OUTBOX.status"; } 2>/dev/null
-    seq=0 ok=0 drop=0 reason=- sseq=0 target=-
-    [[ -n "$line" ]] && read -r seq gen off ok drop reason sseq target <<<"$line"
+    # Split as it is read: a here-string is a temporary file per prompt on
+    # bash before 5.1 (#25). An empty or missing file leaves seq empty.
+    seq=""
+    { read -r seq gen off ok drop reason sseq target <"$_REDLOG_OUTBOX.status"; } 2>/dev/null
+    [[ -n "$seq" ]] || { seq=0 ok=0 drop=0 reason=- sseq=0 target=-; }
     [[ "$seq" == [0-9]* && "$seq" != *[!0-9]* ]] || seq=0
     (( seq >= want )) && break
     [[ -n "${EPOCHREALTIME:-}" && -z "${_REDLOG_OUTBOX_BEHIND:-}" ]] || break
