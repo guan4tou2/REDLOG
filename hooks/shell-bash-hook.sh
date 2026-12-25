@@ -410,11 +410,11 @@ _redlog_divert() {
 # Into `_redlog_hist`, not printed (#25). `$(history 1)` is a fork, and this
 # runs at every line and every prompt: on bash 3.2 the two of them were most of
 # what a stopped terminal still paid per command. The builtin writes this
-# shell's own file, `.hist.$$` in the RedLog directory, made owner-only as the
-# hook loads; `read` takes it back with what `$( )` strips stripped; and the
-# file is emptied again at once, so the line does not stay on disk. Without the
-# file (no RedLog directory, a restricted shell, a subshell that would share
-# it), the fork, as before.
+# shell's own file, `.hist.<pid>.<random>` in the RedLog directory, made
+# owner-only as the hook loads; `read` takes it back with what `$( )` strips
+# stripped; and the file is emptied again at once, so the line does not stay
+# on disk. Without the file (no RedLog directory, a restricted shell, a
+# subshell that would share it), the fork, as before.
 _REDLOG_HIST_FILE=${_REDLOG_HIST_FILE:-}
 _redlog_hist="" _redlog_line=""
 _redlog_history_tail() {
@@ -436,7 +436,9 @@ _redlog_sweep_history_files() {
   local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f pid
   for f in "$dir"/.hist.*; do
     [[ -f "$f" && ! -L "$f" ]] || continue
+    [[ "$f" != "${_REDLOG_HIST_FILE:-}" ]] || continue
     pid=${f##*/.hist.}
+    pid=${pid%%.*}
     [[ "$pid" == [0-9]* && "$pid" != *[!0-9]* && "$pid" != "$$" ]] || continue
     kill -0 "$pid" 2>/dev/null && continue
     rm -f "$f" 2>/dev/null
@@ -444,14 +446,23 @@ _redlog_sweep_history_files() {
 }
 
 # This shell's history file, as the hook loads. Owner-only from the start: it
-# holds a command line, however briefly.
+# holds a command line, however briefly. The random part is the outbox's: two
+# shells that share a home across hosts or pid namespaces can have the same
+# pid, and must never read each other's line.
 _redlog_history_file_init() {
   local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f
   case "${OSTYPE:-}" in cygwin*|msys*|win32*) return 0 ;; esac
   [[ -d "$dir" && ! -L "$dir" ]] || return 0
-  f="$dir/.hist.$$"
-  [[ -L "$f" ]] && return 0
-  if ( umask 077; : >|"$f" ) 2>/dev/null; then _REDLOG_HIST_FILE=$f; fi
+  # Sourced again: the file this shell made is still its own.
+  f=${_REDLOG_HIST_FILE:-}
+  if [[ "$f" == "$dir/.hist.$$."* && -f "$f" && ! -L "$f" ]]; then return 0; fi
+  _REDLOG_HIST_FILE=""
+  local try
+  for try in 1 2 3; do
+    f="$dir/.hist.$$.${RANDOM}${RANDOM}"
+    # Made new or not at all (noclobber): never a file someone else has.
+    if ( set -C; umask 077; : >"$f" ) 2>/dev/null; then _REDLOG_HIST_FILE=$f; return 0; fi
+  done
   return 0
 }
 
