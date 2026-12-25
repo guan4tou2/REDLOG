@@ -4,6 +4,8 @@ import { CheckRow } from './CheckRow'
 import { Button } from '../Button'
 import { OptionalSourceRow } from './OptionalSourceRow'
 import ExternalCaptureGroup from './ExternalCaptureGroup'
+import { CaptureTierOverview } from './CaptureTierOverview'
+import type { CaptureSourcePage } from '../../../../core/capture-tiers'
 import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
 import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
@@ -22,12 +24,14 @@ const SOURCE_HEALTH_ID = {
 } as const
 
 export default function CaptureControlPage({
-  config, setConfig, t, onOpenPlugins, focusSource, onFocusHandled
+  config, setConfig, t, onOpenPlugins, onOpenPage, focusSource, onFocusHandled
 }: {
   config: ConfigState
   setConfig: (c: ConfigState) => void
   t: (key: string, vars?: Record<string, string | number>) => string
   onOpenPlugins?: () => void
+  /** Opens another capture page, for a tier source whose switch is there. */
+  onOpenPage?: (page: CaptureSourcePage) => void
   /** The capture health id of the row to land on (#590): `screenshot`, a
    *  host monitor or an external hook. An AI tool's row is on its own
    *  page, and Settings sends a link to one there. */
@@ -71,6 +75,12 @@ export default function CaptureControlPage({
   }, [focusSource])
   return (
     <>
+      {/* C2.2: what to turn on first, in three tiers. Describes only. */}
+      <CaptureTierOverview
+        t={t}
+        onOpenPage={(page) => onOpenPage?.(page)}
+        onLandRow={(rowId) => landOnSourceRow(document.querySelector<HTMLElement>(`[data-source-id="${rowId}"]`))}
+      />
       {/* What is left once the shell, HTTP and the AI tools have pages of
           their own: sources that are off unless asked for. Most to least
           likely to be turned on. Each host monitor is one switch for this
@@ -177,7 +187,7 @@ export default function CaptureControlPage({
           than on the Plugins page because the question it answers -- "is
           anything actually recording" -- is this page's question, and because
           what ships with RedLog is not a plugin. */}
-      <div className="empty:hidden">
+      <div data-source-id="external" tabIndex={-1} className={`empty:hidden ${SOURCE_ROW}`}>
         <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
       </div>
     </>

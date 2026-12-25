@@ -6,12 +6,13 @@ import { saveEventContent } from '../../core/saved-content-delivery'
 import { streamCompletion } from '../../core/stream-completion'
 import { clipboard, dialog } from 'electron'
 import type { ContentReadRequest, ContentFindRequest } from '../../core/content-contract'
-import { queryActivityPage, queryActivityMembers, queryActivityMatchingIds } from '../../core/db/activity-queries'
 import type { ActivityRequest, ActivityMembersRequest } from '../../core/activity-contract'
 import { writeAnswerMarks } from '../../core/delivery/marks'
 import type { IpcMain } from 'electron'
-import type { IpcContext } from './types'
-import { handle, projectGate } from './handle'
+import type { ActivityReadKind, IpcContext } from './types'
+import { handle, projectGate, type ProjectCall } from './handle'
+import { PROJECT_CHANGED } from '../../core/ipc-outcome'
+import type { QueryParams } from '../services/query-protocol'
 import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
   executeEventQuery, fetchToolCounterparts, fetchToolCauseEvidence, fetchToolTargets, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
@@ -25,6 +26,8 @@ import { loadConfig, personalDomainsForScope, snapshotScope } from '../../core/c
 import { classifyScope, isPersonalDomain } from '../../core/scope-evaluator'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
+import { getPinnedIds, setPinned } from '../../core/db/event-pins'
+import { dbReadOnly } from '../../core/db/index'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
 import { httpBodyIndexProgress } from '../../core/http-body-index'
@@ -93,14 +96,26 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   const activityRequest = <T extends ActivityRequest>(req: T): T => ({ ...req, filter: withActiveScope(req.filter ?? {}) })
   const contentAllowed = (projectId: unknown): boolean => Boolean(ctx.getActiveProject() && typeof projectId === 'string' && projectId === ctx.getCurrentEngagementId())
   handle(ipcMain, 'events:sourceSessions', owned, (_call, req: SourceSessionRequest) => querySourceSessions(req))
-  handle(ipcMain, 'events:activityPage', owned, (_call, req: ActivityRequest) => queryActivityPage(activityRequest(req)))
-  handle(ipcMain, 'events:activityMembers', owned, (_call, req: ActivityMembersRequest) => queryActivityMembers(activityRequest(req)))
+  // The Activity reads run in the query worker (Spec 074 T031): building and
+  // catching up the projection took 13 s on the main thread at 200k rows. A
+  // read that fails there rejects, and the renderer shows a failed read; a
+  // project that changed meanwhile answers PROJECT_CHANGED as before.
+  const activityRead = <K extends ActivityReadKind>(call: ProjectCall, kind: K, params: QueryParams[K]) =>
+    ctx.readActivity(kind, params).catch((error: unknown) => {
+      if (!call.isCurrent()) return PROJECT_CHANGED
+      throw error
+    })
+  handle(ipcMain, 'events:activityPage', owned, (call, req: ActivityRequest) => activityRead(call, 'activityPage', activityRequest(req)))
+  handle(ipcMain, 'events:activityMembers', owned, (call, req: ActivityMembersRequest) => activityRead(call, 'activityMembers', activityRequest(req)))
 
-  handle(ipcMain, 'events:excludeActivityMatches', owned, (call, req: ActivityRequest, matchKey: unknown) => {
+  handle(ipcMain, 'events:excludeActivityMatches', owned, async (call, req: ActivityRequest, matchKey: unknown) => {
     const operatorId = ctx.getCurrentOperatorId()
     if (!operatorId || typeof matchKey !== 'string') return false
     try {
-      const ids = queryActivityMatchingIds(activityRequest(req), matchKey)
+      const ids = await ctx.readActivity('activityMatchingIds', { request: activityRequest(req), matchKey })
+      // The ids are the project the read was asked about; one opened since
+      // then gets no marks (`handle` answers PROJECT_CHANGED).
+      if (!call.isCurrent()) return false
       return writeAnswerMarks(ids, 'withhold', { engagementId: call.projectId, operatorId }, 'operator-excluded') !== null
     } catch { return false }
   })
@@ -259,6 +274,18 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   ipcMain.handle('events:annotatedIds', () => {
     if (!ctx.getActiveProject()) return []
     return [...getAnnotatedIds()]
+  })
+
+  // The evidence basket (UI v2 spec section 13.1). Ids only: a pin is a local
+  // pick, off the chain, and `readOnly` says the basket cannot change here.
+  ipcMain.handle('events:pins', () => {
+    if (!ctx.getActiveProject()) return { ok: false as const, error: 'no-project' as const }
+    return { ok: true as const, ids: getPinnedIds(), readOnly: dbReadOnly() }
+  })
+
+  ipcMain.handle('events:setPinned', (_e, ids: unknown, pinned: unknown) => {
+    if (!ctx.getActiveProject()) return { ok: false as const, error: 'no-project' as const }
+    return setPinned(ids, pinned)
   })
 
   ipcMain.handle('events:getNote', (_e, eventId: string) => {

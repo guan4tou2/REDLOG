@@ -532,7 +532,10 @@ describe('renderer views render without throwing', () => {
     renderView(<Settings request={{ page: 'captureControl' }} />)
     // The first source's name, once: the jump bar that repeated a heading
     // (#557) is gone, and so is the pack heading above the row (#138 S1).
-    expect((await screen.findAllByText('File watcher')).length).toBe(1)
+    // The C2.2 tier overview names it again as a button that lands on the row;
+    // that is a control, not a repeated heading.
+    expect((await screen.findAllByText('File watcher', { ignore: 'button, script, style' })).length).toBe(1)
+    expect(screen.getByTestId('capture-tier-source-file-watcher')).toBeTruthy()
     expect(screen.getByTestId('optional-source-fileWatcher')).toBeTruthy()
     expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('captureControl')
   })

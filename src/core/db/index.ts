@@ -337,6 +337,18 @@ function applySchema(): void {
       updated_at INTEGER NOT NULL
     );
 
+    -- The operator's evidence basket (UI v2 spec section 13.1, DECISIONS
+    -- 2026-12-25 section 4 item 3): which rows they pinned to hand over
+    -- together. Local and private, as event_notes: off the chain, never
+    -- read by an export. A pin is a pick, not a delivery decision; an export
+    -- of the pinned rows still goes through deliver(), so "do not deliver"
+    -- wins over a pin. An archived project opened before this table existed
+    -- has none, and reads as no pins.
+    CREATE TABLE IF NOT EXISTS event_pins (
+      event_id   TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
+    );
+
     -- v0.13.0 two-tier chain (docs/DESIGN-two-tier-chain.md sec.3): the
     -- logged tier for supporting evidence -- DNS lookups, HTTP flow
     -- bookkeeping, CDP console lines, agent thinking, ip_verdict

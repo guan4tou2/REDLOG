@@ -145,6 +145,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'firstRun.core.later',
     'captureSetup.exitsExplained',
     'settings.dependenciesReady',
+    'environmentScan.title',
     'settings.powershellTranscriptGroup',
     'settings.powershellTranscriptEnableHint',
     'toolCard.capture.relayed',
