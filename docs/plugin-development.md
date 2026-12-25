@@ -11,9 +11,12 @@ and Codex capture is not a plugin you write: it ships as two official packages
 (`optional-plugins/`), installed from **Settings ▸ AI agent capture** or
 **Settings ▸ Plugins** (see [Agent integration](agent-integration.md)).
 
-Planned, not built: the pentest plugin classes, AI plugin modes and the update
-Trust Diff Gate of [#177](https://github.com/guan4tou2/REDLOG/issues/177). This
-page describes only what is on `main`, and changes when #177 lands. This guide covers the manifest format,
+Not planned (owner, 2026-12-25): a plugin registry, a plugin updater and the
+Trust Diff rollback that [#177](https://github.com/guan4tou2/REDLOG/issues/177)
+proposed. Built-in rule packs and local declarative JSON plugins are the model
+([MASTER-BACKLOG §三](records/2026-12-24/MASTER-BACKLOG.md)). What remains of
+#177 is read-only detection of the tools already on the machine. This page
+describes only what is on `main`. This guide covers the manifest format,
 every contribution type, the code contract for privileged plugins, and the
 trust/security model that keeps an audit tool from running code it shouldn't.
 
