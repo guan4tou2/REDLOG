@@ -145,6 +145,15 @@ JUnit report. Then `unit skips (<os>)` runs `scripts/verify-skip-baseline.mjs`
 against all of that OS's shard reports, even when Vitest failed, and fails
 when a shard's report is missing.
 
+Which files a shard runs is decided by duration, not by count:
+`test/helpers/duration-sequencer.ts` deals the files longest first to the
+least loaded shard, by the per-OS times in `test/shard-timings.json`, and
+`test/shard-plan.test.ts` checks that every file is in exactly one shard. A
+new file weighs a default until the next refresh. To refresh after the suite's
+shape has changed, download a main run's `unit-report-<os>-*` artifacts and
+run `node scripts/shard-timings.mjs --platform <linux|darwin|win32>` on that
+OS's reports.
+
 - `test/skip-baseline.json` records, per OS, the skipped-case total, which
   files may skip and how many, and `mustRun` files that may not skip at all.
   More skips, a new skipping file, a skipped or missing `mustRun` file: the
