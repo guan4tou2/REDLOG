@@ -229,4 +229,17 @@ describe('deconflictRows: the one table the CLI and the Export menu share', () =
     expect(csv[0]).toBe(DECONFLICT_COLUMNS.join(','))
     expect(csv[1]).toContain('"Alice ""A"", Ops"')
   })
+
+  it('neutralises a cell a spreadsheet would run: a leading = + - @ tab or CR is quoted behind an apostrophe', () => {
+    const base = { timeUtc: new Date(T0).toISOString(), sourceIp: '', operator: 'Primary', tool: 'curl', target: 't.test', eventId: 'e-1' }
+    const payloads = ['=HYPERLINK("http://evil.test","x")', '+cmd|\' /C calc\'!A0', '-2+3', '@SUM(1+1)', '\t=1', '\r=1']
+    for (const p of payloads) {
+      const line = deconflictCsv([{ ...base, command: p, url: '@evil.test' }]).split('\r\n').slice(1).join('\r\n')
+      const quoted = `"'${p.replace(/"/g, '""')}"`
+      expect(line, JSON.stringify(p)).toContain(`,${quoted},`)
+      expect(line, JSON.stringify(p)).toContain(`,"'@evil.test",`)
+    }
+    // An ordinary value is unchanged.
+    expect(deconflictCsv([{ ...base, command: 'nmap -sV t.test', url: '' }]).split('\r\n')[1]).toBe(`${base.timeUtc},,Primary,curl,nmap -sV t.test,,t.test,e-1`)
+  })
 })

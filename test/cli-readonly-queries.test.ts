@@ -186,6 +186,12 @@ describe('redlog-cli deconflict', () => {
     expect(r.stdout.split('\n')[1]).toBe(`${new Date(T).toISOString()},198.51.100.7,Primary,nmap,nmap -sV 10.0.0.5,,10.0.0.5,e-9`)
   })
 
+  it('--csv neutralises a cell a spreadsheet would run', () => {
+    const evil = { ...body, rows: [{ ...body.rows[0], command: '=HYPERLINK("http://evil.test","x")', url: '@evil.test' }] }
+    const r = run({ 'GET /api/deconflict': { status: 200, body: evil } }, 'deconflict', '10.0.0.5', '--csv')
+    expect(r.stdout.split('\n')[1]).toBe(`${new Date(T).toISOString()},198.51.100.7,Primary,nmap,"'=HYPERLINK(""http://evil.test"",""x"")","'@evil.test",10.0.0.5,e-9`)
+  })
+
   it('refuses a missing target and a range that ends before it starts', () => {
     expect(run({}, 'deconflict').status).toBe(1)
     const r = run({}, 'deconflict', '10.0.0.5', '--since', '2026-12-25', '--before', '2026-12-24')
