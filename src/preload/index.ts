@@ -5,6 +5,14 @@ import type { EventNote } from '../core/db/event-notes'
 import type { HudPrefs } from '../core/hud-prefs'
 import type { ExportRequest } from '../core/export-plan'
 import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
+import { liveBatchHub } from './live-batch'
+
+// One `events:new-batch` listener for every view, merged per 250 ms window.
+const liveEvents = liveBatchHub<RedLogEvent>(onBatch => {
+  const handler = (_e: Electron.IpcRendererEvent, events: RedLogEvent[]) => onBatch(events)
+  ipcRenderer.on('events:new-batch', handler)
+  return () => ipcRenderer.removeListener('events:new-batch', handler)
+})
 
 // Single source of truth: the bridge is typed against the RedLogAPI contract
 // in ./api-contract. Before this, the renderer's env.d.ts was a hand-copied
@@ -201,12 +209,9 @@ const api: RedLogAPI = {
     getById: (ids: string[]) => ipcRenderer.invoke('events:getById', ids) as Promise<RedLogEvent[]>,
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) =>
       ipcRenderer.invoke('events:causalChain', anchorId, opts) as Promise<import('../core/db/events').EventCausalChain>,
-    // The main process coalesces burst traffic into one delivery per turn.
-    onNewBatch: (cb: (events: RedLogEvent[]) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, events: RedLogEvent[]) => cb(events)
-      ipcRenderer.on('events:new-batch', handler)
-      return () => ipcRenderer.removeListener('events:new-batch', handler)
-    },
+    // The main process coalesces burst traffic into one delivery per turn;
+    // this merges those into one per 250 ms window (live-batch.ts).
+    onNewBatch: (cb: (events: RedLogEvent[]) => void) => liveEvents.subscribe(cb),
     setNote: (eventId: string, note: string) =>
       ipcRenderer.invoke('events:setNote', eventId, note) as Promise<EventNote | null>,
     getNote: (eventId: string) =>
@@ -319,6 +324,9 @@ const api: RedLogAPI = {
   data: {
     resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => ipcRenderer.invoke('data:resolveExportPlan', request, options),
     executeExportPlan: (input: { planId: string; destDir?: string }) => ipcRenderer.invoke('data:executeExportPlan', input),
+    rawTranscriptPreview: (planId: string) => ipcRenderer.invoke('data:rawTranscriptPreview', planId),
+    approveRawTranscripts: (input: { planId: string; files: Array<{ path: string; sha256: string }>; locale: 'en' | 'zh-TW' }) => ipcRenderer.invoke('data:approveRawTranscripts', input),
+    withdrawRawTranscripts: (planId: string) => ipcRenderer.invoke('data:withdrawRawTranscripts', planId) as Promise<boolean>,
     recentExport: () => ipcRenderer.invoke('data:recentExport'),
     exportDestination: () => ipcRenderer.invoke('data:exportDestination') as Promise<string | null>,
     pickExportDir: () => ipcRenderer.invoke('data:pickExportDir') as Promise<string | null>,
