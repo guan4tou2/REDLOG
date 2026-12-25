@@ -120,9 +120,25 @@ describe('source credentials', () => {
     // The current generation does not expire, and is not good before its issue.
     expect(creds.handoffMacKey(id, 2, 999_999, 5000 + 30 * week)).not.toBeNull()
     expect(creds.handoffMacKey(id, 2, 4999, 5000)).toBeNull()
+    expect(creds.handoffMacKey(id, 2, 5000, 5000)).not.toBeNull()
     expect(creds.handoffMacKey(id, 3, 0)).toBeNull()
+    // A clock set back before the rotation does not revive gen 1, and a file
+    // cannot be observed after the receiver's now.
+    expect(creds.handoffMacKey(id, 1, 4999, 4999)).toBeNull()
+    expect(creds.handoffMacKey(id, 2, 6000, 5500)).toBeNull()
+    // A retired generation with no retirement time counts for nothing.
+    const file = path.join(FAKE_HOME, '.redlog', 'credentials', 'registry.json')
+    const saved = fs.readFileSync(file, 'utf8')
+    const reg = JSON.parse(saved) as { credentials: Array<{ id: string; generations: Array<{ gen: number; retired_at?: number }> }> }
+    delete reg.credentials.find((e) => e.id === id)!.generations.find((g) => g.gen === 1)!.retired_at
+    fs.writeFileSync(file, JSON.stringify(reg))
+    expect(creds.handoffMacKey(id, 1, 4999, 5000)).toBeNull()
+    fs.writeFileSync(file, saved)
+    expect(creds.handoffMacKey(id, 1, 4999, 5000)).not.toBeNull()
     creds.revokeCredential('pcap-agent')
     expect(creds.handoffMacKey(id, 2, 999_999)).toBeNull()
+    // Revocation ends the retired generation's window too.
+    expect(creds.handoffMacKey(id, 1, 4999, 5000)).toBeNull()
   })
 
   it('revocation is seen by the next verification, ends the grace and removes the file', () => {

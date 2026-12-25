@@ -417,8 +417,8 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
 /** FR-075: the MAC key that authenticates a handoff file written under this
  *  credential and generation. A retired generation still counts for a file
  *  observed while it was current, and only until HANDOFF_MAC_WINDOW_MS after
- *  its retirement; a
- *  revoked credential counts for none.
+ *  its retirement, measured by the receiver's clock; a revoked credential
+ *  counts for none.
  *
  *  `observedAt` must be a time the receiver establishes (when it first saw the
  *  file), not one the file states: a stated time would let a leaked old secret
@@ -429,10 +429,15 @@ export function handoffMacKey(id: string, gen: number, observedAt: number, now =
   const entry = registry.credentials.find((e) => e.id === id)
   if (!entry || entry.revoked_at !== undefined) return null
   const generation = entry.generations.find((g) => g.gen === gen)
-  if (!generation || observedAt < generation.issued_at) return null
+  if (!generation || observedAt < generation.issued_at || observedAt > now) return null
+  // A generation that is not the current one is retired; one without a
+  // retirement time is a registry nobody here wrote, and counts for nothing.
+  if (generation.gen !== currentGeneration(entry).gen && generation.retired_at === undefined) return null
   if (generation.retired_at !== undefined) {
     if (!(observedAt < generation.retired_at)) return null
-    if (!(now < generation.retired_at + HANDOFF_MAC_WINDOW_MS)) return null
+    // From the rotation on only: a clock set back before it does not let an
+    // old secret sign files again (verifyBearer's grace, the same rule).
+    if (!(now >= generation.retired_at && now < generation.retired_at + HANDOFF_MAC_WINDOW_MS)) return null
   }
   return Buffer.from(generation.mac_key, 'hex')
 }
