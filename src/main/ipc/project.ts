@@ -3,6 +3,7 @@ import type { ProjectRuntime } from '../../core/project-runtime'
 import type { ConfigStore } from '../config-store'
 import { loadConfig, mergeInitialConfig, readProjectIdentity, type RedLogConfig } from '../../core/config'
 import { backupProject, restoreBackup, type BackupResult, type RestoreResult } from '../../core/project-backup'
+import { recoverProject, type RecoverResult } from '../../core/project-recover'
 import { generateOperatorKeyPair, readOperatorPublicKey } from '../../core/signing'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
@@ -89,6 +90,17 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
     if (!dest) return { ok: false, reason: 'cancelled' }
     if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
     return backupProject(project.path, project, dest, { appVersion: appVersion(), availableBytes })
+  })
+  // Spec 073 FR-039a (owner, 2026-12-25): the readable rows of a project that
+  // is not open, into a new folder with a report. The original is only read.
+  ipcMain.handle('project:recover', async (_e, id: string): Promise<RecoverResult | { ok: false; reason: 'open' | 'unknown' | 'cancelled' }> => {
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    const project = listProjectEntries().find((p) => p.id === id)
+    if (!project) return { ok: false, reason: 'unknown' }
+    const dest = await pickFolder(getMainWindow(), true)
+    if (!dest) return { ok: false, reason: 'cancelled' }
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    return recoverProject(project.path, project, dest, { appVersion: appVersion(), availableBytes })
   })
   ipcMain.handle('project:restore', async (): Promise<RestoreResult | { ok: false; reason: 'cancelled' }> => {
     const from = await pickFolder(getMainWindow(), false)
