@@ -363,6 +363,18 @@ Reportable outcomes take precedence in this order: 1, 4, 5, 2, 3.
 `--hash-only` also relaxes unsigned rows and missing keys. The app still
 reports missing signer keys as `failed` and unsupported formats as `malformed`. In a signed bundle, unreadable `operators.json` prevents authentication and exits 1.
 
+**An operator whose key changed (Spec 073 FR-039).** One operator id can sign
+with more than one key over a chain, for example after a project is restored on
+another computer. `operators.json` then lists, besides `signerPubKey` (the
+current key), `signerKeys`: every key with the period it was valid, in
+milliseconds of the row's `created_at` (`validFrom` inclusive, `validUntil`
+exclusive, `null` open). Every verifier checks a row against the key valid at
+its `created_at`, not against any key the operator ever had. The periods may not
+overlap; a list that is malformed or overlaps makes `operators.json` unreadable.
+An operator with one key, which is every bundle from before this, has no
+`signerKeys` and its `signerPubKey` checks every row, as before. The report
+prints one `Signer` line per key that signed a row.
+
 ### The app's own walk (the Evidence page's Verify)
 
 It walks the project database rather than a bundle and now judges signatures

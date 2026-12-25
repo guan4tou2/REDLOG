@@ -259,7 +259,7 @@ const BARREL = 'src/core/db/events.ts'
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
     reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB', 'openArchivedProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'initDB', 'closeDB', 'getProjectDir']
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'ensureOperatorKeys', 'initDB', 'closeDB', 'getProjectDir']
   },
   'src/core/http-body-store.ts': {
     reads: ['readBody', 'readBodyForDelivery'],
@@ -507,6 +507,10 @@ const READERS: Record<string, ReaderEntry> = {
   },
 
   // ── integrity: verifies, anchors or signs the chain ──────────────────────
+  'src/core/project-backup.ts': {
+    role: 'integrity',
+    why: 'on a restored copy, reads the operator\'s last created_at so the new signing key\'s period starts after it (Spec 073 FR-039); no row content'
+  },
   'src/core/chain-anchor.ts': {
     role: 'integrity',
     why: 'computes the chain head, anchors it and re-walks it (verifyRandomSample, verifyChainFullAsync)'

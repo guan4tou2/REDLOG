@@ -5,6 +5,7 @@ import { pipeline } from 'stream/promises'
 import { Transform, Writable } from 'stream'
 import Database from 'better-sqlite3'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { addOperatorKey } from './db/operators'
 
 // Spec 073 FR-038, FR-039 (owner, 2026-12-25): a whole-project backup is a
 // folder holding a consistent copy of timeline.db, every other file of the
@@ -50,10 +51,18 @@ export type BackupResult =
   | { ok: false; reason: BackupFailure; detail?: string }
 
 export type RestoreFailure = 'not-a-backup' | 'format-newer' | 'engagement-exists' | 'folder-exists'
-  | 'no-space' | 'space-unknown' | 'hash-mismatch' | 'signing-key-missing' | 'signing-key-differs' | 'failed'
+  | 'no-space' | 'space-unknown' | 'hash-mismatch' | 'failed'
 export type RestoreResult =
-  | { ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number }
+  | { ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number; signingKey: SigningKeyChange }
   | { ok: false; reason: RestoreFailure; detail?: string }
+
+/** What the restore did about the operator's signing key (Spec 073 FR-039):
+ *  nothing, because the chain has no key or this computer holds the same one;
+ *  or a new key entry, so new rows are signed with this computer's key and the
+ *  old rows stay verified with the key they were signed with. */
+export type SigningKeyChange =
+  | { kind: 'unchanged' }
+  | { kind: 'added'; operatorId: string; publicKey: string; validFrom: number; created: boolean }
 
 const MARGIN = (bytes: number): number => Math.max(64 * 1024 ** 2, Math.ceil(bytes * 0.05))
 
@@ -210,21 +219,19 @@ function walFlag(file: string): boolean {
   return header[18] === 2 || header[19] === 2
 }
 
-/** Whose key would sign new rows, against the key the chain was signed with.
- *  Today the database holds one public key per operator id and every row is
- *  verified against it (chain-anchor.ts), so a different key under the same id
- *  would make every new row fail verification, and no key would write them
- *  unsigned. Both are refused until keys can change over a chain. */
-export function signingFit(chainKey: string | null | undefined, localKey: string | null): 'ok' | 'signing-key-missing' | 'signing-key-differs' {
-  if (chainKey === undefined || chainKey === null || chainKey === '') return 'ok'
-  if (localKey === null) return 'signing-key-missing'
-  return localKey === chainKey ? 'ok' : 'signing-key-differs'
+/** Whether the restored chain needs a key entry for this computer. A chain
+ *  with no key for the operator writes as it did; the same key needs nothing. */
+export function signingNeed(chainKey: string | null | undefined, localKey: string | null): 'none' | 'create' | 'add' {
+  if (chainKey === undefined || chainKey === null || chainKey === '') return 'none'
+  if (localKey === null) return 'create'
+  return localKey === chainKey ? 'none' : 'add'
 }
 
 /** FR-039. Nothing is written until the manifest, every hash, the engagement,
- *  the target folder, the signing key and the free space have been checked; the
- *  copy is then made beside the target, checked again, and renamed into place.
- *  The backup folder is only read. */
+ *  the target folder and the free space have been checked; the copy is then
+ *  made beside the target, checked again, given this computer's signing key if
+ *  the chain was signed with another (or this computer has none for the
+ *  operator), and renamed into place. The backup folder is only read. */
 export async function restoreBackup(
   backupDir: string,
   deps: {
@@ -234,6 +241,8 @@ export async function restoreBackup(
     /** The restored project's engagement and operator, read from its config.yaml. */
     readIdentity: (dir: string) => { engagementId: string; operatorId: string }
     localPublicKey: (operatorId: string) => string | null
+    /** Make this computer's key for the operator; returns its public key. */
+    createLocalKey: (operatorId: string) => string
     availableBytes: (dir: string) => Promise<number | null>
     now?: number
   }
@@ -260,15 +269,17 @@ export async function restoreBackup(
     } finally { db.close() }
   } catch (error) { return { ok: false, reason: 'not-a-backup', detail: (error as Error).message } }
   if (deps.engagementInUse(identity.engagementId)) return { ok: false, reason: 'engagement-exists', detail: identity.engagementId }
-  const fit = signingFit(chainKey, deps.localPublicKey(identity.operatorId))
-  if (fit !== 'ok') return { ok: false, reason: fit, detail: identity.operatorId }
+  const localKey = deps.localPublicKey(identity.operatorId)
+  const need = signingNeed(chainKey, localKey)
 
-  const need = manifest.files.reduce((n, f) => n + f.bytes, 0)
+  const bytes = manifest.files.reduce((n, f) => n + f.bytes, 0)
   mkdirPrivate(deps.projectsRoot)
   const free = await deps.availableBytes(deps.projectsRoot)
   if (free === null) return { ok: false, reason: 'space-unknown' }
-  if (free < need + MARGIN(need)) return { ok: false, reason: 'no-space', detail: `${need} bytes needed, ${free} free` }
+  if (free < bytes + MARGIN(bytes)) return { ok: false, reason: 'no-space', detail: `${bytes} bytes needed, ${free} free` }
+  const now = deps.now ?? Date.now()
 
+  let signingKey: SigningKeyChange = { kind: 'unchanged' }
   const partial = path.join(deps.projectsRoot, `.restore-${manifest.project.id}-${crypto.randomBytes(4).toString('hex')}`)
   try {
     fs.mkdirSync(partial, { mode: 0o700 })
@@ -276,8 +287,20 @@ export async function restoreBackup(
       const sha256 = await copyHashed(path.join(backupDir, ...f.path.split('/')), path.join(partial, ...f.path.split('/')))
       if (sha256 !== f.sha256) throw new Error(`${f.path}: changed while it was copied`)
     }
+    // Into the copy only, after its hashes matched: the operator id stays, the
+    // old rows keep the key they were signed with, and this computer's key
+    // signs from one millisecond after the operator's last row.
+    if (need !== 'none') {
+      const publicKey = need === 'create' ? deps.createLocalKey(identity.operatorId) : localKey!
+      const db = new Database(path.join(partial, DB), { fileMustExist: true })
+      try {
+        const last = (db.prepare(`SELECT MAX(created_at) AS t FROM events WHERE operator_id = ?`).get(identity.operatorId) as { t: number | null }).t
+        const added = addOperatorKey(identity.operatorId, publicKey, 'restore', now, last, db)
+        if (added) signingKey = { kind: 'added', operatorId: identity.operatorId, publicKey, validFrom: added.validFrom, created: need === 'create' }
+      } finally { db.close() }
+    }
     writePrivateFileAtomic(path.join(partial, RESTORED_FROM), JSON.stringify({
-      restoredAt: deps.now ?? Date.now(), from: path.resolve(backupDir), manifest
+      restoredAt: now, from: path.resolve(backupDir), manifest, signingKey
     }, null, 2) + '\n')
     if (fs.existsSync(target)) throw new Error(`${target} appeared during the restore`)
     syncDir(partial)
@@ -287,5 +310,5 @@ export async function restoreBackup(
     fs.rmSync(partial, { recursive: true, force: true })
     return { ok: false, reason: 'failed', detail: (error as Error).message }
   }
-  return { ok: true, project: manifest.project, path: target, files: manifest.files.length, bytes: need }
+  return { ok: true, project: manifest.project, path: target, files: manifest.files.length, bytes, signingKey }
 }

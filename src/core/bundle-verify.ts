@@ -8,6 +8,7 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
+import { parseSignerKeys, signerKeyAt, type SignerKey } from './signer-keys'
 import {
   ATTACHMENT_DIRS, BUNDLE_VERSION, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
@@ -328,7 +329,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const canonical = chainedRowCanonical(row as Parameters<typeof chainedRowCanonical>[0], data)
     if (sha256Hex(canonical) !== stored) return verdict('failed', [`CHAIN BROKEN at event ${rid}: hash mismatch`])
     if (row.signature) {
-      const pub = operators.get(String(row.operator_id ?? ''))
+      const pub = signerKeyAt(operators.get(String(row.operator_id ?? '')) ?? [], typeof row.created_at === 'number' ? row.created_at : NaN)
       if (!pub) noPubKey++
       // The exporter's self-check is about what it wrote, not the keys: the
       // rows were signed by this app, and a recipient checks them anyway.
@@ -481,7 +482,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
 
   // ── Authentication ────────────────────────────────────────────────────────
-  const signingInUse = anySignature || [...operators.values()].some(Boolean)
+  const signingInUse = anySignature || [...operators.values()].some((keys) => keys.length > 0)
   const auth = authenticationVerdict({ signingInUse, unsigned, noPubKey, hashOnly: opts.hashOnly })
   if (auth.state === 'failed') for (const r of auth.reasons) fail(`AUTHENTICATION FAILED: ${r}${firstUnsigned && r.includes('no signature') ? `; first: ${firstUnsigned}` : ''}`)
   if (sealState === 'not-sealed') {
@@ -580,11 +581,24 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   return verdict(category, problems, sealState, provenance, withheld, redacted)
 }
 
-function loadOperators(dir: string): Map<string, string | null> {
-  const out = new Map<string, string | null>()
+/** Each operator's keys (Spec 073 FR-039): `signerKeys` when the bundle lists
+ *  them, else `signerPubKey` for every row, which is every bundle from before
+ *  key history. Empty for an operator with no key. A malformed list makes the
+ *  file unusable, the same as unparseable JSON. */
+function loadOperators(dir: string): Map<string, SignerKey[]> {
+  const out = new Map<string, SignerKey[]>()
   try {
     const rows = JSON.parse(fs.readFileSync(path.join(dir, 'operators.json'), 'utf8')) as Array<Record<string, unknown>>
-    for (const r of rows) if ('id' in r) out.set(String(r.id), typeof r.signerPubKey === 'string' && r.signerPubKey ? r.signerPubKey : null)
-  } catch { /* no operators: nothing to check signatures against */ }
+    for (const r of rows) {
+      if (!('id' in r)) continue
+      if ('signerKeys' in r) {
+        const keys = parseSignerKeys(r.signerKeys)
+        if (!Array.isArray(keys)) throw new Error(keys.error)
+        out.set(String(r.id), keys)
+      } else {
+        out.set(String(r.id), typeof r.signerPubKey === 'string' && r.signerPubKey ? [{ publicKey: r.signerPubKey, validFrom: null, validUntil: null }] : [])
+      }
+    }
+  } catch { out.clear() /* no operators: nothing to check signatures against */ }
   return out
 }

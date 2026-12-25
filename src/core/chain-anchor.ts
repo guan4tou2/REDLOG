@@ -2,7 +2,8 @@ import crypto from 'crypto'
 import { getChainLength } from './evidence-chain'
 import { ingestEvent } from './ingest'
 import { engagementForWrite } from './ingest/stamp'
-import { getPrimaryOperator } from './db/operators'
+import { getPrimaryOperator, operatorKeyHistory } from './db/operators'
+import { signerKeyAt, type SignerKey } from './signer-keys'
 import https from 'https'
 import { URL } from 'url'
 import { getDB, openReadOnlyDB, dbGeneration, getProjectDir } from './db/index'
@@ -527,7 +528,8 @@ interface WalkerState {
   /** an operator has a signer key: signing is in use even before a row is signed */
   signingDeclared: boolean
   badSignatureAtEventId: string | null
-  lookupPubKey: (opId: string) => string | null
+  /** The key valid for `opId` at `createdAt` (Spec 073 FR-039). */
+  lookupPubKey: (opId: string, createdAt: number) => string | null
 }
 
 function brokenResult(state: WalkerState, eventId: string, reason: string, currentHeadHash: string | null, anchor: ChainAnchor | null): FullVerifyResult {
@@ -601,7 +603,7 @@ function processRow(row: WalkRow, state: WalkerState, currentHeadHash: string | 
   // counted here and judged once the walk knows whether signing is in use.
   if (row.signature) {
     state.anySignature = true
-    const pubKey = state.lookupPubKey(row.operator_id)
+    const pubKey = state.lookupPubKey(row.operator_id, row.created_at)
     if (!pubKey) {
       state.noPubKeyCount++
       state.firstUncheckedEventId ??= row.id
@@ -662,7 +664,7 @@ function processRow(row: WalkRow, state: WalkerState, currentHeadHash: string | 
 
 function initWalkerState(): WalkerState {
   const db = getDB()
-  const pubKeyCache = new Map<string, string | null>()
+  const pubKeyCache = new Map<string, SignerKey[]>()
   const pubKeyStmt = db.prepare(`SELECT signer_pub_key FROM operators WHERE id = ?`)
   return {
     walked: 0,
@@ -682,12 +684,22 @@ function initWalkerState(): WalkerState {
     // v0.6.89: cache operator → public key lookups. verifyChainFullAsync walks the
     // full events table; a typical operator set is <20, so a Map keyed by
     // operator_id is cheaper than a JOIN.
-    lookupPubKey: (opId: string): string | null => {
-      if (pubKeyCache.has(opId)) return pubKeyCache.get(opId) ?? null
-      const row = pubKeyStmt.get(opId) as { signer_pub_key: string | null } | undefined
-      const key = row?.signer_pub_key ?? null
-      pubKeyCache.set(opId, key)
-      return key
+    // Spec 073 FR-039: the operator's key history, or, with none (an operator
+    // from a database without the table), its one key for every row. The open
+    // period's key is always operators.signer_pub_key, the copy every earlier
+    // version read, so a key swapped in either place fails the rows it covers.
+    lookupPubKey: (opId: string, createdAt: number): string | null => {
+      let keys = pubKeyCache.get(opId)
+      if (keys === undefined) {
+        const row = pubKeyStmt.get(opId) as { signer_pub_key: string | null } | undefined
+        const current = row?.signer_pub_key || null
+        keys = operatorKeyHistory(opId, db)
+          .map((k) => k.validUntil === null ? { ...k, publicKey: current ?? '' } : k)
+          .filter((k) => k.publicKey !== '')
+        if (keys.length === 0 && current) keys = [{ publicKey: current, validFrom: null, validUntil: null }]
+        pubKeyCache.set(opId, keys)
+      }
+      return signerKeyAt(keys, createdAt)
     }
   }
 }

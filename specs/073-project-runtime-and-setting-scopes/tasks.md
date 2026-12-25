@@ -92,7 +92,8 @@
 - [ ] T053 [US6] 關閉時取消進行中的匯出（暫存刪除、回 `project-closed`）；離開確認（`lib/leaveProject`）列出進行中的匯出。`test/leave-project-confirm.test.ts` 在同一變更更新。
 - [ ] T054 依 Q1 的答覆處理唯讀專案的匯出。
 - [ ] T055 [P] 協調任務（詞表屬 075）：確認本規格用到的四個理由碼 `project-archived`、`bound-elsewhere`、`consent-scope-changed`、`hook-file-missing` 都在 075 的封閉清單（075 T020），唯讀 session 的來源呈現為「無法使用・`project-archived`」。
-- [ ] T056 [US6] 專案備份與還原（FR-038、FR-039）：`src/core/project-backup.ts`；選擇器列的「備份…」與「從備份還原」。`test/project-backup.test.ts`（未 checkpoint 的 WAL 在快照內、來源位元組不變、雜湊不符／engagement 重複／空間不足／目標已存在都在寫入前拒絕、還原後鏈驗證通過）；`e2e/project-backup.spec.ts`。跨機器還原（本機沒有同一把簽章金鑰）待擁有者決定，見 FR-039 未決。
+- [x] T056 [US6] 專案備份與還原（FR-038、FR-039）：`src/core/project-backup.ts`；選擇器列的「備份…」與「從備份還原」。`test/project-backup.test.ts`（未 checkpoint 的 WAL 在快照內、來源位元組不變、雜湊不符／engagement 重複／空間不足／目標已存在都在寫入前拒絕、還原後鏈驗證通過）；`e2e/project-backup.spec.ts`。跨機器還原由 T057 完成。
+- [x] T057 [US6] 簽章金鑰歷史（FR-039 決定，2026-12-25）：`operator_keys` 表、`src/core/signer-keys.ts`；鏈驗證、`bundle-verify.ts`、`tools/redlog-verify.py` 以列的 `created_at` 選金鑰；`operators.json` 的 `signerKeys`；還原在另一台電腦加一筆金鑰紀錄。`test/operator-key-history.test.ts`、`test/pre-key-history-bundle.test.ts`（舊 bundle 逐位元組保留，兩個驗證器輸出不變）、`test/project-backup.test.ts`。
 - **Gate**：五道 gate；`[env:mac]` `kill -9` 後重開，時間軸上有 `project_closed{unclean}`。
 
 ## Phase 6 — 終端機綁定：暫停與恢復

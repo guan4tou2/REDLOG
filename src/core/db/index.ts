@@ -526,6 +526,7 @@ function applySchema(): void {
   }
 
   migrateManualReplacements(db)
+  ensureOperatorKeys(db)
 
   // v0.6.88 P1-B: install append-only triggers on events table so
   // DELETE / UPDATE-of-immutable-fields raise instead of silently corrupting
@@ -533,6 +534,29 @@ function applySchema(): void {
   assertEventsAppendOnly()
 }
 
+
+/** Spec 073 FR-039: every public key an operator signed with, and when it was
+ *  valid (ms; valid_from inclusive, valid_until exclusive, NULL open).
+ *  operators.signer_pub_key stays the current key; a row is verified with the
+ *  key valid at its created_at (signer-keys.ts). An operator from before key
+ *  history gets one entry valid for every row. Writes nothing once each such
+ *  operator has its entry. Also run on a restored copy (project-backup.ts),
+ *  which may come from a version without the table. */
+export function ensureOperatorKeys(database: Database.Database): void {
+  database.exec(`CREATE TABLE IF NOT EXISTS operator_keys (
+      operator_id TEXT NOT NULL,
+      public_key TEXT NOT NULL,
+      valid_from INTEGER,
+      valid_until INTEGER,
+      added_at INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      PRIMARY KEY (operator_id, public_key)
+    )`)
+  database.prepare(`INSERT INTO operator_keys (operator_id, public_key, valid_from, valid_until, added_at, reason)
+    SELECT o.id, o.signer_pub_key, NULL, NULL, o.created_at, 'initial' FROM operators o
+    WHERE o.signer_pub_key IS NOT NULL AND o.signer_pub_key <> ''
+      AND NOT EXISTS (SELECT 1 FROM operator_keys k WHERE k.operator_id = o.id)`).run()
+}
 
 /** v0.11.1: a second, read-only handle on the same file.
  *

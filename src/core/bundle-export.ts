@@ -18,7 +18,7 @@ import { rebuildBundleCompanions } from './bundle-companions'
 import type { ScopeBasis } from './delivery/deliver'
 import { requireScopeVersion, type ScopeVersionRef } from './scope-version'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
-import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
+import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash, operatorKeyHistory } from './db/operators'
 import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
@@ -732,11 +732,19 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // in ~/.redlog/keys/<operator>.key.
   files.push(writeAndHash(
     path.join(bundleDir, 'operators.json'),
-    JSON.stringify(listOperators().map((op) => ({
-      id: op.id, name: op.name, isPrimary: op.isPrimary,
-      createdAt: op.createdAt, revokedAt: op.revokedAt,
-      signerPubKey: op.signerPubKey
-    })), null, 2)
+    // Spec 073 FR-039: an operator whose key changed also lists every key
+    // with its period (signer-keys.ts). One key, the common case, writes the
+    // file exactly as before, so a verifier that predates the list reads it.
+    JSON.stringify(listOperators().map((op) => {
+      // The open period's key is the current one, as the app's own walk reads it.
+      const keys = operatorKeyHistory(op.id).map((k) => k.validUntil === null && op.signerPubKey ? { ...k, publicKey: op.signerPubKey } : k)
+      return {
+        id: op.id, name: op.name, isPrimary: op.isPrimary,
+        createdAt: op.createdAt, revokedAt: op.revokedAt,
+        signerPubKey: op.signerPubKey,
+        ...(keys.length > 1 ? { signerKeys: keys } : {})
+      }
+    }), null, 2)
   ))
 
   // 5. screenshots/ — a screenshot file follows its own row (Spec 077 FR-046):

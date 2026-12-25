@@ -1,6 +1,8 @@
 import crypto from 'crypto'
-import { getDB } from './index'
+import type Database from 'better-sqlite3'
+import { ensureOperatorKeys, getDB } from './index'
 import { generateOperatorKeyPair } from '../signing'
+import type { SignerKey } from '../signer-keys'
 
 export interface Operator {
   id: string
@@ -67,6 +69,8 @@ export function createOperator(opts: {
     const kp = generateOperatorKeyPair(opts.id)
     signerPubKey = kp.publicKey
     db.prepare(`UPDATE operators SET signer_pub_key = ? WHERE id = ?`).run(signerPubKey, opts.id)
+    db.prepare(`INSERT OR IGNORE INTO operator_keys (operator_id, public_key, valid_from, valid_until, added_at, reason)
+      VALUES (?, ?, NULL, NULL, ?, 'created')`).run(opts.id, signerPubKey, now)
   } catch { /* leave signer_pub_key NULL — operator remains functional, just unsigned */ }
   return {
     id: opts.id, name: opts.name, isPrimary: !!opts.isPrimary,
@@ -186,4 +190,45 @@ export function ensurePrimaryOperator(id: string, name: string, token: string): 
   updateOperatorToken(id, token) // also backfills signer_pub_key if missing
   // Re-read: updateOperatorToken may have minted a signing key just now.
   return getPrimaryOperator() ?? { ...existing, id, name }
+}
+
+/** Spec 073 FR-039: every key `id` signed with, oldest first. Empty for an
+ *  operator with no key, or a database opened read-only from before the table
+ *  existed; the caller then uses `signer_pub_key` for every row. */
+export function operatorKeyHistory(id: string, database: Database.Database = getDB()): SignerKey[] {
+  const exists = database.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'operator_keys'`).get()
+  if (!exists) return []
+  return (database.prepare(`SELECT public_key, valid_from, valid_until FROM operator_keys WHERE operator_id = ?
+    ORDER BY valid_from IS NOT NULL, valid_from`).all(id) as Array<{ public_key: string; valid_from: number | null; valid_until: number | null }>)
+    .map((r) => ({ publicKey: r.public_key, validFrom: r.valid_from, validUntil: r.valid_until }))
+}
+
+/** Spec 073 FR-039: `publicKey` signs `operatorId`'s rows from now on. The
+ *  current key's period ends, and the new one's starts, one millisecond after
+ *  `lastRowAt`, the `created_at` of the last row this operator wrote (null for
+ *  none; the caller reads it, this module reads no event row), so every
+ *  existing row stays under the key that signed it; the operator id does not
+ *  change. Null when `publicKey` is already the current key. Throws for a key
+ *  this operator used before: one key has one period. */
+export function addOperatorKey(
+  operatorId: string, publicKey: string, reason: string, now: number, lastRowAt: number | null, database: Database.Database = getDB()
+): { validFrom: number; previous: string | null } | null {
+  ensureOperatorKeys(database)
+  return database.transaction(() => {
+    const op = database.prepare(`SELECT signer_pub_key FROM operators WHERE id = ?`).get(operatorId) as { signer_pub_key: string | null } | undefined
+    if (!op) throw new Error(`no operator ${operatorId}`)
+    if (op.signer_pub_key === publicKey) return null
+    if (database.prepare(`SELECT 1 FROM operator_keys WHERE operator_id = ? AND public_key = ?`).get(operatorId, publicKey)) {
+      throw new Error(`operator ${operatorId} signed with this key before`)
+    }
+    const last = lastRowAt
+    const open = database.prepare(`SELECT valid_from FROM operator_keys WHERE operator_id = ? AND valid_until IS NULL`).get(operatorId) as { valid_from: number | null } | undefined
+    let validFrom = last === null ? now : last + 1
+    if (open?.valid_from != null && validFrom <= open.valid_from) validFrom = open.valid_from + 1
+    database.prepare(`UPDATE operator_keys SET valid_until = ? WHERE operator_id = ? AND valid_until IS NULL`).run(validFrom, operatorId)
+    database.prepare(`INSERT INTO operator_keys (operator_id, public_key, valid_from, valid_until, added_at, reason) VALUES (?, ?, ?, NULL, ?, ?)`)
+      .run(operatorId, publicKey, validFrom, now, reason)
+    database.prepare(`UPDATE operators SET signer_pub_key = ? WHERE id = ?`).run(publicKey, operatorId)
+    return { validFrom, previous: op.signer_pub_key }
+  })()
 }

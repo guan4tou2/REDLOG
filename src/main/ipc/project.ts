@@ -3,7 +3,7 @@ import type { ProjectRuntime } from '../../core/project-runtime'
 import type { ConfigStore } from '../config-store'
 import { loadConfig, mergeInitialConfig, readProjectIdentity, type RedLogConfig } from '../../core/config'
 import { backupProject, restoreBackup, type BackupResult, type RestoreResult } from '../../core/project-backup'
-import { readOperatorPublicKey } from '../../core/signing'
+import { generateOperatorKeyPair, readOperatorPublicKey } from '../../core/signing'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
   archiveProject, unarchiveProject, adoptRestoredProject,
@@ -95,7 +95,7 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
     if (!from) return { ok: false, reason: 'cancelled' }
     const restored = await restoreBackup(from, {
       projectsRoot: projectsRoot(), engagementInUse, readIdentity: readProjectIdentity,
-      localPublicKey: readOperatorPublicKey, availableBytes
+      localPublicKey: readOperatorPublicKey, createLocalKey: (id) => generateOperatorKeyPair(id).publicKey, availableBytes
     })
     if (!restored.ok) return restored
     const listed = adoptRestoredProject(restored.project)

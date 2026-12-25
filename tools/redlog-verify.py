@@ -186,7 +186,7 @@ def _js_encode_scalar(v: Any) -> str:
     return out
 
 
-def _signer_order(item: Tuple[Any, str]) -> bytes:
+def _signer_order(item: Tuple[Any, Any]) -> bytes:
     """Report order of (operator_id, fingerprint): code units of the id. An
     operator_id is whatever the row says, so it need not be a string."""
     return _utf16_order(str(item[0]))
@@ -775,8 +775,57 @@ def sealed_manifest_digest(manifest: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # Bundle walker
 # ---------------------------------------------------------------------------
-def _load_operators(path: Path) -> Dict[str, Optional[str]]:
-    """Return {operator_id: signerPubKey|None} from a regular file."""
+SignerKey = Tuple[str, Optional[int], Optional[int]]
+
+
+def _is_bound(value: Any) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool)
+                             and -(2 ** 53 - 1) <= value <= 2 ** 53 - 1)
+
+
+def _parse_signer_keys(value: Any) -> List[SignerKey]:
+    """`signerKeys` (Spec 073 FR-039): every key the operator signed with and
+    the period it was valid, in ms of `created_at`; `validFrom` inclusive,
+    `validUntil` exclusive, null unbounded. Periods may not overlap. The same
+    rule as src/core/signer-keys.ts parseSignerKeys."""
+    if not isinstance(value, list) or not value:
+        raise ValueError("signerKeys must be a non-empty list")
+    keys: List[SignerKey] = []
+    for k in value:
+        if not isinstance(k, dict):
+            raise ValueError("signerKeys entry is not an object")
+        pub, start, end = k.get("publicKey"), k.get("validFrom"), k.get("validUntil")
+        if not isinstance(pub, str) or not pub or not _is_bound(start) or not _is_bound(end):
+            raise ValueError("signerKeys entry is malformed")
+        if start is not None and end is not None and end <= start:
+            raise ValueError("signerKeys period ends before it starts")
+        keys.append((pub, start, end))
+    ordered = sorted(keys, key=lambda k: float("-inf") if k[1] is None else k[1])
+    for before, after in zip(ordered, ordered[1:]):
+        if before[2] is None or after[1] is None or after[1] < before[2]:
+            raise ValueError("signerKeys periods overlap")
+    return keys
+
+
+def _signer_key_at(keys: List[SignerKey], at: Any) -> Optional[str]:
+    """The key valid at the row's `created_at`. A row without a numeric
+    `created_at` matches only a key valid for every row, which is every
+    operator of a bundle from before key history."""
+    number = isinstance(at, (int, float)) and not isinstance(at, bool)
+    for pub, start, end in keys:
+        if start is None and end is None:
+            return pub
+        if not number:
+            continue
+        if (start is None or at >= start) and (end is None or at < end):
+            return pub
+    return None
+
+
+def _load_operators(path: Path) -> Dict[str, List[SignerKey]]:
+    """Return {operator_id: [keys]} from a regular file: `signerKeys` when the
+    operator lists them, else `signerPubKey` valid for every row (empty when it
+    has none)."""
     try:
         rows = _json_loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
@@ -784,7 +833,19 @@ def _load_operators(path: Path) -> Dict[str, Optional[str]]:
     if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str)
                                          for row in rows):
         raise ValueError("must contain operator objects with string IDs")
-    return {row["id"]: row.get("signerPubKey") for row in rows}
+    out: Dict[str, List[SignerKey]] = {}
+    for row in rows:
+        if "signerKeys" in row:
+            try:
+                out[row["id"]] = _parse_signer_keys(row["signerKeys"])
+            except ValueError as exc:
+                raise ValueError(f"malformed: {exc}") from exc
+        else:
+            # As before key history: any truthy value is the key, so a bundle
+            # from then gets the verdict it got then.
+            pub = row.get("signerPubKey")
+            out[row["id"]] = [(pub, None, None)] if pub else []
+    return out
 
 
 def _pubkey_fingerprint(pub_b64: str) -> str:
@@ -1146,7 +1207,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     unsigned = 0
     any_signature = False
     first_unsigned: Optional[str] = None
-    signers: Dict[str, str] = {}
+    signers: Dict[str, List[str]] = {}
     last_hash: Optional[str] = None
     hash_before_seal: Optional[str] = None
     verified_rows: List[Tuple[Dict[str, Any], Any]] = []
@@ -1246,7 +1307,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         sig_b64 = row.get("signature")
         if sig_b64:
             op_id = row.get("operator_id", "")
-            pub_b64 = operators.get(op_id) if operators is not None and isinstance(op_id, str) else None
+            pub_b64 = (_signer_key_at(operators.get(op_id, []), row.get("created_at"))
+                       if operators is not None and isinstance(op_id, str) else None)
             if not pub_b64:
                 if operators is not None:
                     signed_no_pubkey += 1
@@ -1261,8 +1323,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 signed_ok += 1
                 if is_seal:
                     seal_signature_ok = True
-                if op_id not in signers:
-                    signers[op_id] = _pubkey_fingerprint(pub_b64)
+                fingerprint = _pubkey_fingerprint(pub_b64)
+                if fingerprint not in signers.setdefault(op_id, []):
+                    signers[op_id].append(fingerprint)
                 now = time.monotonic()
                 if now >= next_progress and "built-in verifier" in signature_backend():
                     print(f"Checking signatures: {walked} / {total} rows", file=sys.stderr, flush=True)
@@ -1437,7 +1500,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     # bundle shows signing was in use, a missing or uncheckable signature is
     # therefore a failure, not a counter.
     # ---------------------------------------------------------------------
-    signing_declared = any(bool(v) for v in (operators or {}).values())
+    signing_declared = any(bool(keys) for keys in (operators or {}).values())
     signing_in_use = any_signature or signing_declared
     auth_failures: List[str] = []
     if signing_in_use:
@@ -1663,8 +1726,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print(f"  no pubkey       : {signed_no_pubkey} (operator missing signerPubKey)")
     if unsigned:
         print(f"Unsigned events  : {unsigned}")
-    for op_id, fp in sorted(signers.items(), key=_signer_order):
-        print(f"Signer           : {op_id}  sha256:{fp}")
+    for op_id, fps in sorted(signers.items(), key=_signer_order):
+        for fp in fps:
+            print(f"Signer           : {op_id}  sha256:{fp}")
     if signers:
         print("  compare these fingerprints with the operator out of band;")
         print("  a key taken from this bundle only proves the bundle agrees with itself")
