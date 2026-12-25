@@ -118,6 +118,14 @@ export function useAppShortcuts(
           if (!project?.readOnly) toggleTerminalDrawer()
           return
         }
+        case 'app:quickMark': {
+          if (e.repeat || (e.target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
+          // An archived project writes nothing (spec §10.2).
+          if (project?.readOnly) return
+          e.preventDefault()
+          window.dispatchEvent(new Event('redlog:open-marker'))
+          return
+        }
         case 'app:toggleRecording': {
           e.preventDefault()
           // Read-only records nothing: ⌘. has nothing to switch (spec §10.2).

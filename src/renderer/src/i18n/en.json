@@ -387,6 +387,7 @@
   "dashboard.openActivity": "View activity ↗",
   "dashboard.operator": "Operator",
   "dashboard.palette": "Command palette — go anywhere, run anything, search events",
+  "dashboard.quickMark": "Quick marker",
   "dashboard.recentMarkers": "Recent markers",
   "dashboard.recordedEvents": "events recorded in this project",
   "dashboard.sampleBroken": "sample BROKEN",

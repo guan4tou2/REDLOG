@@ -168,6 +168,14 @@ export function appShortcuts(order: readonly string[], isMac: boolean): Shortcut
       // renderer never sees the key — documentation only, deliberately.
     },
     {
+      // UI v2 §13.6: `m` opens the same marker form, from inside the app. A
+      // text field, the terminal (its hidden textarea) and an open dialog
+      // keep the letter.
+      id: 'app:quickMark', keys: 'M', label: 'dashboard.quickMark', scope: 'app',
+      guardTyping: true,
+      match: (e) => (e.key === 'm' || e.key === 'M') && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey
+    },
+    {
       id: 'app:screenshot',
       keys: formatAccelerator(QUICK_SHOT_ACCELERATOR, isMac),
       label: 'dashboard.screenshotNow',

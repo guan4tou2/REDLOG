@@ -97,6 +97,33 @@ test.describe.serial('project-flow: project flow', () => {
     await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
 
+  test('`m` opens the marker form on the Feed, but not from the search field or the terminal (spec §13.6)', async () => {
+    await openView(page, 'search')
+    const form = page.getByTestId('mark-line')
+    await page.locator('body').click({ position: { x: 5, y: 300 } })
+    await page.keyboard.press('m')
+    await expect(form).toBeVisible()
+    // The letter goes nowhere: the form opens empty.
+    await expect(form.getByRole('textbox').first()).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await expect(form).toHaveCount(0)
+
+    const search = page.getByTestId('search-input')
+    await search.click()
+    await page.keyboard.type('m')
+    await expect(search).toHaveValue('m')
+    await expect(form).toHaveCount(0)
+    await search.fill('')
+
+    await page.keyboard.press('Control+Backquote')
+    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    const term = page.locator('.xterm-helper-textarea').first()
+    await term.focus()
+    await page.keyboard.press('m')
+    await expect(form).toHaveCount(0)
+    await page.getByTestId('terminal-drawer-close').click()
+  })
+
   test('chain.verify() is ok on a fresh project', async () => {
     // A freshly opened project has only system events (api_started,
     // session_start, …) appended by the main process. Those are hashed into
