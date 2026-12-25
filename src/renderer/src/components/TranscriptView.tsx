@@ -7,7 +7,7 @@ const SHARED_OUTPUT_NOTES: ReadonlySet<string | undefined> = new Set(['empty', '
 import { operationPairKey } from '../../../core/operation-pair-key'
 import { compareEventOrder } from '../../../core/event-order'
 import { buildToolPairIndex } from '../lib/toolPairing'
-import type { ToolPairKey } from '../../../core/db/events'
+import type { ToolCauseEvidence, ToolCauseKey, ToolPairKey } from '../../../core/db/events'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
 import { useI18n } from '../i18n/I18nContext'
@@ -18,7 +18,7 @@ import { EmptyState } from './EmptyState'
 import { UnappliedFilterNotice } from './FilterNotice'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
-import { AlignLeft, ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react'
+import { AlignLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleDashed, Copy, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
 import { narrowsEvents } from '../lib/filterNarrowing'
@@ -139,6 +139,12 @@ interface Block {
   /** a tool call's id, and the subagent it started (#15 nesting) */
   toolUseId?: string
   spawnedAgentId?: string
+  /** #15: who did it, by what RedLog itself captured (see provenanceOf). */
+  provenance?: Provenance
+  /** the captured rows that name this tool call */
+  evidence?: ToolCauseEvidence[]
+  /** a captured row's own `agent_cause`: the tool call whose shell ran it */
+  causedBy?: string
   events: Ev[]
 }
 
@@ -158,6 +164,80 @@ function sessionOf(d: Record<string, unknown>): BlockSession | undefined {
 }
 const spawnedOf = (d: Record<string, unknown> | undefined): string | undefined =>
   typeof d?.spawned_agent_id === 'string' && d.spawned_agent_id ? d.spawned_agent_id : undefined
+
+/**
+ * #15: three answers to "who did this, and does RedLog have its own record of
+ * it". A captured shell or HTTP row is the operator's unless it names the AI
+ * tool call whose shell ran it (`agent_cause`). An AI tool call is verified
+ * when a captured row names it, and reported only when none does: then the
+ * transcript is the only record. The link is the identifiers the producer
+ * recorded; nothing is matched by time or by command text.
+ */
+type Provenance = 'operator' | 'verified' | 'reported'
+const PROVENANCE: Record<Provenance, { icon: LucideIcon; label: string; tone: string }> = {
+  operator: { icon: UserRound, label: 'transcript.provenance.operator', tone: 'text-redlog-text-dim' },
+  verified: { icon: ShieldCheck, label: 'transcript.provenance.verified', tone: 'text-redlog-text' },
+  reported: { icon: CircleDashed, label: 'transcript.provenance.reported', tone: 'text-redlog-text-faint' }
+}
+
+const causeOf = (d: Record<string, unknown> | undefined): string | undefined => {
+  const cause = d?.agent_cause as { agent?: unknown; tool_use_id?: unknown } | undefined
+  return cause && cause.agent === 'claude-code' && typeof cause.tool_use_id === 'string' && cause.tool_use_id ? cause.tool_use_id : undefined
+}
+
+/** The tool calls on the page that a captured row could name: Claude Code's,
+ *  under their own session and, for a subagent, the parent's. */
+/** The agent a block's rows came from, as its tailer recorded it. */
+function agentOf(b: Block): unknown {
+  return b.events.find((e) => typeof e.data?.agent === 'string')?.data?.agent
+}
+
+/** The Claude Code tool calls on the page, keyed as the lookup asks for them. */
+function causeKeys(blocks: Block[]): ToolCauseKey[] {
+  const keys: ToolCauseKey[] = []
+  for (const b of blocks) {
+    if (b.kind !== 'agent-tool' || !b.toolUseId || agentOf(b) !== 'claude-code') continue
+    const sessions = new Set<string>()
+    for (const e of b.events) for (const s of [e.data?.session_id, e.data?.parent_session_id]) if (typeof s === 'string' && s) sessions.add(s)
+    if (sessions.size > 0) keys.push({ toolUseId: b.toolUseId, sessionIds: [...sessions], ts: Math.min(...b.events.map((e) => e.timestamp)) })
+  }
+  return keys
+}
+
+/** How many captured rows on the page name a tool call: a new one is a reason
+ *  to ask again, since a command's row can land after its call. */
+function causedRows(events: Ev[]): number {
+  let n = 0
+  for (const e of events) if (causeOf(e.data)) n++
+  return n
+}
+
+/** The lookup's answer, and which calls it answered for. A call it has not
+ *  answered for yet carries no provenance rather than a guessed one. */
+type CauseEvidence = { asked: Set<string>; found: Map<string, ToolCauseEvidence[]> }
+
+/** A block's provenance, or none: a conversation turn, a marker and loot are
+ *  not executions; an AI tool call waits for the evidence lookup (`null`). */
+function provenanceOf(b: Block, evidence: CauseEvidence): Pick<Block, 'provenance' | 'evidence' | 'causedBy'> {
+  if (b.kind === 'shell' || b.kind === 'http') {
+    const causedBy = b.events.map((e) => causeOf(e.data)).find(Boolean)
+    return causedBy ? { provenance: 'verified', causedBy } : { provenance: 'operator' }
+  }
+  if (b.kind !== 'agent-tool') return {}
+  if (agentOf(b) !== 'claude-code' || !b.toolUseId) return { provenance: 'reported' }
+  if (!evidence.asked.has(b.toolUseId)) return {}
+  const found = evidence.found.get(b.toolUseId)
+  return found?.length ? { provenance: 'verified', evidence: found } : { provenance: 'reported' }
+}
+
+function ProvenanceMark({ provenance, t }: { provenance: Provenance; t: (k: string) => string }): JSX.Element {
+  const { icon: Icon, label, tone } = PROVENANCE[provenance]
+  return (
+    <span data-testid="transcript-provenance" data-provenance={provenance} className={`inline-flex items-center gap-1 text-xs shrink-0 ${tone}`}>
+      <Icon size={16} strokeWidth={1.5} aria-hidden />{t(label)}
+    </span>
+  )
+}
 
 const MAX_INLINE = 4096
 /** How close to the live end still counts as being at it. */
@@ -683,7 +763,33 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     return () => { live = false }
   }, [events])
 
-  const blocks = useMemo(() => buildBlocks(events, names, t, lateOutput), [events, names, t, lateOutput])
+  // #15: which AI tool calls on the page a captured row names. Asked again
+  // when the calls change or a captured row naming one arrives; the previous
+  // answer stays on screen meanwhile, so the labels do not blink. A call the
+  // lookup has not answered for carries no provenance rather than a wrong one,
+  // and if it fails the calls stay without one.
+  const built = useMemo(() => buildBlocks(events, names, t, lateOutput), [events, names, t, lateOutput])
+  const keyJson = useMemo(() => JSON.stringify([causeKeys(built), causedRows(events)]), [built, events])
+  const [evidence, setEvidence] = useState<CauseEvidence>(() => ({ asked: new Set(), found: new Map() }))
+  useEffect(() => {
+    const [keys] = JSON.parse(keyJson) as [ToolCauseKey[], number]
+    if (keys.length === 0) return
+    let live = true
+    Promise.resolve().then(() => window.redlog.events.toolCauseEvidence(keys))
+      .then((rows) => {
+        if (!live) return
+        const found = new Map<string, ToolCauseEvidence[]>()
+        for (const row of rows) found.set(row.toolUseId, [...(found.get(row.toolUseId) ?? []), row])
+        setEvidence({ asked: new Set(keys.map((k) => k.toolUseId)), found })
+      })
+      .catch(() => { /* no provenance is shown; the rows themselves are intact */ })
+    return () => { live = false }
+  }, [keyJson])
+
+  const blocks = useMemo(
+    () => built.map((b) => ({ ...b, ...provenanceOf(b, evidence) })),
+    [built, evidence]
+  )
   const hasMore = Object.values(bucketPages).some((page) => page.hasMore)
 
   // #15: the AI reading's view switch and its grouping. The io reading has no
@@ -1074,6 +1180,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   <span data-testid="transcript-label" title={b.label} className={`text-xs truncate min-w-0 ${b.kind === 'agent-tool' ? 'font-mono' : ''} ${thinking ? 'text-redlog-text-faint' : 'text-redlog-text'}`}>{b.label}</span>
                 )}
                 <span title={b.actor} className="text-xs text-redlog-text-dim font-mono truncate flex-1">{b.actor}</span>
+                {b.provenance && <ProvenanceMark provenance={b.provenance} t={t} />}
                 {partial && <span data-testid="transcript-partial" className="text-xs text-redlog-warn">{t('content.partial')}</span>}
                 {b.meta && (
                   <span
@@ -1111,7 +1218,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   title={t('transcript.copyStep')}
                   aria-label={t('transcript.copyStep')}
                 >
-                  ⧉
+                  <Copy size={16} strokeWidth={1.5} aria-hidden />
                 </button>
                 {onOpenInTimeline && (
                   <button
@@ -1148,6 +1255,22 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   ))}
                 </dl>
               )}
+              {revealed && !!b.evidence?.length && (
+                <ul data-testid="transcript-evidence" aria-label={t('transcript.provenance.captured')} className="mx-2.5 mb-2 space-y-1">
+                  {b.evidence.map((ev) => (
+                    <li key={ev.eventId} className="flex min-w-0 items-center gap-2 text-xs text-redlog-text-dim">
+                      <span className="font-mono tabular-nums shrink-0">{formatTime(ev.timestamp, { seconds: true })}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono" title={ev.command}>{ev.command ? `$ ${ev.command}` : ev.subtype}</span>
+                      {onOpenInTimeline && <Button size="compact" level="quiet" type="button" onClick={() => onOpenInTimeline(ev.eventId, ev.timestamp)}>{t('transcript.openInTimeline')}</Button>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {revealed && b.causedBy && (
+                <p data-testid="transcript-caused-by" className="mx-2.5 mb-2 text-xs text-redlog-text-dim break-all">
+                  {t('transcript.provenance.causedBy', { tool: b.causedBy })}
+                </p>
+              )}
               {!revealed && b.kind === 'shell' && b.output && (
                 <pre data-testid="transcript-output-preview" className="mx-2.5 mb-2 text-xs text-redlog-text-dim font-mono truncate">
                   {matchAt >= 0 ? preview : b.output.slice(0, 512).split(/\r?\n/, 1)[0].slice(0, 160)}
@@ -1182,7 +1305,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                         ? 'text-redlog-warn/80 border-redlog-warn/30 bg-redlog-warn/12'
                         : 'text-redlog-warn/80 border-redlog-warn/30 bg-redlog-warn/12'
                 }`}>
-                  {b.outputNote === 'pending' ? '⏳ ' : ''}{t(SHARED_OUTPUT_NOTES.has(b.outputNote) ? OUTPUT_NOTE_KEY[b.outputNote as CommandOutputState]! : `transcript.note.${b.outputNote}`, { size: fmtBytes(b.outputBytes ?? 0) })}
+                  {t(SHARED_OUTPUT_NOTES.has(b.outputNote) ? OUTPUT_NOTE_KEY[b.outputNote as CommandOutputState]! : `transcript.note.${b.outputNote}`, { size: fmtBytes(b.outputBytes ?? 0) })}
                 </p>
               )}
               {savedSource && !outputUnavailable && (!thinking || revealed) && (big || b.outputNote === 'recorded' || reading) && <div className="px-2.5 pb-2 min-w-0">
