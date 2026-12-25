@@ -1,8 +1,15 @@
 import { Button } from '../Button'
 import { FieldGroup } from './SettingsShared'
-import { CAPTURE_TIERS, LANE_TIER, lanesOfTier, sourcesOfTier, type CaptureSourcePage, type CaptureTierSource } from '../../../../core/capture-tiers'
+import { CAPTURE_TIERS, LANE_TIER, lanesOfTier, sourcesOfTier, type CaptureSourcePage, type CaptureTier, type CaptureTierSource } from '../../../../core/capture-tiers'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+/** Written out so a search for each key finds where it is drawn. */
+const TIER_TEXT: Record<CaptureTier, { title: string; hint: string }> = {
+  core: { title: 'captureTiers.core.title', hint: 'captureTiers.core.hint' },
+  situational: { title: 'captureTiers.situational.title', hint: 'captureTiers.situational.hint' },
+  advanced: { title: 'captureTiers.advanced.title', hint: 'captureTiers.advanced.hint' }
+}
 
 /** C2.2: the capture sources and timeline lanes in three tiers, so the page
  *  says what to turn on first. It describes only: no tier filters or drops an
@@ -24,8 +31,8 @@ export function CaptureTierOverview({ t, onOpenPage, onLandRow }: {
         <ul className="divide-y divide-redlog-border-subtle">
           {CAPTURE_TIERS.map((tier) => (
             <li key={tier} data-testid={`capture-tier-${tier}`} className="space-y-1.5 py-2 first:pt-0 last:pb-0">
-              <p className="text-redlog-text">{t(`captureTiers.${tier}.title`)}</p>
-              <p className="text-redlog-text-dim">{t(`captureTiers.${tier}.hint`)}</p>
+              <p className="text-redlog-text">{t(TIER_TEXT[tier].title)}</p>
+              <p className="text-redlog-text-dim">{t(TIER_TEXT[tier].hint)}</p>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-redlog-text-faint">{t('captureTiers.sources')}</span>
                 {sourcesOfTier(tier).map((source) => (
