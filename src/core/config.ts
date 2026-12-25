@@ -1,5 +1,4 @@
 import crypto from 'crypto'
-import { DEFAULT_MAX_BODY_BYTES, DEFAULT_SKIP_BINARY_MIN_BYTES } from './capture-limits'
 import fs from 'fs'
 import path from 'path'
 import * as yaml from 'js-yaml'
@@ -272,9 +271,10 @@ export const DEFAULT_CONFIG: RedLogConfig = {
     // guaranteed a bind failure on first use. 6661 sits next to the RedLog
     // API's 6660. An operator who has already set a port keeps it.
     port: 6661,
-    listenHost: '127.0.0.1',
-    maxBodyBytes: DEFAULT_MAX_BODY_BYTES,
-    skipBinaryMinBytes: DEFAULT_SKIP_BINARY_MIN_BYTES
+    // maxBodyBytes and skipBinaryMinBytes are left out: a config that does
+    // not set them gets captureLimits' defaults (core/capture-limits.ts), and
+    // what saveConfig writes for one that never set them stays as it was.
+    listenHost: '127.0.0.1'
   },
   redaction: {
     allowlist: [],
