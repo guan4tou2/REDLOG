@@ -31,7 +31,10 @@ const SAME_IN_BOTH = new Set([
   'scanPreview.format.nmap', 'scanPreview.format.ffuf', 'scanPreview.format.nucleiJsonl', 'scanPreview.format.nucleiJson',
   'scanPreview.column.url',
   // Awaiting a wording decision: "flag" is a loot type name.
-  'loot.type.flag'
+  'loot.type.flag',
+  // #176: the field names as Burp Suite and Caido print them, which have no zh-TW UI.
+  'upstreamChain.burpDestination', 'upstreamChain.burpProxyHost', 'upstreamChain.burpProxyPort',
+  'upstreamChain.caidoHost', 'upstreamChain.caidoPort'
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted

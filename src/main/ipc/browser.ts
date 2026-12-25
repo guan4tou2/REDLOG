@@ -9,6 +9,8 @@ import { eventBus } from '../../core/event-bus'
 import { invalidateHooksCache as invalidateHooksDetectCache } from '../../core/hooks-manager'
 import { invalidateHooksCache } from '../../core/capture-health'
 import { isVerifyNonce, verifyUrl } from '../../core/http-verify'
+import { readChainListener, type ChainCheckResult } from '../../core/upstream-chain'
+import { sendThroughListener } from '../services/upstream-chain-check'
 import { DEFAULT_BROWSER } from '../../core/browser-defaults'
 import { isManagedProxy, type CaptureEndpoint } from '../../core/managed-proxy-url'
 import { getActiveBrowserTab, setCdpPort, configureCdpMonitor, stopCdpMonitor, openBrowserTab } from '../services/cdp-connector'
@@ -64,6 +66,22 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
       return (await openBrowserTab(url)) ? { ok: true } : { ok: false, error: 'Could not open a tab in the RedLog browser' }
     }
     return launchCaptureBrowser(url)
+  })
+  // #176: one verification request through the operator's Burp or Caido
+  // listener. The addon's report for this nonce, not this reply, says whether
+  // it reached RedLog; the renderer waits for that.
+  ipcMain.handle('httpCapture:checkChain', async (_e, nonce: unknown, listenerText: unknown): Promise<ChainCheckResult> => {
+    if (!isVerifyNonce(nonce)) return { result: 'invalid', reason: 'nonce' }
+    const read = readChainListener(typeof listenerText === 'string' ? listenerText : '')
+    if (!read.ok) return { result: 'invalid', reason: read.reason }
+    const status = deps.httpCaptureStatus()
+    if (status.state !== 'running' || !status.url) return { result: 'proxyStopped' }
+    let ownPort = 0
+    try { ownPort = Number(new URL(status.url).port) } catch { /* no port to compare */ }
+    if (read.listener.port === ownPort) return { result: 'self' }
+    const send = await sendThroughListener(read.listener, nonce)
+    debugLog('httpCapture', 'checkChain', `listener=${read.listener.host}:${read.listener.port} send=${send.kind}`)
+    return { result: 'sent', send }
   })
   async function launchCaptureBrowser(startUrl?: string): Promise<{ ok: boolean; error?: string }> {
     const open = deps.currentProject()

@@ -462,6 +462,8 @@ export interface RedLogAPI {
     stop: () => Promise<ManagedProxyStatus & { staleTerminals: number }>
     /** Load the #220 verification page for `nonce` in the capture browser. */
     verifyInBrowser: (nonce: string) => Promise<{ ok: boolean; error?: string }>
+    /** #176: send one verification request through a Burp or Caido listener on this machine. */
+    checkChain: (nonce: string, listener: string) => Promise<import('../core/upstream-chain').ChainCheckResult>
     /** Capture checks reported by the mitmproxy addon. */
     onVerify: (cb: (report: import('../core/http-verify').HttpVerifyReport) => void) => () => void
   }
