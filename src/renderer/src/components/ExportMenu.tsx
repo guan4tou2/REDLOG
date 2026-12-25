@@ -172,6 +172,8 @@ function captureGapReason(t: (key: string, params?: Record<string, string>) => s
     case 'proxy-stopped': return t('export.preview.captureGapProxyStopped')
     case 'delivery-interrupted': return t('export.preview.captureGapDeliveryInterrupted')
     case 'unspecified': return t('export.preview.captureGapAiPaused')
+    case 'source-failed': return t('export.preview.captureGapSourceFailed')
+    case 'source-unavailable': return t('export.preview.captureGapSourceUnavailable')
     default: return reason
   }
 }

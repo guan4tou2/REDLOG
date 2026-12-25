@@ -140,6 +140,8 @@
   "system:bookmarks_pruned#legacy": null,
   "system:browser_launched": null,
   "system:capture_gap": null,
+  "system:capture_source_down": null,
+  "system:capture_source_up": null,
   "system:cast_evicted": null,
   "system:cast_pruned": null,
   "system:chain_sample_broken": null,

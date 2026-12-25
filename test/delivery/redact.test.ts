@@ -235,9 +235,10 @@ describe('redactForDelivery: the never-rewritten table', () => {
     for (const key of RESERVED_DATA_KEYS) expect(where).toContain(`/${key}`)
   })
 
-  it('(e3) every entry has a where and a reason of 30+ characters, and there are eight', () => {
+  it('(e3) every entry has a where and a reason of 30+ characters, and there are nine', () => {
     // Spec 073 FR-039 added the signing-key change's five fields: 7 -> 8.
-    expect(NEVER_REWRITTEN).toHaveLength(8)
+    // #4 added the content-free capture gap: 8 -> 9.
+    expect(NEVER_REWRITTEN).toHaveLength(9)
     for (const e of NEVER_REWRITTEN) {
       expect(e.where.length).toBeGreaterThan(0)
       expect(e.reason.length).toBeGreaterThanOrEqual(30)
@@ -812,7 +813,8 @@ describe('redactForDelivery: policyVersion', () => {
     // A change to any built-in rule changes this value; update it deliberately,
     // in the same change.
     // Spec 073 FR-039 (the signing-key change left unrewritten): 9dd19d43fe36 -> d4e70d3d56b8.
-    expect(policyOf().policyVersion).toBe('d4e70d3d56b8')
+    // #4 (the content-free capture gap left unrewritten): d4e70d3d56b8 -> 33c7ba6dc12b.
+    expect(policyOf().policyVersion).toBe('33c7ba6dc12b')
   })
 })
 
@@ -1543,7 +1545,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('d4e70d3d56b8')
+    expect(big.policyVersion).toBe('33c7ba6dc12b')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 
