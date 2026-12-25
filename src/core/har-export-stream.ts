@@ -1,15 +1,22 @@
 import fs from 'node:fs'
-import { getReadonlyDB } from './db/index'
+import { getProjectDir, getReadonlyDB } from './db/index'
 import { rowToEvent } from './db/event-types'
 import { iterateSnapshotEvents } from './export-selection'
 import { createHarDocument } from './har-export'
 import type { ExportSnapshot } from './export-plan'
 import { applyReplacements } from './delivery/transitional-mask'
-import type { DeliveryMask, DeliverySummary } from './delivery/deliver'
-import { fileDeliverySummary, type DeliveryBasis } from './delivery/record'
+import { deliver, type DeliveryMask, type DeliverySummary, type ScopeBasis } from './delivery/deliver'
+import { deliveryBasis, fileDeliverySummary, type DeliveryBasis, type DeliveryLoaded } from './delivery/record'
 import { observeHarRedaction, type FileRedactionPreview } from './delivery/redaction-preview'
 import { manualReplacementsOf } from './delivery/replacements'
-import type { RedLogEvent } from './db/events'
+import { queryEvents, type RedLogEvent } from './db/events'
+import { loadConfig, snapshotScope } from './config'
+import { exportScopePolicy } from './export-config'
+import { requireScopeVersion } from './scope-version'
+import { fileDeliveryMask } from './delivery/file-mask'
+import { requestForRows } from './delivery/read-answer'
+import type { ExportTask, ExportTaskResult } from './export-task'
+import type { ProjectMeta } from './project-manager'
 
 /** What the HAR writer is bounded by. The ids are the delivered ones: the writer
  *  never decides what leaves. */
@@ -142,4 +149,71 @@ export function writeApprovedHar(
     throw error
   }
   fs.closeSync(fd)
+}
+
+/** What `GET /api/export/har` asks for (api-server.ts parses and bounds it). */
+export interface ApiHarQuery {
+  since?: number
+  before?: number
+  targetId?: string
+  limit?: number
+  scopeBasis?: ScopeBasis
+}
+
+/** The file, and what main's seal says about it (export-file-seal.ts). */
+export interface ApiHarWritten {
+  file: string
+  loaded: DeliveryLoaded
+  summary: DeliverySummary
+}
+
+/** The HAR `GET /api/export/har` sends, written to `file`: the rows an ad-hoc
+ *  HAR has always read (scanner, logged tier, the same cap), judged by
+ *  `deliver` at a snapshot taken after the read, and written by the planned
+ *  HAR's own writer from the delivered ids, through the shared file mask. The
+ *  app runs it in the export worker (`kind: 'api-har'`, #19: 8 s on the main
+ *  thread at 70k exchanges); without a worker the API server runs it here.
+ *  Either way it is this function. The scope it is judged by must already be
+ *  on the chain (FR-116); main writes that row first, and the seal after. */
+export function writeApiHar(query: ApiHarQuery, file: string, pluginLiterals?: readonly string[]): ApiHarWritten {
+  const config = loadConfig(getProjectDir())
+  const scope = exportScopePolicy(snapshotScope(config))
+  const { since, before, targetId, limit } = query
+  const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
+  // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
+  const loaded = requestForRows(rows, scope, { snapshot: 'whole', scopeBasis: query.scopeBasis })
+  requireScopeVersion(loaded.scopeVersion)
+  const redact = fileDeliveryMask(config, loaded.basis, false, pluginLiterals)
+  const includeEventIds = new Set<string>()
+  let summary: DeliverySummary | undefined
+  for (const item of deliver({ ...loaded, redact })) {
+    if (item.kind === 'row') includeEventIds.add(item.row.id)
+    else if (item.kind === 'summary') summary = item
+  }
+  if (!summary) throw new Error('HAR delivery gave no summary')
+  const { kind: _kind, ...counts } = summary
+  writeApprovedHar(file, { since, before, targetId, snapshot: loaded.basis, includeEventIds }, { ...counts, basis: deliveryBasis(loaded) }, redact)
+  const { chainHead, scopeVersion, scopeBasis, includeOutOfScope } = loaded
+  return { file, loaded: { chainHead, scopeVersion, ...(scopeBasis ? { scopeBasis } : {}), includeOutOfScope }, summary }
+}
+
+/** Same shape as main's runExportTask (services/export-runner.ts). */
+type ExportTaskRunnerLike = (task: ExportTask, isAllowed?: (completed?: boolean) => boolean) => Promise<ExportTaskResult>
+export type ApiHarExporter = (query: ApiHarQuery, outDir: string) => Promise<ApiHarWritten>
+
+/** `writeApiHar` in the export worker, for the API server. The plugin
+ *  literals registered here go with the task: the worker loads no plugins
+ *  (Spec 077 ruling 47). */
+export function createApiHarExporter(run: ExportTaskRunnerLike, activeProject: () => Readonly<ProjectMeta> | null,
+  pluginLiterals: () => readonly string[]): ApiHarExporter {
+  return async (query, outDir) => {
+    const opened = activeProject()
+    if (!opened) throw new Error('no-active-project')
+    const project = { ...opened }
+    const same = (): boolean => activeProject()?.id === project.id && getProjectDir() === project.path
+    if (!same()) throw new Error('project-changed')
+    const reply = await run({ kind: 'api-har', project, query, outDir, pluginLiterals: pluginLiterals() }, same)
+    if (!('apiHar' in reply)) throw new Error('Invalid HAR export result')
+    return { file: reply.artifactPath, ...reply.apiHar }
+  }
 }
