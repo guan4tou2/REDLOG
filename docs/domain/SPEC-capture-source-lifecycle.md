@@ -209,6 +209,111 @@ somebody notices. That one produces an absence, and an absence is what this
 product exists to rule out.
 
 
+## Not recording is recorded (#4)
+
+A source that stops recording writes that it stopped. The record is a gap: a
+stretch of time over which one named source was not recording. A gap says
+that, and nothing about what was in the stretch.
+
+### What a gap is
+
+- **A loss inside a stretch** is one `capture_gap` row with `gap_started_at`
+  and `gap_ended_at` (Spec 071 FR-050 to FR-058). The spool drain, the AI
+  pause, the API's refusals while paused, the nesting ceiling and the HTTP
+  proxy's queue write these.
+- **A source that went down** is a pair of rows, `capture_source_down` when it
+  stops and `capture_source_up` when it records again or is switched off. The
+  interval registry pairs them into the `source-down` interval, keyed by
+  `source` (`src/core/kinds/intervals.ts`). A down row with no up row is open:
+  the source was not seen to come back.
+- **A source switched off on purpose** is not a gap. `intentional: true` marks
+  a row that says so, and the export preview does not count it.
+
+### Who writes it, and where
+
+The gap rows are written on the hot path, by the process that saw the source
+stop, at the moment it stopped. They go through `ingestEvent` like every
+other in-process row, so each is chained, hashed and signed with the
+operator's key. Nothing about a gap is reconstructed later from silence.
+
+The `source-down` interval and every count of gaps are recomputed on the
+cold path: the interval projection reads the pairs, and the export preview's
+`captureGapsFold` counts them. Bundles carry the interval in
+`intervals.jsonl`; both verifiers hash that file and do not recompute it.
+
+Today the file watcher writes `capture_source_down` / `capture_source_up`
+(`src/main/services/file-watcher.ts`): once per episode when chokidar fails
+or is missing, then retries at 2 s doubling to 60 s, and ends the episode
+when the watcher is ready again (`why: recovered`) or is switched off
+(`why: stopped`). The managed HTTP proxy's own start, stop and failure rows
+(`http_proxy_*`) and the shell's `capture_stopped` / `capture_resumed` keep
+their existing shapes.
+
+### The content-free shape
+
+A row has the gap contract's shape when, and only when:
+
+- it is a `system` row with subtype `capture_gap`, `capture_source_down` or
+  `capture_source_up`, and `gap_contract: 1`;
+- every key is one of: `subtype`, `gap_contract`, `source`, `reason`,
+  `gap_reason`, `intentional`, `capture_delivery`, `door`, `by_owner`,
+  `files`, `why`, `error`, the counts `bytes`, `content_not_kept`,
+  `down_since`, `gap_ended_at`, `gap_started_at`, `max_nesting`, `part`,
+  `parts`, `quarantined`, `skipped_units`, `watch_paths`, and the receiver's
+  `_ingest` and `_clock_anomaly`;
+- `source` and `reason` (and `gap_reason`) are from closed lists, each count
+  is a non-negative integer, `error` is an errno-style code (never a message,
+  which can name a path), `files` are spool file names (never paths),
+  `by_owner` is exactly two counts, and `_ingest` / `_clock_anomaly` are the
+  forms the app writes.
+
+The lists live in `src/core/gap-contract.ts` and, ported, in
+`tools/redlog-verify.py` (`_gap_shape_problem`). The two name the same
+problem for the same data (`test/gap-contract.test.ts`).
+
+### How exports and verifiers treat it
+
+- A row of exactly that shape is delivered whatever the scope, a delivery
+  rule or a do-not-export mark says, and masking does not rewrite it
+  (`delivery/state.ts`, `delivery/redact.ts`). It is the signing-key change's
+  exemption, given to a second shape.
+- A row that claims the contract (`gap_contract` present) and fails the shape
+  gets no exemption: it is judged like any other row, so a mark withholds it.
+  Delivered anyway, both verifiers fail the bundle with `CAPTURE GAP INVALID
+  at event <id>: <problem>`.
+- A gap row without `gap_contract`, which is every row written before #4 and
+  the in-process writers not yet moved to the shape, is judged as it was.
+  Verifiers cannot refuse those without failing old bundles; the marker is
+  what lets them refuse a forged one.
+- The export preview counts gaps by reason. A source that went down counts
+  as `source-<reason>`, of unknown amount.
+
+### Decisions
+
+- **2026-12-25 (owner).** Capture gaps are always exported, never
+  scope-classified and never withheld by do-not-export marks; every export
+  counts them, so a recipient always sees "not recording here".
+- **2026-12-25 (owner).** Gap rows stay content-free (source id, times,
+  reason), so the exemption cannot carry target data. The shape is enforced as
+  the signing-key-row exemption's is: exact keys, a closed reason list, and
+  both verifiers reject extras.
+- **2026-12-25.** The exemption is opted into by `gap_contract: 1`, not given
+  to every row of a gap subtype, so that pre-contract rows keep their
+  existing judgment and existing bundles still verify.
+- **2026-12-25.** A down / up pair, not one row written on recovery, so a
+  source that never comes back still leaves its start on the chain.
+
+### Not yet on the contract
+
+These still write gap rows without `gap_contract`, judged as before:
+
+- the spool drain, the unsaved-gap and in-flight markers, the nesting
+  ceiling and the AI tailer, which carry `description` or other free text;
+- the mitmproxy addon's `capture_gap` rows (`hooks/mitmproxy-addon.py`).
+
+Moving each onto the shape means dropping its free text for i18n titles keyed
+by reason. That is follow-up work, one writer at a time.
+
 ## Optional AI integrations (Spec 062)
 
 Installation and permission are separate. Claude Code and Codex each start uninstalled. A local managed manifest carries a fresh installation receipt; project activation must match that receipt, select absolute working directories and include a capture-start boundary. An empty list, missing cwd, inactive plugin or missing installation cannot authorize capture. Reinstalling never restores the former receipt's permission.

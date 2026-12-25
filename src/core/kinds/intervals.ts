@@ -56,6 +56,13 @@ export const INTERVALS: readonly IntervalDef[] = [
     key: 'c2-route', open: 'detected-at'
   },
   {
+    // A source that could not record (docs/domain/SPEC-capture-source-lifecycle.md
+    // "Not recording is recorded"). A second down while one is open closes the
+    // first as superseded: the writer missed its recovery, so its end is unknown.
+    id: 'source-down', role: 'state', start: ['system:capture_source_down'], end: ['system:capture_source_up'],
+    groupSupersededBy: ['system:capture_source_down'], valueField: 'reason', key: 'source', open: 'not-seen-ended'
+  },
+  {
     id: 'capture-gap', role: null, start: ['scanner:capture_gap', 'system:capture_gap'], end: [],
     key: 'data-range', open: null
   }

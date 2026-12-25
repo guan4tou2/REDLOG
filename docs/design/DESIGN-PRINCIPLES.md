@@ -1,32 +1,25 @@
 # Design Principles
 
-> **Status:** current; §1 superseded by [DESIGN-core-and-capture](DESIGN-core-and-capture.md)  
+> **Status:** current; §1 removed 2026-12-25, superseded by [DESIGN-core-and-capture](DESIGN-core-and-capture.md) §1  
 > **Scope:** product design principles  
-> **Last verified:** not re-verified in this pass
+> **Last verified:** 2026-12-25 at `main@bb409ddf`: only §1 checked against the core note; §2–§9 not re-verified in this pass
 
-> **§1 was superseded on 2026-08-22.** This document was written before the
-> core revision recorded in [`DESIGN-core-and-capture.md`](DESIGN-core-and-capture.md),
-> which moved the irreducible core from *defensibility* (a tamper-evident
-> record a third party can verify) to *knowability* (nothing missing, findable
-> afterwards — the operator reconstructing and writing up their own engagement
-> is the primary consumer). Tamper-evidence is kept, but it is no longer what
-> the product is for, and §1's test below reads a feature's worth by the wrong
-> yardstick.
->
-> Where §1 and the core note disagree, the core note wins — which inverts the
-> "the principle wins and the doc is the bug" rule two paragraphs down, for §1
-> and only §1. Every other principle here still holds and several are cited by
-> shipped code.
->
-> Salvaged from PR #8 unmerged rather than rewritten: the reasoning is worth
-> reading in the form it was argued, and rewriting history to agree with a
-> later decision hides that the decision was made.
+**§1 is superseded.** It made a tamper-evident record a third party can verify
+the irreducible core. The core revision of 2026-08-22 in
+[`DESIGN-core-and-capture.md`](DESIGN-core-and-capture.md) §1 moved the core to
+*knowability*: nothing missing, findable afterwards, with the operator writing
+up their own engagement as the primary consumer. Tamper-evidence is kept as an
+incidental guarantee. The §1 text and its feature test were removed on
+2026-12-25; read them in the git history of this file. The section number
+stays so that the citations of §2–§9 in code and other documents still point
+at the right text. Every other principle here still holds and several are
+cited by shipped code.
 
 Written 2026-08-11. These are the durable laws behind RedLog's design — the
 things that should still be true five versions from now, and the yardstick every
 "should we build X?" question answers to. They were settled in a decision review
 (the grilling of 2026-08-10/11) and are the source of truth that
-`PRODUCT-POSITIONING.md`, `ROADMAP.md` and the UX docs elaborate. When a specific
+`PRODUCT-POSITIONING.md` and the UX docs elaborate. When a specific
 doc disagrees with a principle here, the principle wins and the doc is the bug.
 
 Each principle carries a one-line *why* and, where it matters, the *test* it
@@ -34,18 +27,11 @@ gives you for future decisions.
 
 ---
 
-## 1. RedLog is an evidence tool; passive capture is the feeder
+## 1. (Removed — superseded)
 
-The irreducible core is the tamper-evident record a third party can verify:
-hash chain + OpenTimestamps + operator attribution + signed bundle. Passive
-capture is **how the chain gets fed**, not the point. It is necessary — a record
-you must remember to make has holes exactly where the interesting things
-happened, and a holey record is not defensible — but its necessity is *derived
-from* the evidentiary core, not independent of it.
-
-**Test:** a feature earns its place iff it (i) strengthens the chain, (ii) feeds
-capture that would otherwise be lost, or (iii) serves the live-OPSEC front door
-(§4). Anything else is a frozen secondary identity (§3) or scope creep.
+The core is stated in [DESIGN-core-and-capture](DESIGN-core-and-capture.md)
+§1. Its test for a proposed setting or surface is in the same note, under
+"The test being applied to Settings".
 
 ## 2. Capture broad, sanitize/prune later — and invest in detection
 
@@ -190,7 +176,8 @@ timeline all follow this — importance decides visual weight, and "find it"
 
 ## Using these
 
-For any proposed change, walk the tests: Does it serve §1's core (or §4's second
+For any proposed change, walk the tests: Does it serve the core in
+[DESIGN-core-and-capture](DESIGN-core-and-capture.md) §1 (or §4's second
 front door)? If it's capture, does §2's default-on/opt-in line apply? If it
 interprets anything, is it a §3 suggestion, not a fact? If it's a secondary
 identity, is it §5-frozen or genuinely core? Does it keep the timeline a §8

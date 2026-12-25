@@ -2,7 +2,7 @@
 
 > **狀態**：current  
 > **範圍**：程式／檔案架構、責任與查找方式  
-> **最後核對**：2026-12-25 於 `main@b89049cc` 核對：本頁點名的路徑都存在；§1 IPC 與 bridge、§3 資料表、§4 來源、§5b 專案檔案的生命週期、§7 交付、「會咬人的地方」的 TDZ 與守衛測試清單，逐項對照程式。其餘責任敘述沿用 2026-10-30（`ae0544b5`）的寫法，本次未逐句重新核對
+> **最後核對**：2026-12-25 於 `main@b89049cc` 核對：本頁點名的路徑都存在；§1 IPC 與 bridge、§3 資料表、§4 來源、§5b 專案檔案的生命週期、§7 交付、「會咬人的地方」的 TDZ 與守衛測試清單，逐項對照程式。其餘責任敘述沿用 2026-10-30（`ae0544b5`）的寫法，本次未逐句重新核對。2026-12-26 合併 `main@ca3fc180` 時補核對 `event_pins` 列、query worker 的查詢種類與規格 080 的原始副本匯出
 
 本頁描述目前責任與檔案位置，feature 完成度見 [Spec 索引](../specs/README.md)，後續順序見 [工作計畫](WORK-PLAN.md)。不以檔案行數、資料夾數量或舊版本能力宣告取代契約與驗收。
 
@@ -57,6 +57,7 @@ App 初始化註冊 protocol／視窗／tray／IPC，管理 API server 與來源
 | `delivery_replacements` | 操作者的手動替代值，每個出口在現行規則之前套用；由已退役的 `sanitize` 留下的表在開啟專案時複製過來（規格 077 T055）。交付與否不在側表：由鏈上的 `system:delivery_mark` 決定（規格 077；`do_not_export` 側表已於切片 D7b 刪除） |
 | `event_notes` | 可編輯的私有註記，不能與原始 Event 混為同一證據承諾 |
 | `cast_files`、`body_index_meta`、`body_event_refs` | 錄影與 HTTP body 的索引；可重建，不是證據 |
+| `event_pins` | 證據籃的釘選，本機私有、不在鏈上；匯出只透過 `picked` 子集取用，仍經 `deliver()` 判定；唯讀專案不能修改 |
 | cast／HTTP body／AI raw／手動附件 | 檔案內容及事件參照；原始 bytes、版本、hash 與可讀投影分開 |
 
 Scope 版本存在鏈上：有效範圍每次改變，鏈上的 `system:config_changed` 列帶 `scope.effective: {from, to}` 與 `basis`（`saved` 或 `observed`）（[scope-version.ts](../src/core/scope-version.ts)，規格 077 FR-115）。交付時每筆事件依它當時有效的版本判斷（[delivery/scope-history.ts](../src/core/delivery/scope-history.ts)，FR-117），manifest 寫出採用的版本（FR-116）。
@@ -124,7 +125,7 @@ main 內的 producer ─────────────────┘
 - Activity 與 tunnel 區間的彙總。
 - 30 天到期的 logged 列清理，以及 REINDEX。
 
-**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。
+**前端**：高頻事件流（例如 ffuf、nuclei 產生的大量列）以 250–500 ms 為一批合併渲染，不逐筆觸發 render。preload 的 [live-batch.ts](../src/preload/live-batch.ts) 讓所有 `events.onNewBatch` 訂閱共用一個監聽：安靜後的第一批立即送出，之後 250 ms 內到的合併為一批。
 
 判斷一項工作屬於哪一段：不做就會失去證據或讓秘密落地的，屬於熱路徑；可以事後從原件重算的，屬於冷路徑。
 
@@ -158,7 +159,7 @@ Claude Code 的 cause bridge（預設關閉，[agent-cause-bridge.ts](../src/cor
 
 [export-plan.ts](../src/core/export-plan.ts) 與 [data-export IPC](../src/main/ipc/data-export.ts) 管核准的固定集合、政策與附件；preview 和 execute 沿同一計畫。來源變更／缺失或政策改變不能靜默產生不同成品。格式 writer 各有能力，不創建前端另一套統計。
 
-Bundle／HAR 是主要交付入口，其他格式收在〈其他格式〉（#149）。匯出與大型讀取在 worker 執行：[export-runner.ts](../src/main/services/export-runner.ts)／`export-worker.ts`；[query-service.ts](../src/main/services/query-service.ts)／`query-worker.ts` 目前只承接目標彙總與瀏覽器自身 host 兩種查詢。operator PII 清洗不等於秘密偵測，Bundle／HAR 不支援的政策要明確拒絕。原始附件不做內容層 scope／PII 清洗；cast 可僅複製核准 byte prefix，不能宣稱完整原檔或自行改寫內容。
+Bundle／HAR 是主要交付入口，其他格式收在〈其他格式〉（#149）。匯出與大型讀取在 worker 執行：[export-runner.ts](../src/main/services/export-runner.ts)／`export-worker.ts`；[query-service.ts](../src/main/services/query-service.ts)／`query-worker.ts` 承接目標彙總、瀏覽器自身 host，以及活動紀錄的分頁、群組成員與符合的 id（[query-protocol.ts](../src/main/services/query-protocol.ts)，#19）。AI 原始副本預設不進任何匯出；只有經遮蔽後的預覽、再由操作者對這一份匯出在鏈上核准（規格 080，#271），才隨整個專案的 v5 計畫匯出帶出（[bundle-export.ts](../src/core/bundle-export.ts)）。operator PII 清洗不等於秘密偵測，Bundle／HAR 不支援的政策要明確拒絕。原始附件不做內容層 scope／PII 清洗；cast 可僅複製核准 byte prefix，不能宣稱完整原檔或自行改寫內容。
 
 選取契約見 [export-event-selection](domain/SPEC-export-event-selection.md)；產物／manifest／離線 verifier 及 restart 由 [packaged smoke](PACKAGED-SMOKE.md) 依實際格式驗證。
 
