@@ -93,10 +93,10 @@ describeDB('the project token upgrade (Spec 071 T043, FR-078)', () => {
     }
     expect(operators.resolveOperatorByToken(token)?.id).toBe('op-primary')
     expect(operators.resolveOperatorByToken(OLD_A)).toBeNull()
-    expect(creds.verifyLegacyToken(OLD_A)).toMatchObject({ class: 'legacy', producer: 'legacy', project: 'eng-a' })
+    expect(creds.verifyLegacyToken(OLD_A, 'eng-a')).toMatchObject({ class: 'legacy', producer: 'legacy', project: 'eng-a' })
     // The registry keeps the old value's digest, never the value.
     expect(fs.readFileSync(REGISTRY, 'utf8')).not.toContain(OLD_A)
-    expect(creds.handoffMacKey(creds.verifyLegacyToken(OLD_A)!.id, 1, Date.now())).toBeNull()
+    expect(creds.handoffMacKey(creds.verifyLegacyToken(OLD_A, 'eng-a')!.id, 1, Date.now())).toBeNull()
   })
 
   it('the old token keeps appending to its project and loses read, control and export', async () => {
@@ -126,7 +126,9 @@ describeDB('the project token upgrade (Spec 071 T043, FR-078)', () => {
     oldProject('b', OLD_B)
     const tokenB = open('b')
     expect(tokenB.startsWith('rlo1.')).toBe(true)
-    expect(creds.verifyLegacyToken(OLD_B)?.project).toBe('eng-b')
+    expect(creds.verifyLegacyToken(OLD_B, 'eng-b')?.project).toBe('eng-b')
+    // Only the open project's entry counts.
+    expect(creds.verifyLegacyToken(OLD_A, 'eng-b')).toBeNull()
     expect((await call('POST', '/api/events', OLD_A, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -g', command_id: 'c-legacy-2' } })).status).toBe(401)
     expect((await call('GET', '/api/whoami', OLD_A)).status).toBe(401)
     expect((await call('POST', '/api/events', OLD_B, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -n', command_id: 'c-legacy-3' } })).status).toBe(201)
@@ -165,15 +167,34 @@ describeDB('the project token upgrade (Spec 071 T043, FR-078)', () => {
     }
     const token = open('d')
     expect(token.startsWith('rlo1.')).toBe(true)
-    expect(creds.verifyLegacyToken(old)?.project).toBe('eng-d')
+    expect(creds.verifyLegacyToken(old, 'eng-d')?.project).toBe('eng-d')
+  })
+
+  it('a new token that cannot be written leaves the old one the operator\'s, and the next open finishes', () => {
+    const old = 'f6'.repeat(32)
+    oldProject('w', old)
+    const file = path.join(dirs.w, 'api-token')
+    fs.chmodSync(file, 0o400)
+    try {
+      expect(open('w')).toBe(old)
+      expect(projectToken('w')).toBe(old)
+      expect(operators.resolveOperatorByToken(old)?.id).toBe('op-primary')
+      expect(fs.readFileSync(API_TOKEN, 'utf8')).toBe(old)
+    } finally {
+      fs.chmodSync(file, 0o600)
+    }
+    const token = open('w')
+    expect(token.startsWith('rlo1.')).toBe(true)
+    expect(operators.resolveOperatorByToken(old)).toBeNull()
+    expect(creds.verifyLegacyToken(old, 'eng-w')?.project).toBe('eng-w')
   })
 
   it('a restored file whose token is not the demoted one stays the operator\'s', () => {
     const restored = 'e5'.repeat(32)
     fs.writeFileSync(path.join(dirs.a, 'api-token'), restored, { mode: 0o600 })
     expect(open('a')).toBe(restored)
-    expect(creds.verifyLegacyToken(OLD_A)?.project).toBe('eng-a')
-    expect(creds.verifyLegacyToken(restored)).toBeNull()
+    expect(creds.verifyLegacyToken(OLD_A, 'eng-a')?.project).toBe('eng-a')
+    expect(creds.verifyLegacyToken(restored, 'eng-a')).toBeNull()
   })
 
   it('a revoked legacy entry no longer authenticates', async () => {
@@ -181,7 +202,7 @@ describeDB('the project token upgrade (Spec 071 T043, FR-078)', () => {
     const registry = JSON.parse(fs.readFileSync(REGISTRY, 'utf8')) as { credentials: Array<{ project?: string; revoked_at?: number }> }
     for (const e of registry.credentials) if (e.project === 'eng-b') e.revoked_at = Date.now()
     fs.writeFileSync(REGISTRY, JSON.stringify(registry), { mode: 0o600 })
-    expect(creds.verifyLegacyToken(OLD_B)).toBeNull()
+    expect(creds.verifyLegacyToken(OLD_B, 'eng-b')).toBeNull()
     expect((await call('POST', '/api/events', OLD_B, { agent_type: 'shell', data: { subtype: 'command_start', command: 'id -a', command_id: 'c-legacy-4' } })).status).toBe(401)
   })
 

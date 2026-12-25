@@ -26,7 +26,6 @@ process.env.USERPROFILE = HOME
 const TOKEN = path.join(HOME, '.redlog', 'api-token')
 const PORT = path.join(HOME, '.redlog', 'api-port')
 const CRED_DIR = path.join(HOME, '.redlog', 'credentials')
-const OPERATOR_MIRROR = path.join(CRED_DIR, 'operator')
 const KEYS = process.env.REDLOG_KEYS_DIR!
 
 let db: typeof import('../src/core/db/index')
@@ -87,11 +86,11 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
   it('create, then switch: the mirrored token once, then nothing on an open', () => {
     const a = project('a'), b = project('b')
     // First project: its token, the mirror, the keys directory, the operator's key.
-    // FR-078 (Spec 071 T043): the operator credential's mirror and its
-    // directory, once per process.
+    // FR-078 (Spec 071 T043): the operator credential's mirror sits in a
+    // directory made owner-only and inheritable once per process; the mirror
+    // inherits it.
     expect(spawned(() => open(a))).toEqual([
-      ownerGrant(path.join(a, 'api-token')), ownerGrant(TOKEN),
-      inheritableGrant(CRED_DIR), ownerGrant(OPERATOR_MIRROR),
+      ownerGrant(path.join(a, 'api-token')), ownerGrant(TOKEN), inheritableGrant(CRED_DIR),
       ownerGrant(KEYS), ownerGrant(path.join(KEYS, 'op.key'))
     ])
     // A second project: only its own new token.
@@ -123,7 +122,7 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     clearIcacls()
     await api.startApiServer(0)
     try {
-      expect(icaclsCalls()).toEqual([ownerGrant(TOKEN), inheritableGrant(CRED_DIR), ownerGrant(OPERATOR_MIRROR), ownerGrant(PORT)])
+      expect(icaclsCalls()).toEqual([ownerGrant(TOKEN), inheritableGrant(CRED_DIR), ownerGrant(PORT)])
       expect(spawned(() => open(a))).toEqual([])
     } finally {
       api.stopApiServer()

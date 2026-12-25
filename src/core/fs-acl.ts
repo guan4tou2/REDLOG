@@ -80,8 +80,8 @@ export function identity(target: string): string | null {
  */
 export function restrictToOwnerOnce(target: string, grant: 'target' | 'inheritable' = 'target'): void {
   if (process.platform !== 'win32') return
-  const key = path.resolve(target)
-  const id = identity(key)
+  const key = `${grant}:${path.resolve(target)}`
+  const id = identity(target)
   if (id !== null && restricted.get(key) === id) return
   restrictToOwner(target, grant)
   if (id !== null) restricted.set(key, id)

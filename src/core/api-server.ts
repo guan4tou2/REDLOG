@@ -229,9 +229,21 @@ function upgradeProjectToken(file: string, token: string): string {
     console.error('[api] the project token was not demoted; it stays the operator\'s:', (e as Error).message)
     return token
   }
-  if (!state.matches) return token
+  if (!state.matches) {
+    // A second token of the old shape for a project already upgraded: a
+    // restored backup, or two projects with one engagement id. Not demoted.
+    console.error('[api] the project token is of the old shape but this project was already upgraded; it stays the operator\'s')
+    return token
+  }
   const fresh = newOperatorToken()
-  writePrivateFileAtomic(file, fresh)
+  try {
+    writePrivateFileAtomic(file, fresh)
+  } catch (e) {
+    // The old value is still the operator's in the database, and the file
+    // still holds it: the next open finishes the upgrade (`matches`).
+    console.error('[api] the new operator token was not written; the old one stays the operator\'s:', (e as Error).message)
+    return token
+  }
   try { restrictToOwner(file) } catch { /* best-effort on win32 */ }
   return fresh
 }
@@ -393,8 +405,8 @@ function authenticate(req: http.IncomingMessage): Principal | null {
   if (operator) return { kind: 'operator', operator }
   // FR-078: a project's token from before the upgrade appends to that project
   // only. Against another project it is unknown, as it was before (401).
-  const legacy = verifyLegacyToken(token)
-  return legacy && legacy.project === engagementId ? { kind: 'source', credential: legacy } : null
+  const legacy = engagementId ? verifyLegacyToken(token, engagementId) : null
+  return legacy ? { kind: 'source', credential: legacy } : null
 }
 
 function json(res: http.ServerResponse, status: number, data: unknown): void {

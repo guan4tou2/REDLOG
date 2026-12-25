@@ -409,19 +409,17 @@ export function registerLegacyToken(value: string, project: string, now = Date.n
 /** FR-078: the operator credential's mirror, for the CLI and the hooks once
  *  they read it (T044, T047). The value is the open project's operator token. */
 export function writeOperatorMirror(token: string): void {
-  const file = path.join(credentialsDir(), 'operator')
+  // The directory is checked on every call (owner, mode, not a link); on
+  // Windows its inheritable owner-only ACL is set once per process
+  // (test/acl-lifecycle-count.test.ts), and the file, made in it and renamed
+  // over the old one, inherits it.
+  const file = path.join(ensureDir('once'), 'operator')
   const text = `${token}\n`
   try {
-    if (fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8') === text) { restrictToOwnerOnce(file); return }
+    const st = fs.lstatSync(file)
+    if (st.isFile() && (process.platform === 'win32' || (st.mode & 0o077) === 0) && fs.readFileSync(file, 'utf8') === text) return
   } catch { /* missing: written below */ }
-  // Like ~/.redlog/api-token, rewritten in place on a project switch, which
-  // keeps the file's ACL: icacls runs once per file and directory per process,
-  // not on every open (test/acl-lifecycle-count.test.ts).
-  ensureDir('once')
-  try { if (!fs.lstatSync(file).isFile()) fs.rmSync(file, { recursive: true, force: true }) } catch { /* missing */ }
-  fs.writeFileSync(file, text, { mode: 0o600 })
-  if (process.platform !== 'win32') fs.chmodSync(file, 0o600)
-  restrictToOwnerOnce(file)
+  writePrivateFileAtomic(file, text)
 }
 
 // ---------------------------------------------------------------------------
@@ -471,17 +469,17 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
   return { ok: true, credential: describe(entry, generation.gen) }
 }
 
-/** A demoted project token (registerLegacyToken). Every live one is compared,
- *  in constant time, so the answer's timing does not say how many there are or
- *  which matched. Null for anything else, a revoked one included. */
-export function verifyLegacyToken(value: string): SourceCredential | null {
+/** A demoted token of the open project (registerLegacyToken). Only that
+ *  project's entry counts, compared in constant time. Null for anything else,
+ *  a revoked one included. */
+export function verifyLegacyToken(value: string, project: string): SourceCredential | null {
   if (!value || value.length > LEGACY_MAX || looksLikeSourceBearer(value)) return null
   let registry: Registry
   try { registry = readRegistry() } catch { return null }
   const digest = sha256(value)
   let found: Entry | null = null
   for (const e of registry.credentials) {
-    if (e.class !== 'legacy' || e.project === undefined) continue
+    if (e.class !== 'legacy' || e.project !== project) continue
     const match = crypto.timingSafeEqual(digest, Buffer.from(currentGeneration(e).secret_sha256, 'hex'))
     if (match && e.revoked_at === undefined) found = e
   }
