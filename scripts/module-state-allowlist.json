@@ -898,6 +898,10 @@
       "class": "project-legacy",
       "reason": "Plugin terminal profiles, rebuilt when plugins load for a project."
     },
+    "src/core/transcript-reading.ts#SESSION_MARKDOWN_MODES": {
+      "class": "constant",
+      "reason": "The three transcript readings a Markdown export may name; filled at declaration, never mutated."
+    },
     "src/core/unsaved-gap.ts#GAP_LINE": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
