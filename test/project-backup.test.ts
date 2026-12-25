@@ -132,6 +132,68 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     db.closeDB()
   })
 
+  // A project that has been opened once holds its API token beside the
+  // database (onApiProjectOpen). The manifest says a backup has no token; on
+  // Windows 11 the backup of a real project had the file all the same
+  // (docs/records/2026-12-25/WINDOWS-NATIVE-CHECKS.md). The fixture above never
+  // had one, which is how the first case passed.
+  sqlite.it('the project\'s API token is left out, and the manifest says so', async () => {
+    const token = `rlo_${crypto.randomBytes(24).toString('hex')}`
+    fs.writeFileSync(path.join(project.path, 'api-token'), token, { mode: 0o600 })
+    const dir = await made()
+
+    expect(fs.existsSync(path.join(dir, 'api-token'))).toBe(false)
+    const read = backup.readBackupManifest(dir)
+    const manifest = (read as { manifest: import('../src/core/project-backup').BackupManifest }).manifest
+    expect(manifest.files.map((f) => f.path)).not.toContain('api-token')
+    expect(manifest.excluded).toContainEqual({ path: 'api-token', reason: 'secret' })
+    expect(manifest.secrets.apiToken).toBe('not-included')
+    // Not under another name either.
+    const all = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? all(path.join(d, e.name)) : [path.join(d, e.name)])
+    for (const f of all(dir)) expect(fs.readFileSync(f).includes(token), f).toBe(false)
+    // The source keeps its token.
+    expect(fs.readFileSync(path.join(project.path, 'api-token'), 'utf8')).toBe(token)
+
+    // A restore brings none back: the first open makes a new one.
+    pm.deleteProject(project.id)
+    expect(await backup.restoreBackup(dir, restoreDeps())).toMatchObject({ ok: true, files: 3 })
+    expect(fs.existsSync(path.join(project.path, 'api-token'))).toBe(false)
+  })
+
+  // The token is replaced through a temp file beside it
+  // (writePrivateFileAtomic). An app killed between the write and the rename
+  // leaves that file, holding the new token.
+  sqlite.it('a temp file the token was being written through is left out as well', async () => {
+    const token = `rlo_${crypto.randomBytes(24).toString('hex')}`
+    const tmp = `.api-token.${process.pid}.${Date.now().toString(36)}.tmp`
+    fs.writeFileSync(path.join(project.path, tmp), token, { mode: 0o600 })
+    const dir = await made()
+    expect(fs.existsSync(path.join(dir, tmp))).toBe(false)
+    const manifest = (backup.readBackupManifest(dir) as { manifest: import('../src/core/project-backup').BackupManifest }).manifest
+    expect(manifest.excluded).toContainEqual({ path: tmp, reason: 'secret' })
+  })
+
+  // A backup made before the token was left out lists it and holds it. Whoever
+  // holds that folder must not hold the restored project's credential.
+  sqlite.it('a restore of a backup that still holds a token leaves the token behind', async () => {
+    const dir = await made()
+    const token = `rlo_${crypto.randomBytes(24).toString('hex')}`
+    fs.writeFileSync(path.join(dir, 'api-token'), token)
+    const manifestPath = path.join(dir, backup.BACKUP_MANIFEST)
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as import('../src/core/project-backup').BackupManifest
+    manifest.files.push({ path: 'api-token', bytes: token.length, sha256: sha(path.join(dir, 'api-token')) })
+    manifest.excluded = manifest.excluded.filter((e) => e.path !== 'api-token')
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
+
+    pm.deleteProject(project.id)
+    const r = await backup.restoreBackup(dir, restoreDeps())
+    expect(r).toMatchObject({ ok: true, files: 3 })
+    expect(fs.existsSync(path.join(project.path, 'api-token'))).toBe(false)
+    expect(JSON.parse(fs.readFileSync(path.join(project.path, backup.RESTORED_FROM), 'utf8')).notRestored).toEqual(['api-token'])
+    // The backup is only read: its copy is still there.
+    expect(fs.readFileSync(path.join(dir, 'api-token'), 'utf8')).toBe(token)
+  })
+
   sqlite.it('refuses before writing when the space is short or unknown, and leaves no partial folder', async () => {
     const short = await backup.backupProject(project.path, project, dest, { appVersion: 't', availableBytes: async () => 1024 })
     expect(short).toMatchObject({ ok: false, reason: 'no-space' })
@@ -359,6 +421,146 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     expect(await backup.restoreBackup(dir, restoreDeps())).toMatchObject({ ok: false, reason: 'format-newer' })
     expect(await backup.restoreBackup(dest, restoreDeps())).toMatchObject({ ok: false, reason: 'not-a-backup' })
     expect(fs.existsSync(project.path)).toBe(false)
+  })
+
+  // Windows: a scanner or an indexer opens a file the moment it is written.
+  // While it holds one, the folder that file is in cannot be renamed (EPERM) or
+  // removed (ENOTEMPTY). Seen on Windows 11 with a restore: the rename failed,
+  // the clean-up threw ENOTEMPTY out of the handler, and the `.restore-` folder
+  // it left behind made the project list refuse to load
+  // (docs/records/2026-12-25/WINDOWS-NATIVE-CHECKS.md).
+  const held = (code: string, what: string): NodeJS.ErrnoException => Object.assign(new Error(`${code}: ${what}`), { code })
+  const staging = (): string[] => fs.readdirSync(pm.projectsRoot()).filter((n) => n.startsWith('.restore-'))
+
+  sqlite.it('a restore whose new folder is held for a moment is renamed once it is let go', async () => {
+    const dir = await made()
+    pm.deleteProject(project.id)
+    const rename = fs.renameSync
+    let refused = 0
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(from)).startsWith('.restore-') && refused < 2) { refused++; throw held('EPERM', 'operation not permitted, rename') }
+      rename(from, to)
+    })
+    try {
+      const r = await backup.restoreBackup(dir, restoreDeps())
+      expect(r).toMatchObject({ ok: true, path: project.path })
+      expect(refused).toBe(2)
+    } finally { spy.mockRestore() }
+    expect(staging()).toEqual([])
+    expect(fs.existsSync(path.join(project.path, 'timeline.db'))).toBe(true)
+  })
+
+  sqlite.it('a restore that cannot be renamed answers failed and leaves no folder', async () => {
+    const dir = await made()
+    pm.deleteProject(project.id)
+    const rename = fs.renameSync
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(from)).startsWith('.restore-')) throw held('EPERM', 'operation not permitted, rename')
+      rename(from, to)
+    })
+    try {
+      const r = await backup.restoreBackup(dir, restoreDeps())
+      expect(r).toMatchObject({ ok: false, reason: 'failed' })
+    } finally { spy.mockRestore() }
+    expect(staging()).toEqual([])
+    expect(fs.existsSync(project.path)).toBe(false)
+  })
+
+  sqlite.it('a restore whose folder cannot be removed either still answers, and a restore a day later clears it', async () => {
+    const dir = await made()
+    pm.deleteProject(project.id)
+    const rename = fs.renameSync
+    const renames = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(from)).startsWith('.restore-')) throw held('EPERM', 'operation not permitted, rename')
+      rename(from, to)
+    })
+    const removes = vi.spyOn(fs.promises, 'rm').mockRejectedValue(held('ENOTEMPTY', 'directory not empty, rmdir'))
+    const removesSync = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw held('ENOTEMPTY', 'directory not empty, rmdir') })
+    let r: Awaited<ReturnType<typeof backup.restoreBackup>>
+    try { r = await backup.restoreBackup(dir, restoreDeps()) } finally { renames.mockRestore(); removes.mockRestore(); removesSync.mockRestore() }
+    expect(r).toMatchObject({ ok: false, reason: 'failed' })
+    // Still on disk, and named in the answer so that it can be found.
+    const left = staging()
+    expect(left).toHaveLength(1)
+    expect((r as { detail?: string }).detail).toContain(left[0])
+
+    // What it left is not a project: the list still loads, with or without
+    // other projects in the index.
+    expect(pm.listProjectEntries()).toEqual([])
+    const other = pm.createProject('Other Lab')
+    expect(pm.listProjectEntries().map((p) => p.id)).toEqual([other.id])
+
+    // A restore of the same project leaves it while it is new: it may be
+    // another restore that is still writing.
+    const again = await backup.restoreBackup(dir, restoreDeps())
+    expect(again).toMatchObject({ ok: true, path: project.path })
+    expect(staging()).toEqual(left)
+    expect(pm.adoptRestoredProject(project)?.id).toBe(project.id)
+
+    // A day later it is nobody's, and the next restore removes it.
+    const old = new Date(Date.now() - 25 * 3600 * 1000)
+    fs.utimesSync(path.join(pm.projectsRoot(), left[0]), old, old)
+    pm.deleteProject(project.id)
+    expect(await backup.restoreBackup(dir, restoreDeps())).toMatchObject({ ok: true })
+    expect(staging()).toEqual([])
+  })
+
+  sqlite.it('two restores of one backup at once: one lands whole, the other is refused, and neither removes the other\'s files', async () => {
+    // Enough files that the two are copying at the same time.
+    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(project.path, 'screenshots', `s${i}.png`), crypto.randomBytes(256 * 1024))
+    const dir = await made()
+    const listed = (backup.readBackupManifest(dir) as { manifest: import('../src/core/project-backup').BackupManifest }).manifest.files
+    pm.deleteProject(project.id)
+
+    const results = await Promise.all([backup.restoreBackup(dir, restoreDeps()), backup.restoreBackup(dir, restoreDeps())])
+    expect(results.filter((r) => r.ok)).toHaveLength(1)
+    expect(results.find((r) => !r.ok)).toMatchObject({ reason: 'failed' })
+    for (const f of listed) expect(sha(path.join(project.path, ...f.path.split('/'))), f.path).toBe(f.sha256)
+    expect(staging()).toEqual([])
+  })
+
+  sqlite.it('old staging of a project whose id starts with this one\'s is not this restore\'s to remove', async () => {
+    const dir = await made()
+    pm.deleteProject(project.id)
+    const old = new Date(Date.now() - 25 * 3600 * 1000)
+    const others = [`.restore-${project.id}-b-0a1b2c3d`, `.restore-${project.id}-0a1b2c3d-x`, `.restore-${project.id}-notahexid`]
+    const mine = `.restore-${project.id}-0a1b2c3d`
+    for (const name of [...others, mine]) {
+      fs.mkdirSync(path.join(pm.projectsRoot(), name))
+      fs.utimesSync(path.join(pm.projectsRoot(), name), old, old)
+    }
+    expect(await backup.restoreBackup(dir, restoreDeps())).toMatchObject({ ok: true })
+    expect(staging().sort()).toEqual([...others].sort())
+  })
+
+  sqlite.it('a folder left by an interrupted restore does not stop a restore into an empty index', async () => {
+    const dir = await made()
+    pm.deleteProject(project.id)
+    fs.mkdirSync(path.join(pm.projectsRoot(), '.restore-some-other-project-0a1b2c3d'))
+    expect(pm.listProjectEntries()).toEqual([])
+    expect(await backup.restoreBackup(dir, restoreDeps())).toMatchObject({ ok: true })
+    expect(pm.adoptRestoredProject(project)?.id).toBe(project.id)
+    // Another project's leftover is not this restore's to remove.
+    expect(staging()).toEqual(['.restore-some-other-project-0a1b2c3d'])
+  })
+
+  sqlite.it('a backup whose new folder is held for a moment is renamed once it is let go, and one that never is leaves nothing', async () => {
+    const rename = fs.renameSync
+    let refused = 0
+    let limit = 2
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(from).endsWith('.partial') && refused < limit) { refused++; throw held('EPERM', 'operation not permitted, rename') }
+      rename(from, to)
+    })
+    try {
+      const first = await backup.backupProject(project.path, project, dest, { appVersion: 'test', availableBytes: plenty, now: Date.UTC(2026, 11, 25, 9, 30) })
+      expect(first).toMatchObject({ ok: true })
+      expect(refused).toBe(2)
+      refused = 0; limit = Infinity
+      const second = await backup.backupProject(project.path, project, dest, { appVersion: 'test', availableBytes: plenty, now: Date.UTC(2026, 11, 25, 9, 31) })
+      expect(second).toMatchObject({ ok: false, reason: 'failed' })
+    } finally { spy.mockRestore() }
+    expect(fs.readdirSync(dest)).toEqual([`${project.id}-backup-20261225-093000Z`])
   })
 
   sqlite.it('signingNeed: a chain without a key, or with this computer\'s key, needs nothing', () => {
