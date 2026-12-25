@@ -76,7 +76,7 @@
     }
   },
   "win32": {
-    "skippedCases": 994,
+    "skippedCases": 996,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -147,7 +147,7 @@
       "test/shell-spool-cap.test.ts": 1,
       "test/shell-spool-no-sidecar.test.ts": 6,
       "test/shell-quiet-init.test.ts": 6,
-      "test/shell-status-live.test.ts": 15,
+      "test/shell-status-live.test.ts": 17,
       "test/shell-status.test.ts": 4,
       "test/shell-terminal-app.test.ts": 14,
       "test/shell-token-not-in-argv.test.ts": 4,

@@ -87,6 +87,21 @@ export interface RedLogConfig {
      *  key the defaults do not have), are written back as they were, and
      *  nothing reads them. */
     quality: number
+    /** Optional periodic capture (owner ruling 2026-12-25 §3, revising ruling
+     *  7), off by default. Its own block with its own switch: an old file's
+     *  top-level `intervalSec` above is still not read, so a project last
+     *  saved before 2026-11-18 does not start capturing after an upgrade.
+     *  Frames are marked `trigger: 'periodic'` and stay out of every export
+     *  unless the operator picks one (`delivery/state.ts`). Not taken while
+     *  recording is paused; `retention.screenshots` caps the store. */
+    periodic: {
+      enabled: boolean
+      /** Seconds between frames; at least 10 (`PERIODIC_MIN_INTERVAL_SEC`). */
+      intervalSec: number
+      /** dHash bits a frame must differ by from the last stored periodic frame;
+       *  0 stores every frame whose bytes changed. */
+      diffThreshold: number
+    }
   }
   // `overlay` is gone: the HUD's settings are machine-wide now
   // (src/core/hud-prefs.ts). An old config.yaml may still carry the block; it
@@ -247,7 +262,8 @@ export const DEFAULT_CONFIG: RedLogConfig = {
     scopeFile: null
   },
   screenshot: {
-    quality: 85
+    quality: 85,
+    periodic: { enabled: false, intervalSec: 60, diffThreshold: 5 }
   },
   terminal: {
     maxCastBytes: 50 * 1024 * 1024

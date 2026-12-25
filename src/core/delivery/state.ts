@@ -39,11 +39,17 @@ import { tunnelsInCommand } from '../tunnel-command'
 import { candidateRows, compileSelector, indexRows, isContentFreeGapRow, isDeliveryAudit, isMarkerOrSystem, isSigningKeyChange, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 import type { RuleDecision } from './rules'
+import { kindOf } from '../kinds/registry'
 
 /** FR-001's three states. `deliver()` turns `ask` into `unanswered`. */
 export type DeliveryState =
   | { state: 'deliver'; reason: 'in-scope' | 'answer' | 'rule' | 'included-this-export' }
   | { state: 'withhold'; reason: 'operator-excluded' | 'out-of-scope' | 'cleared' }
+  /** An automatic screenshot nobody picked (`isAutomaticScreenshot`). The reason
+   *  is the operator's: they turned the capture on, and those frames stay local
+   *  unless picked. The flag lets the summary count them on their own; a stub
+   *  carries the reason alone. */
+  | { state: 'withhold'; reason: 'operator-excluded'; automatic: true }
   | { state: 'ask'; reason: 'undetermined' }
   | { state: 'ask'; reason: 'target-conflict'; name: string; address: string }
   | Extract<RuleDecision, { state: 'ask' }>
@@ -69,6 +75,13 @@ export interface MarkSummary {
 
 export interface MarkResolution {
   effectOn(row: DeliveryRow): MarkEffect
+  /** The mark in effect on this row is the pick `delivery:setExcluded` writes:
+   *  a `deliver` mark with reason `pick` naming this one row by id, in no
+   *  batch (owner ruling 2026-12-25 §3). A mark over a producer, terminal,
+   *  host, time range or several ids covers rows nobody looked at one by one,
+   *  and an `answer` is a question group's, so neither counts. Absent reads as
+   *  false. */
+  pickedOne?(row: DeliveryRow): boolean
   summary: MarkSummary
 }
 
@@ -84,6 +97,9 @@ export interface DeliveryContext {
   targetOf?: (row: DeliveryRow) => ReturnType<typeof classifyTarget>
   /** The row a derived row was made from. */
   sourceOf: (id: string) => DeliveryRow | undefined
+  /** In a `picked` export, whether the operator pinned this row. A pin is a
+   *  pick of an automatic screenshot; it changes nothing else. */
+  isPinned?: (id: string) => boolean
 }
 
 /** A row's terminal, when it has one it can be asked about: an id is an id, and
@@ -209,6 +225,7 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
 
   // 4. The effect of the one mark in effect, per row of each operation.
   const effectById = new Map<string, MarkEffect>()
+  const pickedIds = new Set<string>()
   for (const [key, list] of operations) {
     const effective = inEffect.get(key)
     if (effective === undefined) {
@@ -233,6 +250,14 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
     } else {
       // `deliver` applies to the rows it covers, and does not spread.
       for (const row of list) effectById.set(row.id, covers.get(row.id) === 'covers' ? 'deliver' : 'none')
+      // A pick is the one shape `delivery:setExcluded` writes: reason `pick`,
+      // one id, no batch. A question-group answer written before #319, when
+      // an automatic frame could be asked about, has reason `answer` and is
+      // not one, whatever it covers (security review of 655eecd9, M1).
+      const sel = mark.mark.selector
+      if (mark.mark.reason === 'pick' && sel?.t === 'ids' && sel.ids.length === 1 && sel.batch === undefined) {
+        for (const row of list) if (covers.get(row.id) === 'covers') pickedIds.add(row.id)
+      }
     }
   }
 
@@ -241,6 +266,7 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
       // 5. A row this resolution has not seen is never delivered on its say-so.
       return effectById.get(row.id) ?? 'ask'
     },
+    pickedOne(row) { return pickedIds.has(row.id) && effectById.get(row.id) === 'deliver' },
     summary: { marksNotUnderstood, selectorsNotUnderstood, selectorsUnresolvable }
   }
 }
@@ -296,9 +322,83 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
   // An annotation cannot withhold an audit row even if it names its id.
   const effect = isDeliveryAudit(row) ? 'none' : context.marks.effectOn(row)
   if (effect === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
+  // Owner ruling 2026-12-25 §3 (and on #319 for the old command and idle
+  // captures): a frame nobody asked for leaves only when the operator picked
+  // that one frame — a `deliver` mark naming its id. Not a
+  // rule, not its target's scope, not "include out of scope this time", not
+  // a mark over a producer, terminal, host or time range, and never `ask`
+  // (a mark this build cannot read included), so answering a question group
+  // cannot take it either. Checked before `ask` for that reason.
+  if (isAutomaticScreenshot(row)) {
+    // Or pinned, and this is the export of the pins (#322): the basket is
+    // built one row at a time. Not under a mark the reader cannot resolve.
+    const picked = effect === 'deliver' && context.marks.pickedOne?.(row) === true
+    const pinned = effect !== 'ask' && context.isPinned?.(row.id) === true
+    if (!picked && !pinned) {
+      return { state: 'withhold', reason: 'operator-excluded', automatic: true }
+    }
+    // Picked. The pick says "this frame is evidence", not "deliver it past
+    // the scope": a withhold rule and an out-of-scope target still hold it
+    // back, as they would a manual screenshot. It is not asked about — the
+    // pick is the answer, and asking again would ask for the same pick.
+    const rule = context.ruleOf?.(row.id)
+    if (rule?.state === 'withhold') return rule
+    const relation = context.targetOf?.(row) ?? classifyTarget(row, context.scope)
+    if (relation.relation === 'out-of-scope') {
+      return context.includeOutOfScope
+        ? { state: 'deliver', reason: 'included-this-export' }
+        : { state: 'withhold', reason: 'out-of-scope' }
+    }
+    return { state: 'deliver', reason: 'answer' }
+  }
   if (effect === 'ask') return { state: 'ask', reason: 'undetermined' }
   if (effect === 'deliver') return { state: 'deliver', reason: 'answer' }
   return context.ruleOf?.(row.id) ?? scopeState(row, systemPass, context)
+}
+
+/** The triggers of a screenshot someone asked for, and the only ones a
+ *  standard export delivers without a pick (owner ruling on #319, 2026-12-25).
+ *  An allowlist, so a trigger nobody listed here is excluded by default.
+ *  Every value the app has written, from its git history:
+ *  - `manual`: the shortcut, the palette, a marker
+ *  - `paste`: a clipboard image
+ *  - `api`: `POST /api/screenshot`
+ *  - `periodic`: the timer (this change, and before 2026-11-18)
+ *  - `command`, `idle`: on command end and on idle, before 2026-11-18
+ *  - `mcp`: the app-hosted MCP server, 2026-07-28 to 2026-08-23 (an agent's
+ *    request, not the operator's) */
+export const DELIBERATE_SCREENSHOT_TRIGGERS: readonly string[] = ['manual', 'paste', 'api']
+
+/** A file the screenshot agent wrote for a trigger outside
+ *  `DELIBERATE_SCREENSHOT_TRIGGERS` (it names every file `<ts>_<trigger>.jpg`
+ *  or `<ts>_<trigger>-<n>.jpg`, `<ts>` an ISO time with `:` and `.` as `-`).
+ *  Owner ruling 2026-12-25 §3 and on #319: such a file leaves only with a
+ *  delivered row that names it, never as an unattributed file — one written
+ *  after the export's snapshot, or left by a crash between the write and the
+ *  row, has no row that delivers it. A name of that shape with an unknown
+ *  trigger is excluded too; a name of another shape is not the agent's and is
+ *  judged as before. */
+export function isAutomaticShotFile(name: string): boolean {
+  const m = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_([a-z]+)(-\d+)?\.jpg$/.exec(name)
+  return m !== null && !DELIBERATE_SCREENSHOT_TRIGGERS.includes(m[1])
+}
+
+/** A screenshot nobody asked for: a file name `isAutomaticShotFile` knows, or
+ *  a trigger outside
+ *  `DELIBERATE_SCREENSHOT_TRIGGERS`, anything that is not a string included.
+ *  A row with no trigger at all is judged as before: every revision of the
+ *  app's writer stores one (from 158600f0 on), so such a row was posted by an
+ *  outside tool to `POST /api/events`, the same act as `api`. */
+export function isAutomaticScreenshot(row: DeliveryRow): boolean {
+  if (kindOf(row)?.export.attachment !== 'screenshot') return false
+  // The file's name is the agent's and outweighs the row's own trigger, so a
+  // row that says `manual` over a periodic file cannot deliver it (security
+  // review of 655eecd9, Low 4).
+  for (const v of [row.data.filename, row.data.filePath]) {
+    if (typeof v === 'string' && isAutomaticShotFile(v.split(/[\\/]/).pop() ?? '')) return true
+  }
+  if (row.data.trigger === undefined || row.data.trigger === null) return false
+  return !(typeof row.data.trigger === 'string' && DELIBERATE_SCREENSHOT_TRIGGERS.includes(row.data.trigger))
 }
 
 /** A derived row: one the pipeline made from another (a companion, a loot row),

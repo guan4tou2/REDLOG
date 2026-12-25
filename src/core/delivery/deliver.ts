@@ -109,6 +109,10 @@ export interface DeliveryRequest<R extends DeliverableRow> {
    *  for rows that are delivered. */
   replacementsOf: (id: string) => Replacements
   redact?: DeliveryMask
+  /** The ids of a `picked` export (#322's evidence basket): the operator
+   *  pinned each one, and a pin is a pick of an automatic screenshot (lead
+   *  decision on #319). Only that; every other judgement stands. */
+  pinnedIds?: ReadonlySet<string>
 }
 
 export type DeliveryMask = <R extends DeliverableRow>(row: R) => R
@@ -154,6 +158,11 @@ export interface DeliverySummary {
   /** Delivered rows that are in scope by judgement (`in-scope`) and whose target
    *  is one of this machine's own addresses (D39). Present only when above 0. */
   localInScope?: number
+  /** Of the withheld rows, the automatic screenshots nobody picked (owner ruling
+   *  2026-12-25 §3); they are also in `withheld.operatorExcluded`. Present only
+   *  when above 0. In memory and in the export preview only: the bundle's
+   *  manifest keeps its four withheld counts. */
+  automaticScreenshots?: number
   redacted: number
   tiers: Record<EventTier, { delivered: number; withheld: WithheldCounts }>
   marks: MarkSummary
@@ -193,6 +202,7 @@ function summarise(
   includedOutOfScope: number,
   deliveredByDecision: number,
   localInScope: number,
+  automaticScreenshots: number,
   redacted: number,
   marks: MarkSummary,
   deliveredIds: readonly string[],
@@ -211,6 +221,7 @@ function summarise(
     includedOutOfScope,
     deliveredByDecision,
     ...(localInScope > 0 ? { localInScope } : {}),
+    ...(automaticScreenshots > 0 ? { automaticScreenshots } : {}),
     redacted,
     tiers,
     marks,
@@ -236,7 +247,8 @@ export function deliveryContext<R extends DeliverableRow>(request: DeliveryReque
     marks: resolution,
     targetOf,
     ruleOf: request.rules && resolveRules(request.rules, request.scope, request.snapshot, targetOf),
-    sourceOf: (id) => byId.get(id)
+    sourceOf: (id) => byId.get(id),
+    ...(request.pinnedIds ? { isPinned: (id: string) => request.pinnedIds!.has(id) } : {})
   }
 }
 
@@ -249,6 +261,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
   let includedOutOfScope = 0
   let deliveredByDecision = 0
   let localInScope = 0
+  let automaticScreenshots = 0
   // Asked once: with no local address in scope, no row below can be an in-scope
   // local row, and the target of each delivered row is not resolved a second time.
   const countLocal = scopeListsLocalTraffic(request.scope.targets)
@@ -279,6 +292,7 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
 
     const withheld: WithheldReason = state.state === 'withhold' ? state.reason : 'unanswered'
     countWithheld(tiers[row.tier].withheld, withheld)
+    if (state.state === 'withhold' && 'automatic' in state) automaticScreenshots += 1
     // A logged row has no chain position to hold (FR-042 item 5).
     if (row.tier === 'logged') continue
     stubIds.push(row.id)
@@ -292,5 +306,5 @@ export function* deliver<R extends DeliverableRow>(request: DeliveryRequest<R>):
     yield stub
   }
 
-  yield summarise(tiers, includedOutOfScope, deliveredByDecision, localInScope, redacted, context.marks.summary, deliveredIds, stubIds)
+  yield summarise(tiers, includedOutOfScope, deliveredByDecision, localInScope, automaticScreenshots, redacted, context.marks.summary, deliveredIds, stubIds)
 }
