@@ -197,9 +197,9 @@ class Session:
         else:
             self.read_until_marker(label="startup")
 
-    def read_until_marker(self, label):
+    def read_until_marker(self, label, timeout=None):
         expected = self.marker + ":" + str(self.sequence) + " "
-        deadline = time.time() + self.timeout
+        deadline = time.time() + (timeout or self.timeout)
         while expected not in self.buffer:
             if time.time() > deadline:
                 raise TimeoutError("no prompt after " + label)
@@ -274,6 +274,8 @@ class Session:
     #       `\u001a` is Ctrl-Z, delivered through the pty's own line
     #       discipline, so the kernel turns it into SIGTSTP exactly as a
     #       keyboard would.
+    #   {"raw": "\u0003", "resendEvery": 2}
+    #       the same, sent again every 2 s while no prompt comes.
     #   {"peer": {"port": 4444, "send": "hi\n", "hold": 0.5}}
     #       connect to a port from OUTSIDE the terminal — the other end of a
     #       reverse shell — send something, hold, hang up.
@@ -417,9 +419,28 @@ class Session:
             out = self.read_until_text(spec["until"], spec["line"], spec.get("timeout"))
             return spec["line"], strip_ansi(out)
         if "raw" in spec:
+            label = "raw " + repr(spec["raw"])
+            every = spec.get("resendEvery")
+            if every:
+                # Sent again while no prompt comes, up to the step's timeout.
+                # Bash 5 can lose a keyboard SIGINT that lands while a DEBUG
+                # trap runs (see bash-auto-capture-jobs.pty.test.ts); a second
+                # one is acted on, as an operator's second Ctrl-C would be.
+                deadline = time.time() + self.timeout
+                sends = 0
+                while True:
+                    os.write(self.master, spec["raw"].encode("utf-8"))
+                    sends += 1
+                    try:
+                        out = self.read_until_marker(label=label, timeout=min(every, max(0.1, deadline - time.time())))
+                        break
+                    except TimeoutError:
+                        if time.time() >= deadline:
+                            raise TimeoutError("no prompt after %s, sent %d times" % (label, sends))
+                return label, strip_ansi(out)
             os.write(self.master, spec["raw"].encode("utf-8"))
-            out = self.read_until_marker(label="raw " + repr(spec["raw"]))
-            return "raw " + repr(spec["raw"]), strip_ansi(out)
+            out = self.read_until_marker(label=label)
+            return label, strip_ansi(out)
         if "peer" in spec:
             peer = spec["peer"]
             sock = socket.create_connection((peer.get("host", "127.0.0.1"), peer["port"]), timeout=5)

@@ -121,6 +121,14 @@ RedLog 連不上時，指令仍可執行。已有專案身分的指令事件可�
 輸出 relay，指令照常在終端顯示輸出。無法送達的事件不會暫存，終端會顯示提示。
 不明身分或其他專案的暫存不會歸到目前專案。
 
+**Bash 5 的 `Ctrl-C` 偶爾要按兩次。** 只要 Bash 設了 DEBUG trap（RedLog 的 hook，
+或 bash-preexec 這類工具），Bash 5 在只跑內建指令的迴圈裡（例如 `while :; do :; done`），
+偶爾會不理會一次 `Ctrl-C`，迴圈繼續跑；再按一次就會中斷。這是 Bash 本身的行為，
+RedLog 不能在保留 DEBUG trap 的情況下避開。實測（2026-12-26，macOS，PTY 內的純
+Bash，沒有載入 hook，只設 `trap : DEBUG`，在迴圈中隨機時間點送出 `Ctrl-C`）：
+Bash 5.2.37 兩輪各 200 次中，分別有 9 次與 11 次沒有中斷；第二次 `Ctrl-C` 每次都中斷了迴圈。
+沒有 DEBUG trap 時 200 次中 0 次。macOS 內建的 Bash 3.2.57 有 trap 時 200 次中也是 0 次。
+
 ### 4. HTTP 擷取
 開啟專案不會啟動 HTTP 擷取。到 設定 ▸ 瀏覽器與 HTTP 擷取 按「啟動 HTTP 擷取」，App 才會啟動
 掛著 RedLog addon 的本機 mitmproxy；缺少工具、埠被占用或啟動失敗會顯示原因。「啟動擷取瀏覽器」
