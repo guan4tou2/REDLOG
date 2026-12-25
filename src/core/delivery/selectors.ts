@@ -38,6 +38,7 @@
 import { activityClassification, operationKey } from '../activity-projection'
 import type { JudgingData } from './judging-row'
 import { KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
+import { isContentFreeGap } from '../gap-contract'
 
 // plan.md 「資料形狀」. Closed union.
 export type Selector =
@@ -251,6 +252,14 @@ export function isDeliveryMark(row: SelectorRow): boolean {
 export function isSigningKeyChange(row: SelectorRow): boolean {
   return isSystemRow(row) && row.data.subtype === KEY_CHANGE_SUBTYPE
     && keyChangeShapeProblem(row.data as Record<string, unknown>) === null
+}
+
+/** #4, owner decision 2026-12-25: a capture gap is always exported, never
+ *  scope-classified and never withheld by a mark. Only a row of exactly the
+ *  gap contract's content-free shape (`gap-contract.ts`); any other gap row is
+ *  judged like any other row. */
+export function isContentFreeGapRow(row: SelectorRow): boolean {
+  return isContentFreeGap(row.agentType, row.data)
 }
 
 /** Rule-change audit rows and marks accompany the evidence they describe. */

@@ -10,11 +10,11 @@
 // The formats come in two tiers (owner, 2026-12-22, #138 S5): the evidence
 // bundle and HAR are buttons in sight, the raw dumps are one select.
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { I18nProvider } from '../src/renderer/src/i18n'
-import { useContributeExport, type ViewExport } from '../src/renderer/src/lib/exportScope'
+import { OPEN_EXPORT_EVENT, useContributeExport, type ViewExport } from '../src/renderer/src/lib/exportScope'
 import { capabilitiesFor } from '../src/core/export-capabilities'
 
 type Subset = NonNullable<ExportRequest['subset']>
@@ -162,6 +162,33 @@ describe('C. the deliverables are in sight, the raw dumps behind one select', ()
     draw({ label: 'Session', request: { format: 'json', subset: { kind: 'session', projectId: 'p', anchorEventId: 'e', snapshot: SNAP } } })
     open(); await ready()
     expect(screen.queryByTestId('export-format-har')).toBeNull()
+    expect(otherOptions()).toEqual(['json', 'ndjson'])
+  })
+  it('offers Markdown for a session that says its reading, and only the session (C3.3a)', async () => {
+    const subset: Subset = { kind: 'session', projectId: 'p', anchorEventId: 'e', snapshot: SNAP }
+    draw({ label: 'Session', request: { format: 'json', subset, transcriptMode: 'commands' } })
+    open(); await ready()
+    expect(otherOptions()).toEqual(['json', 'ndjson', 'markdown'])
+    // A JSON export of the session does not carry the reading.
+    expect(resolve.mock.lastCall?.[0]).not.toHaveProperty('transcriptMode')
+    format('markdown'); await ready()
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'markdown', subset, transcriptMode: 'commands' })
+    expect(rangeValue()).toBe('current')
+    expect((screen.getByLabelText('Export range') as HTMLSelectElement).disabled).toBe(true)
+  })
+  it('opens on Markdown when the transcript\'s button asks, through the same preview', async () => {
+    const subset: Subset = { kind: 'session', projectId: 'p', anchorEventId: 'e', snapshot: SNAP }
+    draw({ label: 'Session', request: { format: 'json', subset, transcriptMode: 'full' } })
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_EXPORT_EVENT, { detail: { format: 'markdown' } })) })
+    await ready()
+    expect(resolve.mock.lastCall?.[0]).toMatchObject({ format: 'markdown', subset, transcriptMode: 'full' })
+    expect((screen.getByLabelText('Other formats') as HTMLSelectElement).value).toBe('markdown')
+  })
+  it('does not open on Markdown for a view that is not one session', async () => {
+    draw()
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_EXPORT_EVENT, { detail: { format: 'markdown' } })) })
+    await ready()
+    expect(resolve.mock.lastCall?.[0]).not.toMatchObject({ format: 'markdown' })
     expect(otherOptions()).toEqual(['json', 'ndjson'])
   })
   it('picks a raw dump in one step, with neither button left pressed', async () => {

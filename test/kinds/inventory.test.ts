@@ -42,7 +42,10 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // written by signing-key-change.ts. 130 -> 131.
 // Spec 080: `system:raw_transcripts_approved`, the operator's approval of AI
 // transcripts for one export, written by raw-transcripts.ts. 131 -> 132.
-const KIND_COUNT = 132
+// #4: `system:capture_source_down` / `system:capture_source_up`, a source
+// that stopped recording and came back, written by the file watcher
+// (file-watcher.ts recordSource). 132 -> 134.
+const KIND_COUNT = 134
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {
