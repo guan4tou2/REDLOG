@@ -45,6 +45,12 @@ const KIND_RE = /^[a-z0-9_]{1,64}:[A-Za-z0-9_.*-]{0,64}$/
  *  after a rotation. */
 export const ROTATION_GRACE_MS = 10 * 60 * 1000
 
+/** FR-075 (owner, 2026-12-25): how long after a rotation a handoff file observed
+ *  before it is still accepted under the retired generation's MAC key. Longer
+ *  than the bearer grace: a file can sit in the spool while the app is closed,
+ *  and quarantining it after 10 minutes would lose a real capture. */
+export const HANDOFF_MAC_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
 const BEARER_PREFIX = 'rlc1'
 const BEARER_RE = /^rlc1\.([A-Za-z0-9_-]{22})\.([1-9][0-9]{0,8})\.([A-Za-z0-9_-]{43})$/
 const BEARER_MAX = 128
@@ -410,18 +416,28 @@ export function verifyBearer(value: string, now = Date.now()): BearerVerdict {
 
 /** FR-075: the MAC key that authenticates a handoff file written under this
  *  credential and generation. A retired generation still counts for a file
- *  observed while it was current; a revoked credential counts for none.
+ *  observed while it was current, and only until HANDOFF_MAC_WINDOW_MS after
+ *  its retirement, measured by the receiver's clock; a revoked credential
+ *  counts for none.
  *
  *  `observedAt` must be a time the receiver establishes (when it first saw the
  *  file), not one the file states: a stated time would let a leaked old secret
- *  sign files for as long as it likes. */
-export function handoffMacKey(id: string, gen: number, observedAt: number): Buffer | null {
+ *  backdate files. */
+export function handoffMacKey(id: string, gen: number, observedAt: number, now = Date.now()): Buffer | null {
   let registry: Registry
   try { registry = readRegistry() } catch { return null }
   const entry = registry.credentials.find((e) => e.id === id)
   if (!entry || entry.revoked_at !== undefined) return null
   const generation = entry.generations.find((g) => g.gen === gen)
-  if (!generation || observedAt < generation.issued_at) return null
-  if (generation.retired_at !== undefined && !(observedAt < generation.retired_at)) return null
+  if (!generation || observedAt < generation.issued_at || observedAt > now) return null
+  // A generation that is not the current one is retired; one without a
+  // retirement time is a registry nobody here wrote, and counts for nothing.
+  if (generation.gen !== currentGeneration(entry).gen && generation.retired_at === undefined) return null
+  if (generation.retired_at !== undefined) {
+    if (!(observedAt < generation.retired_at)) return null
+    // From the rotation on only: a clock set back before it does not let an
+    // old secret sign files again (verifyBearer's grace, the same rule).
+    if (!(now >= generation.retired_at && now < generation.retired_at + HANDOFF_MAC_WINDOW_MS)) return null
+  }
   return Buffer.from(generation.mac_key, 'hex')
 }
