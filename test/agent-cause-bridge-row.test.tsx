@@ -43,6 +43,8 @@ describe('the cause bridge row', () => {
     const row = await screen.findByTestId('agent-cause-bridge')
     expect(row.getAttribute('data-state')).toBe('loading')
     expect(toggle().disabled).toBe(true)
+    // The row asks one microtask after it renders; resolve that request, not the placeholder.
+    await waitFor(() => expect(status).toHaveBeenCalled())
     resolve(OFF)
     await waitFor(() => expect(row.getAttribute('data-state')).toBe('off'))
     expect(toggle().checked).toBe(false)
