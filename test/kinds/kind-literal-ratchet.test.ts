@@ -166,7 +166,11 @@ const ROOT = path.join(__dirname, '..', '..')
 // C3.3a: the session Markdown export reads a delivered row by its kind to
 // write it as a turn, a tool call or a command (session-markdown.ts kindOf).
 // agent +2, 295 -> 297.
-const AGENT_BASELINE = 297
+// #328: a built-in terminal replay read by time starts at the previous
+// command_end of its recording (event-queries.ts
+// queryPreviousBuiltinCommandEndAt), found by rowid range in SQL; the registry
+// has no SQL to offer instead. agent +1, 297 -> 298.
+const AGENT_BASELINE = 298
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
 // #4: the HAR export reads a stream's completion from the rows it exports,
@@ -179,7 +183,8 @@ const AGENT_BASELINE = 297
 // Spec 077 T061: delivery reads pivot setups with tunnelsInCommand, and
 // pivot-detector.ts is deleted with its `socks_up` / `agent_connect`. 333 -> 331.
 // Spec 080 adds one (see above): 331 -> 332.
-const SUBTYPE_BASELINE = 332
+// #328 adds one (see above): 332 -> 333.
+const SUBTYPE_BASELINE = 333
 const TABLE_BASELINE = 31
 
 type Counter = 'agent' | 'subtype'

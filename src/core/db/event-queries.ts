@@ -921,12 +921,24 @@ export function queryEventById(id: string): RedLogEvent | null {
 /** A pane can have many recordings in the same project. Resolve the exact
  * recording identity, never whichever pane start happens to fit a page. */
 export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEvent | null {
-  const row = getReadonlyDB().prepare(`SELECT * FROM events
+  const row = getReadonlyDB().prepare(`SELECT *, rowid AS _row FROM events
     WHERE agent_type = 'shell' AND subtype = 'session_start'
       AND ${builtinTerminalRecordingSql()}
       AND json_extract(data, '$.recordingId') = ?
     ORDER BY rowid DESC LIMIT 1`).get(recordingId) as Record<string, unknown> | undefined
   return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
+/** The time of the command end stored last before `beforeRow` in one
+ *  built-in terminal recording, after its start at `afterRow` (#328): where a
+ *  replay read by time must begin, so it never takes in the command before. */
+export function queryPreviousBuiltinCommandEndAt(recordingId: string, afterRow: number, beforeRow: number): number | null {
+  const row = getReadonlyDB().prepare(`SELECT timestamp FROM events
+    WHERE rowid > ? AND rowid < ? AND agent_type = 'shell' AND subtype = 'command_end'
+      AND json_extract(data, '$.source') = 'builtin-terminal'
+      AND json_extract(data, '$.recordingId') = ?
+    ORDER BY rowid DESC LIMIT 1`).get(afterRow, beforeRow, recordingId) as { timestamp: number } | undefined
+  return row ? row.timestamp : null
 }
 
 export function queryBuiltinTerminalSessions(): RedLogEvent[] {

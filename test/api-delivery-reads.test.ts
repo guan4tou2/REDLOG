@@ -284,6 +284,39 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect(fs.readFileSync(cast, 'utf8')).toContain(canary)
   })
 
+  // #328: an end with no byte range is read by time. The window stops at the
+  // previous command's end in the same recording, so it never takes in that
+  // command's output, which may be withheld.
+  const timedReplay = (recordingId: string, prevEndAt: (castMs: number) => number) => {
+    const cast = path.join(dir, 'casts', `${recordingId}.cast`)
+    fs.mkdirSync(path.dirname(cast), { recursive: true })
+    const castMs = Math.floor((Date.now() - 10_000) / 1000) * 1000
+    fs.writeFileSync(cast, [
+      JSON.stringify({ version: 2, timestamp: castMs / 1000, width: 80, height: 24 }),
+      JSON.stringify([1, 'o', 'PREVIOUS-COMMAND-OUTPUT\n']),
+      JSON.stringify([5, 'o', 'THIS-COMMAND-OUTPUT\n'])
+    ].join('\n') + '\n')
+    const term = { source: 'builtin-terminal', terminalId: `term-${recordingId}`, recordingId }
+    insertEvent('shell', { subtype: 'session_start', ...term, castPath: cast }, { ...OP, occurredAt: castMs })
+    insertEvent('shell', { subtype: 'command_end', ...term, command: 'cat secret', exit_code: 0, duration_sec: 1 }, { ...OP, occurredAt: prevEndAt(castMs) })
+    const end = insertEvent('shell', { subtype: 'command_end', ...term, command: 'id', exit_code: 0, duration_sec: 10 }, { ...OP, occurredAt: castMs + 6_000 })!
+    answer(end.id)
+    return call('POST', '/api/terminal/replay', { eventId: end.id })
+  }
+
+  it('POST /api/terminal/replay keeps a time-window read after the previous command\'s end', async () => {
+    const reply = await timedReplay('rec-floor', (castMs) => castMs + 2_000)
+    expect(reply.status).toBe(200)
+    expect(reply.json().text).toContain('THIS-COMMAND-OUTPUT')
+    expect(reply.json().text).not.toContain('PREVIOUS-COMMAND-OUTPUT')
+  })
+
+  it('POST /api/terminal/replay returns no output when the previous end leaves no window', async () => {
+    const reply = await timedReplay('rec-empty', (castMs) => castMs + 6_000)
+    expect(reply.status).toBe(200)
+    expect(reply.json()).toMatchObject({ text: '', bytes: 0 })
+  })
+
   it('POST /api/terminal/replay answers a withheld command_end like a missing one, and a delivered one goes on', async () => {
     const end = insertEvent('shell', {
       subtype: 'command_end', source: 'builtin-terminal', terminalId: 'term-1', recordingId: 'rec-1', command: 'whoami', exit_code: 0
