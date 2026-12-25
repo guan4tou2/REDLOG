@@ -63,8 +63,10 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
   })
   async function made(): Promise<string> {
     const r = await backup.backupProject(project.path, project, dest, { appVersion: 'test', availableBytes: plenty, now: Date.UTC(2026, 11, 25, 9, 30) })
-    if (!r.ok) throw new Error(`backup failed: ${r.reason} ${r.detail ?? ''}`)
-    return r.path
+    // Every platform, Windows included: no case here skips, so a backup that
+    // cannot be made on one (EPERM on fsync, #258) fails every test there.
+    expect(r, `backup on ${process.platform}`).toMatchObject({ ok: true })
+    return (r as { path: string }).path
   }
 
   beforeEach(() => {

@@ -82,14 +82,28 @@ async function sha256Of(file: string): Promise<string> {
   return hash.digest('hex')
 }
 
-/** Copy, hashing what was read, and sync the copy before it counts. */
+/** Copy, hashing what was read, and sync the copy before it counts. The sync
+ *  is on the handle that wrote it: Windows refuses FlushFileBuffers on a
+ *  handle opened only for reading (EPERM), which is what reopening with 'r'
+ *  gave. */
 async function copyHashed(from: string, to: string): Promise<string> {
   const hash = crypto.createHash('sha256')
   fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
-  await pipeline(fs.createReadStream(from), hasher(hash), fs.createWriteStream(to, { flags: 'wx', mode: 0o600 }))
-  const fd = fs.openSync(to, 'r')
-  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+  const fd = fs.openSync(to, 'wx', 0o600)
+  try {
+    await pipeline(fs.createReadStream(from), hasher(hash), fs.createWriteStream('', { fd, autoClose: false }))
+    fs.fsyncSync(fd)
+  } finally { fs.closeSync(fd) }
   return hash.digest('hex')
+}
+
+/** Make a rename into `dir` durable. POSIX needs the directory itself synced;
+ *  Windows has no directory fsync (opening a directory as a file fails, and
+ *  NTFS journals its metadata), so there it is skipped. */
+function syncDir(dir: string): void {
+  if (process.platform === 'win32') return
+  const fd = fs.openSync(dir, 'r')
+  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
 
 function stamp(now: number): string {
@@ -141,7 +155,9 @@ export async function backupProject(
       files: listed, excluded, secrets: { signingKeys: 'not-included', apiToken: 'not-included' }
     }
     writePrivateFileAtomic(path.join(partial, BACKUP_MANIFEST), JSON.stringify(manifest, null, 2) + '\n')
+    syncDir(partial)
     fs.renameSync(partial, target)
+    syncDir(destParent)
     return { ok: true, path: target, files: listed.length, bytes: listed.reduce((n, f) => n + f.bytes, 0) }
   } catch (error) {
     fs.rmSync(partial, { recursive: true, force: true })
@@ -264,7 +280,9 @@ export async function restoreBackup(
       restoredAt: deps.now ?? Date.now(), from: path.resolve(backupDir), manifest
     }, null, 2) + '\n')
     if (fs.existsSync(target)) throw new Error(`${target} appeared during the restore`)
+    syncDir(partial)
     fs.renameSync(partial, target)
+    syncDir(deps.projectsRoot)
   } catch (error) {
     fs.rmSync(partial, { recursive: true, force: true })
     return { ok: false, reason: 'failed', detail: (error as Error).message }
