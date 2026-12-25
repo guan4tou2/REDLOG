@@ -10,6 +10,8 @@ process.env.HOME = FAKE_HOME
 process.env.USERPROFILE = FAKE_HOME
 
 const creds = await import('../src/core/credentials')
+const { _replaceIcaclsForTests } = await import('../src/core/fs-acl')
+const { installIcaclsRecorder } = await import('./helpers/icacls')
 const DIR = path.join(FAKE_HOME, '.redlog', 'credentials')
 const REGISTRY = path.join(DIR, 'registry.json')
 const posix = process.platform !== 'win32'
@@ -169,20 +171,47 @@ describe('source credentials', () => {
     expect(fs.existsSync(lock)).toBe(false)
   })
 
-  it.skipIf(!posix)('narrows a wider credentials directory and refuses a symlink in its place', () => {
-    fs.mkdirSync(DIR, { recursive: true, mode: 0o755 })
-    fs.chmodSync(DIR, 0o755)
-    creds.issueCredential({ producer: 'shell' })
-    expect(mode(DIR)).toBe(0o700)
-    fs.rmSync(DIR, { recursive: true, force: true })
-    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cred-elsewhere-'))
+  it('locks the credentials directory down before any secret is written into it', () => {
+    if (posix) {
+      // POSIX: a wider existing directory is narrowed to 0700, and a symlink in
+      // its place is refused without writing through it.
+      fs.mkdirSync(DIR, { recursive: true, mode: 0o755 })
+      fs.chmodSync(DIR, 0o755)
+      creds.issueCredential({ producer: 'shell' })
+      expect(mode(DIR)).toBe(0o700)
+      fs.rmSync(DIR, { recursive: true, force: true })
+      const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cred-elsewhere-'))
+      try {
+        fs.symlinkSync(elsewhere, DIR)
+        expect(() => creds.issueCredential({ producer: 'shell' })).toThrow(/not a directory/)
+        expect(fs.readdirSync(elsewhere)).toEqual([])
+      } finally {
+        fs.rmSync(DIR, { force: true })
+        fs.rmSync(elsewhere, { recursive: true, force: true })
+      }
+      return
+    }
+    // Windows: mode bits do nothing; icacls does (test/helpers/icacls.ts records
+    // the calls; test/fs-acl.test.ts proves what they do to NTFS). The directory
+    // gets the owner-only inheritable grant while it is still empty, so the
+    // temp files holding the secret inherit it; then each file is restricted.
+    const seen: Array<{ target: string; rights: string; dirHeld: string[] }> = []
+    _replaceIcaclsForTests((args) => {
+      seen.push({ target: args[0], rights: args[3], dirHeld: fs.existsSync(DIR) ? fs.readdirSync(DIR) : [] })
+    })
     try {
-      fs.symlinkSync(elsewhere, DIR)
-      expect(() => creds.issueCredential({ producer: 'shell' })).toThrow(/not a directory/)
-      expect(fs.readdirSync(elsewhere)).toEqual([])
+      creds.issueCredential({ producer: 'shell' })
+      const user = process.env.USERNAME
+      expect(seen[0]).toEqual({ target: DIR, rights: `${user}:(OI)(CI)(F)`, dirHeld: [] })
+      expect(seen.map((c) => c.target)).toEqual(expect.arrayContaining([REGISTRY, creds.credentialFilePath('shell')]))
+      expect(seen.filter((c) => c.target !== DIR).every((c) => c.rights === `${user}:(F)`)).toBe(true)
+      // A failed restriction stops the issue: no credential file is left behind.
+      fs.rmSync(DIR, { recursive: true, force: true })
+      _replaceIcaclsForTests(() => { throw new Error('icacls failed') })
+      expect(() => creds.issueCredential({ producer: 'shell' })).toThrow(/icacls failed/)
+      expect(fs.existsSync(creds.credentialFilePath('shell'))).toBe(false)
     } finally {
-      fs.rmSync(DIR, { force: true })
-      fs.rmSync(elsewhere, { recursive: true, force: true })
+      installIcaclsRecorder()
     }
   })
 
