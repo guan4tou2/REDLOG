@@ -166,4 +166,6 @@ export function restrictRedlogHome(home: string = os.homedir()): void {
 
   restrictTree(path.join(root, 'pending'))
   restrictTree(path.join(root, 'inflight'))
+  // The shell hooks' outboxes (#25): originals waiting for their sender.
+  restrictTree(path.join(root, 'outbox'))
 }
