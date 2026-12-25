@@ -2,7 +2,7 @@ import crypto from 'crypto'
 import type Database from 'better-sqlite3'
 import { eventBus } from '../event-bus'
 import os from 'os'
-import { getDB, dbEngagement } from './index'
+import { getDB, dbEngagement, dbReadOnly } from './index'
 import { monotonicNs, getNtpOffsetMs } from '../clock'
 import { signEvent } from '../signing'
 import { storeRaw, type RawRef } from '../raw-store'
@@ -484,6 +484,13 @@ export function insertEvent(
   data: Record<string, unknown>,
   opts?: InsertOpts
 ): RedLogEvent | null {
+  // Spec 073 FR-032: an archived project's session writes no row, of any kind,
+  // `system` and `marker` included. Before everything else, so nothing (a raw
+  // sidecar, a cache) is touched on the way to SQLite's own refusal.
+  if (dbReadOnly()) {
+    console.warn(`[db] refused a ${agentType} row: project-archived, the open project is read-only`)
+    return null
+  }
   // Pause enforcement stays at the front door for BOTH tiers. See the
   // block comment below (previously the head of this function) for why
   // `system`/`marker` are exempt and why the gate lives here instead of

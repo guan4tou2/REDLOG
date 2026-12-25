@@ -5,7 +5,7 @@ import fs from 'fs'
 import { ingestEvent } from '../../core/ingest'
 import { noteCaptureError, clearCaptureError, type CapturePrerequisite } from '../../core/capture-health'
 import { currentScreenRecording } from './capture-prerequisites'
-import { getProjectDir, dbGeneration } from '../../core/db/index'
+import { getProjectDir, dbGeneration, dbReadOnly } from '../../core/db/index'
 import type { ProjectIdentity } from '../../core/project-runtime'
 
 /** How long a frame held at the moment of a shortcut stays usable. */
@@ -191,7 +191,8 @@ export class ScreenshotAgent {
 
   async captureNow(trigger: string, causeEventId?: string, opts: CaptureOptions = {}): Promise<string | null> {
     const identity = this.identity
-    if (!identity?.operatorId) return null
+    // Spec 073 FR-032: an archived project's session writes no file.
+    if (!identity?.operatorId || dbReadOnly()) return null
     // Every capture is one someone asked for — `manual` (shortcut, palette,
     // marker) or `api` (POST /api/screenshot); ruling 7 removed the timed and
     // command-end ones. So it always lands: not skipped because the screen

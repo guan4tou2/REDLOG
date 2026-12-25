@@ -15,7 +15,7 @@ import { redactFields } from '../../core/redaction'
 import { amendMarker } from '../../core/marker-amend'
 import { resolveContainedFile } from '../../core/contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, MARKER_TEXT_FIELDS, capMarkerText } from '../../core/marker-text'
-import { getProjectDir as getOpenProjectDir } from '../../core/db/index'
+import { getProjectDir as getOpenProjectDir, dbReadOnly } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
 import type { ScreenshotAgent } from '../services/screenshot-agent'
 
@@ -73,6 +73,8 @@ export function deleteScreenshotFile(
   ids: { engagementId: string | null; operatorId: string | null }
 ): { ok: true } | { ok: false; error: string } {
   if (typeof eventId !== 'string' || !eventId || typeof filePath !== 'string' || !filePath) return { ok: false, error: 'invalid request' }
+  // Spec 073 FR-032: nothing in an archived project is deleted.
+  if (dbReadOnly()) return { ok: false, error: 'project-archived' }
   const screenshotDir = path.join(getOpenProjectDir(), 'screenshots')
   const event = queryEventById(eventId)
   const recorded = event?.agentType === 'screenshot' && typeof event.data?.filePath === 'string' ? event.data.filePath : null

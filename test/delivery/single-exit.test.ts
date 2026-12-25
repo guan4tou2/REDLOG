@@ -258,8 +258,8 @@ const BARREL = 'src/core/db/events.ts'
  *  asserted to cover every value export, so a new export has to be placed. */
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
-    reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'initDB', 'closeDB', 'getProjectDir']
+    reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB', 'openArchivedProjectDB'],
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'initDB', 'closeDB', 'getProjectDir']
   },
   'src/core/http-body-store.ts': {
     reads: ['readBody', 'readBodyForDelivery'],
@@ -1422,6 +1422,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'plugins:testSample': 'no-event-content:runs the loot rules over text the caller supplies; the response is the matches',
   'plugins:uninstallOfficialAgent': 'no-event-content:removes an official AI integration; the response is the uninstall result',
   'project:active': 'no-event-content:the open project\'s id, name and creation time',
+  'project:archive': 'no-event-content:archives a closed project; the response is its index entry',
   'project:availableBytes': 'no-event-content:free space in bytes or null when unknown',
   'project:canRestoreIndex': 'no-event-content:whether the local project list backup can be restored',
   'project:close': 'no-event-content:closes the open project; the response is a boolean',
@@ -1432,6 +1433,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:rename': 'no-event-content:renames a project; the response is the renamed project',
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
+  'project:unarchive': 'no-event-content:unarchives a closed project; the response is its index entry',
   'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
   'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',

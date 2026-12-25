@@ -21,6 +21,7 @@ import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
 import type { RedLogEvent } from './db/event-types'
+import { isProjectArchived } from './project-archive'
 
 export const ARTIFACTS_DIR = 'artifacts'
 /** Default ceiling for one added file. A bundle is meant to be sent. */
@@ -83,6 +84,8 @@ export function addArtifact(
   options: { maxBytes?: number; refuseEmpty?: boolean } = {}
 ): AddArtifactResult {
   const originalPath = path.resolve(sourcePath)
+  // Spec 073 FR-032: nothing is copied into an archived project.
+  if (isProjectArchived(projectDir)) return { ok: false, error: 'copy-failed', originalPath, detail: 'project-archived' }
   const maxBytes = options.maxBytes ?? DEFAULT_ARTIFACT_MAX_BYTES
   let stat: fs.Stats
   try { stat = fs.statSync(originalPath) } catch (e) {

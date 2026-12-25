@@ -11,6 +11,8 @@
 
 import { loadConfig, readConfigRevision, saveConfig, setLegacyPackPluginState, type RedLogConfig } from '../core/config'
 import { applyConfigPatch, diffConfig, sameConfigValue, validateConfigPatch, type ConfigSaveResult } from '../core/config-patch'
+import { isProjectArchived } from '../core/project-archive'
+import { ProjectArchivedError } from '../core/project-archive-marker'
 import type { ProjectContext } from '../core/project-runtime'
 import type { ConfigApplyRequest } from './config-apply'
 import { isDisabled as isPluginDisabled } from '../core/plugins/state'
@@ -57,6 +59,9 @@ export function createConfigStore(deps: ConfigStoreDeps): ConfigStore {
     const projectDir = deps.projectDir()
     const identity = deps.identity()
     if (!projectDir || !identity) return { ok: false, reason: 'no-project' }
+    // Spec 073 FR-032: an archived project's settings are neither written nor
+    // applied; nothing below may run, not even a no-op save's apply.
+    if (isProjectArchived(projectDir)) return { ok: false, reason: 'project-archived' }
     const disk = loadConfig(projectDir)
     // A page is bound to the project it was loaded from. Settings flushes a
     // pending write when it unmounts, and the operator may have switched
@@ -98,6 +103,7 @@ export function createConfigStore(deps: ConfigStoreDeps): ConfigStore {
       return result.ok
     },
     commit(projectDir, next, how) {
+      if (isProjectArchived(projectDir)) throw new ProjectArchivedError('writing config.yaml')
       if (how.reason !== 'create') deps.observeScope(how.diskPrev, how.identity)
       const revision = saveConfig(projectDir, next)
       if (how.reason !== 'create') deps.apply({ reason: how.reason, identity: how.identity, next, diskPrev: how.diskPrev })

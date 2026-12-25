@@ -194,6 +194,14 @@ export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { o
   const [markers, setMarkers] = useState<RedLogEvent[] | null>(null)
   const [markersFailed, setMarkersFailed] = useState(false)
   const [localLoading, setLocalLoading] = useState(true)
+  // Spec 073 FR-032: an archived project's session captures nothing; its
+  // capture card would describe this machine's sources, not this project.
+  const [readOnly, setReadOnly] = useState(false)
+  useEffect(() => {
+    let alive = true
+    window.redlog.project.active().then((p) => { if (alive) setReadOnly(p?.readOnly === true) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
   // Fixed since §5.3 — no state, no subscription. It was both when the
   // sidebar could be dragged.
   const shortcutOrder = currentShortcutOrder()
@@ -287,7 +295,8 @@ export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { o
           merely true now. Renders nothing when nothing is wrong. */}
       <DashboardIssues onNavigate={onNavigate} />
 
-      {capture && (
+      {readOnly && <p data-testid="capture-read-only" className="text-sm text-redlog-text-dim">{t('capture.readOnly')}</p>}
+      {!readOnly && capture && (
         <CaptureHealthCard
           capture={capture}
           unknown={unknown}
@@ -297,7 +306,7 @@ export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { o
           onSetup={(page) => onNavigate(settingsTarget(page))}
         />
       )}
-      {!capture && (
+      {!readOnly && !capture && (
         <>
           {/* The first read failed: there is no card to put the line in. */}
           {unknown && <p data-testid="capture-unknown" className="text-xs text-redlog-text-dim">{unknown}</p>}

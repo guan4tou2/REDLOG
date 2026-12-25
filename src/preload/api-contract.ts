@@ -32,6 +32,8 @@ export interface ProjectMeta {
   lastOpened: number
   path: string
   dbSize?: number
+  /** Spec 073 FR-031: set while the project is archived. */
+  archivedAt?: number
 }
 
 export interface ExportSnapshot {
@@ -241,11 +243,15 @@ export interface RedLogAPI {
     canRestoreIndex: () => Promise<boolean>
     restoreIndex: () => Promise<boolean>
     create: (name: string, initialConfig?: Partial<RedLogConfigPartial>) => Promise<ProjectMeta>
-    open: (id: string) => Promise<ProjectMeta | null>
+    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | null>
     delete: (id: string) => Promise<boolean>
-    active: () => Promise<{ id: string; name: string; createdAt: number } | null>
+    /** `readOnly` is the session of an archived project (Spec 073 FR-032). */
+    active: () => Promise<{ id: string; name: string; createdAt: number; readOnly?: boolean } | null>
     close: () => Promise<boolean>
     rename: (id: string, name: string) => Promise<{ ok: boolean; name?: string; error?: string }>
+    /** Spec 073 FR-031: only a project that is not open; null is the refusal. */
+    archive: (id: string) => Promise<ProjectMeta | null>
+    unarchive: (id: string) => Promise<ProjectMeta | null>
   }
   ip: {
     getStatus: () => Promise<IPStatus>
