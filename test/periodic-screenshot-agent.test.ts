@@ -18,7 +18,9 @@ const h = vi.hoisted(() => ({
   grabs: 0,
   /** The 9×8 BGRA bitmap the next frame downsamples to, and its JPEG byte. */
   bitmap: Buffer.alloc(288, 1),
-  jpegByte: 7
+  jpegByte: 7,
+  /** Pause recording while the next grab is in flight. */
+  pauseDuringGrab: false
 }))
 const image = (): Record<string, unknown> => {
   const self: Record<string, unknown> = {
@@ -34,7 +36,7 @@ vi.mock('electron', () => ({
     getDisplayNearestPoint: () => ({ id: 1, size: { width: 1920, height: 1080 } }),
     getAllDisplays: () => [{}]
   },
-  desktopCapturer: { getSources: async () => { h.grabs += 1; return [{ thumbnail: image(), display_id: '1' }] } }
+  desktopCapturer: { getSources: async () => { h.grabs += 1; if (h.pauseDuringGrab) h.paused = true; return [{ thumbnail: image(), display_id: '1' }] } }
 }))
 vi.mock('../src/core/ingest', () => ({
   ingestEvent: (type: string, data: Record<string, unknown>, opts: Record<string, unknown>) => {
@@ -81,7 +83,7 @@ describe('periodic screenshots', () => {
   beforeEach(() => {
     // The interval only: the capture's own awaits and file writes run for real.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    h.events = []; h.paused = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
+    h.events = []; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
     h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-'))
   })
   afterEach(() => { vi.useRealTimers(); fs.rmSync(h.dir, { recursive: true, force: true }) })
@@ -127,6 +129,23 @@ describe('periodic screenshots', () => {
     h.paused = false
     await tick(30_000)
     expect(periodicEvents()).toHaveLength(1)
+    agent.stop()
+  })
+
+  // Security review of C1.5: a pause pressed while the screen is being
+  // grabbed must not leave a file behind (ingest refuses the row, and a file
+  // no row judges is what the bundle's file walk would otherwise pick up).
+  it('write no file when recording is paused while the frame is being grabbed', async () => {
+    const agent = await agentWith(ON)
+    const writes = vi.spyOn(fs.promises, 'writeFile')
+    h.pauseDuringGrab = true
+    await tick(30_000)
+    expect(writes).not.toHaveBeenCalled()
+    writes.mockRestore()
+    expect(h.grabs).toBe(1)
+    expect(h.events).toEqual([])
+    const shots = path.join(h.dir, 'screenshots')
+    expect(fs.existsSync(shots) ? fs.readdirSync(shots) : []).toEqual([])
     agent.stop()
   })
 

@@ -124,6 +124,15 @@ export function exportAttachmentDigest(projectDir: string, attachments: readonly
 
 const ID_RE = /^(screenshots|casts|http-bodies|artifacts)\/[^/\\]+$/
 
+/** A file the periodic timer wrote (`screenshot-agent.ts` names it
+ *  `<ts>_periodic.jpg` or `<ts>_periodic-<n>.jpg`). Owner ruling 2026-12-25 §3:
+ *  such a file leaves only with a delivered row that names it, never as an
+ *  unattributed file — one written after the export's snapshot, or left by a
+ *  crash between the write and the row, has no row that delivers it. */
+export function isPeriodicShotFile(name: string): boolean {
+  return /_periodic(-\d+)?\.jpg$/.test(name)
+}
+
 /** Whether `id` names an attachment path a request may exclude. */
 export function isAttachmentId(id: unknown): id is string {
   return typeof id === 'string' && ID_RE.test(id) && !id.includes('..')
@@ -434,6 +443,7 @@ export function attachmentListingFold(): AttachmentListingFold {
     const shotFiles = new Set(fs.existsSync(shotsDir) ? fs.readdirSync(shotsDir) : [])
     for (const name of new Set([...(options.bounded ? [] : shotFiles), ...shotTargets.keys()])) {
       if (options.withheld?.screenshots.has(name)) continue
+      if (!shotTargets.has(name) && isPeriodicShotFile(name)) continue
       const id = `screenshots/${name}`
       const targets = shotTargets.get(name) ?? new Set<string>()
       const bytes = sizeOf(path.join(shotsDir, name))

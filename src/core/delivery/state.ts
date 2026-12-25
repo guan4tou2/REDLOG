@@ -74,6 +74,11 @@ export interface MarkSummary {
 
 export interface MarkResolution {
   effectOn(row: DeliveryRow): MarkEffect
+  /** The mark in effect on this row is a `deliver` mark that names it by id:
+   *  the operator picked this one row (owner ruling 2026-12-25 §3). A
+   *  `producer`, `terminal`, `host` or time selector covers rows nobody looked
+   *  at one by one, so it does not count. Absent reads as false. */
+  pickedOne?(row: DeliveryRow): boolean
   summary: MarkSummary
 }
 
@@ -214,6 +219,7 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
 
   // 4. The effect of the one mark in effect, per row of each operation.
   const effectById = new Map<string, MarkEffect>()
+  const pickedIds = new Set<string>()
   for (const [key, list] of operations) {
     const effective = inEffect.get(key)
     if (effective === undefined) {
@@ -238,6 +244,9 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
     } else {
       // `deliver` applies to the rows it covers, and does not spread.
       for (const row of list) effectById.set(row.id, covers.get(row.id) === 'covers' ? 'deliver' : 'none')
+      if (mark.mark.selector?.t === 'ids') {
+        for (const row of list) if (covers.get(row.id) === 'covers') pickedIds.add(row.id)
+      }
     }
   }
 
@@ -246,6 +255,7 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
       // 5. A row this resolution has not seen is never delivered on its say-so.
       return effectById.get(row.id) ?? 'ask'
     },
+    pickedOne(row) { return pickedIds.has(row.id) && effectById.get(row.id) === 'deliver' },
     summary: { marksNotUnderstood, selectorsNotUnderstood, selectorsUnresolvable }
   }
 }
@@ -301,13 +311,32 @@ function ownState(row: DeliveryRow, systemPass: boolean, context: DeliveryContex
   // An annotation cannot withhold an audit row even if it names its id.
   const effect = isDeliveryAudit(row) ? 'none' : context.marks.effectOn(row)
   if (effect === 'withhold') return { state: 'withhold', reason: 'operator-excluded' }
+  // Owner ruling 2026-12-25 §3: a frame the timer took leaves only when the
+  // operator picked that one frame — a `deliver` mark naming its id. Not a
+  // rule, not its target's scope, not "include out of scope this time", not
+  // a mark over a producer, terminal, host or time range, and never `ask`
+  // (a mark this build cannot read included), so answering a question group
+  // cannot take it either. Checked before `ask` for that reason.
+  if (isPeriodicScreenshot(row)) {
+    if (effect !== 'deliver' || context.marks.pickedOne?.(row) !== true) {
+      return { state: 'withhold', reason: 'operator-excluded', periodic: true }
+    }
+    // Picked. The pick says "this frame is evidence", not "deliver it past
+    // the scope": a withhold rule and an out-of-scope target still hold it
+    // back, as they would a manual screenshot. It is not asked about — the
+    // pick is the answer, and asking again would ask for the same pick.
+    const rule = context.ruleOf?.(row.id)
+    if (rule?.state === 'withhold') return rule
+    const relation = context.targetOf?.(row) ?? classifyTarget(row, context.scope)
+    if (relation.relation === 'out-of-scope') {
+      return context.includeOutOfScope
+        ? { state: 'deliver', reason: 'included-this-export' }
+        : { state: 'withhold', reason: 'out-of-scope' }
+    }
+    return { state: 'deliver', reason: 'answer' }
+  }
   if (effect === 'ask') return { state: 'ask', reason: 'undetermined' }
   if (effect === 'deliver') return { state: 'deliver', reason: 'answer' }
-  // Owner ruling 2026-12-25 §3: a frame the timer took leaves only when the
-  // operator picked it — a `deliver` mark that covers it, above. Not a rule,
-  // not its target's scope, not "include out of scope this time", and never
-  // `ask`, so answering a question group cannot take it either.
-  if (isPeriodicScreenshot(row)) return { state: 'withhold', reason: 'operator-excluded', periodic: true }
   return context.ruleOf?.(row.id) ?? scopeState(row, systemPass, context)
 }
 

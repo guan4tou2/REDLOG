@@ -91,6 +91,45 @@ describe('a periodic screenshot the operator picked', () => {
   })
 })
 
+// Security review of C1.5: only a mark naming the row by id is a pick. A mark
+// the reader cannot resolve for the row (a `host` selector, a mark from a newer
+// build) would make the row `ask`, and answering the question group would then
+// deliver every frame in it at once.
+describe('only a mark naming the frame by id picks it', () => {
+  const mark = (order: number, decision: string, selector: unknown): ParsedMark =>
+    parseMark({ v: 1, decision, reason: 'answer', selector }, order)
+
+  it('a host mark the reader cannot resolve does not make it ask', () => {
+    const r = shot('p1', 'periodic', IN)
+    expect(deliveryOf(r, context([r], [mark(1, 'withhold', { t: 'host', hostSaltedSha256: 'b'.repeat(64) })]))).toEqual({ state: 'withhold', reason: 'operator-excluded', periodic: true })
+    const other = mark(1, 'deliver', { t: 'host', hostSaltedSha256: 'b'.repeat(64) })
+    expect(deliveryOf(r, context([r], [other])).state).toBe('withhold')
+  })
+
+  it('a mark this build cannot read does not make it ask', () => {
+    const r = shot('p1', 'periodic')
+    const unknown = parseMark({ v: 99, decision: 'deliver', reason: 'answer', selector: { t: 'future', x: 1 } }, 1)
+    expect(deliveryOf(r, context([r], [unknown]))).toEqual({ state: 'withhold', reason: 'operator-excluded', periodic: true })
+  })
+
+  it('a deliver mark over its producer is not a pick', () => {
+    const r = shot('p1', 'periodic')
+    expect(deliveryOf(r, context([r], [mark(1, 'deliver', { t: 'producer', producer: 'in-process', from: 0, to: null })])).state).toBe('withhold')
+  })
+
+  it('a picked frame with an out-of-scope target stays out unless this export includes out of scope', () => {
+    const r = shot('p1', 'periodic', '10.9.9.9')
+    expect(deliveryOf(r, context([r], [pick(1, 'p1')]))).toEqual({ state: 'withhold', reason: 'out-of-scope' })
+    expect(deliveryOf(r, context([r], [pick(1, 'p1')], { includeOutOfScope: true }))).toEqual({ state: 'deliver', reason: 'included-this-export' })
+  })
+
+  it('a picked frame a withhold rule covers stays out', () => {
+    const r = shot('p1', 'periodic', IN)
+    const ruleOf = (): { state: 'withhold'; reason: 'operator-excluded' } => ({ state: 'withhold', reason: 'operator-excluded' })
+    expect(deliveryOf(r, context([r], [pick(1, 'p1')], { ruleOf })).state).toBe('withhold')
+  })
+})
+
 describe('a screenshot someone asked for is judged as before', () => {
   it.each(['manual', 'paste', 'api'])('%s, in scope, is delivered', (trigger) => {
     const r = shot('m1', trigger, IN)

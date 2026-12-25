@@ -332,6 +332,9 @@ export class ScreenshotAgent {
       // With the 10s periodic timer that's not visible, but a burst (idle
       // trigger + marker + manual back-to-back) stacks into a jank spike.
       // fs.promises.writeFile off-loads the syscall to libuv's thread pool.
+      // Paused during the grab: no file. Ingest would refuse the row, and a
+      // crash before the clean-up would leave a frame no row judges.
+      if (periodic && eventBus.paused) return null
       await fs.promises.writeFile(filepath, jpeg)
       if (dbGeneration() !== opened) {
         await fs.promises.rm(filepath, { force: true }).catch(() => {})

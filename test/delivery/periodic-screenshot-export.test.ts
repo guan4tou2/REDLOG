@@ -152,6 +152,40 @@ sqlite.describe('periodic screenshots in a planned export (owner ruling 2026-12-
     expect(out.files.some((f) => f.endsWith('p1_periodic.jpg'))).toBe(false)
   })
 
+  // Security review of C1.5: the bundle copies files with no row as
+  // "unattributed". A periodic file has none when the timer wrote it after the
+  // export's snapshot, or when the app stopped between the write and the row.
+  it('a periodic file no row names stays out of a planned bundle and of the direct writer', async () => {
+    shot('manual', 'm1_manual.jpg')
+    const shots = path.join(dir, 'screenshots')
+    fs.writeFileSync(path.join(shots, 'orphan_periodic.jpg'), 'jpeg-orphan')
+    fs.writeFileSync(path.join(shots, 'orphan_periodic-2.jpg'), 'jpeg-orphan-2')
+    fs.writeFileSync(path.join(shots, 'orphan_manual.jpg'), 'jpeg-orphan-manual')
+    const planned = await exported('bundle')
+    expect(planned.files.filter((f) => f.includes('_periodic'))).toEqual([])
+    expect(planned.files.some((f) => f.endsWith('m1_manual.jpg'))).toBe(true)
+
+    const { exportBundle } = await import('../../src/core/bundle-export')
+    const direct = exportBundle('eng-1', { outRoot: path.join(dir, 'exports-direct') })
+    const names = fs.existsSync(path.join(direct.outDir, 'screenshots')) ? fs.readdirSync(path.join(direct.outDir, 'screenshots')) : []
+    expect(names.filter((f) => f.includes('_periodic'))).toEqual([])
+    // A file of another kind with no row is still carried as unattributed, as before.
+    expect(names).toContain('orphan_manual.jpg')
+  })
+
+  it('a periodic frame recorded after the snapshot is not carried by the direct writer', async () => {
+    shot('manual', 'm1_manual.jpg')
+    const { getDB } = await import('../../src/core/db/index')
+    const max = (t: string): number => (getDB().prepare(`SELECT COALESCE(MAX(rowid), 0) AS n FROM ${t}`).get() as { n: number }).n
+    const snapshot = { chainedMaxRowId: max('events'), loggedMaxRowId: max('events_logged'), takenAt: Date.now() }
+    const one = shot('periodic', 'late_periodic.jpg')
+    call('delivery:setExcluded', one, false)
+    const { exportBundle } = await import('../../src/core/bundle-export')
+    const direct = exportBundle('eng-1', { outRoot: path.join(dir, 'exports-late'), snapshot })
+    const names = fs.existsSync(path.join(direct.outDir, 'screenshots')) ? fs.readdirSync(path.join(direct.outDir, 'screenshots')) : []
+    expect(names).not.toContain('late_periodic.jpg')
+  })
+
   it('a screenshot someone asked for is not reported as periodic', () => {
     const manual = shot('manual', 'm1_manual.jpg')
     expect(call('delivery:isExcluded', manual, true)).toEqual({ excluded: false, ruleLocked: false, periodic: false })
