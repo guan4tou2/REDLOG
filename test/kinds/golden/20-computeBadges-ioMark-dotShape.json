@@ -2116,6 +2116,18 @@
     "io": null
    }
   },
+  "system:signing_key_added": {
+   "badges": [],
+   "commandOutputState": null,
+   "dotShape": {
+    "scale": 1,
+    "shape": "circle"
+   },
+   "ioMark": {
+    "fail": false,
+    "io": null
+   }
+  },
   "system:update_completed": {
    "badges": [],
    "commandOutputState": null,

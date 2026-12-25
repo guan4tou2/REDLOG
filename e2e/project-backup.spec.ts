@@ -123,3 +123,74 @@ test('backup and restore: snapshot with manifest, restore as a new project, refu
     rmSync(dest, { recursive: true, force: true })
   }
 })
+
+// Spec 073 FR-039, on the built app: a restore on a computer without the
+// operator's key (the key files removed stand in for another computer) writes
+// a chained key change signed by a new key, shows that key's fingerprint, and
+// the Evidence page names the change as not endorsed by the previous key.
+test('restore on another computer: the new key\'s fingerprint is shown, and Evidence names the unendorsed change', async ({}, testInfo) => {
+  test.setTimeout(240_000)
+  const { app, page, tmpHome } = await launchWithTempHome()
+  const dest = mkdtempSync(join(tmpdir(), 'redlog-e2e-backup-key-'))
+  const answerDialog = (dir: string): Promise<void> => app.evaluate(({ dialog }, d) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] })
+  }, dir)
+  try {
+    await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
+    const redlog = join(tmpHome, '.redlog')
+    const base = (): string => `http://127.0.0.1:${readFileSync(join(redlog, 'api-port'), 'utf8').trim()}`
+    const headers = (): Record<string, string> => ({ 'content-type': 'application/json', authorization: `Bearer ${readFileSync(join(redlog, 'api-token'), 'utf8').trim()}` })
+    const post = (command: string): Promise<Response> => fetch(`${base()}/api/events/seed`, { method: 'POST', headers: headers(), body: JSON.stringify({ agent_type: 'shell', data: { subtype: 'command_start', command, terminalId: 'bk-k', pid: 1 } }) })
+    const project = await page.evaluate(async () => {
+      const p = await window.redlog.project.create('Key Lab')
+      return { id: p.id, path: p.path }
+    })
+    for (const c of ['whoami', 'id']) expect((await post(c)).ok).toBe(true)
+    await page.evaluate(() => window.redlog.project.close())
+    await page.reload()
+    const row = page.getByTestId('project-row').filter({ has: page.getByRole('button', { name: 'Key Lab', exact: true }) })
+    await answerDialog(dest)
+    await row.locator('[data-project-actions]').click()
+    await page.getByRole('menuitem', { name: 'Back up…' }).click()
+    await expect(page.getByText('Backed up Key Lab')).toBeVisible({ timeout: 30_000 })
+    const backupDir = join(dest, readdirSync(dest)[0])
+
+    for (const locale of ['en', 'zh-TW'] as const) {
+      expect(await page.evaluate((id) => window.redlog.project.delete(id), project.id)).toBe(true)
+      // Another computer: no key for this operator.
+      rmSync(join(redlog, 'keys'), { recursive: true, force: true })
+      await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
+      await page.reload()
+      await answerDialog(backupDir)
+      await page.getByTestId('project-restore-backup').click()
+      await expect.poll(() => existsSync(join(project.path, 'restored-from.json')), { timeout: 30_000 }).toBe(true)
+      const signingKey = (JSON.parse(readFileSync(join(project.path, 'restored-from.json'), 'utf8')) as { signingKey: { kind: string; fingerprint: string; endorsed: boolean } }).signingKey
+      expect(signingKey).toMatchObject({ kind: 'added', endorsed: false })
+      expect(signingKey.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+      await expect(page.getByText(`sha256:${signingKey.fingerprint}`)).toBeVisible()
+      await shoot(page, app, `restore-key-added-${locale}`, (n) => testInfo.outputPath(n))
+    }
+
+    // The restored project's Evidence page: the change, named, with the rows after it.
+    await row.getByRole('button', { name: 'Key Lab', exact: true }).click()
+    await expect(page.getByTestId('status-bar-recording')).toBeVisible()
+    expect((await post('uname -a')).ok).toBe(true)
+    await page.locator('nav [data-view-btn="evidence"]').first().click()
+    for (const locale of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
+      await page.reload()
+      await page.locator('nav [data-view-btn="evidence"]').first().click()
+      await page.getByTestId('evidence-verify-line').getByRole('button', { name: locale === 'en' ? 'Verify' : '驗證' }).click()
+      await expect(page.getByTestId('evidence-verify-result')).toContainText(locale === 'en' ? '1 signing key change not endorsed' : '1 次簽章金鑰變更未經背書', { timeout: 30_000 })
+      await page.getByTestId('evidence-verify').getByRole('button', { name: locale === 'en' ? 'Details' : '詳情' }).click()
+      await expect(page.getByTestId('evidence-verify-details')).toContainText(locale === 'en' ? 'not endorse the change' : '沒有為這次變更背書')
+      await shoot(page, app, `evidence-key-change-${locale}`, (n) => testInfo.outputPath(n))
+    }
+  } catch (e) {
+    console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
+    throw e
+  } finally {
+    await app.close()
+    rmSync(dest, { recursive: true, force: true })
+  }
+})

@@ -316,7 +316,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       const r = res.value
       if (r.ok) {
         // Spec 073 FR-039: say when this computer's key now signs new rows.
-        const why = r.signingKey?.kind === 'added' ? t('project.restoreKeyAdded', { path: r.path }) : r.path
+        const why = r.signingKey?.kind === 'added' ? t('project.restoreKeyAdded', { path: r.path, fingerprint: r.signingKey.fingerprint }) : r.path
         toast(t('project.restoreDone', { name: r.project.name }), { type: 'success', why })
         retryList()
         setSelectedId(r.project.id)
@@ -325,7 +325,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   }
   function backupWhy(reason: string): string | undefined {
     const known = ['open', 'no-database', 'no-space', 'space-unknown', 'exists', 'not-a-backup', 'format-newer',
-      'engagement-exists', 'folder-exists', 'hash-mismatch']
+      'engagement-exists', 'folder-exists', 'hash-mismatch', 'signing-key-failed']
     return known.includes(reason) ? t(`project.backupWhy.${reason}`) : undefined
   }
 

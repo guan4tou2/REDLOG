@@ -38,7 +38,9 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // LEGACY kind in examples.ts. 139 -> 138.
 // Decision 2026-12-25 §1 (#176): ingest no longer derives the eight `pivot:*`
 // kinds; they are LEGACY kinds in examples.ts. 138 -> 130.
-const KIND_COUNT = 130
+// Spec 073 FR-039: `system:signing_key_added`, the chained signing-key change,
+// written by signing-key-change.ts. 130 -> 131.
+const KIND_COUNT = 131
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {

@@ -48,8 +48,11 @@ Exit code 3 = hash chain consistent but NOT AUTHENTICATED (nothing signed).
 Exit code 4 = attachment differs from its capture digest or is absent despite
               being listed or (v4) required by the export's omissions policy.
 Exit code 5 = differs from the export seal, or missing a required seal.
+Exit code 6 = everything verified, but a signing key changed on the chain
+              without the previous key's endorsement (Spec 073 FR-039).
 
-When several reportable outcomes apply: 1, then 4, then 5, then 2, then 3.
+When several reportable outcomes apply: 1, then 4, then 5, then 2, then 3,
+then 6. --hash-only also accepts exit 6.
 --hash-only accepts exit 3 and relaxes unsigned rows and missing signer keys.
 It still checks signatures with an available key and does not relax other errors.
 The SHA-256 fingerprint of each signer public key is printed so it can be
@@ -786,8 +789,10 @@ def _is_bound(value: Any) -> bool:
 def _parse_signer_keys(value: Any) -> List[SignerKey]:
     """`signerKeys` (Spec 073 FR-039): every key the operator signed with and
     the period it was valid, in ms of `created_at`; `validFrom` inclusive,
-    `validUntil` exclusive, null unbounded. Periods may not overlap. The same
-    rule as src/core/signer-keys.ts parseSignerKeys."""
+    `validUntil` exclusive, null unbounded. In chain order and contiguous, the
+    first unbounded before and the last unbounded after. It is a cache of the
+    chain's key-change rows and must equal them (KeyLedger). The same rule as
+    src/core/signer-keys.ts parseSignerKeys."""
     if not isinstance(value, list) or not value:
         raise ValueError("signerKeys must be a non-empty list")
     keys: List[SignerKey] = []
@@ -800,26 +805,113 @@ def _parse_signer_keys(value: Any) -> List[SignerKey]:
         if start is not None and end is not None and end <= start:
             raise ValueError("signerKeys period ends before it starts")
         keys.append((pub, start, end))
-    ordered = sorted(keys, key=lambda k: float("-inf") if k[1] is None else k[1])
-    for before, after in zip(ordered, ordered[1:]):
-        if before[2] is None or after[1] is None or after[1] < before[2]:
-            raise ValueError("signerKeys periods overlap")
+    for before, after in zip(keys, keys[1:]):
+        if before[2] is None or after[1] != before[2]:
+            raise ValueError("signerKeys periods overlap or leave a gap")
+    if keys[0][1] is not None:
+        raise ValueError("signerKeys first period has a start")
+    if keys[-1][2] is not None:
+        raise ValueError("signerKeys last period is not open")
     return keys
 
 
-def _signer_key_at(keys: List[SignerKey], at: Any) -> Optional[str]:
-    """The key valid at the row's `created_at`. A row without a numeric
-    `created_at` matches only a key valid for every row, which is every
-    operator of a bundle from before key history."""
-    number = isinstance(at, (int, float)) and not isinstance(at, bool)
-    for pub, start, end in keys:
-        if start is None and end is None:
-            return pub
-        if not number:
-            continue
-        if (start is None or at >= start) and (end is None or at < end):
-            return pub
-    return None
+KEY_CHANGE_SUBTYPE = "signing_key_added"
+
+
+def _handoff_message(operator_id: str, previous: str, public_key: str, prev_hash: Optional[str]) -> bytes:
+    """What the previous key signs to endorse its successor. The same as
+    src/core/signer-keys.ts handoffMessage."""
+    return f"redlog-signing-key-handoff/1\n{operator_id}\n{previous}\n{public_key}\n{prev_hash or ''}".encode("utf-8")
+
+
+def _is_key_change(row: Dict[str, Any], data: Any) -> bool:
+    return row.get("agent_type") == "system" and isinstance(data, dict) and data.get("subtype") == KEY_CHANGE_SUBTYPE
+
+
+def _iso_ms(at: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at // 1000)) + ".%03dZ" % (at % 1000)
+
+
+class KeyLedger:
+    """Each operator's key along the chain (Spec 073 FR-039). It starts at the
+    operator's first listed key and moves only at a key-change row. The same
+    rule as src/core/signer-keys.ts KeyLedger."""
+
+    def __init__(self, operators: Dict[str, List[SignerKey]]):
+        self.current: Dict[str, Optional[str]] = {}
+        self.derived: Dict[str, List[List[Any]]] = {}
+        self.changes: List[Dict[str, Any]] = []
+        for op, keys in operators.items():
+            first = keys[0][0] if keys else None
+            self.current[op] = first
+            self.derived[op] = [[first, None, None]] if first else []
+
+    def key_for(self, op: Any) -> Optional[str]:
+        return self.current.get(op) if isinstance(op, str) else None
+
+    def check(self, row: Dict[str, Any], data: Dict[str, Any]) -> Optional[str]:
+        op = row.get("operator_id")
+        if not isinstance(op, str) or not op:
+            return "key change names no operator"
+        pub, previous, endorsement = data.get("publicKey"), data.get("previousPublicKey"), data.get("endorsement")
+        if not isinstance(pub, str) or not pub:
+            return "key change carries no public key"
+        if data.get("fingerprint") != _pubkey_fingerprint(pub):
+            return "key change fingerprint does not match its key"
+        reason = data.get("reason")
+        if not isinstance(reason, str) or not reason:
+            return "key change carries no reason"
+        if endorsement is not None and not isinstance(endorsement, str):
+            return "key change endorsement is malformed"
+        now = self.key_for(op)
+        if previous != now:
+            return "key change does not follow the operator's current key"
+        if pub == now:
+            return "key change to the key already in use"
+        if endorsement is not None and now is None:
+            return "key change endorsed with no previous key"
+        sig = row.get("signature")
+        if not isinstance(sig, str) or not sig:
+            return "key change is not signed by its new key"
+        return None
+
+    def commit(self, row: Dict[str, Any], data: Dict[str, Any], endorsed: bool) -> Optional[str]:
+        op = row["operator_id"]
+        at = row.get("created_at")
+        if not isinstance(at, int) or isinstance(at, bool) or not _is_bound(at):
+            return "key change has no created_at to start its period"
+        periods = self.derived.setdefault(op, [])
+        if periods:
+            last = periods[-1]
+            if last[1] is not None and at <= last[1]:
+                return "key change starts before the period it ends"
+            last[2] = at
+        pub = data["publicKey"]
+        periods.append([pub, at, None])
+        previous = self.current.get(op)
+        self.current[op] = pub
+        self.changes.append({
+            "operatorId": op, "eventId": str(row.get("id")), "at": at, "fingerprint": _pubkey_fingerprint(pub),
+            "previousFingerprint": None if previous is None else _pubkey_fingerprint(previous),
+            "reason": str(data.get("reason")), "endorsed": endorsed,
+        })
+        return None
+
+    def mismatch(self, operators: Dict[str, List[SignerKey]]) -> Optional[str]:
+        names = list(dict.fromkeys(list(operators.keys()) + list(self.derived.keys())))
+        for op in names:
+            listed = [list(k) for k in operators.get(op, [])]
+            if listed != self.derived.get(op, []):
+                return f"the signing keys listed for operator {op} do not match the key changes on the chain"
+        return None
+
+
+def _key_change_line(c: Dict[str, Any]) -> str:
+    if c["previousFingerprint"] is None:
+        was = "no previous key"
+    else:
+        was = f"{'endorsed' if c['endorsed'] else 'not endorsed'} by the previous key sha256:{c['previousFingerprint']}"
+    return f"Key change       : {c['operatorId']} at {_iso_ms(c['at'])} to sha256:{c['fingerprint']}; {was}"
 
 
 def _load_operators(path: Path) -> Dict[str, List[SignerKey]]:
@@ -1142,6 +1234,11 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     line_before: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
     total = 0
     operators = read_path(bundle_dir / "operators.json", _load_operators)
+    # Spec 073 FR-039: each operator starts at its first key and follows the
+    # chain's key-change rows; operators.json's periods must equal them.
+    ledger = KeyLedger(operators or {})
+    unendorsed_now: set = set()
+    unendorsed_signed = 0
     signed_no_operators = 0
     events_mode = read_path(events_path, _file_mode, regular=False, missing=0)
     unavailable_before = len(unavailable)
@@ -1270,6 +1367,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         if row.get("signature"):
             any_signature = True
+        # Without operators.json there is no first key to follow, so a key
+        # change is a signed row that cannot be checked, as every other one.
+        key_change = operators is not None and not is_seal and not is_redaction and _is_key_change(row, _parsed_data(row))
+        # A key change is read for what it says, so it must arrive as written.
+        if key_change and (rid in redacted_ids or rid in transformed):
+            return report_failure(f"KEY CHANGE INVALID at event {rid}: the row was not delivered as written")
 
         # FR-053: a redacted row's link is checked; its hash and signature
         # cover bytes that were not delivered, so neither is checked. What was
@@ -1305,10 +1408,41 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         # Signature verification uses the same canonical payload.
         sig_b64 = row.get("signature")
-        if sig_b64:
+        if key_change:
+            change = _parsed_data(row)
+            problem = ledger.check(row, change)
+            if problem:
+                return report_failure(f"KEY CHANGE INVALID at event {rid}: {problem}")
+            op_id = row["operator_id"]
+            try:
+                sig_bytes = base64.b64decode(sig_b64, validate=True)
+            except (ValueError, TypeError):
+                sig_bytes = b""
+            if not ed_verify(change["publicKey"], canonical_strings[matched_label].encode("utf-8"), sig_bytes):
+                return report_failure(f"SIGNATURE INVALID at event {rid} (operator={op_id})")
+            endorsement = change.get("endorsement")
+            if endorsement is not None:
+                try:
+                    end_bytes = base64.b64decode(endorsement, validate=True)
+                except (ValueError, TypeError):
+                    end_bytes = b""
+                message = _handoff_message(op_id, change["previousPublicKey"], change["publicKey"], row.get("prev_hash"))
+                if not ed_verify(change["previousPublicKey"], message, end_bytes):
+                    return report_failure(f"KEY CHANGE INVALID at event {rid}: the endorsement does not verify with the previous key")
+            committed = ledger.commit(row, change, endorsement is not None)
+            if committed:
+                return report_failure(f"KEY CHANGE INVALID at event {rid}: {committed}")
+            if endorsement is None and change.get("previousPublicKey") is not None:
+                unendorsed_now.add(op_id)
+            else:
+                unendorsed_now.discard(op_id)
+            signed_ok += 1
+            fingerprint = _pubkey_fingerprint(change["publicKey"])
+            if fingerprint not in signers.setdefault(op_id, []):
+                signers[op_id].append(fingerprint)
+        elif sig_b64:
             op_id = row.get("operator_id", "")
-            pub_b64 = (_signer_key_at(operators.get(op_id, []), row.get("created_at"))
-                       if operators is not None and isinstance(op_id, str) else None)
+            pub_b64 = ledger.key_for(op_id) if operators is not None else None
             if not pub_b64:
                 if operators is not None:
                     signed_no_pubkey += 1
@@ -1321,6 +1455,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if not ed_verify(pub_b64, msg, sig_bytes):
                     return report_failure(f"SIGNATURE INVALID at event {rid} (operator={op_id})")
                 signed_ok += 1
+                if op_id in unendorsed_now:
+                    unendorsed_signed += 1
                 if is_seal:
                     seal_signature_ok = True
                 fingerprint = _pubkey_fingerprint(pub_b64)
@@ -1341,6 +1477,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         if verbose and walked % 500 == 0:
             print(f"... walked {walked} events", file=sys.stderr)
+
+    if operators is not None:
+        cache_mismatch = ledger.mismatch(operators)
+        if cache_mismatch:
+            return report_failure(f"KEY CHANGE INVALID: {cache_mismatch}")
+    unendorsed_changes = [c for c in ledger.changes if not c["endorsed"] and c["previousFingerprint"] is not None]
 
     # The delivered chain the manifest's chainHead describes: everything
     # before this export's seal. chainHead is `sha256(lastHash || count)`
@@ -1732,6 +1874,10 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     if signers:
         print("  compare these fingerprints with the operator out of band;")
         print("  a key taken from this bundle only proves the bundle agrees with itself")
+    for change in ledger.changes:
+        print(_key_change_line(change))
+    if unendorsed_signed:
+        print(f"  rows signed by an unendorsed key: {unendorsed_signed}")
     for line in auth_failures_shown:
         print(line)
     if unauthenticated:
@@ -1827,6 +1973,13 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     if unauthenticated and not hash_only:
         print("Exit 3: not authenticated. Re-run with --hash-only to accept a hash-chain-only check.")
         return 3
+    if unendorsed_changes and not hash_only:
+        for c in unendorsed_changes:
+            print(f"KEY CHANGE NOT ENDORSED: operator {c['operatorId']} changed key at {_iso_ms(c['at'])} "
+                  f"to sha256:{c['fingerprint']}; not endorsed by the previous key")
+        print("Exit 6: a signing key changed without the previous key's endorsement. Compare the new key's")
+        print("        fingerprint with the operator out of band, or re-run with --hash-only to accept it.")
+        return 6
     return 0
 
 

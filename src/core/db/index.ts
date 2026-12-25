@@ -535,13 +535,14 @@ function applySchema(): void {
 }
 
 
-/** Spec 073 FR-039: every public key an operator signed with, and when it was
- *  valid (ms; valid_from inclusive, valid_until exclusive, NULL open).
- *  operators.signer_pub_key stays the current key; a row is verified with the
- *  key valid at its created_at (signer-keys.ts). An operator from before key
+/** Spec 073 FR-039: a cache of the periods the chain's key-change rows give
+ *  each operator (ms; valid_from inclusive, valid_until exclusive, NULL open).
+ *  The chain is the authority: the walk derives the periods from it and fails
+ *  when this table says otherwise (signer-keys.ts KeyLedger).
+ *  operators.signer_pub_key stays the current key. An operator from before key
  *  history gets one entry valid for every row. Writes nothing once each such
- *  operator has its entry. Also run on a restored copy (project-backup.ts),
- *  which may come from a version without the table. */
+ *  operator has its entry. A key can have more than one period (a project
+ *  that goes back to a computer it was on), so there is no key on the pair. */
 export function ensureOperatorKeys(database: Database.Database): void {
   database.exec(`CREATE TABLE IF NOT EXISTS operator_keys (
       operator_id TEXT NOT NULL,
@@ -549,9 +550,9 @@ export function ensureOperatorKeys(database: Database.Database): void {
       valid_from INTEGER,
       valid_until INTEGER,
       added_at INTEGER NOT NULL,
-      reason TEXT NOT NULL,
-      PRIMARY KEY (operator_id, public_key)
-    )`)
+      reason TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_operator_keys_operator ON operator_keys(operator_id)`)
   database.prepare(`INSERT INTO operator_keys (operator_id, public_key, valid_from, valid_until, added_at, reason)
     SELECT o.id, o.signer_pub_key, NULL, NULL, o.created_at, 'initial' FROM operators o
     WHERE o.signer_pub_key IS NOT NULL AND o.signer_pub_key <> ''

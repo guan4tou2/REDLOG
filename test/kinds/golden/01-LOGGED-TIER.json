@@ -175,6 +175,7 @@
   "system:screenshot_pruned": "chained",
   "system:session_start": "chained",
   "system:session_start#api": "chained",
+  "system:signing_key_added": "chained",
   "system:update_completed": "chained",
   "system:update_not_applied": "chained",
   "system:update_pending": "chained",

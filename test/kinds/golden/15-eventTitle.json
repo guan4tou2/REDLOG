@@ -175,6 +175,7 @@
   "system:screenshot_pruned": "System event: screenshot_pruned",
   "system:session_start": "Project opened, recording started",
   "system:session_start#api": "Project opened, recording started",
+  "system:signing_key_added": "System event: signing_key_added",
   "system:update_completed": "System event: update_completed",
   "system:update_not_applied": "System event: update_not_applied",
   "system:update_pending": "System event: update_pending",

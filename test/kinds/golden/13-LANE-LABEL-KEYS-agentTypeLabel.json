@@ -700,6 +700,10 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
+  "system:signing_key_added": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
   "system:update_completed": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"

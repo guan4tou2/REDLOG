@@ -507,9 +507,9 @@ const READERS: Record<string, ReaderEntry> = {
   },
 
   // ── integrity: verifies, anchors or signs the chain ──────────────────────
-  'src/core/project-backup.ts': {
+  'src/core/signing-key-change.ts': {
     role: 'integrity',
-    why: 'on a restored copy, reads the operator\'s last created_at so the new signing key\'s period starts after it (Spec 073 FR-039); no row content'
+    why: 'reads the last chained row\'s hash, which the previous signing key\'s endorsement of a key change covers (Spec 073 FR-039); no row content'
   },
   'src/core/chain-anchor.ts': {
     role: 'integrity',

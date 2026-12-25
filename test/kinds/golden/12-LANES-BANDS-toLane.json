@@ -700,6 +700,10 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:signing_key_added": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:update_completed": {
    "band": "signals",
    "lane": "system"

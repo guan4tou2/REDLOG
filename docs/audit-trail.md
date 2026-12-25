@@ -365,15 +365,32 @@ reports missing signer keys as `failed` and unsupported formats as `malformed`. 
 
 **An operator whose key changed (Spec 073 FR-039).** One operator id can sign
 with more than one key over a chain, for example after a project is restored on
-another computer. `operators.json` then lists, besides `signerPubKey` (the
-current key), `signerKeys`: every key with the period it was valid, in
-milliseconds of the row's `created_at` (`validFrom` inclusive, `validUntil`
-exclusive, `null` open). Every verifier checks a row against the key valid at
-its `created_at`, not against any key the operator ever had. The periods may not
-overlap; a list that is malformed or overlaps makes `operators.json` unreadable.
-An operator with one key, which is every bundle from before this, has no
-`signerKeys` and its `signerPubKey` checks every row, as before. The report
-prints one `Signer` line per key that signed a row.
+another computer. The chain is the only authority for a change: a chained
+`system:signing_key_added` row of that operator, signed by the new key, naming
+the previous key (`previousPublicKey`), the new key and its SHA-256
+`fingerprint`, a `reason`, and an `endorsement`. The endorsement is the previous
+key's signature over `redlog-signing-key-handoff/1`, the operator id, both keys
+and the `prev_hash` the change row links to, each on its own line; it is null
+when the previous key is not at hand, which is always the case for a restore on
+another computer. Every verifier starts each operator at its first key and moves
+it only at such a row, which is checked against the key it starts and, when
+endorsed, the key it ends. `operators.json` then lists, besides `signerPubKey`
+(the current key), `signerKeys`: every key with its period in milliseconds of
+`created_at` (`validFrom` inclusive, `validUntil` exclusive, `null` open), in
+chain order, contiguous, open at both ends, each bound a plain JSON integer.
+This list, and the `operator_keys` table in the project database, is a cache of
+the change rows and must equal them exactly: a period added, moved or dropped,
+or a key swapped, fails the check, so the list cannot vouch for a key. A
+malformed `signerKeys` fails the bundle, `--hash-only` included. A change the
+previous key did not endorse is not a single-key bundle: both verifiers print a
+`Key change` line with its time and the new key's fingerprint and the number of
+rows signed by that key, and exit 6 (`keyChangeUnendorsed`) when nothing else
+failed; `--hash-only` accepts it. Anyone who can write the chain and holds some
+key can append such a change, so compare the new fingerprint with the operator
+out of band, as for any key. A key-change row is read for what it says, so one
+that was redacted or transformed for delivery fails the check. An operator with
+one key, which is every bundle from before this, has no change row and no
+`signerKeys`, and its `signerPubKey` checks every row, as before.
 
 ### The app's own walk (the Evidence page's Verify)
 

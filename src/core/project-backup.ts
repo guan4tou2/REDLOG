@@ -5,7 +5,7 @@ import { pipeline } from 'stream/promises'
 import { Transform, Writable } from 'stream'
 import Database from 'better-sqlite3'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
-import { addOperatorKey } from './db/operators'
+import { keyFingerprint } from './signer-keys'
 
 // Spec 073 FR-038, FR-039 (owner, 2026-12-25): a whole-project backup is a
 // folder holding a consistent copy of timeline.db, every other file of the
@@ -51,18 +51,23 @@ export type BackupResult =
   | { ok: false; reason: BackupFailure; detail?: string }
 
 export type RestoreFailure = 'not-a-backup' | 'format-newer' | 'engagement-exists' | 'folder-exists'
-  | 'no-space' | 'space-unknown' | 'hash-mismatch' | 'failed'
+  | 'no-space' | 'space-unknown' | 'hash-mismatch' | 'signing-key-failed' | 'failed'
 export type RestoreResult =
   | { ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number; signingKey: SigningKeyChange }
   | { ok: false; reason: RestoreFailure; detail?: string }
 
 /** What the restore did about the operator's signing key (Spec 073 FR-039):
  *  nothing, because the chain has no key or this computer holds the same one;
- *  or a new key entry, so new rows are signed with this computer's key and the
- *  old rows stay verified with the key they were signed with. */
+ *  or this computer's key now signs the operator's new rows, and the old rows
+ *  stay verified with the key they were signed with. The chained key-change
+ *  row is written when the project is first opened (signing-key-change.ts
+ *  `applyRestoredKeyChange`), through the one database the app opens, and
+ *  `eventId` and `at` are recorded then. The previous key is on the other
+ *  computer, so the change is never endorsed; every verifier says so, and the
+ *  user is shown the new key's fingerprint to compare out of band. */
 export type SigningKeyChange =
   | { kind: 'unchanged' }
-  | { kind: 'added'; operatorId: string; publicKey: string; validFrom: number; created: boolean }
+  | { kind: 'added'; operatorId: string; publicKey: string; fingerprint: string; previousFingerprint: string | null; endorsed: false; created: boolean; eventId?: string; at?: number }
 
 const MARGIN = (bytes: number): number => Math.max(64 * 1024 ** 2, Math.ceil(bytes * 0.05))
 
@@ -287,17 +292,18 @@ export async function restoreBackup(
       const sha256 = await copyHashed(path.join(backupDir, ...f.path.split('/')), path.join(partial, ...f.path.split('/')))
       if (sha256 !== f.sha256) throw new Error(`${f.path}: changed while it was copied`)
     }
-    // Into the copy only, after its hashes matched: the operator id stays, the
-    // old rows keep the key they were signed with, and this computer's key
-    // signs from one millisecond after the operator's last row.
+    // The operator id stays, and this computer's key signs from the first open
+    // on, starting with the chained change row (applyRestoredKeyChange).
     if (need !== 'none') {
-      const publicKey = need === 'create' ? deps.createLocalKey(identity.operatorId) : localKey!
-      const db = new Database(path.join(partial, DB), { fileMustExist: true })
       try {
-        const last = (db.prepare(`SELECT MAX(created_at) AS t FROM events WHERE operator_id = ?`).get(identity.operatorId) as { t: number | null }).t
-        const added = addOperatorKey(identity.operatorId, publicKey, 'restore', now, last, db)
-        if (added) signingKey = { kind: 'added', operatorId: identity.operatorId, publicKey, validFrom: added.validFrom, created: need === 'create' }
-      } finally { db.close() }
+        const publicKey = need === 'create' ? deps.createLocalKey(identity.operatorId) : localKey!
+        signingKey = {
+          kind: 'added', operatorId: identity.operatorId, publicKey, fingerprint: keyFingerprint(publicKey),
+          previousFingerprint: chainKey ? keyFingerprint(chainKey) : null, endorsed: false, created: need === 'create'
+        }
+      } catch (error) {
+        throw Object.assign(new Error((error as Error).message), { signingKeyFailed: true })
+      }
     }
     writePrivateFileAtomic(path.join(partial, RESTORED_FROM), JSON.stringify({
       restoredAt: now, from: path.resolve(backupDir), manifest, signingKey
@@ -308,7 +314,8 @@ export async function restoreBackup(
     syncDir(deps.projectsRoot)
   } catch (error) {
     fs.rmSync(partial, { recursive: true, force: true })
-    return { ok: false, reason: 'failed', detail: (error as Error).message }
+    const reason = (error as { signingKeyFailed?: boolean }).signingKeyFailed ? 'signing-key-failed' : 'failed'
+    return { ok: false, reason, detail: (error as Error).message }
   }
   return { ok: true, project: manifest.project, path: target, files: manifest.files.length, bytes, signingKey }
 }
