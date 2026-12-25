@@ -251,12 +251,15 @@ test('picker · context shortcut, Escape, focus and outside dismissal', async ({
   await name.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem').first()).toBeFocused()
-  // Rename, Archive, Back up, Delete: ArrowDown walks them in order and wraps.
-  await page.keyboard.press('ArrowDown')
-  await expect(menu.getByRole('menuitem').nth(1)).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await expect(menu.getByRole('menuitem').nth(2)).toBeFocused()
-  await page.keyboard.press('ArrowDown')
+  // Rename, Archive, Back up, Recover into a copy, Delete (last, apart from
+  // the others): ArrowDown walks them in order and wraps.
+  const items = menu.getByRole('menuitem')
+  await expect(items).toHaveText(['重新命名F2', '封存', '備份…', '復原到副本…', '刪除專案'])
+  const count = await items.count()
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press('ArrowDown')
+    await expect(items.nth(i)).toBeFocused()
+  }
   await expect(menu.getByRole('menuitem').last()).toBeFocused()
   await expect(menu.getByRole('menuitem').last()).toHaveCSS('outline-style', 'solid')
   await page.keyboard.press('ArrowDown')

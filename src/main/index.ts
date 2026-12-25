@@ -17,7 +17,7 @@ import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DE
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
-import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB } from '../core/db/index'
+import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB, type OpenOptions } from '../core/db/index'
 import { isProjectArchived } from '../core/project-archive'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
 import { applyRestoredKeyChange } from '../core/signing-key-change'
@@ -841,13 +841,13 @@ async function runPendingRecompute(): Promise<void> {
  *  drains the handoff directory, registers an operator or publishes the shell
  *  identity is started; the API stays closed for this project, so a write to it
  *  is refused (503) before it reaches the database. */
-function startReadOnlyProject(project: ProjectMeta, projectDir: string): void {
+function startReadOnlyProject(project: ProjectMeta, projectDir: string, options: OpenOptions): void {
   const openedAt = Date.now()
   const config = prepareReadOnlyConfig(projectDir)
   if (projectRuntime.current()) stopProject()
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
-    openArchivedProjectDB(projectDir, config.engagement.id)
+    openArchivedProjectDB(projectDir, config.engagement.id, options)
     projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
@@ -862,7 +862,9 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string): void {
 // Compress an OpsecStateDelta into a one-line human description for the event
 // row. Prioritized: VPN state comes first (biggest OPSEC impact), then MAC
 // (randomization signal), then DNS (leak signal), then hostname.
-function startProject(project: ProjectMeta): void {
+/** `options.checked`: project:open has run the Spec 073 FR-039a check in the
+ *  integrity worker; otherwise initDB runs it here. */
+function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
   // Opening is the one moment the renderer can do nothing but wait: every IPC
   // it needs queues behind this function. A number in the log is what turns
   // "it hung for a few seconds" into a phase to look at.
@@ -873,12 +875,12 @@ function startProject(project: ProjectMeta): void {
   // defaults are not its settings.
   const projectDir = getProjectPath(project)
   // Spec 073 FR-032: an archived project opens as a read-only session.
-  if (isProjectArchived(projectDir)) { startReadOnlyProject(project, projectDir); return }
+  if (isProjectArchived(projectDir)) { startReadOnlyProject(project, projectDir, options); return }
   const config = prepareOpenConfig(projectDir)
   if (projectRuntime.current()) stopProject()
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
-    initDB(projectDir)
+    initDB(projectDir, options)
     restrictProjectDirs(projectDir)
     bindDBEngagement(config.engagement.id)
     // Spec 073 FR-039: a project restored on another computer gets its chained
@@ -1652,7 +1654,7 @@ app.whenReady().then(() => {
   registerArtifactsIpc(ipcMain, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow })
+  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
   registerStatusIpc(ipcMain, {

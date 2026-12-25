@@ -15,9 +15,11 @@ import { ProjectActions } from './ProjectActions'
 import { ProjectStorageStatus } from './ProjectStorageStatus'
 import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
+import { useTick } from '../lib/useTick'
 import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
 import { openFailure } from '../lib/openFailure'
+import { recoverySummary } from '../lib/recoverySummary'
 import { PROJECT_NAME_MAX } from '../../../core/project-name'
 import type { ProjectMeta, ProjectScopeSummary } from '../../../preload/api-contract'
 
@@ -26,6 +28,8 @@ type Translate = (key: string, vars?: Record<string, string | number>) => string
 // Measure the panel's usable width so this also responds to the app's CSS zoom.
 const ROW_GRID = 'grid min-h-[var(--row-h)] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-[var(--gap)] gap-y-1 rounded-lg border px-[var(--gap)] py-[calc(var(--gap)/2)] @min-[40rem]:grid-cols-[minmax(0,1fr)_auto_auto]'
 const ROW_META = 'col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 @min-[40rem]:col-span-1 @min-[40rem]:col-start-2 @min-[40rem]:row-start-1'
+/** How long an open waits for the database check before the picker says so. */
+const CHECK_SHOWN_MS = 400
 const ROW_ACTIONS = 'col-start-2 row-start-1 justify-self-end @min-[40rem]:col-start-3'
 
 /** What the picker shows for one project's scope (Spec 068 US2). `undefined`
@@ -126,12 +130,30 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   const [restoringIndex, setRestoringIndex] = useState(false)
   // Spec 073 FR-038, FR-039: one backup or restore at a time; the folder
   // dialog and the copy both run in main, so the picker only says it is busy.
-  const [dataTask, setDataTask] = useState<{ kind: 'backup'; name: string } | { kind: 'restore' } | null>(null)
+  const [dataTask, setDataTask] = useState<{ kind: 'backup' | 'recover'; name: string } | { kind: 'restore' } | null>(null)
   const restorePending = useRef(false)
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(() => position?.current?.id ?? null)
   const [opening, setOpening] = useState<string | null>(null)
   const openPending = useRef(false)
+  // Spec 073 FR-039a: the database check the open waits for, as main reports
+  // it. Shown only once it has taken CHECK_SHOWN_MS, so a small database
+  // opens without a flash; the elapsed time counts from the open.
+  const [check, setCheck] = useState<{ id: string; phase: 'checking' | 'repairing'; bytes: number } | null>(null)
+  const [checkStarted, setCheckStarted] = useState(0)
+  const now = useTick(250, !!opening)
+  const [cancelPending, setCancelPending] = useState(false)
+  useEffect(() => window.redlog.project.onOpenCheck?.((progress) => setCheck(progress)), [])
+  useEffect(() => {
+    if (!opening) { setCheck(null); setCancelPending(false); return }
+    setCheckStarted(Date.now())
+  }, [opening])
+  const checkShown = check && check.id === opening && now - checkStarted >= CHECK_SHOWN_MS ? check : null
+  const labelOf = (id: string): string => { const p = projects.find((q) => q.id === id); return p ? projectLabel(p) : id }
+  async function handleCancelOpen(): Promise<void> {
+    setCancelPending(true)
+    try { await window.redlog.project.cancelOpen() } catch { setCancelPending(false) }
+  }
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renamingPending, setRenamingPending] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -233,7 +255,10 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     setOpening(id)
     try {
       const project = await window.redlog.project.open(id)
-      if (project) {
+      if (project && 'cancelled' in project) {
+        const name = labelOf(id)
+        toast(t('project.openCancelled', { name }), { type: 'info', why: project.repaired ? t('project.openCancelledRepaired') : t('project.openCancelledWhy') })
+      } else if (project) {
         if (position) position.current = { id, top: listRef.current?.scrollTop ?? 0, rowHeight: estimate.current }
         onProjectOpen({ id: project.id, name: project.name, readOnly: project.readOnly === true })
       }
@@ -297,6 +322,23 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     } finally { setDataTask(null) }
   }
 
+  // Spec 073 FR-039a. Recovery only reads the project; the copy is a backup
+  // folder, which "Restore from backup" makes a project.
+  async function handleRecover(project: ProjectMeta): Promise<void> {
+    if (listFailed || dataTask) return
+    setDataTask({ kind: 'recover', name: projectLabel(project) })
+    try {
+      const res = await runMutation(() => window.redlog.project.recover(project.id), {
+        failed: t('project.recoverFailed'),
+        isFailure: () => false
+      })
+      if (!res.ok) return
+      const r = res.value
+      if (r.ok) toast(t('project.recoverDone', { name: projectLabel(project) }), { type: 'success', why: recoverySummary(r.report, t), detail: r.path })
+      else if (r.reason !== 'cancelled') toast(t('project.recoverFailed'), { type: 'error', why: backupWhy(r.reason), detail: r.detail })
+    } finally { setDataTask(null) }
+  }
+
   // Spec 073 FR-039. A restore lands in a new folder and adds a row; it never
   // replaces one.
   async function handleRestoreBackup(): Promise<void> {
@@ -320,7 +362,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   }
   function backupWhy(reason: string): string | undefined {
     const known = ['open', 'no-database', 'no-space', 'space-unknown', 'exists', 'not-a-backup', 'format-newer',
-      'engagement-exists', 'folder-exists', 'hash-mismatch', 'signing-key-failed']
+      'engagement-exists', 'folder-exists', 'hash-mismatch', 'signing-key-failed', 'schema-unreadable']
     return known.includes(reason) ? t(`project.backupWhy.${reason}`) : undefined
   }
 
@@ -518,8 +560,23 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
           </Button>
         </div>
         {dataTask && <p data-testid="project-data-task" role="status" className="mb-3 text-xs text-redlog-text-dim [overflow-wrap:anywhere]">
-          {dataTask.kind === 'backup' ? t('project.backingUp', { name: dataTask.name }) : t('project.restoring')}
+          {dataTask.kind === 'backup' ? t('project.backingUp', { name: dataTask.name })
+            : dataTask.kind === 'recover' ? t('project.recovering', { name: dataTask.name }) : t('project.restoring')}
         </p>}
+        {checkShown && <div data-testid="project-open-check" data-phase={checkShown.phase} className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded border border-redlog-border-subtle bg-redlog-elevated px-3 py-2">
+          <div className="min-w-0 flex-1 text-xs text-redlog-text-dim [overflow-wrap:anywhere]">
+            <p role="status">{checkShown.phase === 'repairing'
+              ? t('project.openRepairing', { name: labelOf(checkShown.id), size: formatSize(checkShown.bytes) })
+              : t('project.openChecking', { name: labelOf(checkShown.id), size: formatSize(checkShown.bytes) })}</p>
+            <p>{checkShown.phase === 'repairing' ? t('project.openRepairingNote') : t('project.openCheckingNote')}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span role="timer" data-testid="project-open-check-elapsed" className="text-xs text-redlog-text-dim tabular-nums">{t('project.openCheckElapsed', { seconds: Math.max(0, Math.floor((now - checkStarted) / 1000)) })}</span>
+            {checkShown.phase === 'checking' && <Button level="quiet" size="compact" data-testid="project-open-cancel" disabled={cancelPending} onClick={() => void handleCancelOpen()}>
+              {cancelPending ? t('project.openCancelling') : t('common.cancel')}
+            </Button>}
+          </div>
+        </div>}
         {hasRecent && <div className="relative mb-3">
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
@@ -588,7 +645,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
         {actions && <ProjectActions trigger={actions.trigger} onClose={closeActions}
           onRename={() => startRename(actions.project)}
           archived={actions.project.archivedAt !== undefined} onArchive={() => void handleArchive(actions.project)}
-          onBackup={() => void handleBackup(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
+          onBackup={() => void handleBackup(actions.project)} onRecover={() => void handleRecover(actions.project)} onDelete={() => void handleDelete(actions.project.id, actions.trigger)} />}
         {hasRecent && filtered.length === 0 && (
           <div className={`text-center space-y-2 ${renamed ? 'py-1' : 'py-8'}`}>
             <p role="status" title={search.trim()} className="line-clamp-2 [overflow-wrap:anywhere] font-mono text-xs text-redlog-text-faint">{searching ? t('project.noResultsFor', { query: search.trim() }) : t('project.noResults')}</p>

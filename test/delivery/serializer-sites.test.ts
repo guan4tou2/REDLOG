@@ -318,6 +318,14 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 2,
     why: 'The backup manifest (paths, sizes, SHA-256) and the restored-from note (Spec 073 FR-038, FR-039); the evidence is copied as files, not serialized.'
   },
+  'src/core/project-recover.ts': {
+    notEvents: 2,
+    why: 'The recovery report and the backup manifest of the copy (Spec 073 FR-039a); the rows are copied by SQL, not serialized.'
+  },
+  'src/core/db/integrity.ts': {
+    notEvents: 1,
+    why: 'One line of integrity-log.jsonl per in-place REINDEX: time, quick_check before and after, the indexes (Spec 073 FR-039a).'
+  },
   'src/core/signing-key-change.ts': {
     notEvents: 1,
     why: 'The restored-from note, given the key-change row\'s id and time on the first open (Spec 073 FR-039).'

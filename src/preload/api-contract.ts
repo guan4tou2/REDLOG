@@ -12,6 +12,15 @@
 // impossible to tell from a file what it depended on, and let main pick up
 // renderer types by accident.
 
+/** Spec 073 FR-039a: the parts of a recovery report the picker shows
+ *  (src/core/project-recover.ts RecoveryReport has them all). */
+export interface RecoverySummaryReport {
+  tables: Array<{ name: string; kept: number; unreadable: Array<{ from: number; to: number | null }>; endUnknown?: true; error?: string }>
+  chain: { walked: number; breaks: Array<{ eventId: string; afterEventId: string | null; kind: 'missing-link' | 'hash-mismatch' }> }
+  keyChanges: { kept: Array<{ eventId: string; operatorId: string; fingerprint: string | null }>; inCache: number | null; missing: number | null }
+  files: { copied: number; unreadable: string[] }
+}
+
 export interface TerminalCastState {
   recording: boolean
   castTruncated: boolean
@@ -243,7 +252,14 @@ export interface RedLogAPI {
     canRestoreIndex: () => Promise<boolean>
     restoreIndex: () => Promise<boolean>
     create: (name: string, initialConfig?: Partial<RedLogConfigPartial>) => Promise<ProjectMeta>
-    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | null>
+    /** `cancelled`: Cancel, or another open, ended the database check
+     *  (Spec 073 FR-039a); the project was not opened. `repaired`: the cancel
+     *  came after an index rebuild had begun, which finished and is logged. */
+    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | { cancelled: true; repaired: boolean } | null>
+    /** Ends the database check an open is waiting for. False when none is. */
+    cancelOpen: () => Promise<boolean>
+    /** The check an open waits for: which phase, and how large the database is. */
+    onOpenCheck: (cb: (progress: { id: string; phase: 'checking' | 'repairing'; bytes: number }) => void) => () => void
     delete: (id: string) => Promise<boolean>
     /** `readOnly` is the session of an archived project (Spec 073 FR-032). */
     active: () => Promise<{ id: string; name: string; createdAt: number; readOnly?: boolean } | null>
@@ -254,6 +270,9 @@ export interface RedLogAPI {
     unarchive: (id: string) => Promise<ProjectMeta | null>
     /** Spec 073 FR-038: asks for a folder, then writes the backup into it. */
     backup: (id: string) => Promise<{ ok: true; path: string; files: number; bytes: number } | { ok: false; reason: string; detail?: string }>
+    /** Spec 073 FR-039a: asks for a folder, then copies what can be read of the
+     *  project into it, with a report (src/core/project-recover.ts). */
+    recover: (id: string) => Promise<{ ok: true; path: string; report: RecoverySummaryReport } | { ok: false; reason: string; detail?: string }>
     /** Spec 073 FR-039: asks for a backup folder, then restores it as a new project. */
     restore: () => Promise<{ ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number; signingKey: { kind: 'unchanged' } | { kind: 'added'; operatorId: string; publicKey: string; fingerprint: string; previousFingerprint: string | null; endorsed: false; created: boolean } } | { ok: false; reason: string; detail?: string }>
   }

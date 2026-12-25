@@ -283,7 +283,8 @@ const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/event-types.ts': 'types and pure helpers (rowToEvent, withoutRowId); no query',
   'src/core/db/operators.ts': 'the operator table, not the event log',
   'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
-  'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row'
+  'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row',
+  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row'
 }
 
 /** Every read primitive, by the module that defines it. */
@@ -507,6 +508,10 @@ const READERS: Record<string, ReaderEntry> = {
   },
 
   // ── integrity: verifies, anchors or signs the chain ──────────────────────
+  'src/core/project-recover.ts': {
+    role: 'integrity',
+    why: 'copies every readable row of a closed, damaged project into a new local folder and walks the kept chain for its report (Spec 073 FR-039a); nothing leaves the computer'
+  },
   'src/core/signing-key-change.ts': {
     role: 'integrity',
     why: 'reads the last chained row\'s hash, which the previous signing key\'s endorsement of a key change covers (Spec 073 FR-039); no row content'
@@ -1433,11 +1438,13 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:create': 'no-event-content:creates a project directory and its config; the response is the project',
   'project:delete': 'no-event-content:deletes a project; the response is the delete result',
   'project:list': 'no-event-content:the project list — ids, names and paths, no rows',
-  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project',
+  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project, or that its database check was cancelled',
+  'project:cancelOpen': 'no-event-content:ends the database check an open waits for; the response is a boolean',
   'project:rename': 'no-event-content:renames a project; the response is the renamed project',
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
   'project:unarchive': 'no-event-content:unarchives a closed project; the response is its index entry',
+  'project:recover': 'no-event-content:copies the readable rows of a closed project into a new local folder; the response is the folder path and the recovery report (counts, rowid ranges, event ids, key fingerprints)',
   'project:backup': 'no-event-content:copies a closed project folder into a backup folder; the response is the folder path and a file count',
   'project:restore': 'no-event-content:copies a backup folder into a new project folder; the response is the project id, name and path',
   'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
@@ -1504,6 +1511,8 @@ const IPC_DELIVER_BASELINE = 2
 const SEND_SITES: Record<string, number> = {
   'src/main/index.ts': 1,
   'src/main/ipc/overlay.ts': 4,
+  // project:openCheck to the main window: the project id, the check phase and the database size.
+  'src/main/ipc/project.ts': 1,
   'src/main/terminal-manager.ts': 1,
   'src/main/tray.ts': 1
 }
