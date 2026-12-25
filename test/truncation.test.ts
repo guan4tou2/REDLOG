@@ -16,8 +16,8 @@ const ROOT = path.join(__dirname, '..')
 // full value is reachable another way. Keeping this list explicit is the
 // point — a new entry has to be argued for in a diff.
 const EXEMPT: Record<string, string> = {
-  'src/renderer/src/components/Sidebar.tsx':
-    'the row is a <button> that already carries title="<label> · ⌘N"',
+  'src/renderer/src/components/shell/TopBar.tsx':
+    'the omnibar hint is fixed text, not a value, and the button it sits in is named by it; the project name carries its own title',
   'src/renderer/src/components/TranscriptView.tsx':
     'the <pre> wraps rather than truncating; the class is redaction blur, and the block expands'
 }

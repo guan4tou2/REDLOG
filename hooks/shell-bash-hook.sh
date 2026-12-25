@@ -1056,7 +1056,7 @@ _redlog_revive_debug_trap() {
 # exit path (`_redlog_exit_close_command`), so both name the line, the id and
 # the disposition the same way and go through the same spool.
 _redlog_send_command_end() {
-  local exit_code=$1 extra=${2:-} duration=""
+  local exit_code=$1 extra=${2:-} relay_dir=${3:-} duration=""
   if [[ -n "$_REDLOG_CMD_START" ]]; then
     duration=$(( SECONDS - _REDLOG_CMD_START ))
   fi
@@ -1072,7 +1072,14 @@ _redlog_send_command_end() {
     _redlog_json_escape "$PWD"
     extra="{\"exit_code\":$exit_code,\"duration_sec\":${duration:-0},\"cwd\":\"$_redlog_json\",\"command_id\":\"$_REDLOG_CMD_ID\",\"source\":\"$_REDLOG_EVENT_SOURCE\",\"completeness\":\"metadata-only\",\"output_disposition\":\"$disposition\"$_REDLOG_CMD_CAPTURE}"
   fi
+  if [[ -n "$relay_dir" ]]; then
+    # A relayed end: the body comes from the relay's part, read by the sender
+    # with these arguments; `extra` above is what is sent if it cannot be.
+    _redlog_relay_finish_args "$exit_code" "${duration:-0}" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE"
+    _REDLOG_SEND_RELAY_DIR=$relay_dir _REDLOG_SEND_FINISH=$_redlog_json
+  fi
   _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
+  _REDLOG_SEND_RELAY_DIR="" _REDLOG_SEND_FINISH=""
 }
 
 _redlog_prompt_command() {
@@ -1111,7 +1118,7 @@ _redlog_prompt_command() {
   fi
   _REDLOG_PROMPT_LOST=""
   _REDLOG_PROMPT_AT=""
-  local extra=""
+  local extra="" relay_dir=""
   if [[ -n "$_REDLOG_RELAY_DIR" ]]; then
     # First thing, before anything can print: putting the descriptors back is
     # what gives the two relays their EOF.
@@ -1119,19 +1126,32 @@ _redlog_prompt_command() {
     exec 8>&- 9>&-
     : >"$_REDLOG_RELAY_DIR/closed"
     _redlog_pagers_restore
-    local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))
-    extra=$(python3 "$_REDLOG_RELAY" finish \
-      --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
-      --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
-      --exit-code "$exit_code" --duration-sec "$dur" \
-      --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
-      --command-line "$_REDLOG_LAST_CMD" \
-      --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
-    : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+    if [[ -n "$_REDLOG_LAST_CMD" ]] && _redlog_outbox_ready; then
+      # The sender builds the body from the part and removes the directory:
+      # none of it on the prompt (#25). The wait for the part stays: see the
+      # zsh adapter's precmd.
+      local _redlog_text relay_pid=""
+      _redlog_read_text "$_REDLOG_RELAY_DIR/pid" && relay_pid=$_redlog_text
+      _redlog_relay_await_part "$_REDLOG_RELAY_DIR" "$relay_pid"
+      relay_dir=$_REDLOG_RELAY_DIR
+    else
+      local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))
+      extra=$(python3 "$_REDLOG_RELAY" finish \
+        --stdout-part "$_REDLOG_RELAY_DIR/stdout.json" \
+        --stderr-part "$_REDLOG_RELAY_DIR/stderr.json" \
+        --exit-code "$exit_code" --duration-sec "$dur" \
+        --cwd "$PWD" --command-id "$_REDLOG_CMD_ID" \
+        --command-line "$_REDLOG_LAST_CMD" \
+        --captured-by auto-relay --source "$_REDLOG_EVENT_SOURCE" 2>/dev/null)
+      : "$(rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null)"
+    fi
     _REDLOG_RELAY_DIR=""
   fi
   if [[ -n "$_REDLOG_LAST_CMD" ]]; then
-    _redlog_send_command_end "$exit_code" "$extra"
+    _redlog_send_command_end "$exit_code" "$extra" "$relay_dir"
+    # Not taken by the outbox after all (the send declined it): removed here.
+    [[ -n "$relay_dir" && -z "$_REDLOG_RELAY_HANDED" ]] && : "$(rm -rf "$relay_dir" 2>/dev/null)"
+    _REDLOG_RELAY_HANDED=""
     _REDLOG_LAST_CMD=""
     _REDLOG_CMD_START=""
     _REDLOG_CMD_ID=""
@@ -1304,6 +1324,7 @@ _redlog_exit_cleanup() {
   if [[ -n "${_REDLOG_HIST_FILE:-}" ]] && (( BASH_SUBSHELL == 0 )); then
     rm -f "$_REDLOG_HIST_FILE" 2>/dev/null
   fi
+  _redlog_outbox_finish
   return 0
 }
 
@@ -1334,10 +1355,13 @@ _redlog_install_exit_cleanup
 
 # Pin this terminal's identity and starting state before the first prompt.
 # `begin` is idempotent: re-sourcing does not undo a `redlog stop`.
+# The outbox sender starts first, so its start-up overlaps `begin`'s (#25).
+_redlog_outbox_spawn
 _redlog_state --action begin >/dev/null 2>&1
 # What `begin` pinned is what the identity file says now, so this is the first
 # sight `_redlog_check_project` compares against: a switch before the first
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+_redlog_outbox_await
 # Behind the prompt: with thousands left over it is not something to wait for.
-( { _redlog_sweep_relay_dirs; _redlog_sweep_history_files; } </dev/null >/dev/null 2>&1 & )
+( { _redlog_sweep_relay_dirs; _redlog_sweep_history_files; _redlog_sweep_outboxes; } </dev/null >/dev/null 2>&1 & )

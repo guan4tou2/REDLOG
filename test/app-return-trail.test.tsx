@@ -51,8 +51,11 @@ vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({
     return <div data-testid="workspace-standin"><button data-testid="activity-to-timeline" onClick={() => onOpenInTimeline('ev-other', 9)}>timeline</button></div>
   }
 }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({
-  default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
+// The top bar's view tabs stand in for every page move (UI v2: there is no
+// sidebar; the palette reaches the pages the tabs do not show).
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({
+  ContextRow: () => null,
+  ViewTabs: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
     <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'screenshots', 'http_history', 'search'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )

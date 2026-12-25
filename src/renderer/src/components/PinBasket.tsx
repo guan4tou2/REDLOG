@@ -21,7 +21,7 @@ export function PinToggle({ pinned, doNotDeliver = false, readOnly = false, busy
   return (
     <Button size="compact" level="quiet" type="button" data-testid="pin-toggle" data-pin-state={shown}
       aria-pressed={pinned} disabled={readOnly || busy}
-      title={readOnly ? t('pins.readOnly') : shown === 'pinned-not-delivered' ? t('pins.notDeliveredHint') : label}
+      title={readOnly ? t('shell.readOnlyBlocked') : shown === 'pinned-not-delivered' ? t('pins.notDeliveredHint') : label}
       onClick={onToggle}>
       {pinned ? <PinOff size={14} aria-hidden className="mr-1 inline" /> : <Pin size={14} aria-hidden className="mr-1 inline" />}
       {shown === 'pinned-not-delivered' ? t('pins.notDelivered') : label}

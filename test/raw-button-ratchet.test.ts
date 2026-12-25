@@ -39,7 +39,11 @@ const ROOT = path.join(__dirname, '..')
 // 2026-12-24, #15: the transcript turn header is one whole-row toggle (§4.1). 168 -> 169.
 // 2026-12-25, Spec 073 FR-038: the project menu's "Back up…" item, a menuitem beside the other three (§4.1). 169 -> 170.
 // 2026-12-25, Spec 073 FR-039a: the project menu's "Recover into a copy…" item, a menuitem like its neighbours (§4.1). 170 -> 171.
-const RAW_BUTTON_BASELINE = 171
+// 2026-12-25, C3.4 UI v2 shell: the 9-row Sidebar (its rows, collapse toggle and badges) was deleted; the top bar's
+// project button, omnibar, three view tabs and the recording status pill are raw buttons because each is a
+// tab or a composite control with its own count or chord (§4.1, §28.1). Measured: 171 -> 172.
+// 2026-12-25, C3.4 spec §8.1: the top bar's IP status, a composite of state word and address (§4.1). 172 -> 173.
+const RAW_BUTTON_BASELINE = 173
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx',
