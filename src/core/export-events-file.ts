@@ -6,7 +6,8 @@ import { deliver, type DeliveryRequest, type DeliverySummary } from './delivery/
 import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
-import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader, type SessionMarkdownMode } from './session-markdown'
+import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader } from './session-markdown'
+import type { SessionMarkdownMode } from './transcript-reading'
 
 export type EventFileFormat = 'json' | 'ndjson' | 'timeline' | 'markdown'
 export interface EventFileMetadata {

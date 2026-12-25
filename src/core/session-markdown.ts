@@ -11,20 +11,42 @@
 // `full` keeps every turn. A row the mode leaves out is not written; the
 // closing section says how many rows were delivered and how many are shown.
 //
-// No imports: the renderer bundles this file for the mode list.
+// A single-line field (an id, a tool name, an exit status, the agent or the
+// session) is never written raw: it would be read as Markdown or HTML when the
+// file is opened in GitHub, VS Code or Obsidian (#317 review). It loses its
+// line breaks, control and bidi characters, and then goes into inline code
+// whose delimiter no backtick run inside it can match, or, in a heading, is
+// escaped. Only `export-events-file.ts` imports this file; the renderer reads
+// the modes and the fence rule from `transcript-reading.ts`.
 
-export type SessionMarkdownMode = 'conversation' | 'commands' | 'full'
-export const SESSION_MARKDOWN_MODES: readonly SessionMarkdownMode[] = ['conversation', 'commands', 'full']
+import { fenceFor, type SessionMarkdownMode } from './transcript-reading'
 
-export function isSessionMarkdownMode(value: unknown): value is SessionMarkdownMode {
-  return typeof value === 'string' && (SESSION_MARKDOWN_MODES as readonly string[]).includes(value)
+/** Line breaks, C0 and C1 controls and bidi overrides, which can hide or
+ *  reorder what a reader sees. */
+const UNSAFE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029]+/g
+
+function oneLine(value: unknown): string {
+  return String(value).replace(UNSAFE, ' ').trim()
 }
 
-/** A code fence no line of `text` can close early. */
-export function fenceFor(text: string): string {
+/** A single-line field as inline code nothing inside it can end. */
+function code(value: unknown): string {
+  const text = oneLine(value) || ' '
   let longest = 0
   for (const m of text.matchAll(/`+/g)) longest = Math.max(longest, m[0].length)
-  return '`'.repeat(Math.max(3, longest + 1))
+  const tick = '`'.repeat(longest + 1)
+  // CommonMark drops one space each side, so a value that starts or ends
+  // with a backtick is padded and every other value is written as it is.
+  const pad = /^`|`$/.test(text) ? ' ' : ''
+  return `${tick}${pad}${text}${pad}${tick}`
+}
+
+/** A single-line field as plain heading text: Markdown punctuation escaped,
+ *  and `<`, `>` and `&` as entities, so it stays one heading's words. */
+function headingText(value: unknown): string {
+  return oneLine(value)
+    .replace(/[\\`*_[\]()#!|~]/g, '\\$&')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 function fenced(text: string, info = ''): string {
@@ -51,7 +73,7 @@ const when = (ms: number): string => new Date(ms).toISOString()
 
 /** Where one row says it came from: time in UTC and the event id. */
 function source(row: SessionMarkdownRow): string {
-  return `${when(row.timestamp)}, event \`${row.id}\``
+  return `${when(row.timestamp)}, event ${code(row.id)}`
 }
 
 function toolInput(input: unknown): { text: string; info: string } {
@@ -108,17 +130,19 @@ export function rowToMarkdown(row: SessionMarkdownRow, mode: SessionMarkdownMode
     const input = toolInput(d.tool_input ?? d.input)
     const id = str(d.tool_use_id)
     const output = str(d.output_preview) ?? str(d.output)
-    return `### Tool call: ${tool}\n\n${source(row)}${id ? `, tool use \`${id}\`` : ''}\n\n${fenced(input.text, input.info)}`
+    return `### Tool call: ${headingText(tool)}\n\n${source(row)}${id ? `, tool use ${code(id)}` : ''}\n\n${fenced(input.text, input.info)}`
       + (output ? `\nOutput:\n\n${fenced(output, 'text')}` : '')
   }
   if (kind === 'result') {
     const output = typeof d.output === 'string' ? d.output : ''
     const id = str(d.tool_use_id)
-    return `### Tool result\n\n${source(row)}${id ? `, tool use \`${id}\`` : ''}\n\n`
+    return `### Tool result\n\n${source(row)}${id ? `, tool use ${code(id)}` : ''}\n\n`
       + (output ? `${clipNote(output, d.output_length)}${fenced(output, 'text')}` : 'No output was recorded.\n')
   }
   const output = [d.stdout, d.stderr, d.output_preview].filter((x): x is string => typeof x === 'string').join('')
-  const exit = d.exit_code == null ? 'exit status not recorded' : `exit ${String(d.exit_code)}`
+  // A number cannot carry markup; anything else a producer sent is code.
+  const exit = d.exit_code == null ? 'exit status not recorded'
+    : `exit ${typeof d.exit_code === 'number' && Number.isFinite(d.exit_code) ? String(d.exit_code) : code(d.exit_code)}`
   return `### Command\n\n${source(row)}, ${exit}\n\n${fenced(`$ ${String(d.command ?? '')}`, 'sh')}`
     + (output ? `\nOutput:\n\n${fenced(output, 'text')}` : '')
 }
@@ -134,9 +158,9 @@ export function sessionMarkdownHeader(header: SessionMarkdownHeader, first: Sess
   const d = first?.data ?? {}
   const agent = str(d.agent) ?? 'AI'
   const session = str(d.session_id)
-  return `# ${agent} session${session ? ` \`${session}\`` : ''}\n\n`
-    + `Exported from RedLog at ${header.exportedAt}. Reading: ${MODE_TITLE[header.mode]}.\n`
-    + `Export plan \`${header.exportPlan.id}\`, fingerprint \`${header.exportPlan.fingerprint}\`.\n`
+  return `# ${headingText(agent)} session${session ? ` ${code(session)}` : ''}\n\n`
+    + `Exported from RedLog at ${code(header.exportedAt)}. Reading: ${MODE_TITLE[header.mode]}.\n`
+    + `Export plan ${code(header.exportPlan.id)}, fingerprint ${code(header.exportPlan.fingerprint)}.\n`
     + 'Times are UTC. Recorded text is quoted as delivered, after masking.\n\n'
 }
 

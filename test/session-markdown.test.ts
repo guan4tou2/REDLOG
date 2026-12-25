@@ -1,5 +1,9 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import glob from 'fast-glob'
 import { describe, expect, it } from 'vitest'
-import { fenceFor, isSessionMarkdownMode, rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader, type SessionMarkdownRow } from '../src/core/session-markdown'
+import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader, type SessionMarkdownRow } from '../src/core/session-markdown'
+import { fenceFor, isSessionMarkdownMode } from '../src/core/transcript-reading'
 import { normalizeExportRequest } from '../src/core/export-plan'
 
 // C3.3a: one AI session as Markdown, in the transcript's reading. The rows
@@ -97,3 +101,67 @@ describe('the request', () => {
     expect(isSessionMarkdownMode('thinking')).toBe(false)
   })
 })
+
+// Security review of #317: a single-line field written outside a fence must
+// not open HTML, a link, an image or a heading when the file is rendered
+// (GitHub, VS Code, Obsidian). The checker removes fenced blocks and inline
+// code spans the way CommonMark reads them, then looks at what is left.
+function outsideCode(md: string): string {
+  const out: string[] = []
+  let fence: string | null = null
+  for (const line of md.split('\n')) {
+    const open = /^(`{3,})/.exec(line)
+    if (fence) { if (line === fence) fence = null; continue }
+    if (open) { fence = open[1]; continue }
+    out.push(line)
+  }
+  // An inline span: a backtick run, then the same run again with no longer run inside.
+  return out.join('\n').replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, '')
+}
+const HOSTILE = [
+  'x\n<img src=http://evil.test/a.png>',
+  'x`<iframe src=http://evil.test></iframe>`',
+  'x\r\n## Fake heading',
+  '[x](javascript:alert(1))',
+  '![](http://evil.test/b.png)',
+  'a``b```c\n<b>bold</b>',
+  'bidi\u202Eevil\u2066x\u0007bell'
+]
+
+describe('single-line fields cannot become Markdown or HTML (#317 review)', () => {
+  it.each(HOSTILE)('in every field the writer prints: %j', (bad) => {
+    const rows: SessionMarkdownRow[] = [
+      { id: bad, timestamp: at, agentType: 'agent', data: { agent: bad, session_id: bad, subtype: 'tool_call', tool_name: bad, tool_use_id: bad, tool_input: { command: 'ls' } } },
+      { id: bad, timestamp: at, agentType: 'agent', data: { agent: bad, session_id: bad, subtype: 'tool_result', tool_use_id: bad, output: 'ok' } },
+      { id: bad, timestamp: at, agentType: 'shell', data: { subtype: 'command_end', command: 'id', exit_code: bad } },
+      { id: bad, timestamp: at, agentType: 'agent', data: { agent: bad, session_id: bad, subtype: 'user_message', full: 'hi' } }
+    ]
+    const md = sessionMarkdownHeader({ mode: 'full', exportedAt: '2026-12-25T12:00:00.000Z', exportPlan: { id: 'plan-1', fingerprint: 'fp-1' } }, rows[0])
+      + rows.map(r => rowToMarkdown(r, 'full')).join('\n')
+    const left = outsideCode(md)
+    expect(left).not.toMatch(/<[a-z!/]/i)
+    expect(left).not.toMatch(/\]\(/)
+    expect(left).not.toMatch(/!\[/)
+    // Only the writer's own headings start a line with '#'.
+    const headings = md.split('\n').filter(l => /^#{1,6} /.test(l))
+    expect(headings.every(h => /^(# .* session|### Tool call: |### Tool result$|### Command$|## User$)/.test(h)), headings.join(' | ')).toBe(true)
+    expect(headings).toHaveLength(5)
+    // No control or bidi character survives anywhere outside a fence.
+    expect(left).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/)
+  })
+
+  it('keeps an ordinary id readable', () => {
+    expect(rowToMarkdown(user, 'full')).toContain('event `u1`')
+    expect(rowToMarkdown(call, 'full')).toContain('### Tool call: Bash')
+  })
+})
+
+describe('who may write a Markdown row (#317 review)', () => {
+  it('only the event file writer imports the row writer, and the renderer never bundles it', () => {
+    const root = path.join(__dirname, '..')
+    const importers = glob.sync('src/**/*.{ts,tsx}', { cwd: root })
+      .filter(file => /from\s+['"][^'"]*\/session-markdown['"]/.test(fs.readFileSync(path.join(root, file), 'utf8')))
+    expect(importers).toEqual(['src/core/export-events-file.ts'])
+  })
+})
+

@@ -10,7 +10,7 @@
 // kept, inside a fence longer than any backtick run it contains, so the
 // Markdown cannot swallow or reflow it.
 
-import { fenceFor } from '../../../core/session-markdown'
+import { fenceFor } from '../../../core/transcript-reading'
 
 export interface SnippetEvent {
   id: string

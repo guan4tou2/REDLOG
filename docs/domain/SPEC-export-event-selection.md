@@ -156,7 +156,15 @@ fences no backtick run can close, a header naming the session, reading and
 plan, and a closing section with how many delivered rows the reading shows,
 how many of the session's rows were withheld and why, and the delivery
 record. The view's target and Verified filters and folded steps do not change
-the file. The file name ends in `.md`.
+the file. The file name ends in `.md`. A single-line field (an event id, a
+tool name or tool-use id, a non-numeric exit status, the agent or the session)
+is never written raw: line breaks, control and bidi characters are removed,
+then it goes into inline code whose delimiter is longer than any backtick run
+inside it, or, in a heading, has Markdown punctuation backslash-escaped and
+`<`, `>` and `&` written as entities, so no field can open HTML, a link, an
+image or a heading where the file is rendered (#317 security review). Only
+`export-events-file.ts` imports the row writer; the renderer takes the
+reading list and the fence rule from `transcript-reading.ts`.
 
 ### Evidence Bundle attachments (Spec 040)
 
