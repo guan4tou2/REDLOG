@@ -4,20 +4,23 @@
 >
 > **範圍**：近期工作順序、相依性與待決策項目。已交付的行為與驗證版本見[目前狀態](CURRENT-STATUS.md)。
 >
-> **核對範圍**：2026-12-25 依 `main@b89049cc` 把已合併的項目移出待做：專案備份與還原、開啟時完整性檢查、封存的第一部分、077 Phase 3／4 的 Bundle v5、T055、Phase 10、#96、`Timeline.tsx` 拆分，並加上「近期順序」一節。2026-12-12 新增桌面介面與本機資料保護。其餘工作沿用 2026-12-07 依 `main@2a00fd86` 的 Spec 077 修訂 S47、S48、S55、S56、各規格任務與 GitHub 追蹤單整理的順序。2026-12-23 只核對了 #96、#102、#105 三處的狀態。2026-12-10 只改了 issue 編號與連結（[2026-12-09 的搬遷](records/2026-12-09/REPO-MIGRATION.md)之後舊編號指向別張）。
+> **核對範圍**：2026-12-25 依 `main@b89049cc` 把已合併的項目移出待做：專案備份與還原、開啟時完整性檢查、封存的第一部分、077 Phase 3／4 的 Bundle v5、T055、Phase 10、#96、`Timeline.tsx` 拆分，並加上「近期順序」一節；同日依擁有者的四支柱裁定改寫該節，列出不做與暫緩的項目。2026-12-12 新增桌面介面與本機資料保護。其餘工作沿用 2026-12-07 依 `main@2a00fd86` 的 Spec 077 修訂 S47、S48、S55、S56、各規格任務與 GitHub 追蹤單整理的順序。2026-12-23 只核對了 #96、#102、#105 三處的狀態。2026-12-10 只改了 issue 編號與連結（[2026-12-09 的搬遷](records/2026-12-09/REPO-MIGRATION.md)之後舊編號指向別張）。
 >
 > **這一頁是唯一的工作順序。** 舊 #488（新 #13）曾自稱唯一的 roadmap，2026-12-10 關閉（[裁定 65](records/2026-12-10/DECISIONS.md)）。
 
 ## 近期順序
 
-2026-12-24 的[總待辦](records/2026-12-24/MASTER-BACKLOG.md)把工作分成 Tier 0–4，逐項的範圍與驗收寫在那份紀錄。這裡只列順序與追蹤單；項目做完就從這裡移到[目前狀態](CURRENT-STATUS.md)。
+[總待辦](records/2026-12-24/MASTER-BACKLOG.md)在 2026-12-25 依擁有者的裁定改成四根支柱：所有工作只服務「錄得完整」與「不用手動記筆記」。逐項的範圍與驗收寫在那份紀錄。這裡只列順序與追蹤單；項目做完就從這裡移到[目前狀態](CURRENT-STATUS.md)。
 
 | 順序 | 工作 | 追蹤 |
 |---|---|---|
-| Tier 0 | `Timeline.tsx` 剩餘的 live buffer 與 JSX、查詢 hook 收斂；文件統一（T0.5） | [#179](https://github.com/guan4tou2/REDLOG/issues/179) |
-| Tier 1 | shell hook 熱路徑低於 10 ms；未隔離瀏覽器設定檔的誠實狀態；HUD 閒置零耗用；讀取與匯出移到 worker；來源缺口契約；HTTP 背景雜訊；跨平台缺陷與原生驗收登錄 | [#25](https://github.com/guan4tou2/REDLOG/issues/25)、[#109](https://github.com/guan4tou2/REDLOG/issues/109)（已關閉，驗收見 [#111](https://github.com/guan4tou2/REDLOG/issues/111)）、[#37](https://github.com/guan4tou2/REDLOG/issues/37)、[#19](https://github.com/guan4tou2/REDLOG/issues/19)／[#23](https://github.com/guan4tou2/REDLOG/issues/23)、[#4](https://github.com/guan4tou2/REDLOG/issues/4)、[#38](https://github.com/guan4tou2/REDLOG/issues/38)、[#36](https://github.com/guan4tou2/REDLOG/issues/36)、[#39](https://github.com/guan4tou2/REDLOG/issues/39)、[#97](https://github.com/guan4tou2/REDLOG/issues/97)、[#101](https://github.com/guan4tou2/REDLOG/issues/101)、[#102](https://github.com/guan4tou2/REDLOG/issues/102)、[#163](https://github.com/guan4tou2/REDLOG/issues/163) |
-| Tier 2 | AI 逐字稿的來源與關聯、原始逐字稿交付；資料保護與交付的剩餘部分（見下兩節） | [#14](https://github.com/guan4tou2/REDLOG/issues/14)、[#15](https://github.com/guan4tou2/REDLOG/issues/15) |
-| Tier 3 | Phase 2 核心重構、滲透工具整合、宣告式插件與引導 | [#179](https://github.com/guan4tou2/REDLOG/issues/179)、[#176](https://github.com/guan4tou2/REDLOG/issues/176)、[#177](https://github.com/guan4tou2/REDLOG/issues/177)、[#17](https://github.com/guan4tou2/REDLOG/issues/17) |
+| 收尾 | 進行中的 PR：HUD 閒置零 GPU、AI 逐字稿的兩段式交付與關聯；關閉已完成的 issue、清掉已合併的 worktree | [#37](https://github.com/guan4tou2/REDLOG/issues/37)、[#14](https://github.com/guan4tou2/REDLOG/issues/14)、[#15](https://github.com/guan4tou2/REDLOG/issues/15) |
+| 支柱 1：被動擷取完整、不卡頓 | shell hook 熱路徑低於 10 ms；來源缺口、容量與重送的誠實契約；HTTP 背景雜訊；能在單元測試驗的跨平台缺陷 | [#25](https://github.com/guan4tou2/REDLOG/issues/25)、[#4](https://github.com/guan4tou2/REDLOG/issues/4)、[#38](https://github.com/guan4tou2/REDLOG/issues/38)、[#36](https://github.com/guan4tou2/REDLOG/issues/36)、[#39](https://github.com/guan4tou2/REDLOG/issues/39)、[#97](https://github.com/guan4tou2/REDLOG/issues/97)、[#101](https://github.com/guan4tou2/REDLOG/issues/101)、[#102](https://github.com/guan4tou2/REDLOG/issues/102) |
+| 支柱 2：90 秒開箱 | 唯讀偵測 shell、tmux、Burp／Caido、AI 工具，接上既有的一鍵接入；擷取項目分三層呈現。不新增多頁精靈 | [#177](https://github.com/guan4tou2/REDLOG/issues/177)（只收被動偵測） |
+| 支柱 3：隔天寫報告與藍隊對帳 | 重查詢與匯出移到 worker；依目標與時間匯出對帳表；AI session 匯出 Markdown 與證據釘選 | [#19](https://github.com/guan4tou2/REDLOG/issues/19)／[#23](https://github.com/guan4tou2/REDLOG/issues/23) |
+| 支柱 4：專案 harness、文件、三平台發版 | `redlog-cli` 唯讀查詢與 skill；事故回顧索引；本機 API 複檢；測試分軌；文件與 wiki 統一；`v0.20.0-rc.4` 實機走查 | [#1](https://github.com/guan4tou2/REDLOG/issues/1)、[#12](https://github.com/guan4tou2/REDLOG/issues/12)、[#22](https://github.com/guan4tou2/REDLOG/issues/22)、[#28](https://github.com/guan4tou2/REDLOG/issues/28)、[#111](https://github.com/guan4tou2/REDLOG/issues/111)、[#163](https://github.com/guan4tou2/REDLOG/issues/163)、[#265](https://github.com/guan4tou2/REDLOG/issues/265) |
+
+**不做**（不是延後）：反白文字的解碼氣泡、兩筆 HTTP 往返的並排 diff、AI 範圍的主動攔截（`PreToolUse` 阻擋）、外掛 registry 與更新器（含 Trust Diff 回滾）、獨立的攻擊階段標籤。**暫緩到 v1.0 之後**：[#179](https://github.com/guan4tou2/REDLOG/issues/179) Phase 2/3（`ProjectSession` 全面改寫、`src/core/` 搬目錄、單一 `events` 表、`redlogd`）、OTLP 接收器、常駐 MCP server、多操作員 bundle 合併（[#133](https://github.com/guan4tou2/REDLOG/issues/133)）、RFC 3161 時間戳。理由見總待辦 §三。
 
 ## 桌面介面與本機資料保護
 
