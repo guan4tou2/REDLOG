@@ -47,6 +47,7 @@
 
 import { KEY_CHANGE_FIELDS, KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
 import { kindTagOf } from '../kinds/tag'
+import { isContentFreeGap } from '../gap-contract'
 
 /** The keys of a stored row's `data` that the judging code reads.
  *
@@ -76,6 +77,7 @@ export type JudgingData = {
   fingerprint?: unknown
   reason?: unknown
   endorsement?: unknown
+  gap_contract?: unknown
 }
 
 /** A stored row, as much of it as the judging code reads. */
@@ -115,7 +117,8 @@ const KEYS: Record<keyof JudgingData, true> = {
   previousPublicKey: true,
   fingerprint: true,
   reason: true,
-  endorsement: true
+  endorsement: true,
+  gap_contract: true
 }
 
 /** Spec 073 FR-039: the five fields of a signing-key change are carried only
@@ -124,6 +127,10 @@ const KEYS: Record<keyof JudgingData, true> = {
  *  stored row: a row with any other field loses them and is judged as any
  *  other row. */
 const KEY_CHANGE_KEYS = new Set<string>(KEY_CHANGE_FIELDS)
+/** #4: likewise `gap_contract` and `reason` are carried only for a row that is
+ *  exactly a content-free gap (`gap-contract.ts`), so the copy says the same as
+ *  the stored row to `isContentFreeGapRow`. */
+const GAP_KEYS = new Set<string>(['gap_contract', 'reason'])
 
 /** A copy of `row` that carries only what the judging code reads.
  *
@@ -135,9 +142,11 @@ export function judgingRow(row: JudgingRow): JudgingRow {
   const source = row.data
   const data: JudgingData = {}
   const keyChange = kindTagOf(row.agentType, source) === `system:${KEY_CHANGE_SUBTYPE}` && keyChangeShapeProblem(source as Record<string, unknown>) === null
+  const gap = isContentFreeGap(row.agentType, source)
   for (const key of Object.keys(KEYS) as Array<keyof JudgingData>) {
     if (!Object.prototype.hasOwnProperty.call(source, key)) continue
-    if (KEY_CHANGE_KEYS.has(key) && !keyChange) continue
+    const guarded = KEY_CHANGE_KEYS.has(key) || GAP_KEYS.has(key)
+    if (guarded && !(KEY_CHANGE_KEYS.has(key) && keyChange) && !(GAP_KEYS.has(key) && gap)) continue
     data[key] = source[key]
   }
   return {

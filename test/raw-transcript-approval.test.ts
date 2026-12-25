@@ -235,8 +235,9 @@ describe('the bundle carries what the preview showed, masked, by the approval', 
         expect(prepareRawTranscripts(x.dir, sessions, policy)).toEqual([])
         const masked = maskTranscript(fs.readFileSync(path.join(x.dir, rel(SESSION_A))), policy).content.toString('utf8')
         expect(masked).toContain(PRIVATE_HEADER)
+        // Re-review of #271: the refusal said `changed`, which sends the operator to reload.
         expect(() => writeRawTranscriptApproval({ projectDir: x.dir, plan: x.plan, policy, approved: [{ path: rel(SESSION_A), sha256: sha(masked) }], who: { engagementId: 'default', operatorId: 'plain-op' } }))
-          .toThrow('raw-transcripts-changed')
+          .toThrow('raw-transcripts-withheld')
       } finally { closeDB(); closeHttpBodyIndex(); initDB(U.dir); bindDBEngagement('default') }
     })
   }
@@ -362,6 +363,9 @@ describe('masking reads every line as the parsed value, keys included', () => {
       snapshot_path: file, cumulative_bytes: bytes.length, cumulative_sha256: sha(bytes), line_count: 1 }, { operatorId: 'plain-op' })
     const plan = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
     expect(rawTranscriptSessions(U.dir, plan.snapshot, planGate(plan)).find((s) => s.path === rel(session))!.status).toBe('not-text')
+    const planPolicy = fileDeliveryPolicy(loadConfig(U.dir), plan.snapshot, false, [])
+    expect(() => writeRawTranscriptApproval({ projectDir: U.dir, plan, policy: planPolicy, approved: [{ path: rel(session), sha256: sha(bytes) }], who: { engagementId: 'default', operatorId: 'plain-op' } }))
+      .toThrow('raw-transcripts-not-text')
   })
   // Review of #271 L4: the export read a sidecar through a link.
   it('offers a transcript that is a symbolic link as missing', () => {
@@ -482,6 +486,22 @@ const vectors: Vector[] = [
     build: () => editApprovalText(U.bundle, (t) => t.replace(/"bytes":(\d+)/, '"bytes":$1.0')) },
   { name: 'approved byte count written with an exponent (unsigned, re-hashed)', expect: 'failed', problem: /not an integer/,
     build: () => editApprovalText(U.bundle, (t) => t.replace(/"sourceBytes":(\d+)/, '"sourceBytes":$1e0')) },
+  // Re-review of #271: JSON.parse and Python's json both keep the last of two
+  // equal keys, but the TS check read the text and the Python check the
+  // parsed value. Both now refuse a key written twice.
+  { name: 'approval version written twice (unsigned, re-hashed)', expect: 'failed', problem: /approval row has a key written twice: approvalVersion/,
+    build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":2,"approvalVersion":1,')) },
+  { name: 'approval version written 1.0, then 1 (unsigned, re-hashed)', expect: 'failed', problem: /RAW TRANSCRIPT APPROVAL MALFORMED/,
+    build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":1.0,"approvalVersion":1,')) },
+  { name: 'manifest with a second rawAgentTranscripts block', expect: 'failed', problem: /manifest has a key written twice: rawAgentTranscripts/, build: () => {
+    const d = copy(S.bundle)
+    const text = fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')
+    const edited = text.replace(/^\{/, '{\n  "rawAgentTranscripts": {"approvalId": "x", "files": []},')
+    expect(edited).not.toBe(text)
+    fs.writeFileSync(path.join(d, 'manifest.json'), edited)
+    fs.writeFileSync(path.join(d, 'manifest.sha256'), sha(edited) + '\n')
+    return d
+  } },
   { name: 'manifest byte count written N.0', expect: 'failed', problem: /manifest\.rawAgentTranscripts has a number that is not an integer/, build: () => {
     const d = copy(S.bundle)
     const text = fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')

@@ -250,6 +250,10 @@ const SITES: Record<string, SiteEntry> = {
     internal: 1, notEvents: 2,
     why: '`sequenceFingerprint().add` hashes each redacted event the plan selects; the other two hash the plan\'s own request, ids and counts, and the configuration.'
   },
+  'src/core/session-markdown.ts': {
+    exit: 1, notEvents: 1,
+    why: 'C3.3a: a delivered tool call\'s input, already masked, written into the session Markdown file (exit); the `notEvents` site writes the delivery summary into its closing section (FR-045).'
+  },
   'src/core/har-export-stream.ts': {
     exit: 1, notEvents: 1,
     why: 'Writes each HAR entry, built from stored HTTP events, to the HAR export file one entry at a time (exit); the `notEvents` site writes `log.comment`, the delivery counts as one string (FR-045).'
@@ -525,7 +529,11 @@ const SITES: Record<string, SiteEntry> = {
 }
 
 /** The number of `exit` sites. It may only fall. */
-const EXIT_SERIALIZER_BASELINE = 7
+// C3.3a raises it once, 7 -> 8: session-markdown.ts writes a delivered tool
+// call's input into the Markdown file. Like export-events-file.ts's `row()`
+// it only sees rows `deliver()` has already masked for an approved plan; it is
+// a new exit format, not a path around delivery. Flagged for review in its PR.
+const EXIT_SERIALIZER_BASELINE = 8
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -592,3 +600,23 @@ describe('serializer sites (Spec 077 FR-090, T001): every place src/ turns a val
     expect(verdict, `${count} exit sites (baseline ${EXIT_SERIALIZER_BASELINE}):\n${exits.map(([f, e]) => `${f}: ${e.exit}`).join('\n')}`).toBe('as recorded')
   })
 })
+
+// #317 review: the session Markdown row writer is an exit (see its entry
+// above). It may be reached only through the event file writer, which hands
+// it rows `deliver()` has masked for an approved plan. A second importer, a
+// renderer bundle among them, would be a way to write a row that skipped that.
+const ROW_WRITER_IMPORTERS = ['src/core/export-events-file.ts']
+
+/** The files under src/ that import `session-markdown`, statically or not. */
+function sessionMarkdownImporters(root: string): string[] {
+  const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/session-markdown(?:\.[cm]?[jt]sx?)?['"]/
+  return glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root })
+    .filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+}
+
+describe('the session Markdown row writer has one caller (#317 review)', () => {
+  it('only export-events-file.ts imports session-markdown.ts', () => {
+    expect(sessionMarkdownImporters(path.join(__dirname, '..', '..'))).toEqual(ROW_WRITER_IMPORTERS)
+  })
+})
+

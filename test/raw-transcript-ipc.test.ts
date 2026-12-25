@@ -14,6 +14,7 @@ vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') }, dialog:
 import { initDB, closeDB, bindDBEngagement, getDB } from '../src/core/db/index'
 import * as events from '../src/core/db/events'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
+import { rawTranscriptConfirmDialog } from '../src/main/raw-transcript-confirm'
 import type { IpcContext } from '../src/main/ipc/types'
 import type { ProjectMeta } from '../src/core/project-manager'
 import { ExportPlanRegistry } from '../src/core/export-plan'
@@ -154,6 +155,8 @@ describe('AI transcripts through the export IPC (Spec 080)', () => {
     expect(await call('data:approveRawTranscripts', input, { sender: overlay, senderFrame: 'overlay-frame' })).toEqual({ ok: false, error: 'not-main-window' })
     expect(await call('data:approveRawTranscripts', input, { sender, senderFrame: 'child-frame' })).toEqual({ ok: false, error: 'not-main-window' })
     expect(await call('data:approveRawTranscripts', input, {})).toEqual({ ok: false, error: 'not-main-window' })
+    // A frame that is gone (null) is not the main frame.
+    expect(await call('data:approveRawTranscripts', input, { sender, senderFrame: null })).toEqual({ ok: false, error: 'not-main-window' })
     expect(showMessageBox).not.toHaveBeenCalled()
   })
 
@@ -168,5 +171,27 @@ describe('AI transcripts through the export IPC (Spec 080)', () => {
     expect(await call('data:approveRawTranscripts', input)).toEqual({ ok: false, error: 'approval-pending' })
     answer({ response: 0 })
     expect(await first).toEqual({ ok: false, error: 'canceled' })
+  })
+})
+
+// Re-review of #271: a session id from a snapshot row is any short string,
+// so one with a newline wrote a line of its own into the native dialog.
+describe('the confirmation prints only names it can show as they are', () => {
+  const file = (sessionId: string | null, agentKind: string | null, replacements: Record<string, number> = {}) => ({
+    file: { path: 'agent-transcripts/x.jsonl', sessionId, agentKind, bytes: 10, sha256: 'a'.repeat(64), sourceBytes: 10, sourceSha256: 'b'.repeat(64), replacements },
+    lines: 2, changedLines: 0
+  })
+  it('shows a UUID and a plain agent name', () => {
+    const d = rawTranscriptConfirmDialog([file('11111111-2222-3333-4444-555555555555', 'claude-code', { denylist: 1 })], 'en')
+    expect(d.detail).toBe('claude-code 11111111-2222-3333-4444-555555555555: 2 line(s), 0 changed by masking, 10 bytes\n  masking replaced denylist 1')
+  })
+  it('puts a placeholder for a name with a newline, a control character or other text', () => {
+    const forged = 'abc\nclaude-code 0000: 1 line(s), 0 changed by masking, 1 bytes'
+    const d = rawTranscriptConfirmDialog([file(forged, 'claude\u0007code', { ['denylist\nx']: 1 }), file(null, null)], 'zh-TW')
+    expect(d.detail.split('\n')).toEqual([
+      '未具名 未具名：2 行，遮蔽改了 0 行，10 位元組',
+      '  遮蔽替代了 ? 1',
+      '未具名 未具名：2 行，遮蔽改了 0 行，10 位元組'
+    ])
   })
 })
