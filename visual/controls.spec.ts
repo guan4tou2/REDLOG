@@ -737,7 +737,7 @@ for (let i = 0; i < 2; i++) test(`DIAG restore ${i}`, async ({ page }) => {
   expect(gap).toBeLessThanOrEqual(1)
 })
 
-for (let i = 0; i < 40; i++) test(`DIAG menu ${i}`, async ({ page }) => {
+for (let i = 0; i < 70; i++) test(`DIAG menu ${i}`, async ({ page }) => {
   await instrument(page)
   await page.setViewportSize({ width: 390, height: 500 })
   await open(page, `view=picker&fail&lang=en&scale=1.4`)
