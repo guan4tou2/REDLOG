@@ -130,6 +130,22 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     expect(events.map((e) => e.subtype).slice(0, 2)).toEqual(['command_start', 'command_end'])
   }, 120_000)
 
+  it('keeps each row once, in order, when the exit stops waiting while the sender holds one', async () => {
+    // The window of #329: the sender has taken an event but not yet marked it
+    // `Current`, and the exit's wait runs out. The exit once swept the outbox
+    // then and kept that event twice, or out of order. Here every take is held
+    // 300 ms, past a 100 ms exit wait, so the exit stops waiting in that
+    // window on every run.
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const typed = ['Write-Output one', 'Write-Output two', 'Write-Output three']
+    const events = await runShell(ps, home, typed,
+      '; $global:_RedLogSenderState.ExitIdleMs = 100; $global:_RedLogSenderState.TakePauseMs = 300')
+    expect(events.map((e) => `${e.subtype} ${e.command}`)).toEqual(
+      typed.flatMap((c) => [`command_start ${c}`, `command_end ${c}`]))
+    expect(fs.readdirSync(path.join(home, '.redlog', 'outbox')).filter((f) => f.endsWith('.json'))).toEqual([])
+  }, 120_000)
+
   it('asks again as soon as the port file is written again', async () => {
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))

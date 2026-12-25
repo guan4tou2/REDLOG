@@ -561,6 +561,9 @@ function _RedLogOutboxStart {
             Current  = ''
             # Set at exit: what is left is kept in `pending/`, not sent.
             Stop     = $false
+            # Tests only, 0 otherwise: how long the sender holds an event it
+            # has taken before it marks it `Current`.
+            TakePauseMs = 0
             # How long the exit waits past the sender's last answer.
             ExitIdleMs = 2500
         })
@@ -587,6 +590,7 @@ function _RedLogOutboxStart {
             $file = $null
             while (-not $State.Queue.IsCompleted) {
                 if (-not $State.Queue.TryTake([ref]$file, 200)) { continue }
+                if ($State.TakePauseMs -gt 0) { Start-Sleep -Milliseconds $State.TakePauseMs }
                 $outcome = ''
                 $State.Current = $file
                 try {
