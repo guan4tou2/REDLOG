@@ -7,11 +7,18 @@ type Props = {
   trigger: HTMLButtonElement
   onClose: () => void
   onRename: () => void
+  /** Spec 073 FR-031: archive, or unarchive when `archived`. */
+  archived: boolean
+  onArchive: () => void
+  /** Spec 073 FR-038. */
+  onBackup: () => void
+  /** Spec 073 FR-039a. */
+  onRecover: () => void
   onDelete: () => void
 }
 
 // Outside the virtual scroller so the last row's menu cannot be clipped.
-export function ProjectActions({ trigger, onClose, onRename, onDelete }: Props): JSX.Element {
+export function ProjectActions({ trigger, onClose, onRename, archived, onArchive, onBackup, onRecover, onDelete }: Props): JSX.Element {
   const { t } = useI18n()
   const menu = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -56,12 +63,24 @@ export function ProjectActions({ trigger, onClose, onRename, onDelete }: Props):
         e.preventDefault()
         e.stopPropagation()
         if (e.key === 'Escape') { close(); return }
-        const buttons = e.currentTarget.querySelectorAll('button')
-        const first = e.key === 'Home' || (e.key !== 'End' && document.activeElement !== buttons[0])
-        buttons[first ? 0 : 1].focus()
+        const buttons = Array.from(e.currentTarget.querySelectorAll('button'))
+        const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        const last = buttons.length - 1
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? last
+          : e.key === 'ArrowDown' ? (at >= last ? 0 : at + 1) : (at <= 0 ? last : at - 1)
+        buttons[next].focus()
       }}>
       <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onRename() }}>
         {t('project.rename')}<kbd aria-hidden className="text-redlog-text-faint">F2</kbd>
+      </button>
+      <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onArchive() }}>
+        {t(archived ? 'project.unarchive' : 'project.archive')}
+      </button>
+      <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onBackup() }}>
+        {t('project.backup')}
+      </button>
+      <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onRecover() }}>
+        {t('project.recover')}
       </button>
       <button type="button" role="menuitem" tabIndex={-1} className={item} onClick={() => { close(); onDelete() }}>
         {t('project.delete')}

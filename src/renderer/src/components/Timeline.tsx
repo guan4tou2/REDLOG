@@ -11,12 +11,9 @@ import { useContainerWidth } from '../hooks/useContainerWidth'
 import { EVENT_NOTE_SAVED } from './timeline/EventNoteField'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
-import { toast } from './Toast'
-import { writeClipboard } from '../lib/clipboard'
 import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib/FilterContext'
 import { windowAround } from '../lib/timeRangeInput'
 import { LoadingSpinner } from './Feedback'
-import { getOpenVerification, VERIFY_UPDATED_EVENT, type FullVerifyResult } from '../lib/verifyResultCache'
 import { BrokenChainBanner, FocusChainBadge } from './timeline/TimelineStatusStrips'
 import { TimelineMoreItems } from './timeline/TimelineMoreItems'
 import { TimelineQueryStrip } from './timeline/TimelineQueryStrip'
@@ -38,12 +35,20 @@ import { useTimelineRows } from '../hooks/useTimelineRows'
 import { useTrackMeasure } from '../hooks/useTrackMeasure'
 import { useLaneRows } from '../hooks/useLaneRows'
 import { useParsedQuery } from '../hooks/useParsedQuery'
-import { useTrackClusters, CLUSTER_PX } from '../hooks/useTrackClusters'
+import { useTrackClusters } from '../hooks/useTrackClusters'
+import { useOperatorNames, useOpenVerification, usePluginTypes } from '../hooks/useTimelineSources'
+import { useTrackWheel } from '../hooks/useTrackWheel'
+import { useTrackJumps } from '../hooks/useTrackJumps'
+import { useEventActions } from '../hooks/useEventActions'
+import { useCommandMarks, MAX_VISIBLE_TERMINAL_ROWS } from '../hooks/useCommandMarks'
+import { useTunnelIntervals } from '../hooks/useTunnelIntervals'
+import { useRulerMarkers } from '../hooks/useRulerMarkers'
+import { useVerticalOffsets } from '../hooks/useVerticalOffsets'
 import { usePersistentState } from '../lib/usePersistentState'
 import { createTimelineViewStore, useTimelineView } from '../lib/timelineViewStore'
 import { pairedToolHalf } from '../lib/toolPairing'
-import { filterVisibleClusters, type TimelineCluster } from '../lib/timelineGeometry'
-import { buildTimeMap, computeDomainBounds, placeRulerMarkers, type TimeMap } from '../lib/timelineTimeMap'
+import { filterVisibleClusters } from '../lib/timelineGeometry'
+import { buildTimeMap, computeDomainBounds, type TimeMap } from '../lib/timelineTimeMap'
 import { TimelineMinimap } from './timeline/TimelineMinimap'
 import { TimelineClusterPopover } from './timeline/TimelineClusterPopover'
 import { TimelineAxis } from './timeline/TimelineAxis'
@@ -57,31 +62,26 @@ import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainS
 import { createQueryMatchStore, useQueryMatches } from '../lib/timelineQueryMatchStore'
 import { mapMatchesToDrawn, STANDARD_ROW, computeWindowSlice, type ViewportWindow } from '../lib/timelineFilters'
 import {
-  appendedFrom, drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
-  timestampExtent, latestDisplay, displayStamps, collapsibleTurnCount,
+  drawnEvents, unfinishedCommands, toolPairs, singleTrack, swimRows,
+  timestampExtent, displayStamps, collapsibleTurnCount,
   sessionBoundaries, drawnMatchIndex, rowsById, commandIntervals
 } from '../lib/timelineIncremental'
 import { nextTrackOrder } from '../lib/timelineIntervals'
-import { layoutIntervalMarks, filterVisibleMarks, visibleTrackRows, INTERVAL_MIN_LINE_PX, type IntervalMark } from '../lib/timelineIntervalLayout'
+import type { IntervalMark } from '../lib/timelineIntervalLayout'
 import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
+import { TimelineTunnelBands } from './timeline/TimelineTunnelBands'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import type { AmendableValues } from '../lib/markerFold'
-import { isHookSource } from '../lib/housekeeping'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
   LANES, LANE_LABEL_KEYS, type LaneId,
-  type PluginEventType,
   displayTs
 } from '../lib/timelineDomain'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import type { ExportRequest } from '../../../core/export-plan'
 import type { RedLogEvent } from '../../../core/db/events'
 
-// Spec 078 Q1: the standard mode shows the event row and at most this many
-// terminal rows; the rest are reached by scrolling vertically.
-const MAX_VISIBLE_TERMINAL_ROWS = 3
 // Wide enough for an indented lane label: the column carries a caret, a band
 // name, and under it a dot plus a lane name at a 24px indent. At 92px that
 // left ~60px for the name and every label past six characters rendered as an
@@ -119,20 +119,6 @@ const NO_HIDDEN_LANES: ReadonlySet<LaneId> = new Set()
 // Read defensively — this runs at module load, before the preload bridge
 // is guaranteed present (e.g. in tests). Default to mac styling, as App does.
 const isMacPlatform = isMac
-
-// A switch rather than a code→key lookup table, so every key appears inside a
-// literal t() call: test/i18n-keys.test.ts can only see those, and a table of
-// key STRINGS would leave all four unchecked — which is exactly how a key that
-// renders as `marker.amendErr.notFound` to the operator gets shipped.
-function amendErrorWhy(code: string, t: (k: string) => string): string | undefined {
-  switch (code) {
-    case 'not-found': return t('marker.amendErr.notFound')
-    case 'not-a-marker': return t('marker.amendErr.notAMarker')
-    case 'invalid-changes': return t('marker.amendErr.invalidChanges')
-    case 'no-active-project': return t('marker.amendErr.noActiveProject')
-    default: return undefined
-  }
-}
 
 interface TimelinePanelProps {
   focusEventId?: string
@@ -210,9 +196,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // condition, so a logged row never reaches rawEvents under it.
   //
   // This and every structure derived from the rows below goes through
-  // `useTimelineDerived`: a live flush appends rows, and each structure folds in
-  // only those (lib/timelineIncremental) instead of walking every loaded row
-  // again. A flush that lands in the middle rebuilds, with the same result.
+  // `useTimelineDerived`: a live flush appends rows and a page of older rows
+  // puts them in front, and each structure folds in only those
+  // (lib/timelineIncremental) instead of walking every loaded row again. Rows
+  // that land in the middle rebuild, with the same result.
   const events = useTimelineDerived(drawnEvents, rawEvents, collapseAgentTurns).out
   // Starts with no end in what is loaded: "running or unknown", not failed.
   const unfinishedIds = useTimelineDerived(unfinishedCommands, rawEvents).out
@@ -232,7 +219,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Spec 078: each terminal's commands as intervals, one row per terminal in
   // the standard mode. From the loaded rows, because the fold above hides the
   // starts. The order changes only when the set of terminals does (FR-012).
-  const intervalSet = useTimelineDerived(commandIntervals, rawEvents)
+  const intervalSet = useTimelineDerived(commandIntervals, rawEvents).set
   const trackOrderRef = useRef<string[]>([])
   const trackOrder = useMemo(() => {
     const next = nextTrackOrder(trackOrderRef.current, intervalSet.tracks)
@@ -349,7 +336,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // (with JSON expanded the title easily scrolls off screen).
   const detailPanelRef = useRef<HTMLDivElement | null>(null)
   const detailHeaderRef = useRef<HTMLDivElement>(null)
-  const [operatorNames, setOperatorNames] = useState<Record<string, string>>({})
+  const operatorNames = useOperatorNames()
   // v0.6.89.5: focus chain / broken-chain state.
   //
   // `focusChain` (feature 2) is a set of every event id in the causal
@@ -396,16 +383,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   const { filterQuery, setFilterQuery, typeFilterQuery } = useTimelineQueryBox({
     focusEventId, focusTs, projectIdForKeys, focusStore, focusAnchorId, eventFilterRef
   })
-  const [verifyResult, setVerifyResult] = useState<FullVerifyResult | null>(() => getOpenVerification()?.result ?? null)
-  const [verifyDismissed, setVerifyDismissed] = useState(false)
-  useEffect(() => {
-    const onUpdate = (): void => {
-      setVerifyResult(getOpenVerification()?.result ?? null)
-      setVerifyDismissed(false)
-    }
-    window.addEventListener(VERIFY_UPDATED_EVENT, onUpdate)
-    return () => window.removeEventListener(VERIFY_UPDATED_EVENT, onUpdate)
-  }, [])
+  const { verifyResult, verifyDismissed, setVerifyDismissed } = useOpenVerification()
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -466,22 +444,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterQuery])
 
-  // Plugin-registered event types (agent_type → lane/color/label mapping).
-  // Previously event-registry.ts was a dead facade — plugin events were all
-  // bucketed into `system`. Timeline now queries `plugins.eventTypes()` on
-  // mount so a plugin advertising `{ agentType: 'burp', lane: 'scanner' }`
-  // will render its rows in the scanner lane with the plugin's colour.
-  const [pluginTypes, setPluginTypes] = useState<PluginEventType[]>([])
-  useEffect(() => {
-    void window.redlog.plugins.eventTypes()
-      .then((types) => setPluginTypes(types.map((type) => ({
-        agentType: type.agentType,
-        label: type.label ?? type.agentType,
-        lane: type.lane,
-        pluginId: type.pluginId ?? 'unknown'
-      }))))
-      .catch(() => {})
-  }, [])
+  const pluginTypes = usePluginTypes()
 
   // On new selection: snap the detail panel back to the top, collapse the JSON
   // dump, and read the selected event's do-not-export flag. (This effect also
@@ -502,43 +465,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [selectedEvent?.id])
 
 
-  // Known operator ids, held in a ref so the event guard below reads the
-  // CURRENT set. It used to read the `operatorNames` state, which the []-dep
-  // effect captured empty on first render — so `!operatorNames[id]` was always
-  // true and every incoming event fired an operators.list() IPC + a full
-  // TimelinePanel re-render, bypassing the events:new-batch throttle during a
-  // 200 evt/s capture.
-  const knownOperatorsRef = useRef<Set<string>>(new Set())
-  useEffect(() => {
-    // An id the list did not have when it was last read is asked about again
-    // at most every few seconds, not on every batch: a row stamped with an
-    // operator the list does not carry re-read it, and re-rendered the panel,
-    // once per batch of a burst.
-    const asked = new Map<string, number>()
-    const load = (): void => {
-      window.redlog.operators.list().then((ops) => {
-        const map: Record<string, string> = {}
-        ops.forEach((op) => { map[op.id] = op.name })
-        knownOperatorsRef.current = new Set(Object.keys(map))
-        setOperatorNames((prev) => {
-          const keys = Object.keys(map)
-          return keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === map[k]) ? prev : map
-        })
-      }).catch(() => {})
-    }
-    load()
-    const unsub = window.redlog.events.onNewBatch((events) => {
-      let unknown = false
-      const now = Date.now()
-      for (const e of events) {
-        if (!e.operatorId || knownOperatorsRef.current.has(e.operatorId) || now - (asked.get(e.operatorId) ?? -Infinity) < 5000) continue
-        asked.set(e.operatorId, now)
-        unknown = true
-      }
-      if (unknown) load()
-    })
-    return unsub
-  }, [])
 
   const operatorLabel = useCallback((id: string): string => operatorNames[id] || id, [operatorNames])
   // With a single operator the column is the same string on every row — only
@@ -575,7 +501,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   })
 
   // Spec 038 (research R1): the pages and the live channel, into one row buffer.
-  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, markStale, publishLive } = useTimelineRows(active, filterKey, {
+  const { pageCursorRef, pageCursor, hasMore, loading, loadError, loadFirstPage, loadMore, acceptPage, publishLive } = useTimelineRows(active, filterKey, {
     eventFilterRef, generationRef, rowBuffer, setEvents, setLiveError, setOutsideFilter, requestTotal, admitCount,
     placeOnReady, didScrollToNow, selectedRef,
     clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
@@ -680,25 +606,10 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     events, rawEvents, standard: timelineMode === 'standard', eventsMapRef, unfinishedIds, brokenAtId, t
   })
 
-  // The ruler's two markers. [Focus] is the selected event's instant, [Latest]
-  // the newest loaded one; both are track x positions from the same `toX` the
-  // dots use, so zoom and pan move them with the dots. A selection outside the
-  // loaded domain gets no marker rather than one pinned to an edge.
-  const latestShown = useTimelineDerived(latestDisplay, events)
-  const rulerLatestTs = Number.isFinite(latestShown) ? latestShown : null
-  const rulerFocusTs = selectedEvent ? displayTs(selectedEvent) : null
-  // The mark row cites the selected event and is placed at its time.
-  const selectedMarkId = selectedEvent?.id
-  const selectedMarkTitle = selectedEvent ? titleOf(selectedEvent) : ''
-  useEffect(() => {
-    onSelectEvent?.(selectedMarkId && rulerFocusTs !== null ? { id: selectedMarkId, ts: rulerFocusTs, title: selectedMarkTitle } : null)
-  }, [onSelectEvent, selectedMarkId, rulerFocusTs, selectedMarkTitle])
-  useEffect(() => () => onSelectEvent?.(null), [onSelectEvent])
-  const rulerMarkers = useMemo(() => placeRulerMarkers({
-    focusX: rulerFocusTs !== null && rulerFocusTs >= timeStart && rulerFocusTs <= timeEnd ? toX(rulerFocusTs) : null,
-    latestX: rulerLatestTs !== null ? toX(rulerLatestTs) : null,
-    trackW: TRACK_W
-  }), [rulerFocusTs, rulerLatestTs, timeStart, timeEnd, toX, TRACK_W])
+  // The ruler's [Focus] and [Latest] markers, and the mark row's citation.
+  const { rulerMarkers, rulerFocusTs, rulerLatestTs } = useRulerMarkers({
+    events, selectedEvent, titleOf, onSelectEvent, timeStart, timeEnd, toX, trackW: TRACK_W
+  })
 
   // The follow badge and the [Latest] marker do the same thing: scroll to the
   // newest edge and take follow mode back.
@@ -727,21 +638,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     selectedEvent, loading, events, focusEventId, focusTs, active, eventsMapRef, selectedRef,
     reopen: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }, setRestoreFocusId
   })
-  // The vertical offsets of the lane stack and the card rail. A hidden box
-  // reads 0 and drops what is written, so they are taken from scroll events
-  // while it is on screen and written back on return (same place as the
-  // horizontal restore; the track's own scroller is that one's).
-  const verticalOffsets = useRef(new Map<HTMLElement, number>())
-  const verticalWasActive = useRef(active)
-  useLayoutEffect(() => {
-    const returning = active && !verticalWasActive.current
-    verticalWasActive.current = active
-    if (!returning) return
-    for (const [el, top] of verticalOffsets.current) {
-      if (el.isConnected) el.scrollTop = top
-      else verticalOffsets.current.delete(el)
-    }
-  }, [active])
+  // The lane stack's and the card rail's vertical offsets, kept across a hide.
+  const keepVerticalOffset = useVerticalOffsets(active, scrollRef)
 
   // The marks to draw, clustered where dense, and the zoom that splits the
   // tightest burst apart (v0.11.6 AUDIT V13).
@@ -750,21 +648,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     maxTrackW: MAX_TRACK_W, foldById, visibleRows, rowEvents, toX, laneH
   })
 
-  const rowOf = useMemo(() => new Map(visibleRows.map((key, i) => [key, i])), [visibleRows])
-  const endsMayBeMissing = false // S4 derives this from read completeness.
-  const intervalMarks = useMemo(() => layoutIntervalMarks({
-    set: intervalSet, rowOf, toX, trackW: TRACK_W, laneH,
-    clusterPx: INTERVAL_MIN_LINE_PX, endsMayBeMissing
-  }), [intervalSet, rowOf, toX, TRACK_W, laneH, endsMayBeMissing])
-  const [rowView, setRowView] = useState({ first: 0, last: MAX_VISIBLE_TERMINAL_ROWS })
-  const readRowView = useCallback((el: HTMLDivElement) => {
-    const height = el.clientHeight || Math.min(visibleRows.length, 1 + MAX_VISIBLE_TERMINAL_ROWS) * laneH + axisH
-    const next = visibleTrackRows(el.scrollTop, height, axisH, laneH, visibleRows.length)
-    setRowView(prev => prev.first === next.first && prev.last === next.last ? prev : next)
-  }, [axisH, laneH, visibleRows.length])
-  // Invariant: rowView describes the actually mounted scroller, never its
-  // predecessor. Read after every layout, including spinner remounts and row changes.
-  useLayoutEffect(() => { if (active && laneScrollRef.current) readRowView(laneScrollRef.current) })
 
   // Only terminal ends and recording pauses make a band; the domain moves on
   // every flush, so the bands are re-placed from those few rows.
@@ -804,18 +687,13 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     [clusters, view.left, view.width, TRACK_W]
   )
 
-  const visibleIntervalMarks = useMemo(() => filterVisibleMarks(
-    intervalMarks, TRACK_W, view.left / 100 * TRACK_W, view.width / 100 * TRACK_W, rowView
-  ), [intervalMarks, TRACK_W, view.left, view.width, rowView])
-
-  const markByIntervalId = useMemo(() => {
-    const byId = new Map<string, IntervalMark>()
-    for (const mark of intervalMarks) for (const iv of mark.intervals) byId.set(iv.id, mark)
-    return byId
-  }, [intervalMarks])
-  const selectedInterval = selectedEvent ? intervalSet.byMemberId.get(selectedEvent.id) : undefined
-  const selectedMark = selectedInterval ? markByIntervalId.get(selectedInterval.id) : undefined
-  const selectedIntervalMark = selectedMark && visibleIntervalMarks.includes(selectedMark) ? selectedMark : undefined
+  // Spec 078: the command intervals laid out on their rows, the rows the lane
+  // scroller shows, and the mark that holds the selected event.
+  const { rowOf, rowView, readRowView, visibleIntervalMarks, selectedIntervalMark } = useCommandMarks({
+    intervalSet, visibleRows, toX, trackW: TRACK_W, laneH, axisH, view, selectedId: selectedEvent?.id, active, laneScrollRef
+  })
+  // #176: the tunnels those commands opened, read from their command lines.
+  const tunnelIntervals = useTunnelIntervals(intervalSet, eventsMapRef)
   const selectedCluster = selectedEvent ? visibleClusters.find((c) => c.events.some((e) => e.id === selectedEvent.id)) : undefined
   const tabStopKey = selectedCluster?.key ?? selectedIntervalMark?.key ?? visibleClusters[0]?.key ?? visibleIntervalMarks[0]?.key
   const restoreTrackFocus = useRef(false)
@@ -825,25 +703,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (stop) { stop.focus({ preventScroll: true }); restoreTrackFocus.current = false }
   }, [selectedEvent, tabStopKey, visibleIntervalMarks, selectedCluster, selectedIntervalMark])
 
-  // A cluster item (TimelineClusterPopover): select it, then zoom on the cluster's time span rather
-  // than a hardcoded 8x, so a 500-event burst in 1s and a 5-event burst in
-  // 30min both split into distinct dots. Aim for CLUSTER_PX * count pixels
-  // across the cluster's span at the new zoom.
-  const pickClusterEvent = (evt: RedLogEvent, evs: readonly RedLogEvent[]): void => {
-    setSelectedEvent(evt)
-    setCluster(null)
-    const spanMs = Math.max(1, evs[evs.length - 1].timestamp - evs[0].timestamp)
-    const spanRatio = spanMs / Math.max(1, timeSpan)
-    const neededTrackW = (evs.length + 1) * CLUSTER_PX / Math.max(spanRatio, 0.001)
-    const targetZoom = Math.max(zoom, Math.min(maxZoom, neededTrackW / baseTrackW))
-    if (Math.abs(targetZoom - zoom) > 0.01) {
-      pendingCenterTs.current = evt.timestamp
-      setZoom(targetZoom)
-    } else {
-      const sc = scrollRef.current
-      if (sc) sc.scrollLeft = Math.max(0, Math.min(toX(displayTs(evt)) - sc.clientWidth / 2, TRACK_W - sc.clientWidth))
-    }
-  }
 
 
   // v0.11.4 (AUDIT V5): the list follows the viewport.
@@ -938,39 +797,9 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [eventFilter, fromX, view.left, view.width, TRACK_W])
   useContributeExport(active ? { label: t('timeline.exportSlice'), request: sliceExportRequest } : null)
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onWheel = (e: WheelEvent): void => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault()
-        setCluster(null)
-        const cursorX = e.clientX - el.getBoundingClientRect().left
-        pendingZoomAnchor.current = { frac: (el.scrollLeft + cursorX) / TRACK_W, cursorX }
-        // Proportional zoom: a trackpad pinch (macOS sends it as ctrl+wheel) fires
-        // many small events — a fixed step per event slammed straight to the limit
-        // and felt like nothing happened. Scaling by deltaY makes pinch smooth and
-        // still gives a mouse wheel a reasonable step.
-        setZoom((prev) => Math.min(maxZoomRef.current, Math.max(MIN_ZOOM, prev * Math.exp(-e.deltaY * 0.002))))
-      } else if (e.deltaY !== 0) {
-        // v0.9.4 P0-2: while the lane stack overflows its container, deltaY
-        // has to drive the vertical axis or the newly-scrollable lanes are
-        // unreachable by wheel; shift+wheel keeps the horizontal scroll that
-        // deltaY does otherwise (dragging and the minimap also still pan).
-        // With no vertical overflow — the common case — behaviour is
-        // unchanged.
-        // The overflow is on the lane scroller, not the measured wrapper
-        // around it (Spec 078 E-1): asking the wrapper, which is never capped,
-        // meant the wheel always panned and capped rows were out of its reach.
-        const outer = laneScrollRef.current
-        if (outer && !e.shiftKey && outer.scrollHeight > outer.clientHeight + 1) return
-        e.preventDefault()
-        el.scrollLeft += e.deltaY
-      }
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [TRACK_W])
+  // Ctrl/⌘+wheel zooms about the pointer; a plain wheel pans, or scrolls the
+  // lanes while they overflow.
+  useTrackWheel(scrollRef, laneScrollRef, { trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, closeCluster: () => setCluster(null) })
 
   // Jumping from Search, Loot or Targets opens the event handed over and
   // centres it; an open with nothing handed over lands on the present.
@@ -1024,19 +853,16 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     rowOf, axisH, laneH, updateView, pendingZoomAnchor, setZoom, maxZoomRef, MIN_ZOOM, hoveredEventRef
   })
 
-  // Helper: scroll the track so the given event is centred in the viewport.
-  // Used by the cause/effect chips (feature 1) and any other jump-to-event
-  // interaction; it uses `displayTs` so a marker with an override timestamp
-  // still lands under its rendered position instead of its wall-clock one.
-  const scrollToTs = useCallback((ts: number) => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollLeft = Math.max(0, Math.min(toX(ts) - el.clientWidth / 2, TRACK_W - el.clientWidth))
-  }, [toX, TRACK_W])
-
-  const scrollToEvent = useCallback((evt: RedLogEvent) => {
-    scrollToTs(displayTs(evt))
-  }, [scrollToTs])
+  // Centre a time or an event on the track; open a cluster's item and zoom
+  // until its burst splits apart.
+  const { scrollToTs, scrollToEvent, zoomOntoCluster } = useTrackJumps(scrollRef, {
+    toX, trackW: TRACK_W, timeSpan, zoom, maxZoom, baseTrackW, pendingCenterTs, setZoom
+  })
+  const pickClusterEvent = (evt: RedLogEvent, evs: readonly RedLogEvent[]): void => {
+    setSelectedEvent(evt)
+    setCluster(null)
+    zoomOntoCluster(evt, evs)
+  }
 
   // A click selects and shows the bar; it never opens the body. A double-click
   // is two clicks, so the second (`detail` 2+) only keeps the selection and
@@ -1078,70 +904,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     if (evt) openEventBody(evt, how, mark.intervals[0].memberIds.includes(selectedRef.current?.id ?? ''))
   }, [openEventBody])
 
-  const copyEventJson = useCallback(() => {
-    if (!selectedEvent) return
-    // §10: no masked variant. The data is already on the operator's own
-    // machine — masking it here protected nothing and cost a step, and the
-    // "did I remember to hit Reveal?" question meant a copied JSON could be
-    // silently incomplete. The redaction boundary that matters is layer 4, on
-    // the way *out*: bundle export and the blue-team webhook both
-    // redact in src/core, independently of anything the renderer shows.
-    void writeClipboard(JSON.stringify(selectedEvent, null, 2)).then((ok) =>
-      toast(ok ? t('toast.copied') : t('toast.copyFailed'), ok ? 'success' : 'error')
-    )
-  }, [selectedEvent, t])
-
-  // Write a correction. No confirm dialog and no undo toast: the spec makes
-  // this first-level with no undo, because an undo that quietly removed the
-  // amendment would be an edit wearing another name. Amend again instead.
-  const handleAmend = useCallback(async (markerId: string, changes: Partial<AmendableValues>) => {
-    const res = await window.redlog.marker.amend(markerId, changes)
-    if (res?.ok) {
-      toast(t('marker.amendSaved'), 'success')
-      return
-    }
-    // §9: what happened, why, one action — never the raw error as the headline.
-    const why = amendErrorWhy(res?.error ?? 'invalid-changes', t)
-    toast(t('marker.amendFailed'), {
-      type: 'error',
-      why,
-      detail: res && 'detail' in res ? res.detail : undefined,
-      action: { label: t('marker.amendRetry'), onClick: () => void handleAmend(markerId, changes) }
-    })
-  }, [t])
-
-  // A marker is almost always older than the correction that names it, and the
-  // panel pages newest-first 200 rows at a time — so the row this amendment
-  // revises is usually not loaded. Fetch it by id rather than telling the
-  // operator the chain is broken.
-  const resolveReferencedEvent = useCallback(async (eventId: string) => {
-    const known = eventsMapRef.current.get(eventId)
-    if (known) { setSelectedEvent(known); setDetailOpen(true); scrollToEvent(known); return }
-    try {
-      const [fetched] = (await window.redlog.events.getById([eventId])) ?? []
-      // Hidden meanwhile: the page now shown owns the selected event.
-      if (!fetched || !activeNow.current) return
-      // A referenced row the shared filter excludes (an amended marker older
-      // than the time range, say) opens in the detail panel but is never
-      // drawn: the track holds admitted rows only (spec 038 FR-004).
-      const admitted = await window.redlog.events.matchIds({
-        ids: [fetched.id], filter: eventFilterRef.current, excludeHousekeeping: true
-      })
-      if (!activeNow.current) return
-      setSelectedEvent(fetched)
-      setDetailOpen(true)
-      if (!admitted.includes(fetched.id)) { setOutsideFilter(true); return }
-      rowBuffer.add([fetched])
-      setEvents(rowBuffer.rows())
-      requestAnimationFrame(() => scrollToEvent(fetched))
-    } catch (err) {
-      toast(t('timeline.referenceFailed'), {
-        type: 'error',
-        detail: err instanceof Error ? err.message : String(err),
-        action: { label: t('common.retry'), onClick: () => { void resolveReferencedEvent(eventId) } }
-      })
-    }
-  }, [scrollToEvent, t])
+  // Amend a marker, open the row a correction names, and set do-not-export.
+  const { handleAmend, resolveReferencedEvent, toggleDoNotExport } = useEventActions({
+    t, eventsMapRef, eventFilterRef, activeNow, selectedRef, rowBuffer, setEvents, scrollToEvent,
+    setOutsideFilter, setDeliveryRevision, setExclusionStatus,
+    open: (evt) => { setSelectedEvent(evt); setDetailOpen(true) }
+  })
 
   // Spec 038 (research R6): reach an admitted event older than the drawn range.
   const { loadBack, setLoadBack, loadBackTo } = useTimelineLoadBack(active, {
@@ -1162,20 +930,6 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     focusLoadBackRef.current = wantedFocusId
     if (!eventsMapRef.current.has(wantedFocusId)) void loadBackTo(wantedFocusId, !focusEventId)
   }, [wantedFocusId, loading, loadBackTo])
-
-  // The do-not-export switch moves only on the written value; null is a refusal.
-  const toggleDoNotExport = (id: string, excluded: boolean): void => {
-    const failed = (detail?: string): void => { toast(t('timeline.doNotExportFailed'), { type: 'error', detail }) }
-    window.redlog.delivery.setExcluded(id, excluded)
-      .then((v) => {
-        if (v === null) { failed(); return }
-        setDeliveryRevision(revision => revision + 1)
-        return window.redlog.delivery.exclusionStatus(id).then(status => {
-          if (selectedRef.current?.id === id) setExclusionStatus(status)
-        })
-      })
-      .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)))
-  }
 
   const trackGestures = useTrackGestures(scrollRef, {
     timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, t
@@ -1293,11 +1047,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   return (
     <div
       className="flex flex-col h-full relative"
-      onScrollCapture={(e) => {
-        const el = e.target as HTMLElement
-        if (active && el !== scrollRef.current && el.scrollTop > 0) verticalOffsets.current.set(el, el.scrollTop)
-        else if (active && el !== scrollRef.current) verticalOffsets.current.delete(el)
-      }}
+      onScrollCapture={keepVerticalOffset}
     >
       {/* v0.6.89.5 feature 5: broken-chain top banner. Sticks above the header
           so it can't be missed. Dismiss hides for the current mount only —
@@ -1471,6 +1221,13 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
                     trackW={TRACK_W}
                     scrollLeft={(view.left / 100) * TRACK_W}
                     builtinLabel={termLabel}
+                    tunnelByInterval={tunnelIntervals.byInterval}
+                  />
+                )}
+                {timelineMode === 'standard' && (
+                  <TimelineTunnelBands
+                    tunnels={tunnelIntervals.tunnels} rowOf={rowOf} rows={rowView} laneH={laneH} trackW={TRACK_W} toX={toX}
+                    viewLeft={(view.left / 100) * TRACK_W} viewWidth={(view.width / 100) * TRACK_W}
                   />
                 )}
               </div>

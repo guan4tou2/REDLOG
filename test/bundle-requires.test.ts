@@ -24,8 +24,9 @@ const RELATIVE_REQUIRE = /require\((['"])(\.\.?\/[^'"]+)\1\)/g
 // first, so a check for the directory passed CI against that one file and
 // never read index.js. Ask for the main bundle itself.
 requires('built-main').describe('bundle integrity', () => {
-  it('ships both worker entry points beside the main bundle', () => {
+  it('ships the worker entry points beside the main bundle', () => {
     expect(fs.existsSync(path.join(OUT, 'export-worker.js'))).toBe(true)
+    expect(fs.existsSync(path.join(OUT, 'integrity-worker.js'))).toBe(true)
     expect(fs.existsSync(path.join(OUT, 'query-worker.js'))).toBe(true)
   })
 

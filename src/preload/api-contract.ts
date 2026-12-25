@@ -12,6 +12,15 @@
 // impossible to tell from a file what it depended on, and let main pick up
 // renderer types by accident.
 
+/** Spec 073 FR-039a: the parts of a recovery report the picker shows
+ *  (src/core/project-recover.ts RecoveryReport has them all). */
+export interface RecoverySummaryReport {
+  tables: Array<{ name: string; kept: number; unreadable: Array<{ from: number; to: number | null }>; endUnknown?: true; error?: string }>
+  chain: { walked: number; breaks: Array<{ eventId: string; afterEventId: string | null; kind: 'missing-link' | 'hash-mismatch' }> }
+  keyChanges: { kept: Array<{ eventId: string; operatorId: string; fingerprint: string | null }>; inCache: number | null; missing: number | null }
+  files: { copied: number; unreadable: string[] }
+}
+
 export interface TerminalCastState {
   recording: boolean
   castTruncated: boolean
@@ -32,6 +41,8 @@ export interface ProjectMeta {
   lastOpened: number
   path: string
   dbSize?: number
+  /** Spec 073 FR-031: set while the project is archived. */
+  archivedAt?: number
 }
 
 export interface ExportSnapshot {
@@ -241,11 +252,29 @@ export interface RedLogAPI {
     canRestoreIndex: () => Promise<boolean>
     restoreIndex: () => Promise<boolean>
     create: (name: string, initialConfig?: Partial<RedLogConfigPartial>) => Promise<ProjectMeta>
-    open: (id: string) => Promise<ProjectMeta | null>
+    /** `cancelled`: Cancel, or another open, ended the database check
+     *  (Spec 073 FR-039a); the project was not opened. `repaired`: the cancel
+     *  came after an index rebuild had begun, which finished and is logged. */
+    open: (id: string) => Promise<(ProjectMeta & { readOnly?: boolean }) | { cancelled: true; repaired: boolean } | null>
+    /** Ends the database check an open is waiting for. False when none is. */
+    cancelOpen: () => Promise<boolean>
+    /** The check an open waits for: which phase, and how large the database is. */
+    onOpenCheck: (cb: (progress: { id: string; phase: 'checking' | 'repairing'; bytes: number }) => void) => () => void
     delete: (id: string) => Promise<boolean>
-    active: () => Promise<{ id: string; name: string; createdAt: number } | null>
+    /** `readOnly` is the session of an archived project (Spec 073 FR-032). */
+    active: () => Promise<{ id: string; name: string; createdAt: number; readOnly?: boolean } | null>
     close: () => Promise<boolean>
     rename: (id: string, name: string) => Promise<{ ok: boolean; name?: string; error?: string }>
+    /** Spec 073 FR-031: only a project that is not open; null is the refusal. */
+    archive: (id: string) => Promise<ProjectMeta | null>
+    unarchive: (id: string) => Promise<ProjectMeta | null>
+    /** Spec 073 FR-038: asks for a folder, then writes the backup into it. */
+    backup: (id: string) => Promise<{ ok: true; path: string; files: number; bytes: number } | { ok: false; reason: string; detail?: string }>
+    /** Spec 073 FR-039a: asks for a folder, then copies what can be read of the
+     *  project into it, with a report (src/core/project-recover.ts). */
+    recover: (id: string) => Promise<{ ok: true; path: string; report: RecoverySummaryReport } | { ok: false; reason: string; detail?: string }>
+    /** Spec 073 FR-039: asks for a backup folder, then restores it as a new project. */
+    restore: () => Promise<{ ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number; signingKey: { kind: 'unchanged' } | { kind: 'added'; operatorId: string; publicKey: string; fingerprint: string; previousFingerprint: string | null; endorsed: false; created: boolean } } | { ok: false; reason: string; detail?: string }>
   }
   ip: {
     getStatus: () => Promise<IPStatus>
@@ -258,7 +287,7 @@ export interface RedLogAPI {
     /** The fields a page changed, each with the value it last saw there. */
     patch: (patch: import('../core/config-patch').ConfigPatch) => Promise<import('../core/config-patch').ConfigSaveResult>
     exportProfile: () => Promise<string | null>
-    importProfile: () => Promise<import('../core/profile-import').ProfileImportResult>
+    importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
   targetContext: {
     get: () => Promise<string | null>
@@ -294,6 +323,8 @@ export interface RedLogAPI {
     list: (req: { projectId: string; eventId: string }) => Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentDescriptor[]>>
     read: (req: import('../core/content-contract').ContentReadRequest) => Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentWindow>>
     find: (req: import('../core/content-contract').ContentFindRequest) => Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentFindResult>>
+    /** #176: fact preview of an attached Nmap, ffuf or nuclei file; null when it is none of those. */
+    scanPreview: (req: { projectId: string; eventId: string }) => Promise<import('../core/content-contract').ContentResult<import('../core/scan-preview').ScanArtifactPreview | null>>
   }
   events: {
     commandEvidence: () => Promise<{ builtin: boolean; external: boolean }>
@@ -410,7 +441,7 @@ export interface RedLogAPI {
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
     addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
-    fileInForce: () => Promise<{ path: string } & ({ ok: true; entries: string[] } | { ok: false; reason: 'unreadable' | 'invalid' }) | null>
+    fileInForce: () => Promise<{ path: string } & import('../core/config').ScopeFileRead | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */
     getLastRecompute: () => Promise<Record<string, unknown> | null>
@@ -450,6 +481,8 @@ export interface RedLogAPI {
     stop: () => Promise<ManagedProxyStatus & { staleTerminals: number }>
     /** Load the #220 verification page for `nonce` in the capture browser. */
     verifyInBrowser: (nonce: string) => Promise<{ ok: boolean; error?: string }>
+    /** #176: send one verification request through a Burp or Caido listener on this machine. */
+    checkChain: (nonce: string, listener: string) => Promise<import('../core/upstream-chain').ChainCheckResult>
     /** Capture checks reported by the mitmproxy addon. */
     onVerify: (cb: (report: import('../core/http-verify').HttpVerifyReport) => void) => () => void
   }
@@ -604,7 +637,7 @@ export interface RedLogAPI {
   }
   pivots: {
     getActive: () => Promise<unknown[]>
-    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number }>) => void) => () => void
+    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>) => void) => () => void
   }
   storage: {
     /** A4: the open project's disk by store, and what the large-file cleanup

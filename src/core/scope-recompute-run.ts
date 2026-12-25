@@ -26,7 +26,7 @@ import { getDB } from './db/index'
 import {
   insertEvent, invalidateChainHeadCache, resetEventCountCache, type RedLogEvent
 } from './db/events'
-import { getSanitizedFields } from './sanitize'
+import { manualReplacementsOf } from './delivery/replacements'
 import { countsAsStandingVerdict, observationStanding } from './scope-observation-standing'
 import { eventBus } from './event-bus'
 import { noteDbError } from './capture-health'
@@ -156,7 +156,7 @@ export function hydrateCorpus(targets: ReadonlySet<string>): CorpusEvent[] {
       for (const r of rows) {
         let data: Record<string, unknown>
         try { data = JSON.parse(r.data) } catch { continue }
-        const replaced = getSanitizedFields(r.id)
+        const replaced = manualReplacementsOf(r.id)
         const sanitized = Object.keys(replaced).length > 0
         if (sanitized) Object.assign(data, replaced)
         const hit = scopeSignalFor(r.agent_type, data)

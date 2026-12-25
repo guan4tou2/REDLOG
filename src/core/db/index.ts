@@ -5,6 +5,10 @@ import path from 'path'
 import fs from 'fs'
 import { mkdirPrivate, ensurePrivateFile, restrictFile } from '../private-fs'
 import { resetSession, assertEventsAppendOnly } from './events'
+import { migrateManualReplacements } from './retired-manual-replacements'
+import { isProjectArchived } from '../project-archive'
+import { ProjectArchivedError } from '../project-archive-marker'
+import { checkOnOpen } from './integrity'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -127,7 +131,16 @@ function migrateAddedColumns(database: Database.Database): void {
   }
 }
 
-export function initDB(projectDir: string): Database.Database {
+/** `checked`: the integrity worker has just run this open's check on the file
+ *  (Spec 073 FR-039a), so it is not read a second time here. */
+export type OpenOptions = { checked?: boolean }
+
+export function initDB(projectDir: string, options: OpenOptions = {}): Database.Database {
+  // Spec 073 FR-032: an archived project is never opened for writing, by any
+  // caller. Checked before anything is created or migrated, so its database,
+  // WAL and folders are left exactly as they are; openArchivedProjectDB is the
+  // only way in.
+  if (isProjectArchived(projectDir)) throw new ProjectArchivedError('opening the database for writing')
   if (db) closeDB()
   // Every project open is a fresh session — regenerate sessionId so events
   // written after a project switch don't share the previous session's id
@@ -144,6 +157,11 @@ export function initDB(projectDir: string): Database.Database {
   // SQLite gives -wal and -shm the mode of the main file, so it is made first.
   ensurePrivateFile(dbPath)
   db = new Database(dbPath)
+  // Spec 073 FR-039a: checked before anything else reads or writes it. A
+  // damaged database is closed again and the open refused.
+  if (!options.checked) {
+    try { checkOnOpen(db, projectDir) } catch (error) { closeDB(); throw error }
+  }
 
   db.pragma('journal_mode = WAL')
   // Spec 071 FR-032/FR-062: a producer is told `accepted`, and deletes its
@@ -286,21 +304,21 @@ function applySchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_anchor_ts ON chain_anchors(created_at);
 
-    -- Four-layer redaction, layer 4 (docs/redaction-design.md): the source
-    -- 'events' row is never mutated; instead a sanitized replacement copy is
-    -- written here and the bundle export serves it in place of the raw bytes.
-    -- Every sanitize pass also appends a chained system.sanitized event, so a
-    -- bundle without matching events is detectable as tampering.
-    CREATE TABLE IF NOT EXISTS sanitized_events (
-      source_event_id TEXT NOT NULL,
+    -- Spec 077 T055 (Q32): the operator's manual replacements, as delivery
+    -- reads them. Every export masks a delivered row with these first, then
+    -- with the current policy. The values were made by the retired sanitize
+    -- action and are copied in by migrateManualReplacements
+    -- (retired-manual-replacements.ts); audit_event_id is the chained
+    -- system.sanitized row that recorded the replacement.
+    CREATE TABLE IF NOT EXISTS delivery_replacements (
+      event_id TEXT NOT NULL,
       field TEXT NOT NULL,
-      sanitized_value TEXT NOT NULL,
-      replacement_sha256 TEXT NOT NULL,
+      value TEXT NOT NULL,
+      value_sha256 TEXT NOT NULL,
       created_at INTEGER NOT NULL,
-      sanitized_event_id TEXT NOT NULL,   -- the system.sanitized chain event
-      PRIMARY KEY (source_event_id, field)
+      audit_event_id TEXT NOT NULL,
+      PRIMARY KEY (event_id, field)
     );
-    CREATE INDEX IF NOT EXISTS idx_sanitized_source ON sanitized_events(source_event_id);
 
     -- Operator commentary on one event: "this 404 is the interesting one",
     -- "ran this twice by mistake". A side table because events rows are
@@ -517,10 +535,38 @@ function applySchema(): void {
     })()
   }
 
+  migrateManualReplacements(db)
+  ensureOperatorKeys(db)
+
   // v0.6.88 P1-B: install append-only triggers on events table so
   // DELETE / UPDATE-of-immutable-fields raise instead of silently corrupting
   // the chain. Idempotent — safe to call every project open.
   assertEventsAppendOnly()
+}
+
+
+/** Spec 073 FR-039: a cache of the periods the chain's key-change rows give
+ *  each operator (ms; valid_from inclusive, valid_until exclusive, NULL open).
+ *  The chain is the authority: the walk derives the periods from it and fails
+ *  when this table says otherwise (signer-keys.ts KeyLedger).
+ *  operators.signer_pub_key stays the current key. An operator from before key
+ *  history gets one entry valid for every row. Writes nothing once each such
+ *  operator has its entry. A key can have more than one period (a project
+ *  that goes back to a computer it was on), so there is no key on the pair. */
+export function ensureOperatorKeys(database: Database.Database): void {
+  database.exec(`CREATE TABLE IF NOT EXISTS operator_keys (
+      operator_id TEXT NOT NULL,
+      public_key TEXT NOT NULL,
+      valid_from INTEGER,
+      valid_until INTEGER,
+      added_at INTEGER NOT NULL,
+      reason TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_operator_keys_operator ON operator_keys(operator_id)`)
+  database.prepare(`INSERT INTO operator_keys (operator_id, public_key, valid_from, valid_until, added_at, reason)
+    SELECT o.id, o.signer_pub_key, NULL, NULL, o.created_at, 'initial' FROM operators o
+    WHERE o.signer_pub_key IS NOT NULL AND o.signer_pub_key <> ''
+      AND NOT EXISTS (SELECT 1 FROM operator_keys k WHERE k.operator_id = o.id)`).run()
 }
 
 /** v0.11.1: a second, read-only handle on the same file.
@@ -559,6 +605,49 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
   currentProjectDir = projectDir
   boundEngagement = engagementId
   generation++
+}
+
+/** Spec 073 FR-032: the read-only session of an archived project. The handle
+ *  is SQLite read-only, so every write through getDB() fails in SQLite itself;
+ *  insertEvent and the sweeps refuse before that (dbReadOnly). Nothing is
+ *  created, restricted or migrated: the database and WAL keep their bytes. A
+ *  database older than this build's columns is refused rather than migrated,
+ *  since migrating is a write. */
+export function openArchivedProjectDB(projectDir: string, engagementId: string, options: OpenOptions = {}): void {
+  closeDB()
+  resetSession()
+  const dbPath = path.join(projectDir, 'timeline.db')
+  const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
+  try {
+    // Spec 073 FR-039a: read-only, so a damaged one is refused, never reindexed.
+    if (!options.checked) checkOnOpen(handle, projectDir)
+    const missing = missingAddedColumns(handle)
+    if (missing.length > 0) throw new Error(`archived-schema-outdated: ${missing.join(', ')}`)
+  } catch (error) { handle.close(); throw error }
+  db = handle
+  roDb = handle
+  currentDbPath = dbPath
+  currentProjectDir = projectDir
+  boundEngagement = engagementId
+  openedAt = Date.now()
+  generation++
+}
+
+/** True while the open database is a read-only handle: an archived project's
+ *  session, or a worker's. */
+export function dbReadOnly(): boolean {
+  return db?.readonly === true
+}
+
+function missingAddedColumns(database: Database.Database): string[] {
+  const tableExists = database.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
+  const missing: string[] = []
+  for (const [table, columns] of Object.entries(NULLABLE_COLUMNS)) {
+    if (!tableExists.get(table)) { missing.push(table); continue }
+    const present = new Set((database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name))
+    for (const column of columns) if (!present.has(column.name)) missing.push(`${table}.${column.name}`)
+  }
+  return missing
 }
 
 /** How an export worker opens the project: read-only, inside one read

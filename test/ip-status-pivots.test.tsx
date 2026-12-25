@@ -8,11 +8,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { I18nProvider } from '../src/renderer/src/i18n'
 import IPStatusCard from '../src/renderer/src/components/IPStatusCard'
 
-type Pivot = { via: string; tool: string; route?: string; ts: number }
+type Pivot = { via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }
 const NOW = Date.now()
 const two: Pivot[] = [
-  { via: '192.0.2.24:11601', tool: 'ligolo-ng', route: '172.16.10.0/24', ts: NOW - 35_000 },
-  { via: '127.0.0.1:1080', tool: 'ssh -D', ts: NOW - 5_000 }
+  { via: '192.0.2.24:11601', tool: 'ligolo-ng', route: '172.16.10.0/24', ts: NOW - 35_000, end: 'running' },
+  { via: 'user@192.0.2.30', tool: 'ssh', ts: NOW - 5_000, end: 'background' }
 ]
 const ip = { externalIP: '203.0.113.18', internalIP: '10.0.2.15', ipSafety: 'unknown', lastCheck: NOW }
 
@@ -31,6 +31,15 @@ const mount = (): void => { render(<I18nProvider><IPStatusCard /></I18nProvider>
 
 beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en') })
 afterEach(() => { cleanup(); window.localStorage.clear() })
+
+// #176, decision 2026-12-25 §1: a tool left running in the background has no
+// recorded end, and its row says so; a node still running says nothing more.
+it('says when a node\'s end is not recorded because its tool runs in the background', async () => {
+  install({ list: two }); mount()
+  const notes = await screen.findAllByTestId('pivot-end-background')
+  expect(notes).toHaveLength(1)
+  expect(notes[0].textContent).toBe('End not recorded: the tool kept running in the background')
+})
 
 it('lists detected nodes with tool, address, route and last seen, with no arrows and no health claim', async () => {
   install({ list: two }); mount()
@@ -132,7 +141,7 @@ it('a failed re-read does not keep the previous address as current', async () =>
 })
 
 it('says the list is capped only when it is full, so a full list does not read as complete', async () => {
-  const five = Array.from({ length: 5 }, (_, i) => ({ via: `10.0.0.${i + 1}:1080`, tool: 'ssh -D', ts: NOW - i * 1000 }))
+  const five = Array.from({ length: 5 }, (_, i) => ({ via: `user@10.0.0.${i + 1}`, tool: 'ssh', ts: NOW - i * 1000, end: 'running' as const }))
   install({ list: five }); mount()
   expect((await screen.findByTestId('pivot-cap-note')).textContent).toContain('at most 5')
   cleanup()

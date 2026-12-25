@@ -45,6 +45,9 @@
 //
 // Pure: no database, no file, no clock, no module state.
 
+import { KEY_CHANGE_FIELDS, KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
+import { kindTagOf } from '../kinds/tag'
+
 /** The keys of a stored row's `data` that the judging code reads.
  *
  *  A `type`, not an `interface`: a type alias of an object literal may be
@@ -68,6 +71,11 @@ export type JudgingData = {
   transcript_uuid?: unknown
   _ingest?: unknown
   _causes?: unknown
+  publicKey?: unknown
+  previousPublicKey?: unknown
+  fingerprint?: unknown
+  reason?: unknown
+  endorsement?: unknown
 }
 
 /** A stored row, as much of it as the judging code reads. */
@@ -102,8 +110,20 @@ const KEYS: Record<keyof JudgingData, true> = {
   source: true,
   transcript_uuid: true,
   _ingest: true,
-  _causes: true
+  _causes: true,
+  publicKey: true,
+  previousPublicKey: true,
+  fingerprint: true,
+  reason: true,
+  endorsement: true
 }
+
+/** Spec 073 FR-039: the five fields of a signing-key change are carried only
+ *  for a row that is exactly one (`keyChangeShapeProblem`), so
+ *  `isSigningKeyChange` reads the same answer from a judging row as from the
+ *  stored row: a row with any other field loses them and is judged as any
+ *  other row. */
+const KEY_CHANGE_KEYS = new Set<string>(KEY_CHANGE_FIELDS)
 
 /** A copy of `row` that carries only what the judging code reads.
  *
@@ -114,8 +134,10 @@ const KEYS: Record<keyof JudgingData, true> = {
 export function judgingRow(row: JudgingRow): JudgingRow {
   const source = row.data
   const data: JudgingData = {}
+  const keyChange = kindTagOf(row.agentType, source) === `system:${KEY_CHANGE_SUBTYPE}` && keyChangeShapeProblem(source as Record<string, unknown>) === null
   for (const key of Object.keys(KEYS) as Array<keyof JudgingData>) {
     if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    if (KEY_CHANGE_KEYS.has(key) && !keyChange) continue
     data[key] = source[key]
   }
   return {

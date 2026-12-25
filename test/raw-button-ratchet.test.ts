@@ -36,7 +36,10 @@ const ROOT = path.join(__dirname, '..')
 // 2026-12-23, issue #154: the HTTP history's method and status buttons, the loot and screenshot chips and the
 // filter bar's toggles became FilterChip, and the three page tab rows one TabBar; both files own their raw
 // <button> as Button.tsx does. 181 -> 168.
-const RAW_BUTTON_BASELINE = 168
+// 2026-12-24, #15: the transcript turn header is one whole-row toggle (§4.1). 168 -> 169.
+// 2026-12-25, Spec 073 FR-038: the project menu's "Back up…" item, a menuitem beside the other three (§4.1). 169 -> 170.
+// 2026-12-25, Spec 073 FR-039a: the project menu's "Recover into a copy…" item, a menuitem like its neighbours (§4.1). 170 -> 171.
+const RAW_BUTTON_BASELINE = 171
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx',

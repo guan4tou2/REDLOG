@@ -374,13 +374,13 @@
    "meta": [],
    "typeTag": "timeline.scanner"
   },
-  "pivot:agent_connect": {
+  "pivot:agent_connect#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
    "typeTag": "timeline.pivot"
   },
-  "pivot:closed": {
+  "pivot:closed#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [
@@ -388,37 +388,37 @@
    ],
    "typeTag": "timeline.pivot"
   },
-  "pivot:interactive": {
+  "pivot:interactive#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
    "typeTag": "timeline.pivot"
   },
-  "pivot:port_forward": {
+  "pivot:port_forward#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
    "typeTag": "timeline.pivot"
   },
-  "pivot:proxied": {
+  "pivot:proxied#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
    "typeTag": "timeline.pivot"
   },
-  "pivot:route_add": {
+  "pivot:route_add#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
    "typeTag": "timeline.pivot"
   },
-  "pivot:socks_up": {
+  "pivot:socks_up#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
    "typeTag": "timeline.pivot"
   },
-  "pivot:tunnel_start": {
+  "pivot:tunnel_start#legacy": {
    "detail": null,
    "lane": "pivot",
    "meta": [],
@@ -1037,13 +1037,19 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
+  "system:redacted": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
   "system:retention_pruned_logged": {
    "detail": null,
    "lane": "system",
    "meta": [],
    "typeTag": "timeline.system"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "detail": null,
    "lane": "system",
    "meta": [],
@@ -1098,6 +1104,12 @@
    "typeTag": "timeline.system"
   },
   "system:session_start#api": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
+  "system:signing_key_added": {
    "detail": null,
    "lane": "system",
    "meta": [],

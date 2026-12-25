@@ -688,12 +688,15 @@ it('keeps explicitly in-scope loopback in Activity, HTTP, Loot, counts and both 
  for (const [earlier, subset] of subsets.entries()) {
   const result = await resolve({ format: 'json', subset })
   expect(result.ok).toBe(true)
-  expect(result.plan.counts.included).toBe(3 + earlier)
+  // One more: the scope version the first plan wrote (Spec 077 FR-115).
+  expect(result.plan.counts.included).toBe(4 + earlier)
   const written = await execute(result.plan.id)
   expect(written.ok).toBe(true)
-  const sealIds = new Set((getDB().prepare("SELECT id FROM events WHERE subtype = 'export_sealed'").all() as Array<{ id: string }>).map((row) => row.id))
+  const sealIds = new Set((getDB().prepare("SELECT id FROM events WHERE subtype IN ('export_sealed', 'config_changed')").all() as Array<{ id: string }>).map((row) => row.id))
   const ids = JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((e: { id: string }) => e.id) as string[]
   expect(ids.filter((id) => !sealIds.has(id)).sort()).toEqual(['cmd-1', 'http-1', 'loot-1'])
+  sealIds.clear()
+  for (const row of getDB().prepare("SELECT id FROM events WHERE subtype = 'export_sealed'").all() as Array<{ id: string }>) sealIds.add(row.id)
   expect(ids.filter((id) => sealIds.has(id))).toHaveLength(earlier)
  }
 })
@@ -715,7 +718,9 @@ it.each(['unreadable', 'invalid'] as const)('keeps loopback visible, and deliver
  const request = { format: 'json', subset: { kind: 'all' } }
  const readable = await resolve(request)
  expect(readable).toMatchObject({
-  ok: true, plan: { scopeFile, scopeFileState: 'ok', counts: { included: 2, outOfScope: 1, operatorExcluded: 1 } }
+  // The loopback row, the mark, and the scope version the plan wrote first
+  // (Spec 077 FR-115).
+  ok: true, plan: { scopeFile, scopeFileState: 'ok', counts: { included: 3, outOfScope: 1, operatorExcluded: 1 } }
  })
 
  if (state === 'unreadable') fs.unlinkSync(scopeFile)
@@ -723,21 +728,25 @@ it.each(['unreadable', 'invalid'] as const)('keeps loopback visible, and deliver
  const filter = { hidePersonal: true }
  // The screen's own rows: the mark is a system row beside them.
  expect(call('events:queryPage', filter).items.filter((event: { agentType: string }) => event.agentType !== 'system').map((event: { id: string }) => event.id).sort()).toEqual(['loopback', 'withheld'])
- expect(call('events:count', { filter })).toBe(3)
+ // The two rows, the mark and the scope version.
+ expect(call('events:count', { filter })).toBe(4)
 
  const failed = await resolve(request)
  expect(failed).toMatchObject({
   // No scope is in force: no row is in scope, so both are asked about and withheld.
-  ok: true, plan: { scopeFile, scopeFileState: state, counts: { included: 1, unanswered: 2, outOfScope: 0, operatorExcluded: 1 } }
+  // The file's entries are gone from the effective scope, so the plan wrote a
+  // second scope version: the mark and the two versions leave.
+  ok: true, plan: { scopeFile, scopeFileState: state, counts: { included: 3, unanswered: 2, outOfScope: 0, operatorExcluded: 1 } }
  })
  const selection = await resolve({ ...request, subset: { kind: 'selection', projection: 'events', filter } })
  expect(selection).toMatchObject({
   // the screen filter hides the personal-domain row before delivery sees it
-  ok: true, plan: { scopeFileState: state, counts: { included: 1, unanswered: 1, operatorExcluded: 1 } }
+  ok: true, plan: { scopeFileState: state, counts: { included: 3, unanswered: 1, operatorExcluded: 1 } }
  })
  for (const result of [failed, selection]) {
   const written = await execute(result.plan.id)
   expect(written.ok).toBe(true)
-  expect(JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events.map((event: { agentType: string }) => event.agentType)).toEqual(['system'])
+  const events = JSON.parse(fs.readFileSync(written.artifactPath, 'utf8')).events as Array<{ agentType: string; data: { subtype: string } }>
+  expect(events.map((event) => `${event.agentType}:${event.data.subtype}`).sort()).toEqual(['system:config_changed', 'system:config_changed', 'system:delivery_mark'])
  }
 })

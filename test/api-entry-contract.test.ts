@@ -134,7 +134,6 @@ const ROUTES: RouteRow[] = [
   // Seals the HAR it answers with: one chained row (ruling 29). Below the anchor
   // route on purpose: that row needs the chain empty.
   { method: 'GET', source: '/api/export/har', probe: '/api/export/har?limit=1', authed: 200 },
-  { method: 'POST', source: '/api/sanitize', probe: '/api/sanitize', body: NOT_JSON, authed: 400 },
   { method: 'GET', source: '/api/clock', probe: '/api/clock', authed: 200 },
   { method: 'GET', source: '/api/anchors/verify', probe: '/api/anchors/verify', authed: 200 },
   { method: 'POST', source: '/api/anchors/upgrade-all', probe: '/api/anchors/upgrade-all', authed: 200 },
@@ -451,7 +450,7 @@ describeDB('api entry gate', () => {
     // The preflight is answered before the project gate and before the token,
     // for any path, including a path nothing serves.
     it('answers OPTIONS 204 with no token, on a protected route and on an unknown one', async () => {
-      for (const p of ['/api/events', '/api/sanitize', '/api/nope']) {
+      for (const p of ['/api/events', '/api/marker', '/api/nope']) {
         const r = await rawCall(port, { method: 'OPTIONS', path: p })
         expect(r.status, p).toBe(204)
         expect(r.text).toBe('')
@@ -681,7 +680,6 @@ describeDB('api entry gate', () => {
       // recheck. api-server.test.ts covers the pinned-header form.
       { route: '/api/events', first: '{"agent_type":"shell",', rest: '"data":{"subtype":"session_output","stdout":"inflight-canary"}}' },
       { route: '/api/marker', first: '{"title":', rest: '"inflight marker"}' },
-      { route: '/api/sanitize', first: '{"event_ids":', rest: '[],"dry_run":false}' },
       { route: '/api/terminal/replay', first: '{"eventId":', rest: '"no-such-event"}' },
       { route: '/api/loot/scan', first: '{"text":', rest: '"nothing to find here"}' },
       { route: '/api/recording', first: '{"action":', rest: '"resume"}' },

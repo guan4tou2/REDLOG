@@ -167,7 +167,8 @@ sqlite.describe('on rows a project stored', () => {
   it('takes the rowId off every row, swaps the sanitized values in, and leaves an unsanitized row as it was', async () => {
     const dbMod = await import('../../src/core/db/index')
     const { ingest } = await import('../../src/core/ingest')
-    const { sanitize, getSanitizedFields } = await import('../../src/core/sanitize')
+    const { sanitize } = await import('../helpers/manual-replacements')
+    const { manualReplacementsOf: getSanitizedFields } = await import('../../src/core/delivery/replacements')
     type Ev = import('../../src/core/db/events').RedLogEvent
     closeDB = dbMod.closeDB
     closeBodyIndex = (await import('../../src/core/http-body-index')).closeHttpBodyIndex
@@ -196,11 +197,11 @@ sqlite.describe('on rows a project stored', () => {
     // The command row goes through the real sanitize(), from its own redaction
     // spans. An HTTP response is a logged-tier row (`scanner:http_response`,
     // event-write.ts) and sanitize() reads only the chained table, so its
-    // `sanitized_events` row is inserted the way sanitize() writes it.
+    // replacement is inserted the way sanitize() writes it.
     const done = sanitize({ eventIds: [cmd.id, http.id], fields: ['stdout', 'response_body'], ...OP })
     expect(done.applied).toBe(1)
     dbMod.getDB().prepare(
-      `INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+      `INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
        VALUES (?, ?, ?, ?, ?, ?)`
     ).run(http.id, 'response_body', 'Bearer [redacted]', 'sha', 1, done.sanitizedEventId)
 

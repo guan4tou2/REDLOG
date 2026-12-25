@@ -36,6 +36,14 @@
 |---|---|---|---|
 | D1 | **匯出的 bundle 附兩個檔**：`kinds.json`（登記表版本與每個種類的角色）與 `intervals.jsonl`（Spec 074 區間投影對交付列的重建）。兩者列在 manifest 的檔案清單，受 seal 承諾；不是事件、不進鏈、不改 `events.jsonl`。bundle 的格式與版本仍只有一個擁有者（Spec 077 FR-042，第 5 版）；兩個檔的內容與驗證規則屬本規格。「不在範圍」中「在 bundle 內附 `kinds.json` 或區間檔」一項刪除 | 擁有者對 Q3 的答覆：**兩者都附** | G 段（FR-060–FR-065）、US8；plan D12；tasks T063–T067；074 FR-049、T056；077 FR-042 的修訂註記 |
 
+### 修訂（2026-12-25，擁有者，#176）
+
+依 [2026-12-25 的決定](../../docs/records/2026-12-25/DECISIONS.md) §1。被取代的原文保留在原處，以「> **Superseded（2026-12-25，修訂 P1）**」標示。
+
+| # | 改了什麼 | 為什麼 | 落點 |
+|---|---|---|---|
+| P1 | **不再寫入新的 `pivot:*` 列**（停寫的 ingest 變更合併後生效）。已寫入的列照常有效、照常驗證；`pivot:*` 八個種類改為 `legacy`，保留標題、閱讀器、泳道與 `labelKey`（FR-013），舊專案照常讀得到。通道區間只在讀取時由 `shell:command_start`／`command_end` 的指令字面推導，只供顯示，不登記為種類、不存列 | 擁有者選擇 #243 的選項 2：同一批指令不留兩份讀法（UIUX-STANDARD §26 第 5 條） | FR-006、FR-010、User Story 7 第 2 項 |
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. 登記表放在 `src/core/kinds/`，是**純資料加純函式**的模組；它不 import 任何 Node 內建模組、Electron、資料庫或目錄外的檔案。core、main、preload、renderer 與測試都讀它（plan D1）。
@@ -154,6 +162,7 @@
 
 1. 074 的投影程式碼中沒有以 `agent_type` 字面值判斷起訖的分支；它只讀 `IntervalDef`（由 074 的 gate 檢查，本規格提供資料）。
 2. `pivot:*` 的開放區間被宣告為「偵測於 T」，不是「開著」（UX-005）。
+   > **Superseded（2026-12-25，修訂 P1）**：新的 `pivot:*` 列不再寫入；這一項只約束舊專案裡的 legacy 列，它們的開放區間照舊宣告為「偵測於 T」。新的通道區間不是 `IntervalDef`，由指令列在讀取時推導：工具送到背景或沒有結束列時寫「未記錄結束」，不畫結束。
 
 ### User Story 8 — 收到 bundle 的人讀得出每一列的角色與區間（P3，修訂 D1）
 
@@ -208,6 +217,7 @@
 - **FR-004** 暫停時是否寫入由 `pause` 決定，取代 `PAUSE_EXEMPT_AGENT_TYPES`（`event-write.ts:380`）與 `delayedCapture`（`ingest.ts:162-163`）。判斷的時間基準由 071 FR-082 決定，本規格只宣告每個種類屬於哪一類。
 - **FR-005** 誰可以寫入由 `writers` 決定，取代 `EXTERNAL_ALLOWED_AGENT_TYPES`（`external-event-policy.ts:12-20`）。來源類別的值域與 071 FR-071 相同，另加 `in-process`、`derived`。071 的種類政策以 `writers` 判斷，不另存一份清單。
 - **FR-006** 推導出的種類（`loot`、`pivot`、`cleanup`、`credential_use`、`system:scope_violation`、`file_transfer:upload/download`）的 `writers` 只有 `derived`；經契約 1 入口的外部來源寫入它們回 `kind-not-allowed`。舊入口的狀態碼不變（071 FR-036）。這修正今天 `credential_use` 可被外部寫入、而同為推導的其他種類被拒的不一致（`external-event-policy.ts:4-8` vs `:14`）。`credential_use` 的部分待開放問題 Q2 確認後才實作。
+  > **Superseded（2026-12-25，修訂 P1）**：`pivot` 從推導種類的清單移出：它的 `writers` 為 `legacy`，種類狀態為 `legacy`（FR-012：之後若再出現寫入者，測試失敗）。外部來源寫入 `pivot` 仍回 `kind-not-allowed`。
 - **FR-007** 不寫入任何一層的訊號（071 O7 的 `hello`／`alive`／`bye`）不登記為種類。`system:producer_heartbeat` 登記為 `legacy`，`writers` 只有 `legacy`。
 - **FR-008** 全文索引對所有種類一致（`db/index.ts:431-461` 的觸發器不依種類過濾），登記表**不設**搜尋欄位；gate 釘住觸發器不引用 `agent_type`／`subtype` 作為條件。
 - **FR-009** 登記表有版本 `KIND_REGISTRY_VERSION`（整數，只增）。登記項目的任何欄位變更都要增加版本，並在同一個變更中更新 golden。
@@ -215,6 +225,7 @@
 #### B. 完整性 gate（US3）
 
 - **FR-010** TypeScript 寫入者：071 的行程內入口與 `insertEvent` 的種類參數型別為 `KindId`（由登記表 `as const` 導出的字串聯集）。以 `string` 傳入種類的呼叫數為 ratchet，基準為 Phase 1 量得的值，只能下降，最終為 0。推導器（pivot、cleanup、憑證、alert）回傳的 subtype 型別必須是登記表中該族 subtype 的子集。
+  > **Superseded（2026-12-25，修訂 P1）**：pivot 不再是寫入 `pivot:*` 的推導器。`detectPivot` 曾在 delivery 改用新的讀法之前被 `delivery/state.ts` 呼叫，但它的回傳值不再寫入任何列，不受這一條約束；之後 `delivery/state.ts` 改用 `tunnelsInCommand`，`pivot-detector.ts` 已刪除（Spec 077 FR-022 第 4 項的修訂）。
 - **FR-011** 非 TypeScript 寫入者：`test/kinds/writers-registered.test.ts` 以各語言的寫入樣式掃描 `hooks/**`、`plugins/**`（樣式清單見 plan D2），並列舉兩個 AI adapter 的 `subtypeFor` 對其型別的全部輸入的輸出。每一個找到的種類都必須已登記，或由該外掛 manifest 的 `emits` 宣告。
 - **FR-012** 反向：每一個 `active` 種類至少有一個寫入者（FR-010 的型別引用或 FR-011 的掃描結果）。找不到時，該項必須改為 `legacy` 並寫明理由；`legacy` 種類若又出現寫入者，測試也失敗（要求改回 `active`）。
 - **FR-013** 每一個 `active` 與 `legacy` 種類都有標題、閱讀器、泳道與 `labelKey`。renderer 的 `TITLES: Record<TitleId, …>` 與 `READERS: Record<ReaderId, …>` 以型別保證完整；`test/kinds/examples.ts` 以 `satisfies Record<KindId, …>` 為每個種類提供範例列，供 US2 的測試使用。

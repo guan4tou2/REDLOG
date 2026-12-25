@@ -27,6 +27,10 @@ import { scopeStateKey, useScopePolicy } from './TimelineDetailBar'
 import { HttpDetail } from '../HttpDetail'
 import { MarkerDetail } from '../MarkerDetail'
 import { EventContentReader, type ReaderControl } from '../EventContentReader'
+import { safeDisplay } from '../../lib/evidenceText'
+import { tmuxDetail, tmuxPaneOf } from '../../lib/tmuxPane'
+import { RELATED_RELATION_KEY, relatedCommandRelation } from '../../lib/relatedCommandRelation'
+import { TunnelFacts } from './TunnelFacts'
 
 // Loaded when the graph is first opened, so @dagrejs/dagre is not part of the
 // first screen's script (#153). The fallback is the line the graph itself
@@ -101,6 +105,7 @@ export function TimelineEventInspector({
   const exit = event.data?.exit_code
   const duration = event.data?.duration_sec
   const pid = event.data?.pid
+  const tmux = tmuxPaneOf(event.data)
   const lane = toLane(event.agentType, event.data?.subtype as string | undefined, pluginTypes)
   return (
     <>
@@ -267,6 +272,12 @@ export function TimelineEventInspector({
             <dd className="font-mono text-redlog-text-dim text-right">{pid}</dd>
           </>
         )}
+        {tmux && (
+          <>
+            <dt className="text-redlog-text-faint">{t('timeline.detail.tmux')}</dt>
+            <dd data-testid="detail-tmux" className="font-mono text-redlog-text-dim text-right truncate" title={safeDisplay(tmuxDetail(tmux))}>{safeDisplay(tmuxDetail(tmux))}</dd>
+          </>
+        )}
         {event.targetId && (
           <>
             <dt className="text-redlog-text-faint">{t('timeline.detail.target')}</dt>
@@ -277,6 +288,7 @@ export function TimelineEventInspector({
           </>
         )}
       </dl>
+      <TunnelFacts event={event} t={t} />
       {/* v0.6.89.5 feature 3: full stacked-row of integrity badges next
           to the title so the operator sees every flag at once (the dot
           overlay only shows the first). Empty when the event has none. */}
@@ -382,7 +394,7 @@ export function TimelineEventInspector({
       {(() => {
         const raw = (event.data as { related_commands?: unknown } | undefined)?.related_commands
         if (!Array.isArray(raw) || raw.length === 0) return null
-        const candidates = raw.filter((value): value is { event_id: string; method: string; state: string } => {
+        const candidates = raw.filter((value): value is { event_id: string; method: string; state?: unknown } => {
           if (!value || typeof value !== 'object') return false
           const candidate = value as Record<string, unknown>
           return typeof candidate.event_id === 'string' && typeof candidate.method === 'string'
@@ -396,15 +408,19 @@ export function TimelineEventInspector({
               {candidates.map((candidate) => {
                 const related = lookup(candidate.event_id)
                 const label = related ? titleOf(related) : candidate.event_id.slice(0, 8)
+                const relation = relatedCommandRelation(candidate, event, related)
+                const relationText = relation ? t(RELATED_RELATION_KEY[relation]) : null
                 return (
                   <button
                     key={`${candidate.event_id}:${candidate.method}`}
                     type="button"
+                    data-testid="related-command"
                     onClick={() => related ? onJump(related) : onResolve(candidate.event_id)}
-                    className="text-xs px-1.5 py-0.5 rounded border border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn hover:text-redlog-warn font-mono"
-                    title={`${candidate.method} · ${candidate.state}`}
+                    className="inline-flex max-w-full items-baseline gap-1.5 text-xs px-1.5 py-0.5 rounded border border-redlog-warn/40 bg-redlog-warn/12 text-redlog-warn hover:text-redlog-warn"
+                    title={relationText ? `${label}\n${relationText}` : label}
                   >
-                    ≈ {label} · {t(candidate.state === 'recent' ? 'timeline.detail.relatedRecent' : 'timeline.detail.relatedActive')}
+                    <span className="min-w-0 truncate font-mono" title={label}>{label}</span>
+                    {relationText && <span className="shrink-0 text-redlog-text-dim">{relationText}</span>}
                   </button>
                 )
               })}
@@ -525,7 +541,8 @@ export function TimelineEventInspector({
         <BrowserConsoleDetail data={event.data as Record<string, unknown>} />
       )}
       {kindReader === 'artifact' && (
-        <EvidenceFileDetail data={event.data as Record<string, unknown>} />
+        <EvidenceFileDetail data={event.data as Record<string, unknown>} projectId={event.engagementId} eventId={event.id}
+          onOpenEvent={(id) => { const related = lookup(id); if (related) onJump(related); else onResolve(id) }} />
       )}
       {kindReader === 'image' && (
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />

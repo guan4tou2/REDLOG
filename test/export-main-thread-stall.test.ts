@@ -90,7 +90,8 @@ it('the counter sees the old behaviour: a snapshot walk on main during execute',
   const run = await executeSparse(SMALL, () => {
     let seen = 0
     for (const _ of iterateSnapshotEvents(takeExportSnapshot())) seen++
-    expect(seen).toBe(SMALL)
+    // The seeded rows and the scope version the plan wrote (Spec 077 FR-115).
+    expect(seen).toBe(SMALL + 1)
   })
   expect(run.work.rows).toBeGreaterThan(SMALL)
   expect(run.work.jsonParse).toBeGreaterThan(MAX_MAIN_JSON_PARSE)

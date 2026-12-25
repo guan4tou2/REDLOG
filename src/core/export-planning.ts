@@ -1,9 +1,9 @@
 import type { ProjectMeta } from './project-manager'
 import { loadConfig, snapshotScope, type RedLogConfig } from './config'
 import { exportScopePolicy } from './export-config'
-import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary, type WithheldReason } from './delivery/deliver'
+import { deliver, deliveryContext, type DeliveryRequest, type DeliverySummary, type ScopeBasis, type WithheldReason } from './delivery/deliver'
 import { previewApprovedHar } from './har-export-stream'
-import { observeFileRedaction, previewsRedactedFields, type FileRedactionPreview } from './delivery/redaction-preview'
+import { observeFileRedaction, type FileRedactionPreview } from './delivery/redaction-preview'
 import { fileDeliveryMask } from './delivery/file-mask'
 import { loadDeliveryRequest } from './delivery/load'
 import { loadDeliveryRules } from './delivery/rule-store'
@@ -19,7 +19,9 @@ import { attachmentCountsFold, referencedAttachmentsFold, truncatedOutputsFold, 
   captureGapsFold, interruptedFold, partialHttpFlowsFold, httpExchangesFold, countPartialHttpFlowsOutside, sequenceFingerprint,
   createExportPlan, fingerprintValue, normalizeExportRequest, takeExportSnapshot, type ExportPlan, type ExportRequest } from './export-plan'
 
-type Loaded = DeliveryRequest<RedLogEvent> & { chainHead: import('./delivery/record').ChainHead | null }
+import type { ScopeVersionRef } from './scope-version'
+
+type Loaded = DeliveryRequest<RedLogEvent> & { chainHead: import('./delivery/record').ChainHead | null; scopeVersion: ScopeVersionRef | null }
 
 /** `deliver`'s verdict on a row, as the attachment reader asks it: why the row
  *  is withheld, or null when it is delivered. One `deliveryContext` for every
@@ -60,10 +62,11 @@ export function deliverySelection(
  *  was loaded at (the seal's `basis`).
  *  Two reads of the snapshot: the one `loadDeliveryRequest` makes, and `deliver`'s
  *  own walk of the rows. */
-export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot']): {
-  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary; chainHead: Loaded['chainHead']
+export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: ExportPlan['scopeSnapshot'], scopeBasis: ScopeBasis = 'current'): {
+  ids: Set<string>; stubs: Map<string, WithheldReason>; attachmentVerdict: ReturnType<typeof attachmentVerdict>; summary: DeliverySummary
+  chainHead: Loaded['chainHead']; scopeVersion: Loaded['scopeVersion']; scopeBasis: ScopeBasis
 } {
-  const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false })
+  const loaded = loadDeliveryRequest({ rows: iterateSnapshotEvents(snapshot), basis: snapshot, scope, includeOutOfScope: false, scopeBasis })
   const ids = new Set<string>()
   // The chained rows `deliver` withheld, with why: a v5 bundle writes a stub
   // at each of their chain positions (FR-042). Ids and a reason code only.
@@ -75,7 +78,7 @@ export function deliverWholeProject(snapshot: ExportPlan['snapshot'], scope: Exp
     else if (item.kind === 'summary') summary = item
   }
   if (!summary) throw new Error('deliverWholeProject: delivery gave no summary')
-  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead }
+  return { ids, stubs, attachmentVerdict: attachmentVerdict(loaded), summary, chainHead: loaded.chainHead, scopeVersion: loaded.scopeVersion, scopeBasis }
 }
 
 /** Why `deliver` withholds the row `id` of `loaded`'s snapshot, or null when it
@@ -129,8 +132,11 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   // refuses only a mark written after the plan.
   const snapshot = takeExportSnapshot()
   const loaded = deliverySelection(request, snapshot, scope, rules)
-  let redactionPreview: FileRedactionPreview | undefined = request.format !== 'har' && previewsRedactedFields(request.format) ? { fields: 0, entries: [] } : undefined
-  loaded.redact = fileDeliveryMask(request.format, cfg, snapshot, request.scrubPii, options.pluginLiterals,
+  // FR-116: the version the plan's frozen scope belongs to, or null. The door
+  // that makes a plan for the operator (`data:resolveExportPlan`) refuses null.
+  const scopeVersion = loaded.scopeVersion
+  let redactionPreview: FileRedactionPreview | undefined = request.format !== 'har' ? { fields: 0, entries: [] } : undefined
+  loaded.redact = fileDeliveryMask(cfg, snapshot, request.scrubPii, options.pluginLiterals,
     redactionPreview && observeFileRedaction(redactionPreview))
   let delivery: DeliverySummary | null = null
   const selectedEventIds: string[] = []
@@ -264,6 +270,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
     },
     delivery: summary,
     chainHead: loaded.chainHead,
+    scopeVersion,
     attachments,
     selectedEventIds,
     questions,
@@ -282,7 +289,7 @@ export function approvedDeliverySelection(project: ProjectMeta, plan: ExportPlan
   const rules = loadDeliveryRules(config)
   if (deliveryPolicyFingerprint(config, rules) !== plan.policyFingerprint) throw new Error('policy-changed')
   const loaded = deliverySelection(plan.request, plan.snapshot, plan.scopeSnapshot, rules)
-  loaded.redact = fileDeliveryMask(plan.request.format, config, plan.snapshot, plan.request.scrubPii, pluginLiterals)
+  loaded.redact = fileDeliveryMask(config, plan.snapshot, plan.request.scrubPii, pluginLiterals)
   return loaded
 }
 

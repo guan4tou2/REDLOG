@@ -1184,6 +1184,24 @@ export function queryCommandOutput(commandId: string, limit = 2000, snapshot?: E
   return [...iterateCommandOutput(commandId, limit, snapshot)]
 }
 
+/** The newest shell `command_start` rows at or after `since`, either tier,
+ *  whose command line contains one of `words` (ASCII case ignored) once quote
+ *  marks, backslashes and backticks are taken out. A coarse first cut for a
+ *  reader that parses the lines itself: a word split by quoting (`s"s"h`)
+ *  still matches. The time index bounds the walk to the window. */
+export function queryCommandStartsMentioning(words: readonly string[], since: number, limit: number): RedLogEvent[] {
+  const list = words.filter((w) => typeof w === 'string' && /^[a-z0-9-]+$/i.test(w))
+  if (list.length === 0 || limit <= 0) return []
+  const db = getReadonlyDB()
+  const text = `replace(replace(replace(replace(COALESCE(json_extract(data, '$.command'), ''), '''', ''), '"', ''), '\\', ''), '\`', '')`
+  const where = `agent_type = 'shell' AND subtype = 'command_start' AND timestamp >= ? AND (${list.map(() => `${text} LIKE ?`).join(' OR ')})`
+  const params = [since, ...list.map((w) => `%${w}%`)]
+  return [
+    ...(db.prepare(`SELECT *, rowid AS _row, 'chained' AS tier FROM events WHERE ${where} ORDER BY timestamp DESC, rowid DESC LIMIT ?`).all(...params, limit) as Array<Record<string, unknown>>),
+    ...(db.prepare(`SELECT *, rowid AS _row, 'logged' AS tier FROM events_logged WHERE ${where} ORDER BY timestamp DESC, rowid DESC LIMIT ?`).all(...params, limit) as Array<Record<string, unknown>>)
+  ].map(rowToEvent).sort((a, b) => compareEventOrder(b, a)).slice(0, limit)
+}
+
 /** The `command_end` rows of the given commands, either tier. A search hit on a
  *  command's background output is shown as the command itself, so it needs the
  *  row the Timeline can open. */

@@ -146,6 +146,61 @@ export const SECRET_SHAPES = {
   basic_auth_header: {
     pattern: /(?:Authorization|auth):\s*Basic\s+[A-Za-z0-9+/=]{10}[A-Za-z0-9+/=]*/gi,
     description: '`Authorization: Basic <base64>`'
+  },
+  // ─── AD and SSH credential material (#176) ───────────────────────────────
+  // Each is the line or block a tool prints, as the tool prints it. Each
+  // starts only where its first field can start (after whitespace, or at a
+  // literal prefix) and every variable-length field is bounded, so a run of
+  // near-misses costs a bounded amount per start and the scan stays linear
+  // (test/secret-patterns-linear.test.ts).
+  ntlmv2_response: {
+    // Responder, ntlmrelayx and hashcat -m 5600: user::domain:server
+    // challenge (8 bytes):NTProofStr (16 bytes):blob. NTLMv1 has 24-byte
+    // fields where the challenge is, and does not match.
+    // It starts at the `::`, a literal the scan finds fast, and the user before
+    // it is checked behind: started at the user, the scan tried every word of
+    // an 8 MiB output and cost 50 ms more there; this costs 3. So the value is
+    // `::domain:challenge:proof:blob`, unique by its challenge, and the user
+    // stays in the line the loot row shows.
+    pattern: /::(?<=(?<![^\s:])[^\s:]{1,256}::)[^\s:]{0,256}:[0-9a-fA-F]{16}:[0-9a-fA-F]{32}:[0-9a-fA-F]{32}[0-9a-fA-F]*/g,
+    description: 'a NetNTLMv2 challenge response (`user::DOMAIN:challenge:proof:blob`), recorded from the `::`'
+  },
+  kerberos_tgs_hash: {
+    // GetUserSPNs.py, Rubeus kerberoast, hashcat -m 13100 / 19600 / 19700:
+    // `$krb5tgs$<etype>$` and the principal fields, then the checksum (16 or
+    // 12 bytes) and the encrypted part.
+    pattern: /\$krb5tgs\$(?:23|17|18)\$[^\s$]{1,512}(?:\$[^\s$]{1,512}){1,4}\$[0-9a-fA-F]{24}[0-9a-fA-F]{0,8}\$[0-9a-fA-F]{64}[0-9a-fA-F]*/g,
+    description: 'a Kerberoast service ticket hash (`$krb5tgs$`)'
+  },
+  kerberos_asrep_hash: {
+    // GetNPUsers.py, Rubeus asreproast, hashcat -m 18200 / 32100 / 32200:
+    // `$krb5asrep$<etype>$user@REALM:` (or `$user$REALM$`), the checksum and
+    // the encrypted part.
+    pattern: /\$krb5asrep\$(?:23|17|18)\$[^\s:$]{1,512}(?:[:$][^\s:$]{1,512}){0,3}[:$][0-9a-fA-F]{24}[0-9a-fA-F]{0,8}\$[0-9a-fA-F]{64}[0-9a-fA-F]*/g,
+    description: 'an AS-REP roast hash (`$krb5asrep$`)'
+  },
+  sam_ntds_line: {
+    // secretsdump.py, nxc --sam / --ntds, pwdump: `user:rid:LM:NT:::`, the
+    // user as printed (`DOMAIN\user`, `HOST$`). The LM:NT pair inside it is
+    // also `ntlm_hash_pair`, as a shadow line is also a crypt hash.
+    // From the `:` before the rid, with the user checked behind, for the
+    // reason `ntlmv2_response` gives (54 ms against 7 on 8 MiB): the value is
+    // `:rid:LM:NT:::`, and the user is in the line the loot row shows.
+    pattern: /:(?<=(?<!\S)[^\s:]{1,256}:)\d{1,10}:[0-9a-fA-F]{32}:[0-9a-fA-F]{32}:::/g,
+    description: 'a SAM or NTDS account line (`user:rid:LM:NT:::`), recorded from the rid'
+  },
+  openssh_private_key_block: {
+    // The whole key. `private_key_header` keeps the header and its first line,
+    // and every OpenSSH key of one type begins with the same first line, so
+    // there two keys were one value and only that line was masked.
+    pattern: /-----BEGIN OPENSSH PRIVATE KEY-----\r?\n(?:[A-Za-z0-9+/=]{1,128}\r?\n){1,512}-----END OPENSSH PRIVATE KEY-----/g,
+    description: 'a whole OpenSSH private key, header to footer'
+  },
+  putty_private_key: {
+    // A PuTTY .ppk, version 2 or 3: the header to the last line of
+    // `Private-Lines`. The public lines in between make two keys two values.
+    pattern: /PuTTY-User-Key-File-[23]: [A-Za-z0-9@.-]{1,64}\r?\n(?:[^\r\n]{0,256}\r?\n){0,64}?Private-Lines: \d{1,3}\r?\n(?:[A-Za-z0-9+/=]{1,128}\r?\n){0,63}[A-Za-z0-9+/=]{1,128}(?![A-Za-z0-9+/=-])/g,
+    description: 'a PuTTY private key file (`.ppk`), header to its private lines'
   }
 } satisfies Record<string, SecretShape>
 
@@ -200,5 +255,13 @@ export const DETECT_AS_LOOT: ReadonlyArray<{ shape: SecretShapeId; type: string;
   { shape: 'named_secret_value', type: 'generic_api_key', confidence: 'medium', group: 1 },
   { shape: 'database_url', type: 'database_url', confidence: 'high', group: 0 },
   { shape: 'shadow_entry', type: 'shadow_entry', confidence: 'high', group: 0 },
-  { shape: 'basic_auth_header', type: 'base64_creds', confidence: 'medium', group: 0 }
+  { shape: 'basic_auth_header', type: 'base64_creds', confidence: 'medium', group: 0 },
+  // #176. After every older entry, so a text that matched before still yields
+  // its old matches first and in the old order.
+  { shape: 'ntlmv2_response', type: 'ntlmv2_response', confidence: 'high', group: 0 },
+  { shape: 'kerberos_tgs_hash', type: 'kerberoast', confidence: 'high', group: 0 },
+  { shape: 'kerberos_asrep_hash', type: 'asrep_roast', confidence: 'high', group: 0 },
+  { shape: 'sam_ntds_line', type: 'ntds_hash', confidence: 'high', group: 0 },
+  { shape: 'openssh_private_key_block', type: 'ssh_private_key', confidence: 'high', group: 0 },
+  { shape: 'putty_private_key', type: 'putty_private_key', confidence: 'high', group: 0 }
 ]

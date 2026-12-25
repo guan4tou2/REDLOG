@@ -248,35 +248,35 @@
    "agentTypeLabel": "pcap",
    "laneLabel": "timeline.scanner"
   },
-  "pivot:agent_connect": {
+  "pivot:agent_connect#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:closed": {
+  "pivot:closed#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:interactive": {
+  "pivot:interactive#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:port_forward": {
+  "pivot:port_forward#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:proxied": {
+  "pivot:proxied#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:route_add": {
+  "pivot:route_add#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:socks_up": {
+  "pivot:socks_up#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
-  "pivot:tunnel_start": {
+  "pivot:tunnel_start#legacy": {
    "agentTypeLabel": "timeline.pivot",
    "laneLabel": "timeline.pivot"
   },
@@ -652,11 +652,15 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
+  "system:redacted": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
   "system:retention_pruned_logged": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
@@ -693,6 +697,10 @@
    "laneLabel": "timeline.system"
   },
   "system:session_start#api": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
+  "system:signing_key_added": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },

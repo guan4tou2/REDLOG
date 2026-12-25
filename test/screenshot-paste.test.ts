@@ -17,7 +17,7 @@ vi.mock('electron', () => ({ screen: {}, desktopCapturer: {}, clipboard: {}, nat
 vi.mock('../src/core/ingest', () => ({
   ingestEvent: (type: string, data: Record<string, unknown>, opts: Record<string, unknown>) => { h.events.push({ type, data, opts }); return { id: 'e1' } }
 }))
-vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0 }))
+vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0, dbReadOnly: () => false }))
 vi.mock('../src/core/capture-health', () => ({ noteCaptureError: () => {}, clearCaptureError: () => {} }))
 
 type Img = { isEmpty: () => boolean; getSize: () => { width: number; height: number }; toJPEG: (q: number) => Buffer }

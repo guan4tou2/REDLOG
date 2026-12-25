@@ -258,8 +258,8 @@ const BARREL = 'src/core/db/events.ts'
  *  asserted to cover every value export, so a new export has to be placed. */
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
-    reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'initDB', 'closeDB', 'getProjectDir']
+    reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB', 'openArchivedProjectDB'],
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'ensureOperatorKeys', 'initDB', 'closeDB', 'getProjectDir']
   },
   'src/core/http-body-store.ts': {
     reads: ['readBody', 'readBodyForDelivery'],
@@ -282,7 +282,9 @@ const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = 
 const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/event-types.ts': 'types and pure helpers (rowToEvent, withoutRowId); no query',
   'src/core/db/operators.ts': 'the operator table, not the event log',
-  'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id'
+  'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
+  'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row',
+  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row'
 }
 
 /** Every read primitive, by the module that defines it. */
@@ -405,6 +407,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'delivery',
     why: 'reads the old project\'s do_not_export side table (not the event log) and writes its ids as delivery marks, then drops it, once on open (ruling 31); it reads no evidence and hands nothing out'
   },
+  'src/core/delivery/replacements.ts': {
+    role: 'delivery',
+    why: 'reads the operator\'s manual replacements from `delivery_replacements` (Spec 077 T055), which every exit applies before the current policy; it reads no event row'
+  },
   'src/core/delivery/load.ts': {
     role: 'delivery',
     why: 'reads every row at a basis (queryEventsPage, both tiers, paged to the end) and the marks at the same basis, so `deliver` has the snapshot its answers are worked out from; the rows are cut down to what the judging code reads (judging-row.ts)'
@@ -454,10 +460,6 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'maintenance',
     why: 'builds and catches up the body index from stored rows; the lookups it answers come from its own tables, and the HAR export, the body route and search call them'
   },
-  'src/core/sanitize.ts': {
-    role: 'exit',
-    why: 'the layer-4 masked copy: bundle-export and redact-export call getSanitizedFields for the bytes they write; also the write path behind POST /api/sanitize'
-  },
   'src/main/ipc/data-export.ts': {
     role: 'exit',
     why: 'data:resolveExportPlan and data:executeExportPlan — the export menu preview and run (FR-113 names both as deliver)'
@@ -506,6 +508,14 @@ const READERS: Record<string, ReaderEntry> = {
   },
 
   // ── integrity: verifies, anchors or signs the chain ──────────────────────
+  'src/core/project-recover.ts': {
+    role: 'integrity',
+    why: 'copies every readable row of a closed, damaged project into a new local folder and walks the kept chain for its report (Spec 073 FR-039a); nothing leaves the computer'
+  },
+  'src/core/signing-key-change.ts': {
+    role: 'integrity',
+    why: 'reads the last chained row\'s hash, which the previous signing key\'s endorsement of a key change covers (Spec 073 FR-039); no row content'
+  },
   'src/core/chain-anchor.ts': {
     role: 'integrity',
     why: 'computes the chain head, anchors it and re-walks it (verifyRandomSample, verifyChainFullAsync)'
@@ -532,6 +542,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'maintenance',
     why: 'the retention sweep: which rows and artifacts are past their window'
   },
+  'src/core/scope-version.ts': {
+    role: 'maintenance',
+    why: 'reads the `system:config_changed` rows back for their `scope.effective` (the scope version) and appends an `observed` one when the scope on disk is not the last; returns no event content'
+  },
   'src/core/scope-recompute-run.ts': {
     role: 'maintenance',
     why: 'recomputes scope verdicts after a boundary change and appends the derived rows'
@@ -549,6 +563,10 @@ const READERS: Record<string, ReaderEntry> = {
   'src/core/evidence-content.ts': {
     role: 'operator',
     why: "serves an event's content bytes to the reader panel, the clipboard and content:save, where saved-content-delivery.ts writes the operator's own copy; FR-113 names content:* operator"
+  },
+  'src/core/scan-output-flags.ts': {
+    role: 'operator',
+    why: "reads an artifact_added row and the command_end rows it already lists, to say on the operator's screen which of those commands names the file (content:scanPreview)"
   },
   'src/main/active-pivots.ts': {
     role: 'operator',
@@ -576,8 +594,9 @@ const READERS: Record<string, ReaderEntry> = {
   }
 }
 
-/** The number of `exit` entries. A ratchet: it may only fall. */
-const EXIT_BASELINE = 11
+/** The number of `exit` entries. A ratchet: it may only fall.
+ *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055). */
+const EXIT_BASELINE = 10
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {
@@ -890,7 +909,6 @@ const ROUTES: Record<string, Label> = {
   'GET /api/chain': 'no-event-content:chain length and the last anchor, no rows',
   'GET /api/anchors': 'no-event-content:anchor records, not event rows',
   'POST /api/anchors': 'no-event-content:creates an anchor; the response is the anchor it created',
-  'POST /api/sanitize': 'no-event-content:ids, field names, span counts and replacement hashes; the masked values stay in sanitized_events (Spec 077 Phase 4 deletes this route)',
   'GET /api/clock': 'no-event-content:clock readings only: NTP offset, last query, host wall time',
   'GET /api/anchors/verify': 'no-event-content:a verification verdict: walked count, head hash, broken id and clock anomalies, no rows',
   'POST /api/anchors/upgrade-all': 'no-event-content:upgrade counts per calendar, no rows',
@@ -1117,7 +1135,6 @@ const CLI_LABELS: Record<string, Label> = {
   token: 'no-event-content:prints the local API token; it calls no route',
   whoami: 'no-event-content:the caller\'s own operator record and engagement id',
   operators: 'no-event-content:the operator table, not event rows',
-  sanitize: 'no-event-content:ids, field names, span counts and replacement hashes',
   chain: 'no-event-content:chain length, anchors, verification verdicts and the .ots receipt'
 }
 
@@ -1285,6 +1302,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'content:list': 'operator',
   'content:read': 'operator',
   'content:resolveAnchor': 'operator',
+  'content:scanPreview': 'operator',
   'content:save': 'operator',
   'events:activityMembers': 'operator',
   'events:activityPage': 'operator',
@@ -1391,6 +1409,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
   'httpCapture:verifyInBrowser': 'no-event-content:opens a verification URL; the response is whether a tab opened',
+  'httpCapture:checkChain': 'no-event-content:sends the verification URL to a Burp Suite or Caido listener on this machine; the response is how it answered',
   'hudPrefs:get': 'no-event-content:the HUD\'s display preferences, no rows',
   'hudPrefs:set': 'no-event-content:writes the HUD preferences; the response is the new values',
   'ip:getStatus': 'no-event-content:the current external IP and its last check, no rows',
@@ -1413,16 +1432,22 @@ const CHANNELS: Record<string, IpcLabel> = {
   'plugins:testSample': 'no-event-content:runs the loot rules over text the caller supplies; the response is the matches',
   'plugins:uninstallOfficialAgent': 'no-event-content:removes an official AI integration; the response is the uninstall result',
   'project:active': 'no-event-content:the open project\'s id, name and creation time',
+  'project:archive': 'no-event-content:archives a closed project; the response is its index entry',
   'project:availableBytes': 'no-event-content:free space in bytes or null when unknown',
   'project:canRestoreIndex': 'no-event-content:whether the local project list backup can be restored',
   'project:close': 'no-event-content:closes the open project; the response is a boolean',
   'project:create': 'no-event-content:creates a project directory and its config; the response is the project',
   'project:delete': 'no-event-content:deletes a project; the response is the delete result',
   'project:list': 'no-event-content:the project list — ids, names and paths, no rows',
-  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project',
+  'project:open': 'no-event-content:opens a project and starts its runtime; the response is the project, or that its database check was cancelled',
+  'project:cancelOpen': 'no-event-content:ends the database check an open waits for; the response is a boolean',
   'project:rename': 'no-event-content:renames a project; the response is the renamed project',
   'project:restoreIndex': 'no-event-content:restores the local project list and returns a boolean',
   'project:root': 'no-event-content:the projects directory path',
+  'project:unarchive': 'no-event-content:unarchives a closed project; the response is its index entry',
+  'project:recover': 'no-event-content:copies the readable rows of a closed project into a new local folder; the response is the folder path and the recovery report (counts, rowid ranges, event ids, key fingerprints)',
+  'project:backup': 'no-event-content:copies a closed project folder into a backup folder; the response is the folder path and a file count',
+  'project:restore': 'no-event-content:copies a backup folder into a new project folder; the response is the project id, name and path',
   'project:scopeSummaries': 'no-event-content:each project\'s scope summary, read from its config.yaml, no rows',
   'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',
@@ -1487,6 +1512,8 @@ const IPC_DELIVER_BASELINE = 2
 const SEND_SITES: Record<string, number> = {
   'src/main/index.ts': 1,
   'src/main/ipc/overlay.ts': 4,
+  // project:openCheck to the main window: the project id, the check phase and the database size.
+  'src/main/ipc/project.ts': 1,
   'src/main/terminal-manager.ts': 1,
   'src/main/tray.ts': 1
 }

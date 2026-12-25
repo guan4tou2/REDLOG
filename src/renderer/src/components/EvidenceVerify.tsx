@@ -100,6 +100,17 @@ function findings(r: Reading, t: Translate): Finding[] {
     if (res.ok && verdict !== 'signatures-incomplete' && res.signedCount !== undefined && res.authentication !== 'verified') {
       out.push({ id: 'signatures', tone: 'warn', inResult: true, text: `▲ ${t('evidence.signaturesUnchecked', { n: n((res.unsignedCount ?? 0) + (res.noPubKeyCount ?? 0)) })}` })
     }
+    // Spec 073 FR-039: a signing key that changed without the previous key's
+    // endorsement. The rows after it are signed by a key only the change row
+    // vouches for, so its fingerprint is what to compare out of band.
+    const unendorsed = res.ok ? (res.keyChanges ?? []).filter((c) => !c.endorsed && c.previousFingerprint !== null) : []
+    if (unendorsed.length > 0) {
+      out.push({
+        id: 'key-change-unendorsed', tone: 'warn',
+        text: `▲ ${t('evidence.keyChangeUnendorsed', { n: n(unendorsed.length) })}`,
+        detail: unendorsed.map((c) => `▲ ${t('evidence.keyChangeUnendorsedDetail', { time: formatDateTime(c.at, { seconds: true }), fingerprint: c.fingerprint, rows: n(res.unendorsedSignedCount ?? 0) })}${c.returnsToKeyUsedUntil == null ? '' : ` ${t('evidence.keyChangeReturnsDetail', { fingerprint: c.fingerprint, until: formatDateTime(c.returnsToKeyUsedUntil, { seconds: true }) })}`}`).join(' ')
+      })
+    }
     if (res.ok && res.anchor == null) out.push({ id: 'no-anchor-checked', tone: 'warn', inResult: true, text: `▲ ${t('evidence.noAnchorChecked')}` })
     if (res.clockAnomalies && res.clockAnomalies.length > 0) {
       out.push({ id: 'clock', tone: 'warn', inResult: true, text: `▲ ${t('settings.integrityFullClockAnomalies', { n: String(res.clockAnomalies.length) })}` })

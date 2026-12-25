@@ -37,10 +37,18 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
 
 **Recorded from operator / agent activity:**
 - `shell` — commands captured via hooks or the built-in terminal
+  A shell row from a hook inside tmux also carries `tmux_pane` (tmux's pane
+  id, such as `%3`, fixed for the pane's life) and `tmux_target`
+  (`session:window.pane`, such as `op:2.1`, as tmux named the pane when the
+  shell started; absent when tmux did not answer). The hook asks tmux once,
+  when the shell starts. Moving the pane or renaming the session later does
+  not change what that shell sends, so `tmux_pane` is the field to join on.
+  Outside tmux (`$TMUX` unset) neither field is sent, and a row without them
+  reads as it always did (#176).
 - `agent` — Claude Code / Codex tool calls (via the transcript tailer)
 - `http_navigation` — page loads inside the built-in CDP-connected browser
 - `dns` — DNS resolutions and probes (`subtype: dns_query` / `dns_response`)
-- `pivot` — tunnel/pivot lifecycle — RedLog auto-detects from shell (see below)
+- `pivot` — legacy: no longer written from 2026-12-25; older projects may still hold it (see below)
 - `screenshot` — desktop captures, SHA-256 hashed, taken on demand (`trigger: manual` or `api`). `periodic` and `command` triggers appear only in data recorded before ruling 7 (decided 2026-11-12, carried out 2026-11-18) removed them
 - `file_transfer` — ingress/exfil — RedLog auto-detects from shell (see below)
 - `credential_use` — every attempted / successful credential use
@@ -115,16 +123,24 @@ All 15 are first-class Timeline lanes (empty lanes auto-collapse):
   - `config_changed` — security-relevant setting saved (scope targets, warn-on-violation, IP blacklist…) with a from→to diff
   - `browser_launched` — proxied browser opened. `cdpTransport` is how the browser answered: `pipe` (it replied to `Browser.getVersion` on the debugging pipe; `cdpProduct` holds its product string) or `none` (`cdpReason`: `no_answer` after 10 s of silence, so RedLog is not recording it, or `disabled` when `cdpPort` is `0`). A browser whose process ended before answering writes no event. See [agent-integration.md](agent-integration.md)
   - `secret_revealed` — no longer written (the write path was removed); older projects may still hold it. It recorded `source_event`, `fields` and the operator who revealed a masked value (see [redaction-design.md](redaction-design.md))
-  - `sanitized` — `redlog-cli sanitize --confirm` (or the REST equivalent) wrote sanitized bytes to the `sanitized_events` table for pre-delivery scrub; records `source_events`, `fields`, per-field `replacement_sha256`, and an optional `reason`. Source events are never mutated (four-layer redaction, layer 4)
+  - `sanitized` — no longer written (the `sanitize` action was retired with Spec 077 T055); older projects may still hold it. It recorded `source_events`, `fields`, per-field `replacement_sha256` and an optional `reason` for a manual replacement, which every export still applies (see [redaction-design.md](redaction-design.md))
   - `proxy_bypass_suspected` — no longer written (removed 2026-09-23); older projects may still hold it (see [DESIGN-traffic-capture.md](design/DESIGN-traffic-capture.md))
   - `api_started`, `session_start`, `deconfliction_test` — housekeeping, hidden from Timeline by default
 
 ### `pivot` events
 
-RedLog **auto-detects** pivots from shell commands (ligolo-ng, chisel, `ssh -D/-L/-R`,
-sshuttle, proxychains, socat) and emits a `pivot` event alongside the command, so
-the timeline shows the intermediate node and route — not just the raw command.
-Agents can also log them explicitly. Keys:
+> **No longer written** ([2026-12-25 decision](records/2026-12-25/DECISIONS.md) §1).
+> RedLog writes no new `pivot` rows (last written by 0.20.0-rc.3). Rows already
+> in a project stay valid, verify as before, and are still read as legacy kinds
+> (the Timeline's pivot lane and legend still show them). Tunnels are now read
+> for display only, from the `shell` command rows: the tool, the direction and
+> the endpoints as written, and the command's own start and end. A tool sent to
+> the background (`ssh -f`, `sshuttle -D`, a POSIX `&`) has no recorded end.
+> Nothing is stored for them. The rest of this section describes the legacy rows.
+
+Before that, RedLog detected pivots from shell commands (ligolo-ng, chisel, `ssh -D/-L/-R`,
+sshuttle, proxychains, socat) and wrote a derived `pivot` row alongside the command.
+External sources could not write them (`kind-not-allowed`). Keys:
 
 | Key | Meaning |
 |-----|---------|
@@ -145,7 +161,7 @@ Stored derived row (not an external POST body):
 }
 ```
 
-A `pivot` also fires with `subtype: "closed"` when the foreground tunnel's
+A legacy `pivot` also has `subtype: "closed"`, written when the foreground tunnel's
 `command_end` lands (durations ≥ 2s only; backgrounded `-fN`/`&` variants can't
 be reliably closed and drop off the HUD via the 30-min recency window instead).
 
@@ -333,7 +349,12 @@ engagement id, operator id/name, deconfliction endpoint. Cosmetic changes stay s
 |-----|---------|
 | `subtype` | `config_changed` |
 | `changed` | `{ "scope.warnOnViolation": { "from": true, "to": false }, ... }` |
+| `changed["scope.effective"]` | A scope version (Spec 077 FR-115): `{ from, to }`, each side the whole effective scope `{ hash, targets, excludeTargets, scopeFile }`. `targets` is the config list with the scope file's entries appended; `scopeFile` is `{ path, sha256, entries }` (`entries` a count) or `null`; `hash` is the scope hash the recompute compares. The lists are never cut. `from` is `null` on the first version. |
+| `basis` | Present with `scope.effective` only. `saved`: an in-app save moved the scope, on that save's own row. `observed`: the scope on disk was not the chain's last version when a project was opened, before a save was applied, or before an export plan was built; the row has only this key. An `observed` row is dated when RedLog saw the change, not when the file was edited. |
 | `description` | comma-joined list of changed paths |
+
+The first open of a project after this change writes one `observed` row,
+`from: null`, also for a project with no scope (its lists are empty).
 
 ## Examples
 

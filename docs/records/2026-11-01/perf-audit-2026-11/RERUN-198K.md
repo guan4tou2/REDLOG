@@ -75,6 +75,8 @@ node $D\measure-app.mjs project $H perf198k $OUT\project-3
 
 每輪產生 `project.json` 與 `main-project-open.cpuprofile`。`project.json` 裡如果有 `searchError`，表示搜尋那一段還是沒量到，請照樣傳回。
 
+`project.json` 的 `scroll` 在新的 home（縮放 100%）下軌道不會移動，量到的是載入中的 frame（[PERF-19-TIMELINE-SCROLL](../../2026-12-24/PERF-19-TIMELINE-SCROLL.md) §2）。捲動本身另用 `measure-scroll.mjs` 量，指令在該紀錄 §7。
+
 ## 3. 匯出
 
 每種格式一次全新啟動。成品寫在專案資料夾的 `exports\` 底下，四種加起來約 1.1 GB；要跑第二輪之前先刪掉 `exports\` 裡的東西。

@@ -34,7 +34,8 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import * as fc from 'fast-check'
 import { requires } from '../helpers/requires'
-import { deliver, type DeliverableRow, type DeliveryItem, type DeliverySummary } from '../../src/core/delivery/deliver'
+import { deliver, type DeliverableRow, type DeliveryItem, type DeliveryMask, type DeliverySummary } from '../../src/core/delivery/deliver'
+import { deliveryRedactionPolicy, redactForDelivery } from '../../src/core/delivery/redact'
 import type { ParsedMark } from '../../src/core/delivery/selectors'
 import {
   CHOICES, EXCLUDED_HOSTS, IN_HOSTS, StubCountMismatch, WithheldLeak,
@@ -93,7 +94,7 @@ function expectedStream(rows: DeliverableRow[], own: Own[]): { items: Shape[]; s
 
 // ── 4a. exit: deliver() in memory ───────────────────────────────────────────
 
-function runDeliver(world: World, rows: DeliverableRow[]): DeliveryItem<DeliverableRow>[] {
+function runDeliver(world: World, rows: DeliverableRow[], redact?: DeliveryMask): DeliveryItem<DeliverableRow>[] {
   const cleared = new Set(world.cleared.map((i) => `r${i}`))
   const marks: ParsedMark[] = world.marks.map((m, k) => ({
     understood: true,
@@ -111,7 +112,8 @@ function runDeliver(world: World, rows: DeliverableRow[]): DeliveryItem<Delivera
     scope: world.noScope ? { targets: [], excludeTargets: [] } : { targets: IN_HOSTS, excludeTargets: EXCLUDED_HOSTS },
     includeOutOfScope: world.includeOutOfScope,
     isCleared: (id) => cleared.has(id),
-    replacementsOf: () => ({})
+    replacementsOf: () => ({}),
+    redact
   })]
 }
 
@@ -214,6 +216,26 @@ function compare(world: World): void {
   expect(got.summary.withheld.unanswered).toBe(oracle(world, rows).filter((o) => o.s === 'ask').length)
 }
 
+// fast-check reports a failed property as an Error of its own and keeps the
+// error the property threw only as its `cause`, which a test report does not
+// print. 4.x could put it in the message with `includeErrorInReport`; 5.x took
+// that option off `fc.assert`. Re-throw the property's own error with the
+// counterexample report under it, so the report names the assertion that
+// failed: test/delivery/mutations.test.ts tells a killed mutation from a crash
+// by that name.
+async function assertProperty(run: () => unknown): Promise<void> {
+  try {
+    await run()
+  } catch (e) {
+    const cause = e instanceof Error ? e.cause : undefined
+    if (!(cause instanceof Error)) throw e
+    const frames = (cause.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line))
+    cause.message = `${cause.message}\n\n${(e as Error).message}`
+    cause.stack = [`${cause.name}: ${cause.message}`, ...frames].join('\n')
+    throw cause
+  }
+}
+
 describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
   it('deliver() yields exactly what the oracle says, row by row', async () => {
     await fc.assert(fc.property(worldArb(false), (world) => { compare(world) }), { numRuns: 300 })
@@ -232,7 +254,7 @@ describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
   })
 
   it('deliver(): no withheld secret is in the stream, and every delivered row\'s secrets are', async () => {
-    await fc.assert(fc.property(worldArb(false), (world) => {
+    await assertProperty(() => fc.assert(fc.property(worldArb(false), (world) => {
       const rows = buildRows(world)
       const own = oracle(world, rows)
       const bytes = streamBytes(runDeliver(world, rows))
@@ -241,7 +263,43 @@ describe('deliver() against the oracle (Spec 077 T002, T009)', () => {
           expect(bytes.includes(secret), `${row.id}: ${secret} ${isWithheld(own[i]) ? 'leaked' : 'is missing'}`).toBe(!isWithheld(own[i]))
         }
       })
-    }), { numRuns: 300 })
+    }), { numRuns: 300 }))
+  })
+})
+
+// FR-092 at the exit: a denylisted value planted in every row leaves through
+// no delivered row, and `summary.redacted` counts exactly the delivered rows
+// that carried one. The mutation check (test/delivery/mutations.test.ts) holds
+// "skip masking" to this case.
+const planted = (i: number): string => `zq-planted-r${i}-canary`
+const plantedName = 'operator_note'
+function plant(rows: DeliverableRow[]): DeliverableRow[] {
+  return rows.map((row, i) => ({ ...row, data: { ...row.data, [plantedName]: `see ${planted(i)} here` } }))
+}
+function denylistMask(rows: DeliverableRow[]): DeliveryMask {
+  const policy = deliveryRedactionPolicy({ denylist: rows.map((_, i) => planted(i)), lootValues: [] })
+  return (row) => {
+    const out = redactForDelivery(row, policy)
+    return out.data === row.data ? row : { ...row, data: out.data }
+  }
+}
+
+describe('deliver() with the delivery mask (Spec 077 FR-092, at the exit)', () => {
+  it('deliver(): no planted denylist value is in the stream, and the redacted count is the rows that carried one', async () => {
+    await assertProperty(() => fc.assert(fc.property(worldArb(false), (world) => {
+      const rows = plant(buildRows(world))
+      const own = oracle(world, rows)
+      const items = runDeliver(world, rows, denylistMask(rows))
+      const bytes = streamBytes(items)
+      rows.forEach((row, i) => expect(bytes.includes(planted(i)), `${row.id}: ${planted(i)} left the exit`).toBe(false))
+      const summary = items.find((item): item is DeliverySummary => item.kind === 'summary')!
+      const delivered = own.filter((o) => o.s === 'deliver').length
+      expect(summary.redacted).toBe(delivered)
+      expect(items.filter((item) => item.kind === 'row' && item.redacted)).toHaveLength(delivered)
+      // Positive control: without the mask the same stream carries each delivered plant.
+      const raw = streamBytes(runDeliver(world, rows))
+      rows.forEach((row, i) => expect(raw.includes(planted(i))).toBe(!isWithheld(own[i])))
+    }), { numRuns: 200 }))
   })
 })
 

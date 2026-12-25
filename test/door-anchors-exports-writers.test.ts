@@ -1,4 +1,4 @@
-// Spec 071 T037, group "anchors, exports, sanitize": seven writers move from
+// Spec 071 T037, group "anchors, exports, sanitize": the writers move from
 // insertEvent + a hand-written eventBus.publish to the door (ingestEvent).
 //
 // This file calls the real functions and observes what a subscriber on the
@@ -32,7 +32,6 @@ const updateAnchor = await import('../src/core/update-anchor')
 const chainAnchor = await import('../src/core/chain-anchor')
 const bundleExport = await import('../src/core/bundle-export')
 const { createDirectBundleExporter } = await import('../src/core/export-direct-bundle')
-const { sanitize } = await import('../src/core/sanitize')
 const { closeHttpBodyIndex } = await import('../src/core/http-body-index')
 
 const describeDB = sqlite.ok ? describe : describe.skip
@@ -63,6 +62,7 @@ function open(bound: string | null = ENG): void {
   ops.ensurePrimaryOperator('op-writers', 'Writers', 'tok-' + Math.random())
 }
 
+// The sanitize writer (#25) was retired with Spec 077 T055.
 describeDB('anchor, export and sanitize writers: one row, one delivery', () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-door-writers-'))
@@ -310,41 +310,4 @@ describeDB('anchor, export and sanitize writers: one row, one delivery', () => {
     })
   })
 
-  describe('#25 sanitized (sanitize)', () => {
-    const OP = { operatorId: 'op-writers', engagementId: ENG }
-    const target = (): string => events.insertEvent('shell', {
-      subtype: 'command_end', output: 'header\nAKIAIOSFODNN7EXAMPLE trailer',
-      redactions: [{ field: 'output', start: 7, end: 27, pattern: 'entropy', hint: '' }]
-    }, OP)!.id
-
-    it('stores the audit row, delivers it once, and returns its id', async () => {
-      open()
-      const id = target()
-      seen = []
-      const r = withEntrance(LEGACY_API, () => sanitize({ eventIds: [id], fields: ['output'], ...OP }))
-      await flush()
-      const rows = stored('sanitized')
-      expect(rows).toHaveLength(1)
-      expect(r.sanitizedEventId).toBe(rows[0].id)
-      expect(stamp(rows[0])).toMatchObject({ door: 'legacy-api' })
-      expect(delivered('sanitized').map((e) => e.id)).toEqual([rows[0].id])
-    })
-
-    it('a dry run writes and delivers nothing', async () => {
-      open()
-      const id = target()
-      sanitize({ eventIds: [id], fields: ['output'], ...OP, dryRun: true })
-      await flush()
-      expect(delivered('sanitized')).toHaveLength(0)
-    })
-
-    it('another project\'s engagement throws and nothing is delivered', async () => {
-      open()
-      const id = target()
-      expect(() => sanitize({ eventIds: [id], fields: ['output'], operatorId: 'op-writers', engagementId: 'eng-other' }))
-        .toThrow('Failed to append system.sanitized event')
-      await flush()
-      expect(delivered('sanitized')).toHaveLength(0)
-    })
-  })
 })

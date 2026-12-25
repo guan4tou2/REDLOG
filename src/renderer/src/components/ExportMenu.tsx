@@ -210,10 +210,13 @@ function Toggle({ on, setOn, label, warn, disabled, inputRef }: {
   )
 }
 
-function RedactionSection({ preview, expanded, onToggle, scrubPii, onScrubPii, inputRef, busy, t }: {
+function RedactionSection({ preview, expanded, onToggle, piiScrubbing, scrubPii, onScrubPii, inputRef, busy, t }: {
   preview: NonNullable<ResolvedExportPlan['redactionPreview']>
   expanded: boolean
   onToggle: () => void
+  /** Whether the format can scrub operator information. A bundle cannot: the
+   *  host name is a column its rows' hashes cover. */
+  piiScrubbing: boolean
   scrubPii: boolean
   onScrubPii: (value: boolean) => void
   inputRef: React.Ref<HTMLInputElement>
@@ -229,7 +232,7 @@ function RedactionSection({ preview, expanded, onToggle, scrubPii, onScrubPii, i
         {t('export.redaction.summary', { count: preview.fields })}
       </Button>
       <div id={contentId} hidden={!expanded}>
-        <Toggle on={scrubPii} setOn={onScrubPii} label={t('export.redaction.scrubOperator')} disabled={busy} inputRef={inputRef} />
+        {piiScrubbing && <Toggle on={scrubPii} setOn={onScrubPii} label={t('export.redaction.scrubOperator')} disabled={busy} inputRef={inputRef} />}
         <p className="py-1 text-redlog-text-dim">{t('export.redaction.lootCoverage')}</p>
         {preview.entries.length > 0 && (
           <ul className="max-h-48 overflow-auto space-y-1 text-redlog-text-dim" aria-label={t('export.redaction.entries')}>
@@ -921,7 +924,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                     />
                     {resolvedPlan.redactionPreview ? (
                       <RedactionSection preview={resolvedPlan.redactionPreview} expanded={redactionExpanded}
-                        onToggle={() => setRedactionExpanded(expanded => !expanded)} scrubPii={draft.scrubPii}
+                        onToggle={() => setRedactionExpanded(expanded => !expanded)} piiScrubbing={capability.piiScrubbing} scrubPii={draft.scrubPii}
                         onScrubPii={scrubPii => {
                           restoreRedactionFocus.current = true
                           updateDraft({ ...draft, scrubPii })

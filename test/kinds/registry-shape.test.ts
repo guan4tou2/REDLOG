@@ -21,7 +21,9 @@ describe('core kind registry (Spec 072 T011–T013)', () => {
     expect(KINDS.filter(row => row.familyReason).map(row => row.id).sort()).toEqual(['agent:*', 'external:*', 'terminal:*'])
     const legacy = KINDS.filter(row => row.status === 'legacy')
     expect(legacy.map(row => row.id).sort()).toEqual([
-      'shell:command', 'system:api_started', 'system:bookmarks_pruned', 'system:producer_heartbeat', 'terminal:session_start'
+      'pivot:agent_connect', 'pivot:closed', 'pivot:interactive', 'pivot:port_forward', 'pivot:proxied', 'pivot:route_add',
+      'pivot:socks_up', 'pivot:tunnel_start',
+      'shell:command', 'system:api_started', 'system:bookmarks_pruned', 'system:producer_heartbeat', 'system:sanitized', 'terminal:session_start'
     ])
     // producer_heartbeat is still emitted by the old pcap plugin. FR-007
     // confines it to the legacy ingress while the producer migration waits.

@@ -33,7 +33,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/core/ingest', () => ({ ingestEvent: (_t: string, data: unknown) => { h.events.push(data); return { id: 'e1' } } }))
 vi.mock('../src/core/event-bus', () => ({ eventBus: { paused: false } }))
-vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0 }))
+vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0, dbReadOnly: () => false }))
 vi.mock('../src/core/capture-health', () => ({
   noteCaptureError: (source: string, e: unknown) =>
     h.captureErrors.push({ source, message: e instanceof Error ? e.message : String(e) }),

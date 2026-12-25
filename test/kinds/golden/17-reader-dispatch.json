@@ -248,35 +248,35 @@
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:agent_connect": {
+  "pivot:agent_connect#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:closed": {
+  "pivot:closed#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:interactive": {
+  "pivot:interactive#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:port_forward": {
+  "pivot:port_forward#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:proxied": {
+  "pivot:proxied#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:route_add": {
+  "pivot:route_add#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:socks_up": {
+  "pivot:socks_up#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "pivot:tunnel_start": {
+  "pivot:tunnel_start#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
@@ -652,11 +652,15 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:redacted": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:retention_pruned_logged": {
    "hasContentReader": true,
    "reader": "generic"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "hasContentReader": true,
    "reader": "generic"
   },
@@ -693,6 +697,10 @@
    "reader": "generic"
   },
   "system:session_start#api": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
+  "system:signing_key_added": {
    "hasContentReader": true,
    "reader": "generic"
   },

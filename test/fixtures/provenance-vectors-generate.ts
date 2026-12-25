@@ -180,8 +180,23 @@ export async function generateProvenanceVectors(out: string): Promise<Provenance
       exit_code: 0, stdout: fakeCredential('Vect0r', 'S3cret', 'Value!') + '\n' }, ...who })
     ingestMod.configureIngest({ lootDetector: null, alertRuntime: null })
     step()
-    const pivot = ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_start', command: 'sshuttle -r user@jump 10.10.0.0/16', terminalId: 'term-1', pid: 4006 }, ...who })
-    if (!pivot.companions.some((c) => c.agentType === 'pivot')) throw new Error('vectors: no pivot companion')
+    const pivotCommand = 'sshuttle -r user@jump 10.10.0.0/16'
+    const pivot = ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_start', command: pivotCommand, terminalId: 'term-1', pid: 4006 }, ...who })
+    // Decision 2026-12-25 §1 (#176): ingest no longer derives a pivot row. The
+    // vectors keep the one an earlier version derived here, with the fields
+    // its emitCompanion wrote for this command (src/core/pivot-detector.ts,
+    // since deleted), so they still pin a `derived` row, now of a legacy kind,
+    // and the bundle bytes say old rows export and verify as before.
+    if (!pivot.event) throw new Error('vectors: no pivot command row')
+    const legacyPivot = ingestMod.ingest({
+      agentType: 'pivot', data: {
+        subtype: 'route_add', tool: 'sshuttle', via: 'jump', route: '10.10.0.0/16',
+        mitre_ttp: 'T1090', command: pivotCommand,
+        description: 'Pivot via sshuttle → jump (10.10.0.0/16)',
+        _causes: [pivot.event.id]
+      }, ...who, targetId: 'jump', targetVia: 'explicit', derived: true
+    })
+    if (!legacyPivot.event) throw new Error('vectors: no legacy pivot row')
 
     // legacy-handoff: a hook spool file.
     fs.mkdirSync(spoolDir)

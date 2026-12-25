@@ -27,8 +27,14 @@ const SAME_IN_BOTH = new Set([
   'sidebar.httpHistory', 'timeline.detail.setCookies', 'marker.readonly.hash',
   'screenshots.trigger.api', 'activity.reader.field.pid', 'loot.type.jwt',
   'settings.hookName.gitBash',
+  // Tool output formats and a protocol term (#176 scan preview).
+  'scanPreview.format.nmap', 'scanPreview.format.ffuf', 'scanPreview.format.nucleiJsonl', 'scanPreview.format.nucleiJson',
+  'scanPreview.column.url',
   // Awaiting a wording decision: "flag" is a loot type name.
-  'loot.type.flag'
+  'loot.type.flag',
+  // #176: the field names as Burp Suite and Caido print them, which have no zh-TW UI.
+  'upstreamChain.burpDestination', 'upstreamChain.burpProxyHost', 'upstreamChain.burpProxyPort',
+  'upstreamChain.caidoHost', 'upstreamChain.caidoPort'
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted

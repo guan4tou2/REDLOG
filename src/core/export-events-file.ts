@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { eventsToNdjson } from './ndjson-export'
-import { operatorPiiReplacements } from './operator-pii'
+import { operatorPiiReplacements } from './delivery/pii'
 import { deliver, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
 import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
 import type { ExportPlan } from './export-plan'
@@ -93,5 +93,5 @@ export function writeApprovedEvents(
   if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
     || delivery.redacted !== plan.delivery.redacted || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
   const { kind: _kind, ...summary } = delivery
-  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope }) })
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
 }

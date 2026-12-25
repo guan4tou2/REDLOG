@@ -40,7 +40,12 @@ export const VERIFY_EXIT = {
   attachmentMismatch: 4,
   /** the bundle differs from what its export sealed, or a signed v4 bundle
    *  carries no seal (and `--require-seal` on an unsealed bundle) */
-  sealMismatch: 5
+  sealMismatch: 5,
+  /** Spec 073 FR-039: everything else verified, but an operator's signing key
+   *  changed on the chain without the previous key's endorsement, so the rows
+   *  after the change are signed by a key only the change row vouches for.
+   *  `--hash-only` accepts it, as it accepts an unsigned chain. */
+  keyChangeUnendorsed: 6
 } as const
 export type VerifyCategory = keyof typeof VERIFY_EXIT
 
@@ -325,4 +330,78 @@ export function idListDigest(ids: readonly string[]): string {
   const h = crypto.createHash('sha256')
   for (const id of ordered) { h.update(id); h.update('\n') }
   return h.digest('hex')
+}
+
+// ── Bundle v5: rows delivered with replaced values (Spec 077 FR-053) ─────────
+
+/** The chained row a v5 export writes, after its boundary and just before its
+ *  seal, when any delivered row carries a replaced value. */
+export const REDACTION_SUBTYPE = 'redacted'
+/** Its fields, plus the two receiver keys every chained row written by main
+ *  can carry (as SEAL_DATA_KEYS). tools/redlog-verify.py holds the same set. */
+export const REDACTION_DATA_KEYS = new Set(['subtype', 'exportId', 'policyVersion', 'replacements', 'description', '_ingest', '_clock_anomaly'])
+export const REDACTION_ENTRY_KEYS = ['event', 'field', 'sha256'] as const
+
+/** One delivered leaf whose bytes are not the chain's: `field` is a JSON
+ *  Pointer (RFC 6901) from the row's `data`; `sha256` is the digest of the
+ *  delivered string's UTF-8 bytes, or null when the member was removed. */
+export interface RedactionEntry { event: string; field: string; sha256: string | null }
+export interface RedactionRecord { exportId: string; policyVersion: string; replacements: RedactionEntry[] }
+
+/** The record a `system:redacted` row's data holds, or why it is not one. */
+export function readRedactionRecord(data: unknown): RedactionRecord | string {
+  if (!isObject(data)) return 'the redaction row has no data'
+  const unknown = Object.keys(data).filter((k) => !REDACTION_DATA_KEYS.has(k)).sort()
+  if (unknown.length) return `the redaction row has field(s) this verifier does not understand: ${unknown.join(', ')}`
+  if (typeof data.exportId !== 'string' || !data.exportId) return 'the redaction row names no export'
+  if (typeof data.policyVersion !== 'string' || !/^[0-9a-f]{12}$/.test(data.policyVersion)) return 'the redaction row has no valid policyVersion'
+  const list = data.replacements
+  if (!Array.isArray(list) || list.length === 0) return 'the redaction row has no replacements'
+  const seen = new Set<string>()
+  for (const e of list) {
+    if (!isObject(e)) return 'a redaction entry is not an object'
+    const keys = Object.keys(e).sort()
+    if (keys.length !== REDACTION_ENTRY_KEYS.length || keys.some((k, i) => k !== REDACTION_ENTRY_KEYS[i])) return 'a redaction entry has fields other than event, field, sha256'
+    if (typeof e.event !== 'string' || !e.event) return 'a redaction entry names no row'
+    if (typeof e.field !== 'string' || !e.field.startsWith('/')) return `a redaction entry of ${e.event} has no valid field pointer`
+    if (!(e.sha256 === null || hex(e.sha256))) return `a redaction entry of ${e.event} has no valid sha256`
+    const key = `${e.event}\n${e.field}`
+    if (seen.has(key)) return `a redaction entry of ${e.event} is listed twice`
+    seen.add(key)
+  }
+  return { exportId: data.exportId, policyVersion: data.policyVersion, replacements: list as RedactionEntry[] }
+}
+
+/** One RFC 6901 segment, escaped. */
+export const pointerSegment = (key: string): string => key.replace(/~/g, '~0').replace(/\//g, '~1')
+
+/** What `pointer` names in `data`: `{ found: false }` when any segment is
+ *  absent. Own members only; an array index is a canonical decimal. */
+export function resolvePointer(data: unknown, pointer: string): { found: true; value: unknown } | { found: false } {
+  if (pointer === '') return { found: true, value: data }
+  let node: unknown = data
+  for (const raw of pointer.slice(1).split('/')) {
+    const key = raw.replace(/~1/g, '/').replace(/~0/g, '~')
+    if (Array.isArray(node)) {
+      if (!/^(?:0|[1-9][0-9]*)$/.test(key) || Number(key) >= node.length) return { found: false }
+      node = node[Number(key)]
+    } else if (isObject(node)) {
+      if (!Object.prototype.hasOwnProperty.call(node, key)) return { found: false }
+      node = node[key]
+    } else return { found: false }
+  }
+  return { found: true, value: node }
+}
+
+/** Why `entry` does not describe what `data` delivers, or null. */
+export function redactionEntryProblem(data: unknown, entry: RedactionEntry): string | null {
+  const at = resolvePointer(data, entry.field)
+  if (entry.sha256 === null) return at.found ? `${entry.event} ${entry.field} is declared removed but is delivered` : null
+  if (!at.found || typeof at.value !== 'string') return `${entry.event} ${entry.field} is declared replaced but no string is delivered there`
+  return sha256Hex(Buffer.from(at.value, 'utf8')) === entry.sha256 ? null : `${entry.event} ${entry.field} differs from the value the export declared`
+}
+
+/** FR-053: the line both verifiers print when a v5 bundle carries redacted rows. */
+export function redactedLine(rows: number, policyVersion: string): string {
+  return `${rows} rows redacted by policy ${policyVersion}; their content cannot be checked against the chain`
 }

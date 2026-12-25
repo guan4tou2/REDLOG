@@ -13,7 +13,7 @@ const strings = en as Record<string, string>
 const t = (key: string, vars?: Record<string, string | number>): string =>
   (strings[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, k: string) => String(vars?.[k] ?? `{{${k}}}`))
 
-const TOKEN_LINE = 'The API token can export, sanitize and switch recording. Keep it on this machine: do not copy it to a VPS or jump host.'
+const TOKEN_LINE = 'The API token can export and switch recording. Keep it on this machine: do not copy it to a VPS or jump host.'
 const UNSUPPORTED = (shell: string): string => `${shell} has no RedLog hook: commands typed in it are not recorded.`
 
 const hook = (id: string, over: Partial<HookInfo> = {}): HookInfo => ({

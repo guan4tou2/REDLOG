@@ -48,9 +48,10 @@
 //   - `data` is depth 1; a container deeper than MAX_WALK_DEPTH (256) is replaced whole.
 
 import { createHash } from 'crypto'
-import { literalAtAnyEscaping, operatorPiiReplacements } from '../operator-pii'
+import { literalAtAnyEscaping, operatorPiiReplacements } from './pii'
 import { credentialRulesDescription, detectCredentialUse, type CredentialKind } from '../credential-detector'
 import { DETECT_AS_LOOT, SECRET_SHAPES, type SecretShapeId } from '../secret-patterns'
+import { KEY_CHANGE_FIELDS, KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
 
 export type RedactionRuleId =
   | 'denylist' | 'loot' | 'header' | 'cookie' | 'too-deep'
@@ -187,7 +188,8 @@ const LEAF_ROOT_KEY = /^(?:subtype|markerId)$/
 const REF_MEMBER = /^(?:file|sha256|encoding)$/
 /** Root keys never rewritten for one kind, keyed `<agentType>:<subtype>`. */
 const KIND_SUBTREE_ROOT_KEYS: Readonly<Record<string, readonly string[]>> = {
-  'system:delivery_mark': ['selector']
+  'system:delivery_mark': ['selector'],
+  [`system:${KEY_CHANGE_SUBTYPE}`]: KEY_CHANGE_FIELDS
 }
 
 /** The leaves that are never rewritten, one entry per rule, each with its reason. */
@@ -198,7 +200,8 @@ export const NEVER_REWRITTEN: ReadonlyArray<{ where: string; reason: string }> =
   { where: '/markerId (leaf)', reason: 'It links an amendment to its mark, and a rewritten id detaches the amendment.' },
   { where: '/redactions (subtree)', reason: 'These are write-time positions and are never scanned; they are dropped from a row that had anything else replaced.' },
   { where: '/<name>_ref/file, /<name>_ref/sha256, /<name>_ref/encoding (leaves)', reason: 'They point at a stored body and carry its checksum, and a rewritten pointer or checksum fails the verifier; other members of the object are scanned.' },
-  { where: '/selector (subtree, system:delivery_mark rows only)', reason: 'It names the rows a mark covers by id, and rewriting it changes what the mark covers.' }
+  { where: '/selector (subtree, system:delivery_mark rows only)', reason: 'It names the rows a mark covers by id, and rewriting it changes what the mark covers.' },
+  { where: '/publicKey, /previousPublicKey, /fingerprint, /reason, /endorsement (system:signing_key_added rows that carry nothing else and a known reason)', reason: 'A signing-key change is read by every verifier for what it says; a rewritten key, fingerprint or endorsement fails it, and it holds public keys and signatures, no evidence.' }
 ]
 
 // ── The policy ──────────────────────────────────────────────────────────────
@@ -1014,7 +1017,12 @@ export function redactForDelivery(
   policy: DeliveryRedactionPolicy
 ): RedactionOutcome {
   const kind = row.data.subtype
-  const scope = rootScope(KIND_SUBTREE_ROOT_KEYS[`${row.agentType}:${typeof kind === 'string' ? kind : ''}`] ?? [])
+  const tag = `${row.agentType}:${typeof kind === 'string' ? kind : ''}`
+  // Spec 073 FR-039: a key change's fields are left alone only on a row that
+  // is exactly a key change; one with another field is masked as any row.
+  const keyChange = tag === `system:${KEY_CHANGE_SUBTYPE}`
+  const roots = keyChange && keyChangeShapeProblem(row.data) !== null ? [] : KIND_SUBTREE_ROOT_KEYS[tag] ?? []
+  const scope = rootScope(roots)
   const col: Collector = { replacements: [], hits: [] }
   const walked = visit(row.data, 1, undefined, false, '', scope, policy, col, null) as Record<string, unknown>
   if (col.replacements.length === 0) return { data: row.data, replacements: [], hits: [] }

@@ -1,7 +1,6 @@
 import { deliverWholeProject, deliverySelection, attachmentVerdict, withheldReasonOf } from './export-planning'
 import { loadDeliveryRequest } from './delivery/load'
 import type { RedLogEvent } from './db/event-types'
-import { applyReplacements } from './delivery/transitional-mask'
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
@@ -16,14 +15,20 @@ import { deliveryRecord, idListSha256, type ChainHead } from './delivery/record'
 import type { DeliverySummary, WithheldReason } from './delivery/deliver'
 import { canonicalStringify } from './db/event-write'
 import { rebuildBundleCompanions } from './bundle-companions'
+import type { ScopeBasis } from './delivery/deliver'
+import { requireScopeVersion, type ScopeVersionRef } from './scope-version'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
-import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
-import { getSanitizedFields, countSanitizedEvents } from './sanitize'
+import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash, operatorSignerPeriods } from './db/operators'
+import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
-import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, countKeyOf, emptyTally, sealedManifestDigest, sha256Hex, type WithheldTally } from './evidence-rules'
+import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
+import { fileDeliveryMask } from './delivery/file-mask'
+import { maskDeliveredRow, type DeliverableRow } from './delivery/deliver'
+import { deliveryRedactionPolicy } from './delivery/redact'
+import { loadConfig } from './config'
 import { verifyBundleDir } from './bundle-verify'
 import { findBundleVerifier } from './bundle-verifier-path'
 import { compareCodeUnits } from './code-unit-order'
@@ -56,12 +61,16 @@ interface ManifestV5 {
   lastAnchor: ManifestPayload['lastAnchor']
   withheld: { chained: WithheldTally; logged: WithheldTally }
   includedOutOfScope: number
-  /** Rows delivered with replaced values. Always 0 in this version: a bundle
-   *  with such rows is still written as v4 (`v5Blockers`). Phase 4 (FR-053)
-   *  adds the policy version. */
+  /** Delivered rows, both tiers, with a value that is not the chain's. Each is
+   *  declared, field by field, by the `system.redacted` row just before the
+   *  seal (FR-053), which also names the policy version. */
   redacted: { rows: number }
+  /** Files carried as they were captured, which the mask cannot read: a
+   *  screenshot, a recording, a body stored as bytes, an added artifact
+   *  (FR-054). The operator could leave each out on the export surface. */
+  unredactable: string[]
   exportPlan?: ManifestPayload['exportPlan']
-  /** `chained` counts every line of events.jsonl, stubs and the seal included.
+  /** `chained` counts every line of events.jsonl: stubs, the redaction row and the seal included.
    *  `loggedDigest` covers the delivered logged rows only (FR-042 item 5). */
   tiers: { chained: number; logged: number; loggedDigest?: { count: number; sha256: string } }
   attachments?: ManifestPayload['attachments']
@@ -136,9 +145,11 @@ const EXPORTED_EVENT_COLUMNS = `id, timestamp, engagement_id, session_id, operat
 
 /** Append the seal: a chained, signed `system.export_sealed` row by the
  *  primary operator. System rows are not held by a recording pause. Throws
- *  rather than returning an unsealed bundle that claims to be sealed. */
+ *  rather than returning an unsealed bundle that claims to be sealed.
+ *  A v5 bundle's `system.redacted` row (Spec 077 FR-053) is written the same
+ *  way, just before its seal, and through the same channel from the worker. */
 export function writeExportSeal(engagementId: string, data: Record<string, unknown>): Record<string, unknown> {
-  if (data.subtype !== SEAL_SUBTYPE) throw new Error('Not an export seal')
+  if (data.subtype !== SEAL_SUBTYPE && data.subtype !== REDACTION_SUBTYPE) throw new Error('Not an export seal')
   // A project with no primary operator has no key to sign with either; its
   // seal is an unsigned row like the rest of its chain, so the bundle still
   // verifies as consistent and NOT AUTHENTICATED rather than as unsealed.
@@ -188,6 +199,15 @@ function writeAndHash(dest: string, contents: string | Buffer): ManifestFile {
 
 export interface ExportBundleOpts {
   outRoot?: string
+  /** The direct path only (no plan): refuse the bundle when its scope is not a
+   *  version on the chain (FR-116), as a plan is refused. `POST
+   *  /api/export/bundle` sets it after writing the version (FR-115 item 2);
+   *  without it the seal's `basis.scopeVersion` is `null` when there is none. */
+  requireScopeVersion?: boolean
+  /** The direct path only (no plan): judge each row by the scope at the time
+   *  it happened (Spec 077 FR-118), as `POST /api/export/bundle` asks with
+   *  `scope_basis`. The seal's record says which (`basis.scopeBasis`). */
+  scopeBasis?: ScopeBasis
   /** The engagement scope `deliver` judges rows by (and the personal domains it
    *  names). Omit it and every row with a target is asked about, not delivered. */
   scope?: ScopeForSanitize
@@ -221,7 +241,7 @@ export interface ExportBundleOpts {
    *  names. The direct bundle gives none and its seal has no `delivery` (Spec 077
    *  rulings 25 and 26 leave `/api/export/*` to a later owner question). Not in
    *  the manifest: the summary is the project's, the manifest is the bundle's. */
-  delivery?: { summary: DeliverySummary; chainHead: ChainHead | null }
+  delivery?: { summary: DeliverySummary; chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis?: ScopeBasis }
   /** Files the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: ReadonlySet<string>
   /** The approved preview's attachment rows, recorded in the manifest so a
@@ -235,10 +255,16 @@ export interface ExportBundleOpts {
   /** Where the seal is written. Defaults to `writeExportSeal` on this thread. */
   sealWriter?: SealWriter
   /** The format to write. Default: 5 (Spec 077 FR-042), or 4 when `v5Blockers`
-   *  names a reason. 4 writes v4 whatever the export is.
+   *  names a reason. 4 writes v4 whatever the export is, as earlier versions
+   *  wrote it: without the delivery mask (only manual replacements), for the
+   *  pinned vectors of that format. No production caller asks for it.
    *  Asking for 5 when `v5Blockers` names a reason throws before anything is
    *  written. */
   bundleVersion?: 4 | 5
+  /** The literal denylist entries of the plugins registered when the export
+   *  was asked for (Spec 077 ruling 47). The export worker has no plugins of
+   *  its own, so main passes them (export-runner.ts). Default: this process's. */
+  pluginLiterals?: readonly string[]
 }
 export type LoggedTierDigest = ReturnType<typeof loggedTierDigest>
 
@@ -273,11 +299,10 @@ function deliveryScope(scope: ScopeForSanitize | undefined): { targets: string[]
  *   - a narrowed selection (time range, query, activity, session) leaves rows
  *     out that `deliver` did not withhold, and FR-042 gives such a position no
  *     stub reason; `window` is defined only for one contiguous segment;
- *   - a delivered row with a manual replacement (`sanitized_events`) has bytes
- *     its hash does not cover, and v5 has no list of transformed rows: the
- *     replacement's own commitment is Phase 4's `system:redacted` (FR-053);
- *   - raw AI transcripts never go into any export (FR-054). */
-export function v5Blockers(opts: ExportBundleOpts, deliveredIds?: ReadonlySet<string>): string[] {
+ *   - raw AI transcripts never go into any export (FR-054).
+ *  A delivered row with replaced values is no reason: its replacements are
+ *  declared by the export's `system:redacted` row (FR-053). */
+export function v5Blockers(opts: ExportBundleOpts): string[] {
   const out: string[] = []
   if (opts.includeAgentTranscripts) out.push('raw agent transcripts are never part of a v5 bundle (FR-054)')
   if (opts.includeEventIds) {
@@ -285,23 +310,44 @@ export function v5Blockers(opts: ExportBundleOpts, deliveredIds?: ReadonlySet<st
     if (kind !== 'all') out.push(`a ${kind ?? 'planless'} selection is not the whole chain, and v5 has no stub reason for a row the selection left out`)
     if (!opts.delivery) out.push('an approved selection without its delivery summary cannot be checked against its stubs')
   }
-  if (deliveredIds && deliveredIdsWithReplacements(deliveredIds) > 0) out.push('a delivered row carries a manual replacement, which v5 cannot declare before Phase 4 (FR-053)')
   return out
 }
 
-function deliveredIdsWithReplacements(ids: ReadonlySet<string>): number {
-  let n = 0
-  for (const r of getDB().prepare('SELECT DISTINCT source_event_id AS id FROM sanitized_events').all() as Array<{ id: string }>) {
-    if (ids.has(r.id)) n++
+/** Every delivered leaf of `delivered` that is not the chain's: a string that
+ *  differs from the stored row's, or is not in it (a saved body put in place
+ *  of its reference), and every member of the stored row that is gone (a
+ *  reference whose bytes were replaced). Pointers are RFC 6901 from `data`. A
+ *  number or a boolean is not listed: nothing can check it against the chain. */
+function redactionEntries(event: string, stored: unknown, delivered: Record<string, unknown>): RedactionEntry[] {
+  const out: RedactionEntry[] = []
+  const isContainer = (v: unknown): v is Record<string, unknown> | unknown[] => v !== null && typeof v === 'object'
+  const walk = (before: unknown, after: unknown, ptr: string): void => {
+    if (typeof after === 'string') {
+      if (before !== after) out.push({ event, field: ptr, sha256: sha256Hex(Buffer.from(after, 'utf8')) })
+      return
+    }
+    if (!isContainer(after)) return
+    const same = isContainer(before) && Array.isArray(before) === Array.isArray(after) ? before as Record<string, unknown> : null
+    for (const key of Object.keys(after)) {
+      walk(same && Object.prototype.hasOwnProperty.call(same, key) ? same[key] : undefined, (after as Record<string, unknown>)[key], `${ptr}/${pointerSegment(key)}`)
+    }
+    if (same) for (const key of Object.keys(same)) {
+      if (!Object.prototype.hasOwnProperty.call(after, key)) out.push({ event, field: `${ptr}/${pointerSegment(key)}`, sha256: null })
+    }
   }
-  return n
+  walk(stored, delivered, '')
+  return out
 }
+
+/** `policyVersion` of the built-in rules: the same for every input. */
+const builtInPolicyVersion = (): string => deliveryRedactionPolicy({ denylist: [], lootValues: [] }).policyVersion
 
 /** The delivered rows of both tiers at `snap`, in event order (event-order.ts),
  *  as the companion rebuild reads them. Each tier is read in pages along its
  *  (timestamp, rowid) order and the two are merged here: better-sqlite3 runs
  *  one statement at a time per connection, so two open iterators would not. */
-function* deliveredInEventOrder(snap: ExportSnapshot, delivered: ReadonlySet<string>) {
+function* deliveredInEventOrder(snap: ExportSnapshot, delivered: ReadonlySet<string>,
+  maskedData: (id: string, agentType: string, tier: 'chained' | 'logged', timestamp: number, raw: string) => Record<string, unknown> | null) {
   const db = getDB()
   const PAGE = 512
   type Raw = { _row: number; id: string; timestamp: number; engagement_id: string; session_id: string; agent_type: string; data: string }
@@ -316,7 +362,7 @@ function* deliveredInEventOrder(snap: ExportSnapshot, delivered: ReadonlySet<str
         if (!delivered.has(r.id)) continue
         yield {
           id: r.id, timestamp: r.timestamp, rowId: r._row, tier: name, engagementId: r.engagement_id, sessionId: r.session_id,
-          agentType: r.agent_type, data: JSON.parse(r.data) as Record<string, unknown>
+          agentType: r.agent_type, data: maskedData(r.id, r.agent_type, name, r.timestamp, r.data) ?? JSON.parse(r.data) as Record<string, unknown>
         }
       }
       if (page.length < PAGE) return
@@ -460,12 +506,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   /** The ids of every delivered row this export wrote, both tiers. */
   const writtenIds: string[] = []
   const transformedEventIds: string[] = []
-  // Four-layer redaction, layer 4: when an event has a sanitized replacement
-  // in the sanitized_events table, swap the raw field bytes for the sanitized
-  // copy AS WRITTEN TO THE BUNDLE. The source DB row is untouched — the swap
-  // only affects the exported file. The row's `hash` field still refers to
-  // the original bytes; auditors verifying the chain need the source DB or
-  // the paired system.sanitized event to reconcile.
+  // A delivered row is masked as written to the bundle (Spec 077 FR-051):
+  // the operator's manual replacements (delivery_replacements), then the
+  // current policy. The source DB row is untouched. The row's `hash` still
+  // refers to the original bytes; v5 declares each replaced leaf in the
+  // system.redacted row before the seal (FR-053).
   let sanitizedRowsWritten = 0
   // What leaves is what `deliver` lets leave. An approved plan carries its ids;
   // a direct export asks `deliver` itself, over both tiers at its snapshot (taken
@@ -477,7 +522,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   let doNotExportDropped: number
   // What the seal's `delivery` is worked out from when no plan gave it: the
   // direct path's own summary and the chain head it was loaded at.
-  let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null } | null = null
+  let directDelivery: { summary: DeliverySummary; chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis } | null = null
   /** v5: why each chained row that is not delivered is withheld. */
   let stubReasonOf: (id: string) => WithheldReason | null = () => null
   if (opts.includeEventIds) {
@@ -491,22 +536,51 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     verdict = attachmentVerdict(loaded)
     if (v5) stubReasonOf = withheldReasonOf(loaded)
   } else {
-    const direct = deliverWholeProject(snap ?? takeExportSnapshot(), deliveryScope(opts.scope))
+    const direct = deliverWholeProject(snap ?? takeExportSnapshot(), deliveryScope(opts.scope), opts.scopeBasis)
     deliveredIds = direct.ids
     verdict = direct.attachmentVerdict
     doNotExportDropped = direct.summary.withheld.operatorExcluded
-    directDelivery = { summary: direct.summary, chainHead: direct.chainHead }
+    // FR-116, as for a plan, when the caller asks: the direct bundle is a
+    // file, so its scope is a version on the chain or there is no bundle.
+    directDelivery = {
+      summary: direct.summary, chainHead: direct.chainHead,
+      scopeVersion: opts.requireScopeVersion ? requireScopeVersion(direct.scopeVersion) : direct.scopeVersion,
+      scopeBasis: direct.scopeBasis
+    }
     stubReasonOf = (id) => direct.stubs.get(id) ?? null
   }
-  if (v5) {
-    const blockers = v5Blockers(opts, deliveredIds)
-    if (blockers.length && opts.bundleVersion !== BUNDLE_VERSION) v5 = false
-    else if (blockers.length) {
-      // Nothing has been written to it yet: leave no partial directory behind.
-      fs.closeSync(fd)
-      fs.rmSync(bundleDir, { recursive: true, force: true })
-      throw new Error(`Cannot write a v5 evidence bundle: ${blockers.join('; ')}`)
-    }
+  // Spec 077 FR-051: every delivered row of both tiers is masked the way the
+  // other formats mask it — the operator's manual replacements first, then the
+  // current policy over every string leaf, saved bodies read in — and the plan
+  // was judged with the same mask (export-planning.ts). Built before the row
+  // iterator opens: the loot values are read from the snapshot here.
+  // An explicit `bundleVersion: 4` is the earlier format as earlier versions
+  // wrote it, manual replacements only: the pinned vectors of that format ask
+  // for it, and no production caller does. A narrowed selection that falls
+  // back to v4 is masked like everything else.
+  const masking = opts.bundleVersion !== LEGACY_BUNDLE_VERSION
+  const mask = masking ? fileDeliveryMask(loadConfig(projectDir), snap ?? takeExportSnapshot(), false, opts.pluginLiterals) : undefined
+  /** v5: what each redacted delivered row carries that the chain does not. */
+  const redactions: RedactionEntry[] = []
+  let redactedRows = 0
+  /** The row as it leaves and what in it is not the chain's, or null when
+   *  nothing in it was replaced. */
+  const maskOf = (id: string, agentType: string, tier: 'chained' | 'logged', timestamp: unknown, raw: string) => {
+    let stored: Record<string, unknown>
+    try { stored = JSON.parse(raw) as Record<string, unknown> } catch { return null }
+    const row = { id, agentType, tier, timestamp, data: stored } as unknown as DeliverableRow
+    const out = maskDeliveredRow(row, manualReplacementsOf(id), mask)
+    if (!out.changed) return null
+    const entries = redactionEntries(id, stored, out.row.data)
+    return entries.length ? { data: out.row.data, entries } : null
+  }
+  const remask = (...a: Parameters<typeof maskOf>): Record<string, unknown> | null => maskOf(...a)?.data ?? null
+  const masked = (...a: Parameters<typeof maskOf>): Record<string, unknown> | null => {
+    const out = maskOf(...a)
+    if (!out) return null
+    redactions.push(...out.entries)
+    redactedRows++
+    return out.data
   }
   /** v5: the stubs written, by reason, and their ids for the seal's check. */
   const stubTally = emptyTally()
@@ -518,6 +592,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
      FROM events${chainedBound} ORDER BY created_at ASC, rowid ASC`
   ).iterate(...(snap ? [snap.chainedMaxRowId] : [])) as IterableIterator<Record<string, unknown>>
   const survivingBodyRefs = new Set<string>()
+  /** Bodies stored as bytes, not text: the mask cannot read them (FR-054). */
+  const binaryBodyRefs = new Set<string>()
   // Operator-added artifacts (#221) travel only with an exported event.
   const survivingArtifacts = new Set<string>()
   const sourceBreakdown: Record<string, number> = {}
@@ -538,14 +614,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const eventId = row.id as string
     const agentType = (row.agent_type as string) ?? 'unknown'
     sourceBreakdown[agentType] = (sourceBreakdown[agentType] ?? 0) + 1
-    let data: Record<string, unknown> | null = null
-    const replacements = getSanitizedFields(eventId)
-    if (Object.keys(replacements).length > 0) {
-      try {
-        const masked = applyReplacements({ data: JSON.parse(row.data as string) as Record<string, unknown> }, replacements)
-        if (masked.changed) { data = masked.row.data; sanitizedRowsWritten++ }
-      } catch { data = null }
-    }
+    if (Object.keys(manualReplacementsOf(eventId)).length > 0) sanitizedRowsWritten++
+    const data = masked(eventId, agentType, 'chained', row.timestamp, row.data as string)
     if (data) {
       const delivered = JSON.stringify(data)
       if (delivered !== row.data) transformedEventIds.push(row.id as string)
@@ -558,6 +628,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         const ref = d[refKey]
         if (ref && typeof ref === 'object' && typeof (ref as Record<string, unknown>).sha256 === 'string') {
           survivingBodyRefs.add((ref as Record<string, unknown>).sha256 as string)
+          if ((ref as Record<string, unknown>).encoding !== 'text') binaryBodyRefs.add((ref as Record<string, unknown>).sha256 as string)
         }
       }
       if (agentType === 'file_transfer' && d.subtype === 'artifact_added' && isAttachmentId(d.stored) && d.stored.startsWith('artifacts/')) {
@@ -581,10 +652,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // logged rows). The bundled verifier IGNORES this file with a summary
   // line; only the chained tier is part of the audit-verified chain.
   //
-  // Sanitization: the four-layer swap runs against logged rows too, since
-  // a DNS query URL can carry a token. Because there's no per-row hash to
-  // reconcile against, the in-memory rewrite is enough — no separate
-  // sanitized_events_logged bookkeeping table.
+  // Logged rows are masked the same way, since a DNS query URL can carry a
+  // token. They have no per-row hash, so the in-memory rewrite is enough.
   const eventsLoggedPath = path.join(bundleDir, 'events_logged.jsonl')
   const loggedFd = fs.openSync(eventsLoggedPath, 'w')
   const loggedBound = snap ? ' WHERE rowid <= ?' : ''
@@ -600,14 +669,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   for (const row of loggedIter) {
     if (!deliveredIds.has(row.id as string)) continue
     const eventId = row.id as string
-    let data: Record<string, unknown> | null = null
-    const replacements = getSanitizedFields(eventId)
-    if (Object.keys(replacements).length > 0) {
-      try {
-        const masked = applyReplacements({ data: JSON.parse(row.data as string) as Record<string, unknown> }, replacements)
-        if (masked.changed) { data = masked.row.data; sanitizedRowsWritten++ }
-      } catch { data = null }
-    }
+    if (Object.keys(manualReplacementsOf(eventId)).length > 0) sanitizedRowsWritten++
+    const data = masked(eventId, (row.agent_type as string) ?? 'unknown', 'logged', row.timestamp, row.data as string)
     if (data) {
       const delivered = JSON.stringify(data)
       if (delivered !== row.data) transformedEventIds.push(row.id as string)
@@ -620,6 +683,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         const ref = d[refKey]
         if (ref && typeof ref === 'object' && typeof (ref as Record<string, unknown>).sha256 === 'string') {
           survivingBodyRefs.add((ref as Record<string, unknown>).sha256 as string)
+          if ((ref as Record<string, unknown>).encoding !== 'text') binaryBodyRefs.add((ref as Record<string, unknown>).sha256 as string)
         }
       }
       noteRefs((row.agent_type as string) ?? 'unknown', d)
@@ -644,7 +708,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     const intervalsFd = fs.openSync(intervalsPath, 'w')
     let kindsJson: string
     try {
-      kindsJson = rebuildBundleCompanions(deliveredInEventOrder(snap!, deliveredIds),
+      // The rows as they were delivered: a companion never carries a value the
+      // rows do not. Only the rows that were redacted are masked again.
+      const redactedIds = new Set(redactions.map((e) => e.event))
+      kindsJson = rebuildBundleCompanions(deliveredInEventOrder(snap!, deliveredIds,
+        (id, agentType, tier, timestamp, raw) => redactedIds.has(id) ? remask(id, agentType, tier, timestamp, raw) : null),
         (span) => { fs.writeSync(intervalsFd, jsonLine(span)) })
     } finally { fs.closeSync(intervalsFd) }
     files.push({ path: 'intervals.jsonl', ...sha256File(intervalsPath) })
@@ -664,11 +732,21 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // in ~/.redlog/keys/<operator>.key.
   files.push(writeAndHash(
     path.join(bundleDir, 'operators.json'),
-    JSON.stringify(listOperators().map((op) => ({
-      id: op.id, name: op.name, isPrimary: op.isPrimary,
-      createdAt: op.createdAt, revokedAt: op.revokedAt,
-      signerPubKey: op.signerPubKey
-    })), null, 2)
+    // Spec 073 FR-039: an operator whose key changed also lists every key
+    // with its period (signer-keys.ts), as the app's own walk reads them. The
+    // list is a cache of the chain's key-change rows, and both verifiers fail
+    // it unless it equals them. One unbounded key, the common case, writes the
+    // file exactly as before, so a verifier that predates the list reads it.
+    JSON.stringify(listOperators().map((op) => {
+      const keys = operatorSignerPeriods(op.id)
+      const bounded = keys.some((k) => k.validFrom !== null || k.validUntil !== null)
+      return {
+        id: op.id, name: op.name, isPrimary: op.isPrimary,
+        createdAt: op.createdAt, revokedAt: op.revokedAt,
+        signerPubKey: op.signerPubKey,
+        ...(bounded || keys.length > 1 ? { signerKeys: keys } : {})
+      }
+    }), null, 2)
   ))
 
   // 5. screenshots/ — a screenshot file follows its own row (Spec 077 FR-046):
@@ -917,6 +995,14 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         'the verifier then says this is a filtered delivery, not the complete',
         'original chain.',
         '',
+        'A delivered row may carry values replaced by the export\'s redaction',
+        'policy (`[REDACTED:<rule>]`). Each such value is declared by the',
+        '`system.redacted` row just before the seal: the field and the sha256',
+        'of what was delivered. The verifier checks those rows\' links and',
+        'declared values, not their hashes, and says how many there are; it',
+        'cannot show that the fields not replaced equal the original.',
+        '`manifest.unredactable` lists the files carried as captured.',
+        '',
         '`kinds.json` and `intervals.jsonl` are an interpretation of the delivered',
         'rows (what each kind of row is, and the spans they open and close),',
         'rebuilt from those rows alone. They are covered by the manifest and the',
@@ -970,9 +1056,14 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       '| 3 | Hash chain consistent, nothing signed | `notAuthenticated` |',
       '| 4 | Attachment differs from its capture digest or is absent despite being listed or required by the export | `attachmentMismatch` |',
       '| 5 | Export seal mismatch or required seal missing, including an evidence declaration changed to an empty list | `sealMismatch` |',
+      '| 6 | Everything verified, but a signing key changed without the previous key\'s endorsement; compare the new key\'s fingerprint with the operator out of band | `keyChangeUnendorsed` |',
       '',
       'A failed check (1, 4 or 5) takes precedence over malformed bundle metadata or an unavailable check (2).',
       'A signed bundle with unreadable operator keys fails authentication (1).',
+      '',
+      'A signing key change is a chained row signed by the new key. The report prints',
+      'each change with its time and the new key\'s fingerprint, and says whether the',
+      'previous key endorsed it.',
       '',
       '`--hash-only` exits 0 for a consistent unsigned bundle and lets the chain',
       'check proceed with unsigned rows or missing signer keys. Invalid signatures',
@@ -1036,8 +1127,18 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         : fs.existsSync(path.join(projectDir, p)) ? 'not-exported' : 'not-on-disk')
   }))
   const exportId = crypto.randomUUID()
+  // FR-054: what travels that the mask could not read — never called redacted.
+  const unredactable = files.map((f) => f.path).filter((p) =>
+    p.startsWith('screenshots/') || p.startsWith('casts/') || p.startsWith('artifacts/')
+    || (p.startsWith('http-bodies/') && binaryBodyRefs.has(p.slice('http-bodies/'.length).replace(/\.body$/, '')))).sort(compareCodeUnits)
+  const redactionRow = v5 && redactions.length > 0
 
+  // The direct path's summary was worked out without the mask; the rows it
+  // wrote are what it redacted.
+  if (directDelivery) directDelivery = { ...directDelivery, summary: { ...directDelivery.summary, redacted: redactedRows } }
   const sealed = opts.delivery ?? directDelivery
+  // What the seal records as redacted is what was written (FR-113 `result.redacted`).
+  if (masking && sealed && sealed.summary.redacted !== redactedRows) throw new Error('source-unavailable')
   if (v5) {
     // Every position from the first chained row to the boundary is in
     // events.jsonl, and the stubs are the ones `deliver` withheld.
@@ -1087,10 +1188,11 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     lastAnchor: lastAnchorBlock,
     withheld: { chained: stubTally, logged: { ...emptyTally(), ...loggedWithheld } },
     includedOutOfScope: sealed?.summary.includedOutOfScope ?? 0,
-    redacted: { rows: 0 },
+    redacted: { rows: redactedRows },
+    unredactable,
     exportPlan: opts.exportPlan,
     tiers: {
-      chained: chainedRowCount + 1,
+      chained: chainedRowCount + 1 + (redactionRow ? 1 : 0),
       logged: loggedRowCount,
       loggedDigest: loggedRowCount > 0 ? { count: loggedRowCount, sha256: deliveredLoggedHash.digest('hex') } : undefined
     },
@@ -1109,7 +1211,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     signedBy,
     chainHead: head ? { hash: head.hash, eventCount: head.eventCount } : null,
     lastAnchor: lastAnchorBlock,
-    sanitized: { events: sanitizedRowsWritten, totalInDb: countSanitizedEvents() },
+    sanitized: { events: sanitizedRowsWritten, totalInDb: countManuallyReplacedEvents() },
     sanitizedOutOfScope: 0,
     // Planned policy counts describe the approved candidate population, not
     // every omitted source row (a filtered subset can omit unrelated rows).
@@ -1164,9 +1266,22 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
     if (idListSha256(writtenIds) !== sealed.summary.selectedIdsSha256) throw new Error('source-unavailable')
     delivery = deliveryRecord(
       { exportId, at: new Date().toISOString(), format: 'bundle', destination: opts.delivery ? 'folder' : 'api' },
-      { chainHead: sealed.chainHead, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
+      { chainHead: sealed.chainHead, scopeVersion: sealed.scopeVersion, scopeBasis: sealed.scopeBasis, includeOutOfScope: opts.exportPlan?.request?.includeOutOfScope ?? false },
       sealed.summary
     )
+  }
+  // FR-053: the replaced values are declared on the chain, after the export
+  // boundary and before the seal, by the same writer as the seal. The seal's
+  // `events` commitment covers its line; its count and head stay the
+  // boundary's.
+  if (redactionRow) {
+    writeEventLine((opts.sealWriter ?? writeExportSeal)(engagementId, {
+      subtype: REDACTION_SUBTYPE,
+      exportId,
+      policyVersion: builtInPolicyVersion(),
+      replacements: redactions,
+      description: `export redacted: ${redactedRows} delivered row(s), ${redactions.length} field(s)`
+    }))
   }
   const sealData = {
     subtype: SEAL_SUBTYPE,

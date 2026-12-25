@@ -195,9 +195,7 @@ const CHAINED_TODAY: readonly string[] = [
   'credential_use:url_userinfo', 'file_transfer:artifact_added', 'file_transfer:download',
   'file_transfer:file_created', 'file_transfer:file_deleted', 'file_transfer:file_modified',
   'file_transfer:upload', 'http_navigation:navigation', 'loot:credential_detected', 'marker',
-  'marker:amended', 'pivot:agent_connect', 'pivot:closed', 'pivot:interactive',
-  'pivot:port_forward', 'pivot:proxied', 'pivot:route_add', 'pivot:socks_up',
-  'pivot:tunnel_start', 'scanner:c2_checkin', 'scanner:c2_pivot', 'scanner:c2_task',
+  'marker:amended', 'scanner:c2_checkin', 'scanner:c2_pivot', 'scanner:c2_task',
   'scanner:capture_gap', 'scanner:connection', 'scanner:connection_end', 'scanner:packet_flow',
   'scanner:pcap_segment', 'screenshot', 'shell:capture_resumed', 'shell:capture_stopped',
   'shell:command_boundary', 'shell:command_end', 'shell:command_output', 'shell:command_start',
@@ -207,14 +205,14 @@ const CHAINED_TODAY: readonly string[] = [
   'system:capture_gap', 'system:cast_evicted', 'system:cast_pruned',
   'system:chain_sample_broken', 'system:config_changed', 'system:connection_capture_started',
   'system:connection_monitor_saturated', 'system:delivery_mark', 'system:delivery_rule', 'system:export_sealed',
-  'system:http_body_pruned', 'system:http_proxy_failed', 'system:http_proxy_orphan_reclaimed',
+  'system:http_body_pruned', 'system:http_proxy_failed', 'system:http_proxy_orphan_reclaimed', 'system:redacted',
   'system:http_proxy_started', 'system:http_proxy_stopped', 'system:ip_verdict',
   'system:logged_tier_digest', 'system:opsec_airgap', 'system:opsec_state_changed',
   'system:producer_heartbeat', 'system:recording_paused', 'system:recording_resumed',
-  'system:retention_pruned_logged', 'system:sanitized', 'system:scope_cleared',
+  'system:retention_pruned_logged', 'system:scope_cleared',
   'system:scope_recomputed', 'system:scope_violation', 'system:screenshot_deleted',
   'system:screenshot_evicted', 'system:screenshot_pruned', 'system:session_start',
-  'system:update_completed', 'system:update_not_applied', 'system:update_pending'
+  'system:signing_key_added', 'system:update_completed', 'system:update_not_applied', 'system:update_pending'
 ]
 
 describe('classifyTier — every kind a writer writes has a decided tier (Spec 072 T010)', () => {

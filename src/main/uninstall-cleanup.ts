@@ -29,5 +29,14 @@ export function removeRuntimeStateOnUninstall(redlogDir: string): string[] {
       removed.push(name)
     } catch { /* already gone, or not ours to remove */ }
   }
+  // The container share's copy of the identity says the same thing to a
+  // container's hook (active-identity.ts).
+  const mirror = path.join('container', 'active-identity.json')
+  try {
+    if (fs.lstatSync(path.join(redlogDir, mirror)).isFile()) {
+      fs.unlinkSync(path.join(redlogDir, mirror))
+      removed.push(mirror)
+    }
+  } catch { /* not there */ }
   return removed
 }

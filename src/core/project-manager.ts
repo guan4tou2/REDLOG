@@ -6,6 +6,7 @@ import { PROJECT_NAME_MAX } from './project-name'
 export { PROJECT_NAME_MAX } from './project-name'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { readInheritableScope, readProjectScope, type InheritableScope, type ProjectScopeSummary } from './config'
+import { readArchiveMarker, removeArchiveMarker, writeArchiveMarker } from './project-archive'
 
 export interface ProjectMeta {
   id: string
@@ -14,6 +15,9 @@ export interface ProjectMeta {
   lastOpened: number
   path: string
   dbSize?: number
+  /** Spec 073 FR-031. Set while the project is archived; read back from the
+   *  marker in the project folder, which wins over the index. */
+  archivedAt?: number
 }
 
 interface ProjectsIndex {
@@ -74,6 +78,7 @@ function isProjectMeta(value: unknown): value is ProjectMeta {
     && typeof p.name === 'string' && p.name.trim() !== ''
     && isTimestamp(p.createdAt) && isTimestamp(p.lastOpened)
     && (p.dbSize === undefined || (Number.isSafeInteger(p.dbSize) && p.dbSize >= 0))
+    && (p.archivedAt === undefined || isTimestamp(p.archivedAt))
 }
 
 function parseIndex(bytes: Buffer): ProjectsIndex {
@@ -168,7 +173,62 @@ export function projectsRoot(): string {
 export function listProjectEntries(): ProjectMeta[] {
   return loadIndex().recent
     .filter((p) => projectFolderExists(p.path))
+    .map(withArchiveState)
     .sort((a, b) => b.lastOpened - a.lastOpened)
+}
+
+/** The marker decides (FR-031): an index entry without one is not archived,
+ *  and a marker the index does not know about archives the project. */
+function withArchiveState(p: ProjectMeta): ProjectMeta {
+  const marker = readArchiveMarker(p.path)
+  const { archivedAt: _indexed, ...rest } = p
+  return marker ? { ...rest, archivedAt: marker.archivedAt } : rest
+}
+
+/** Archive a project that is not open (FR-031). The marker is written first:
+ *  it is the record that counts, so a failure writing the index afterwards
+ *  still leaves the project archived. Null for an unknown id or the open one. */
+export function archiveProject(id: string, activeId: string | null | undefined, appVersion: string): ProjectMeta | null {
+  if (activeId != null && id === activeId) return null
+  const index = loadIndex()
+  const project = index.recent.find((p) => p.id === id)
+  if (!project || !projectFolderExists(project.path)) return null
+  const existing = readArchiveMarker(project.path)
+  const marker = existing ?? writeArchiveMarker(project.path, appVersion)
+  project.archivedAt = marker.archivedAt
+  saveIndex(index)
+  return withArchiveState(project)
+}
+
+/** Spec 073 FR-039: list a project a restore has just placed in its folder.
+ *  Null when the folder is not there. */
+export function adoptRestoredProject(project: { id: string; name: string; createdAt: number }): ProjectMeta | null {
+  const meta: ProjectMeta = { id: project.id, name: cleanProjectName(project.name) ?? project.id, createdAt: project.createdAt, lastOpened: Date.now(), path: path.join(PROJECTS_DIR, project.id) }
+  if (!projectFolderExists(meta.path)) return null
+  // The restore refused a folder that was already there, so an entry with this
+  // id can only be one whose folder had gone. An empty index with this one
+  // folder on disk is the restore itself, not a lost index; any other folder
+  // the index does not list still is.
+  const bytes = readIndexBytes()
+  const index = bytes === null ? { recent: [] } : parseIndex(bytes)
+  if (index.recent.length === 0 && projectFolders().some((name) => name !== project.id)) {
+    throw new Error('Project index does not list the projects on disk')
+  }
+  index.recent = [meta, ...index.recent.filter((p) => p.id !== project.id)]
+  saveIndex(index)
+  return withArchiveState(meta)
+}
+
+/** Undo `archiveProject`; the next open is an ordinary one. */
+export function unarchiveProject(id: string, activeId: string | null | undefined, appVersion: string): ProjectMeta | null {
+  if (activeId != null && id === activeId) return null
+  const index = loadIndex()
+  const project = index.recent.find((p) => p.id === id)
+  if (!project || !projectFolderExists(project.path)) return null
+  if (readArchiveMarker(project.path)) removeArchiveMarker(project.path, appVersion)
+  delete project.archivedAt
+  saveIndex(index)
+  return withArchiveState(project)
 }
 
 export function listProjects(): ProjectMeta[] {

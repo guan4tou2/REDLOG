@@ -87,6 +87,9 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
   const [since, setSince] = useState<number | null>(null)
   const [recording, setRecording] = useState<boolean | null>(null)
   const [projectName, setProjectName] = useState<string | null>(null)
+  // Spec 073 FR-032: an archived project's session records nothing, and this
+  // is the one place that says so.
+  const [readOnly, setReadOnly] = useState(false)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const recordingItem = useRef<HTMLButtonElement>(null)
   const [pausedAt, setPausedAt] = useState<number | null>(null)
@@ -114,6 +117,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
     window.redlog.project.active().then((p) => {
       if (p?.createdAt) setSince(p.createdAt)
       if (p?.name) setProjectName(p.name)
+      setReadOnly(p?.readOnly === true)
     })
     window.redlog.ip.getStatus().then(setIpStatus)
     window.redlog.recording.get().then((r) => {
@@ -337,7 +341,12 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         </button>
       )}
       {issues.length > 0 && <Sep narrow={narrow} />}
-      {(() => {
+      {readOnly ? (
+        <span data-testid="status-bar-read-only" className={`flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 text-redlog-text-dim ${narrow ? 'min-w-6 grow basis-16' : ''}`}>
+          <span className="w-1.5 h-1.5 rounded-full bg-redlog-text-faint" aria-hidden />
+          <span className="whitespace-nowrap">{t('statusBar.readOnly')}</span>
+        </span>
+      ) : (() => {
         // Recording OFF → grey. Recording ON + capture healthy (or unknown) → pulsing red.
         // Recording ON + capture partial → amber (a source is failing, or a
         // producer the operator is running has stopped delivering; quiet

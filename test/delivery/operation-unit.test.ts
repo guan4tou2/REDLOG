@@ -85,7 +85,8 @@ const toolRow = (id: string, subtype: string, toolUseId: string | undefined, tar
   row({ id, agentType: 'agent', targetId, sessionId, data: { subtype, ...(toolUseId === undefined ? {} : { tool_use_id: toolUseId }), session_id: conversation, agent: 'claude-code' }, timestamp })
 
 /** A derived row: a companion the pipeline made from another row. `socks_up` is
- *  the subtype `ssh -D` really produces (`pivot-detector.ts`). */
+ *  the subtype an earlier ingest wrote for `ssh -D`, a legacy `pivot` row; the
+ *  tunnel reader now used (`tunnel-command.ts`, `tunnelsInCommand`) writes none. */
 const derivedRow = (id: string, causeId: string, targetId: string | null = IN, timestamp = T0 + 200): DeliveryRow =>
   row({ id, agentType: 'pivot', targetId, producer: 'derived', via: targetId ? 'command' : 'none', data: { subtype: 'socks_up', _causes: [causeId] }, timestamp })
 
@@ -630,12 +631,13 @@ sqlite.describe('rows the pipeline stored', () => {
   })
 
   it('a command that makes the pipeline write a companion: the companion takes the command’s state', async () => {
-    // `ssh -D` is a pivot setup: `ingest.ts:433–441` writes a companion from it
+    // A download is a file transfer: ingest writes a companion from it
     // through `emitCompanion`, which stamps it `derived` and
     // `_causes: [the command row's id]`. What comes out for this command, read
-    // back from SQLite: a `pivot` row with `subtype: 'socks_up'` and
-    // `tool: 'ssh'`.
-    const command = `ssh -D 1080 admin@${IN}`
+    // back from SQLite: a `file_transfer` row with `subtype: 'download'`. (It
+    // was `ssh -D` and its `pivot` companion until ingest stopped writing pivot
+    // rows, decision 2026-12-25 §1.)
+    const command = `curl -o /tmp/a.sh http://${IN}/a.sh`
     const { rows, dir } = await ingestInto('opunit', [IN], [
       shell({ subtype: 'command_start', command, command_id: 'c1', shell: 'zsh', terminalId: 't1', cwd: '/home/op' })
     ])

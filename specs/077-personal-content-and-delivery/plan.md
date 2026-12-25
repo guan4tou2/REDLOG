@@ -131,7 +131,7 @@ type Selector =
 
 // DeliveryRecord（FR-113）：system:export_sealed 的 delivery 欄；讀取回應的 delivery 欄
 { v: 1, exportId, at, format, destination: 'folder' | 'api' | 'cli' | `exporter:${string}`,
-  basis: { chainHead: { id, hash }, scopeVersion: { id, hash } | null, scopeBasis: 'current' | 'at-event',
+  basis: { chainHead: { id, hash }, scopeVersion: { id, scopeHash } | null, scopeBasis: 'current' | 'at-event',
            policyVersion, rulesDigest, mappingsDigest, includeOutOfScope },
   result: { delivered: { chained, logged },
             withheld: { chained: { operatorExcluded, outOfScope, unanswered, cleared }, logged: { … } },

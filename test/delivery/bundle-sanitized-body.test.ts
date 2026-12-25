@@ -66,7 +66,8 @@ async function seed(): Promise<Seen> {
   const { linkHttpBodyEvent } = await import('../../src/core/http-body-index')
   linkHttpBodyEvent({ id: ID, data: { response_body_ref: ref }, engagementId: 'eng-1', agentType: 'scanner' }, dir)
 
-  const { sanitize, getSanitizedFields } = await import('../../src/core/sanitize')
+  const { sanitize } = await import('../helpers/manual-replacements')
+  const { manualReplacementsOf: getSanitizedFields } = await import('../../src/core/delivery/replacements')
   const done = sanitize({ eventIds: [ID], fields: ['response_body_preview'], operatorId: 'op', engagementId: 'eng-1' })
   expect(done.applied).toBe(1)
   const placeholder = getSanitizedFields(ID).response_body_preview

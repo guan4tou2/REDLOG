@@ -8,6 +8,7 @@ import { followCaptureEndpoint, isLoopbackHost } from '../../../../core/managed-
 import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
 import { CaCommand, caTrustCommand, caUntrustCommand, thisOs } from '../HttpCaptureStep'
 import { CopyButton } from '../CopyButton'
+import { UpstreamChainCheck } from '../UpstreamChainCheck'
 import { proxyErrorText } from '../../lib/httpCaptureState'
 import { useReadState } from '../../lib/readState'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
@@ -141,6 +142,7 @@ export default function BrowserPanel({
             <CopyButton text={listenerOf(proxyStatus.url)} />
           </div>
         )}
+        {proxyKnown && proxyStatus.state === 'running' && proxyStatus.url && <UpstreamChainCheck proxyUrl={proxyStatus.url} t={t} />}
         {proxyStatus.state !== 'running' && staleTerminals > 0 && (
           <p data-testid="http-capture-stale-terminals" className="text-xs text-redlog-warn">
             {t('httpCapture.staleTerminals', { count: staleTerminals })}

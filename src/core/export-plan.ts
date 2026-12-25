@@ -17,6 +17,7 @@ import type { ScopeInForce } from './config'
 import type { DeliverySummary } from './delivery/deliver'
 import type { QuestionGroup } from './delivery/groups'
 import type { ChainHead } from './delivery/record'
+import type { ScopeVersionRef } from './scope-version'
 
 /**
  * A point-in-time snapshot of both DB tiers' max rowid.
@@ -420,6 +421,9 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   delivery: DeliverySummary
   /** The last chained row at the plan's basis; the seal needs it. */
   chainHead: ChainHead | null
+  /** The scope version the frozen scope belongs to (FR-116). A plan is only
+   *  made when there is one; `null` only in a plan built by hand in a test. */
+  scopeVersion: ScopeVersionRef | null
   selectedEventIds: readonly string[]
   /** The rows nobody has answered for, in the groups they are put in (FR-026).
    *  Main-side only: the ids stay behind, and the fingerprint does not cover it. */
@@ -499,6 +503,7 @@ interface CreateExportPlanInput extends Pick<ScopeInForce, 'scopeFile' | 'scopeF
   counts: ExportCounts
   delivery: DeliverySummary
   chainHead: ChainHead | null
+  scopeVersion?: ScopeVersionRef | null
   attachments?: readonly ExportAttachment[]
   selectedEventIds: string[] | readonly string[]
   questions?: readonly QuestionGroup[]
@@ -529,6 +534,7 @@ export function createExportPlan(
     counts: input.counts,
     delivery: input.delivery,
     chainHead: input.chainHead,
+    scopeVersion: input.scopeVersion ?? null,
     selectedEventIds,
     selectedEvidenceDigest: input.selectedEvidenceDigest ?? '',
     attachmentDigest: input.attachmentDigest ?? '',
@@ -553,6 +559,7 @@ export function createExportPlan(
     counts: Object.freeze({ ...input.counts }),
     delivery: input.delivery,
     chainHead: input.chainHead,
+    scopeVersion: input.scopeVersion ?? null,
     attachments: Object.freeze([...(input.attachments ?? [])]),
     selectedEventIds: Object.freeze(selectedEventIds),
     questions: Object.freeze([...(input.questions ?? [])]),

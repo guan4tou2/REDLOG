@@ -29,7 +29,7 @@
 // Two things are NOT frozen by `basis`, and they are open points for the
 // delivery record (T022), not decided here:
 //
-//   a. The sanitized values. `getSanitizedFields` reads `sanitized_events`, a
+//   a. The sanitized values. `manualReplacementsOf` reads `delivery_replacements`, a
 //      side table with no chain position, so a value the operator sanitizes
 //      after `basis` changes a re-run at the same `basis`. The rows and the
 //      marks are frozen; the replacements are not.
@@ -57,14 +57,16 @@ import { queryEventById, queryEventsPage } from '../db/event-queries'
 import { rowToEvent } from '../db/event-types'
 import { getProjectDir, getReadonlyDB } from '../db/index'
 import { takeExportSnapshot, type ExportSnapshot } from '../export-plan'
-import { getSanitizedFields } from '../sanitize'
+import { manualReplacementsOf } from './replacements'
 import type { ScopePolicy } from '../scope-evaluator'
 import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closure'
-import { deliveryContext, type DeliverableRow, type DeliveryRequest } from './deliver'
+import { deliveryContext, type DeliverableRow, type DeliveryRequest, type ScopeBasis } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
 import { deliveryOf, type DeliveryState } from './state'
 import type { ChainHead } from './record'
+import { readScopeVersions, scopeVersionAt, type ScopeVersionRef } from '../scope-version'
+import { replayScopeVersions, scopeThenLabel, type ScopeHistory } from './scope-history'
 import { readDeliveryPolicy } from './rule-store'
 import { shellRuleDirectory, type DeliveryRules } from './rules'
 
@@ -82,6 +84,18 @@ export interface DeliveryLoadInput<R extends DeliverableRow> {
   scope: ScopePolicy
   rules?: DeliveryRules
   includeOutOfScope: boolean
+  /** FR-118: judge by the scope now (the default) or by the scope at the time
+   *  of each row, replayed from the versions at `basis`. */
+  scopeBasis?: ScopeBasis
+}
+
+/** What FR-118 adds to a request: the basis, and for `at-event` the scope
+ *  versions on the chain at the delivery's basis (none written after it). */
+function scopeBasisOf(input: { basis: ExportSnapshot; scopeBasis?: ScopeBasis }): { scopeBasis: ScopeBasis; scopeHistory?: ScopeHistory } {
+  const scopeBasis = input.scopeBasis ?? 'current'
+  return scopeBasis === 'at-event'
+    ? { scopeBasis, scopeHistory: replayScopeVersions(readScopeVersions(input.basis.chainedMaxRowId)) }
+    : { scopeBasis }
 }
 
 /** Every row at or before `basis`, both tiers, each cut down to what the
@@ -125,9 +139,10 @@ function readSnapshot(basis: ExportSnapshot): { rows: JudgingRow[]; chainHead: C
  *  and the last chained row at that basis. */
 export function loadDeliveryRequest<R extends DeliverableRow>(
   input: DeliveryLoadInput<R>
-): DeliveryRequest<R> & { chainHead: ChainHead | null } {
+): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis } {
   const { rows: snapshot, chainHead } = readSnapshot(input.basis)
   return {
+    ...scopeBasisOf(input),
     rows: input.rows,
     snapshot,
     marks: readDeliveryMarks(input.basis),
@@ -137,8 +152,10 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     // Nothing writes a cleared row yet: "clear content" is T083 (US10). Until it
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,
-    replacementsOf: (id) => getSanitizedFields(id),
-    chainHead
+    replacementsOf: (id) => manualReplacementsOf(id),
+    chainHead,
+    // FR-116: the version the frozen scope belongs to at the basis, or null.
+    scopeVersion: scopeVersionAt(input.basis.chainedMaxRowId, input.scope)
   }
 }
 
@@ -253,13 +270,14 @@ function readChainHead(basis: ExportSnapshot): ChainHead | null {
  *  `closure.ts` on `selectorsUnresolvable`. */
 export function loadClosureRequest<R extends DeliverableRow>(
   input: DeliveryLoadInput<R>
-): DeliveryRequest<R> & { chainHead: ChainHead | null } {
+): DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis } {
   const rows = [...input.rows]
   const lookup = closureLookup(input.basis)
   // (a) as the project holds them at the basis: a row asked for that is not
   // there leaves as `unanswered`, as it does over the whole read.
   const asked = lookup.rowsById(rows.map((row) => row.id))
   return {
+    ...scopeBasisOf(input),
     rows,
     snapshot: deliveryClosure(asked, lookup),
     marks: readDeliveryMarks(input.basis),
@@ -267,8 +285,9 @@ export function loadClosureRequest<R extends DeliverableRow>(
     rules: input.rules ?? readDeliveryPolicy(getProjectDir()).rules,
     includeOutOfScope: input.includeOutOfScope,
     isCleared: () => false,
-    replacementsOf: (id) => getSanitizedFields(id),
-    chainHead: readChainHead(input.basis)
+    replacementsOf: (id) => manualReplacementsOf(id),
+    chainHead: readChainHead(input.basis),
+    scopeVersion: scopeVersionAt(input.basis.chainedMaxRowId, input.scope)
   }
 }
 
@@ -290,6 +309,9 @@ function activitySelector<T extends Selector['t']>(
  * command output share a decision and the status agrees with file delivery. */
 export function activitySelectionStatus(ids: readonly string[]): {
   excluded: boolean; excludedIds: string[]; ruleLocked: boolean; directory: string | null; state?: ActivityDeliveryState
+  /** One row only: the word the reader adds when the scope at the time differs
+   *  from the scope now (FR-117; none before the first version, ruling (B)). */
+  scopeThen?: 'out-of-scope-then' | 'unknown-then'
   command?: Extract<Selector, { t: 'command_id' }>
   aiSession?: Extract<Selector, { t: 'ai_session' }>
   terminalRange?: Extract<Selector, { t: 'terminal' }>
@@ -310,6 +332,11 @@ export function activitySelectionStatus(ids: readonly string[]): {
     if (operatorExcluded(result)) excludedIds.push(row.id)
     if (events.length === 1) state = result.state === 'withhold' ? result.reason : result.state
   }
+  // FR-016, FR-117: the scope at the time, replayed from the chain's versions,
+  // for the one row the reader shows. Read only; it changes no answer above.
+  const scopeThen = events.length === 1
+    ? scopeThenLabel(events[0], replayScopeVersions(readScopeVersions()), scope, (id) => lookup.rowsById([id])[0]) ?? undefined
+    : undefined
   const excluded = excludedIds.length === events.length
   const marksOnly = { ...context, ruleOf: undefined }
   const first = events[0]
@@ -328,7 +355,7 @@ export function activitySelectionStatus(ids: readonly string[]): {
     excluded,
     excludedIds,
     ruleLocked: excluded && events.every(row => !operatorExcluded(deliveryOf(row, marksOnly))),
-    directory: shellRuleDirectory(events), state, command, aiSession, terminalRange
+    directory: shellRuleDirectory(events), state, ...(scopeThen && { scopeThen }), command, aiSession, terminalRange
   }
 }
 

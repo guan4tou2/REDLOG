@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ shell: { openPath: vi.fn(async () => '') } }))
 import { initDB, closeDB, getDB } from '../src/core/db/index'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
-import { scrubOperatorPii } from '../src/core/operator-pii'
-import { addExportEvent as addRawEvent } from './helpers/export-fixtures'
+import { scrubOperatorPii } from '../src/core/delivery/pii'
+import { addExportEvent as addRawEvent, addScopeVersion } from './helpers/export-fixtures'
 import type { IpcContext } from '../src/main/ipc/types'
 
 // Golden hashes of the bytes the pre-worker path (selection, redaction and
@@ -21,17 +21,19 @@ import type { IpcContext } from '../src/main/ipc/types'
 // artifact has that key in `data`, and the two closed cases omit the 50
 // out-of-scope shell rows instead of masking them (270 -> 220 rows). The three
 // empty cases did not change.
+// 2026-12-25, Spec 077 FR-115: the four whole-project goldens carry one more
+// row, the project's scope version (`addScopeVersion`, a fixed row).
 const GOLDEN: Record<string, string> = {
-  'json-full': '6eb1ad6574bd674d3221e35420edec5872172102fad9f197044f7a16a77a6e35',
-  'ndjson-full': '9bfa2dbcf4c5134dfc842685eca27ebed91ebc730774f9b8fba181eb0dee1e7b',
+  'json-full': '51f418aaf6ca0cec509878d634750dfb8404f72a95af3221ccc539acd3fb6df7',
+  'ndjson-full': '110560ef181297dd2f6e701e42e19bcf073a20141191d75832e85c77c5f6d6a0',
   'json-sparse': '5a5fa185b176b057bfc0322023dfc9a53b6fca5da67ac29af42600825c327ea0',
   'ndjson-sparse': '0414fded5595b761e4eb11dcd2eeb92b3f6a1b7c46075448a61c377a76ae60c4',
   'timeline-sparse': '8fa4ad2fea20184796a641daa1c6a07e0e289dbdc29e8ca89e79e4eb7c5f6c0f',
   'json-empty': 'e48c9532d59b279e268a305bde24bde9a11160bf9982185d824e26a766251924',
   'ndjson-empty': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
   'timeline-empty': 'd3ce842f5cf41a15bd08cdad20095bb96f7dd24358114f0ed0df7d28abe31562',
-  'json-masked': 'b0388093951d4294f649d7440ce0ce2cacc7e85e8c90e29aaa1f4de56746d057',
-  'ndjson-masked': '32608e2ecf687ab44d57f3531ebd7e01ffe3a3eea0ace0e19c016e7126caa788'
+  'json-masked': 'd6273f89962d0e5275da36a00dc47da4ef522487d10401bc49ac09dd47d5429d',
+  'ndjson-masked': '450e331e4ac11b2df2340a49a95060096b84691db25becaa3f89427e13c92ed0'
 }
 
 // `deliver` reads a row's target from the stamp ingest leaves on it; a row
@@ -51,6 +53,9 @@ beforeEach(() => {
   registerDataExportIpc({ handle: (name: string, fn: any) => handlers.set(name, fn) } as never,
     { getActiveProject: () => project, getMainWindow: () => null, getCurrentEngagementId: () => project.id } as IpcContext)
   getDB().transaction(() => {
+    // The version the open wrote (Spec 077 FR-115): one more system row in a
+    // whole-project export, before every other row.
+    addScopeVersion(dir)
     for (let n = 0; n < 150; n++) {
       addExportEvent('events', `shell-${String(n).padStart(3, '0')}`, 1000 + n, {
         targetId: n % 3 === 0 ? 'out.test' : 'in.test',
@@ -98,16 +103,16 @@ const sha = (text: string) => createHash('sha256').update(machineFree(text)).dig
 const sparse = { kind: 'time-range', since: 1130, before: 1140 }
 const empty = { kind: 'time-range', since: 5, before: 6 }
 const cases: Array<[string, Record<string, unknown>, number]> = [
-  ['json-full', { format: 'json', includeOutOfScope: true }, 270],
-  ['ndjson-full', { format: 'ndjson', includeOutOfScope: true }, 270],
+  ['json-full', { format: 'json', includeOutOfScope: true }, 271],
+  ['ndjson-full', { format: 'ndjson', includeOutOfScope: true }, 271],
   ['json-sparse', { format: 'json', includeOutOfScope: true, subset: sparse }, 11],
   ['ndjson-sparse', { format: 'ndjson', includeOutOfScope: true, subset: sparse }, 11],
   ['timeline-sparse', { format: 'timeline', includeOutOfScope: true, subset: sparse }, 11],
   ['json-empty', { format: 'json', includeOutOfScope: true, subset: empty }, 0],
   ['ndjson-empty', { format: 'ndjson', includeOutOfScope: true, subset: empty }, 0],
   ['timeline-empty', { format: 'timeline', includeOutOfScope: true, subset: empty }, 0],
-  ['json-masked', { format: 'json', includeOutOfScope: false }, 220],
-  ['ndjson-masked', { format: 'ndjson', includeOutOfScope: false }, 220]
+  ['json-masked', { format: 'json', includeOutOfScope: false }, 221],
+  ['ndjson-masked', { format: 'ndjson', includeOutOfScope: false }, 221]
 ]
 it.each(cases)('%s writes the same bytes as the main-thread path did', async (name, request, included) => {
   const { text, included: count, delivery } = await exportBytes(request)

@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
 
-// A live internal-network pivot node (ligolo-ng / chisel / ssh -D/-L/-R …) as
-// surfaced by the main process. Shared by every consumer so the shape can't drift.
+// A relay node a recent command opened (ssh -L/-R/-D, chisel, ligolo-ng,
+// socat, sshuttle) as the main process reads it from the command rows
+// (src/main/active-pivots.ts). Shared by every consumer so the shape can't drift.
 export interface ActivePivot {
   via: string
   tool: string
   route?: string
   ts: number
+  /** `background`: the tool kept running after its command returned, so its
+   *  end is not recorded. `running`: no end has been seen for the command. */
+  end: 'running' | 'background'
 }
 
 interface PivotsBridge {

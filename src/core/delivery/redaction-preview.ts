@@ -1,4 +1,3 @@
-import type { ExportFormat } from '../export-capabilities'
 import type { DeliverableRow } from './deliver'
 import { redactionMarkerRules, type RedactionHit, type RedactionRuleId } from './redact'
 
@@ -30,10 +29,6 @@ export interface FileRedactionPreview {
 }
 
 export type ObserveFileRedaction = (row: DeliverableRow, hits: readonly RedactionHit[], hostnameChanged: boolean) => void
-
-export function previewsRedactedFields(format: ExportFormat): boolean {
-  return format !== 'bundle'
-}
 
 function fieldLabel(pointer: string): FileRedactionPreview['entries'][number]['field'] {
   if (pointer === '/bookmark/context/lastCommand') return 'previousCommand'

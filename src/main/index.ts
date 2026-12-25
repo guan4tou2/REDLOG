@@ -13,12 +13,15 @@ import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
-import { loadConfig, prepareOpenConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
-import { initDB, closeDB, getProjectDir, bindDBEngagement } from '../core/db/index'
+import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB, type OpenOptions } from '../core/db/index'
+import { isProjectArchived } from '../core/project-archive'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
+import { applyRestoredKeyChange } from '../core/signing-key-change'
+import { readOperatorPublicKey } from '../core/signing'
 import { reconcileDeliveryRules } from '../core/delivery/rule-changes'
 import { migrateBookmarksToMarks } from '../core/bookmark-migration'
 import { restrictRedlogHome } from '../core/private-fs'
@@ -42,6 +45,7 @@ import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/cha
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
 import { configureRedaction, redactFields } from '../core/redaction'
 import { runScopeRecompute } from '../core/scope-recompute-run'
+import { observeEffectiveScope, scopeEffectiveChange, SCOPE_EFFECTIVE_KEY } from '../core/scope-version'
 import { invalidateObservationCount } from '../core/scope-observation-count'
 import { resetVisibilitySignalsCache } from '../core/visibility-signals'
 import { alertFloorFor } from '../core/alert'
@@ -99,7 +103,7 @@ import { applyOperatorChange } from './operator-change'
 import { closeHttpBodyIndex, startHttpBodyIndexCatchUp } from '../core/http-body-index'
 import { startSpoolDrain } from '../core/spool-replay'
 import { drainSpoolOnce, SpoolDrainSession } from '../core/spool-drain'
-import { writeActiveIdentity } from '../core/active-identity'
+import { clearContainerIdentity, writeActiveIdentity, writeContainerIdentity } from '../core/active-identity'
 import { registerContextMenuIpc } from './context-menu'
 import { registerClipboardIpc } from './ipc/clipboard'
 import { registerDataExportIpc } from './ipc/data-export'
@@ -249,6 +253,8 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
   // that records no HTTP and never says why.
   const projectDir = openProjectDir()
   if (!projectDir) return managedHttpProxy.noteStartFailure('No project open')
+  // Spec 073 FR-032: no capture resource starts in an archived project's session.
+  if (isProjectArchived(projectDir)) return managedHttpProxy.noteStartFailure('project-archived: the project is read-only')
   // Each await below can outlast the project that asked: mitmdump takes
   // seconds to come up. A switch in between stops the proxy, which resolves
   // this start as `stopped`, and that used to be published as the next
@@ -399,10 +405,15 @@ function writeSpoolIdentity({ engagementId, operatorId }: ProjectContext): void 
   try {
     writeActiveIdentity(SPOOL_IDENTITY_PATH, { engagementId, operatorId })
   } catch { /* best-effort */ }
+  // The same identity for a container's hook (docs/container-capture.md).
+  try {
+    writeContainerIdentity(path.dirname(SPOOL_IDENTITY_PATH), { engagementId, operatorId })
+  } catch { /* best-effort */ }
 }
 
 function clearSpoolIdentity(): void {
   try { fs.unlinkSync(SPOOL_IDENTITY_PATH) } catch { /* already gone */ }
+  clearContainerIdentity(path.dirname(SPOOL_IDENTITY_PATH))
 }
 
 function readSpoolIdentity(): { engagementId: string; operatorId: string } | null {
@@ -432,9 +443,8 @@ function toggleRecording(): boolean {
 
 // The marker fields an operator types or pastes, and therefore the ones that can
 // carry a credential — a URL with a session token in its query string is the
-// case this list exists for as much as a password in a note. Layer 4 can only mask a field that carries
-// detection spans (src/core/sanitize.ts skips an event whose `data.redactions`
-// is empty). The ingest door scans these for a marker; the HUD form writes with
+// case this list exists for as much as a password in a note. The UI masks a field
+// by its detection spans. The ingest door scans these for a marker; the HUD form writes with
 // `insertEvent` directly, so it runs `redactFields` itself.
 // MARKER_TEXT_FIELDS imported from ./ipc/markers
 
@@ -630,7 +640,12 @@ const configStore = createConfigStore({
   // source are already the new operator's. The sources hold the open's
   // context and need no identity passed again.
   resolveOperator: (prev, next, open) => applyOperatorChange(projectRuntime, open, prev, next, { writeSpoolIdentity, setPrimaryOperator }),
-  apply: (request) => configApplier.apply(request)
+  apply: (request) => configApplier.apply(request),
+  // A failure is noted and the save goes on: the save's own row still says
+  // what it changed, and the next open, save or export plan looks again.
+  observeScope: (disk, identity) => {
+    try { observeEffectiveScope(disk, identity) } catch (e) { noteDbError('scope-version', e) }
+  }
 })
 
 /** Something the config diff cannot see changed (plugins, hook exclusions):
@@ -651,7 +666,7 @@ function reapplyOpenConfig(reason: 'plugins-changed' | 'hook-config'): void {
   configApplier.apply({ reason, identity: open, next })
 }
 
-// Which command_ends need a recompute at all: see pivot-refresh.ts.
+// Which shell rows need a recompute at all: see pivot-refresh.ts.
 let lastPivots: LastPivotAnswer | null = null
 function getActivePivots(): ActivePivot[] {
   try {
@@ -729,12 +744,18 @@ function broadcastIPStatus(status: IPStatusShape): void {
 function logConfigDiff(oldCfg: RedLogConfig, newCfg: RedLogConfig): string | null {
   const open = projectRuntime.current()
   if (!open) return null
-  const changed = diffSecurityConfig(oldCfg, newCfg)
+  const changed: Record<string, unknown> = diffSecurityConfig(oldCfg, newCfg)
+  // The effective scope (config lists plus the scope file's contents) rides on
+  // the same row as a scope version, `basis: 'saved'` (Spec 077 FR-115 item 1).
+  let scope: ReturnType<typeof scopeEffectiveChange> = null
+  try { scope = scopeEffectiveChange(oldCfg, newCfg) } catch (e) { noteDbError('scope-version', e) }
+  if (scope) changed[SCOPE_EFFECTIVE_KEY] = scope
   if (Object.keys(changed).length === 0) return null
   try {
     const ev = insertEvent('system', {
       subtype: 'config_changed',
       changed,
+      ...(scope ? { basis: 'saved' } : {}),
       description: `Config changed: ${Object.keys(changed).join(', ')}`
     }, open)
     if (ev) eventBus.publish(ev)
@@ -812,10 +833,38 @@ async function runPendingRecompute(): Promise<void> {
   }
 }
 
+/** Spec 073 FR-032, the read-only session of an archived project, on today's
+ *  open sequence until the session's resource list exists (073 Phase 2-3, where
+ *  this becomes "start only the `use: 'read'` resources"). Reading only: the
+ *  config is parsed and never saved, the database is a read-only handle, and the
+ *  query worker serves the views. Nothing that captures, migrates, sweeps,
+ *  drains the handoff directory, registers an operator or publishes the shell
+ *  identity is started; the API stays closed for this project, so a write to it
+ *  is refused (503) before it reaches the database. */
+function startReadOnlyProject(project: ProjectMeta, projectDir: string, options: OpenOptions): void {
+  const openedAt = Date.now()
+  const config = prepareReadOnlyConfig(projectDir)
+  if (projectRuntime.current()) stopProject()
+  const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
+  try {
+    openArchivedProjectDB(projectDir, config.engagement.id, options)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectRuntime.activate(opening)
+  } catch (error) {
+    try { stopProject() } catch (cleanupError) {
+      console.error('[project] rollback failed:', cleanupError)
+    }
+    throw error
+  }
+  console.log(`[project] opened read-only (archived) in ${Date.now() - openedAt}ms`)
+}
+
 // Compress an OpsecStateDelta into a one-line human description for the event
 // row. Prioritized: VPN state comes first (biggest OPSEC impact), then MAC
 // (randomization signal), then DNS (leak signal), then hostname.
-function startProject(project: ProjectMeta): void {
+/** `options.checked`: project:open has run the Spec 073 FR-039a check in the
+ *  integrity worker; otherwise initDB runs it here. */
+function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
   // Opening is the one moment the renderer can do nothing but wait: every IPC
   // it needs queues behind this function. A number in the log is what turns
   // "it hung for a few seconds" into a phase to look at.
@@ -825,13 +874,23 @@ function startProject(project: ProjectMeta): void {
   // A config.yaml that is there but unusable throws here, untouched: its
   // defaults are not its settings.
   const projectDir = getProjectPath(project)
+  // Spec 073 FR-032: an archived project opens as a read-only session.
+  if (isProjectArchived(projectDir)) { startReadOnlyProject(project, projectDir, options); return }
   const config = prepareOpenConfig(projectDir)
   if (projectRuntime.current()) stopProject()
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
-    initDB(projectDir)
+    initDB(projectDir, options)
     restrictProjectDirs(projectDir)
     bindDBEngagement(config.engagement.id)
+    // Spec 073 FR-039: a project restored on another computer gets its chained
+    // signing-key change before any other row, so every row this computer
+    // signs comes after it. When the change is pending and cannot be written
+    // the call fails, and so does the open (the catch below stops the
+    // project): a row signed before the change would leave the chain
+    // unverifiable from there.
+    const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
+    if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
     projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
     // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
     // ruling 31). A failure keeps the table and the next open tries again; it
@@ -846,6 +905,16 @@ function startProject(project: ProjectMeta): void {
     try { reconcileDeliveryRules({ engagementId: opening.engagementId, operatorId: opening.operatorId }) }
     catch (error) { noteDbError('delivery-rules-audit', error) }
     startProjectResources(project, projectDir, config, opening)
+    // The scope on disk becomes a scope version on the chain if it is not the
+    // last one there (Spec 077 FR-115 item 2): the scope a project was created
+    // with, and any edit made while it was closed. After startProjectResources,
+    // because the operator's signing key is made there (`onApiProjectOpen`
+    // registers the primary operator): written before it, a new project's first
+    // version is the one unsigned row in a signed chain, and its bundle fails
+    // authentication. A failure does not fail the open; the next save or export
+    // plan looks again.
+    try { observeEffectiveScope(config, { engagementId: opening.engagementId, operatorId: opening.operatorId }) }
+    catch (error) { noteDbError('scope-version', error) }
     // The 書籤 table of an older build becomes marks on the chain once (D11,
     // ruling 35): one marker per bookmark, not exported until the operator says
     // so. It sits after startProjectResources because it detects secrets with this
@@ -1585,7 +1654,7 @@ app.whenReady().then(() => {
   registerArtifactsIpc(ipcMain, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject })
+  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
   registerStatusIpc(ipcMain, {
@@ -1620,8 +1689,9 @@ app.whenReady().then(() => {
       batchScheduled = true
       setImmediate(flushBatch)
     }
-    // keep the overlay + dashboard pivot views live — on new pivots, and on the
-    // command_end that closes a foreground tunnel so it drops from the HUD at once.
+    // keep the overlay + dashboard relay-node views live — on a command that
+    // opens a tunnel, and on the command_end that closes a foreground tunnel so
+    // it drops from the HUD at once.
     if (pivotsMayChange(event, lastPivots, projectRuntime.project()?.id ?? null)) {
       const p = getActivePivots()
       send(overlayWindow, 'pivots:changed', p)

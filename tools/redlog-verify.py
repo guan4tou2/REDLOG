@@ -48,8 +48,11 @@ Exit code 3 = hash chain consistent but NOT AUTHENTICATED (nothing signed).
 Exit code 4 = attachment differs from its capture digest or is absent despite
               being listed or (v4) required by the export's omissions policy.
 Exit code 5 = differs from the export seal, or missing a required seal.
+Exit code 6 = everything verified, but a signing key changed on the chain
+              without the previous key's endorsement (Spec 073 FR-039).
 
-When several reportable outcomes apply: 1, then 4, then 5, then 2, then 3.
+When several reportable outcomes apply: 1, then 4, then 5, then 2, then 3,
+then 6. --hash-only also accepts exit 6.
 --hash-only accepts exit 3 and relaxes unsigned rows and missing signer keys.
 It still checks signatures with an available key and does not relax other errors.
 The SHA-256 fingerprint of each signer public key is printed so it can be
@@ -75,6 +78,7 @@ try:
     import argparse
     import base64
     import hashlib
+    import re
     import json
     import stat
     import tempfile
@@ -186,7 +190,7 @@ def _js_encode_scalar(v: Any) -> str:
     return out
 
 
-def _signer_order(item: Tuple[Any, str]) -> bytes:
+def _signer_order(item: Tuple[Any, Any]) -> bytes:
     """Report order of (operator_id, fingerprint): code units of the id. An
     operator_id is whatever the row says, so it need not be a string."""
     return _utf16_order(str(item[0]))
@@ -515,6 +519,93 @@ V5_MANIFEST_KEYS = {
 V5_EVIDENCE_KEYS = {"kind", "selection", "sourceChain"}
 V5_REQUIRED_FILES = ("events.jsonl", "events_logged.jsonl", "kinds.json", "intervals.jsonl")
 
+# -- Bundle v5: rows delivered with replaced values (Spec 077 FR-053) --
+# The chained row a v5 export writes just before its seal. Same sets as
+# src/core/evidence-rules.ts.
+REDACTION_SUBTYPE = "redacted"
+REDACTION_DATA_KEYS = {"subtype", "exportId", "policyVersion", "replacements", "description", "_ingest", "_clock_anomaly"}
+REDACTION_ENTRY_KEYS = ["event", "field", "sha256"]
+
+
+def _utf8(s: str) -> bytes:
+    """UTF-8 as JavaScript's Buffer.from writes it: a lone surrogate is U+FFFD."""
+    try:
+        return s.encode("utf-8")
+    except UnicodeEncodeError:
+        return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
+
+
+def read_redaction_record(data: Any) -> Any:
+    """The record a `system.redacted` row's data holds, or why it is not one (a str)."""
+    if not isinstance(data, dict):
+        return "the redaction row has no data"
+    unknown = sorted((k for k in data if k not in REDACTION_DATA_KEYS), key=_utf16_order)
+    if unknown:
+        return f"the redaction row has field(s) this verifier does not understand: {', '.join(unknown)}"
+    if not isinstance(data.get("exportId"), str) or not data["exportId"]:
+        return "the redaction row names no export"
+    pv = data.get("policyVersion")
+    if not isinstance(pv, str) or len(pv) != 12 or any(c not in "0123456789abcdef" for c in pv):
+        return "the redaction row has no valid policyVersion"
+    entries = data.get("replacements")
+    if not isinstance(entries, list) or not entries:
+        return "the redaction row has no replacements"
+    seen = set()
+    for e in entries:
+        if not isinstance(e, dict):
+            return "a redaction entry is not an object"
+        if sorted(e.keys()) != REDACTION_ENTRY_KEYS:
+            return "a redaction entry has fields other than event, field, sha256"
+        if not isinstance(e.get("event"), str) or not e["event"]:
+            return "a redaction entry names no row"
+        if not isinstance(e.get("field"), str) or not e["field"].startswith("/"):
+            return f"a redaction entry of {e['event']} has no valid field pointer"
+        if not (e.get("sha256") is None or _hex64(e.get("sha256"))):
+            return f"a redaction entry of {e['event']} has no valid sha256"
+        key = (e["event"], e["field"])
+        if key in seen:
+            return f"a redaction entry of {e['event']} is listed twice"
+        seen.add(key)
+    return {"exportId": data["exportId"], "policyVersion": pv, "replacements": entries}
+
+
+_MISSING = object()
+
+
+def resolve_pointer(data: Any, pointer: str) -> Any:
+    """What an RFC 6901 pointer names in `data`, or _MISSING."""
+    if pointer == "":
+        return data
+    node = data
+    for raw in pointer[1:].split("/"):
+        key = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(node, list):
+            if not (key == "0" or (key[:1] in "123456789" and key.isdigit() and key.isascii())) or int(key) >= len(node):
+                return _MISSING
+            node = node[int(key)]
+        elif isinstance(node, dict):
+            if key not in node:
+                return _MISSING
+            node = node[key]
+        else:
+            return _MISSING
+    return node
+
+
+def redaction_entry_problem(data: Any, entry: Dict[str, Any]) -> Optional[str]:
+    at = resolve_pointer(data, entry["field"])
+    if entry["sha256"] is None:
+        return f"{entry['event']} {entry['field']} is declared removed but is delivered" if at is not _MISSING else None
+    if at is _MISSING or not isinstance(at, str):
+        return f"{entry['event']} {entry['field']} is declared replaced but no string is delivered there"
+    if hashlib.sha256(_utf8(at)).hexdigest() != entry["sha256"]:
+        return f"{entry['event']} {entry['field']} differs from the value the export declared"
+    return None
+
+
+def redacted_line(rows: int, policy_version: str) -> str:
+    return f"{rows} rows redacted by policy {policy_version}; their content cannot be checked against the chain"
+
 
 def _stub_problem(row: Dict[str, Any]) -> Optional[str]:
     """Why a line naming a `withheld` reason is not a well-formed stub, or None."""
@@ -688,8 +779,225 @@ def sealed_manifest_digest(manifest: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # Bundle walker
 # ---------------------------------------------------------------------------
-def _load_operators(path: Path) -> Dict[str, Optional[str]]:
-    """Return {operator_id: signerPubKey|None} from a regular file."""
+SignerKey = Tuple[str, Optional[int], Optional[int]]
+
+
+def _is_bound(value: Any) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool)
+                             and -(2 ** 53 - 1) <= value <= 2 ** 53 - 1)
+
+
+def _parse_signer_keys(value: Any) -> List[SignerKey]:
+    """`signerKeys` (Spec 073 FR-039): every key the operator signed with and
+    the period it was valid, in ms of `created_at`; `validFrom` inclusive,
+    `validUntil` exclusive, null unbounded. In chain order and contiguous, the
+    first unbounded before and the last unbounded after. It is a cache of the
+    chain's key-change rows and must equal them (KeyLedger). The same rule as
+    src/core/signer-keys.ts parseSignerKeys."""
+    if not isinstance(value, list) or not value:
+        raise ValueError("signerKeys must be a non-empty list")
+    keys: List[SignerKey] = []
+    for k in value:
+        if not isinstance(k, dict):
+            raise ValueError("signerKeys entry is not an object")
+        pub, start, end = k.get("publicKey"), k.get("validFrom"), k.get("validUntil")
+        if not isinstance(pub, str) or not pub or not _is_bound(start) or not _is_bound(end):
+            raise ValueError("signerKeys entry is malformed")
+        if start is not None and end is not None and end <= start:
+            raise ValueError("signerKeys period ends before it starts")
+        keys.append((pub, start, end))
+    for before, after in zip(keys, keys[1:]):
+        if before[2] is None or after[1] != before[2]:
+            raise ValueError("signerKeys periods overlap or leave a gap")
+    if keys[0][1] is not None:
+        raise ValueError("signerKeys first period has a start")
+    if keys[-1][2] is not None:
+        raise ValueError("signerKeys last period is not open")
+    return keys
+
+
+KEY_CHANGE_SUBTYPE = "signing_key_added"
+
+
+def _handoff_message(operator_id: str, previous: str, public_key: str, prev_hash: Optional[str]) -> bytes:
+    """What the previous key signs to endorse its successor. The same as
+    src/core/signer-keys.ts handoffMessage."""
+    return f"redlog-signing-key-handoff/1\n{operator_id}\n{previous}\n{public_key}\n{prev_hash or ''}".encode("utf-8")
+
+
+KEY_CHANGE_FIELDS = ("publicKey", "previousPublicKey", "fingerprint", "reason", "endorsement")
+KEY_CHANGE_REASONS = ("restore-other-computer",)
+_KEY_CHANGE_RECEIVER_KEYS = ("_ingest", "_clock_anomaly")
+
+
+def _key_change_shape_problem(data: Dict[str, Any]) -> Optional[str]:
+    """Why `data` is not exactly a key change's, or None. The same rule as
+    src/core/signer-keys.ts keyChangeShapeProblem."""
+    extra = sorted(k for k in data if k != "subtype" and k not in KEY_CHANGE_FIELDS and k not in _KEY_CHANGE_RECEIVER_KEYS)
+    if extra:
+        return f"key change carries a field it does not define: {extra[0]}"
+    for key in KEY_CHANGE_FIELDS:
+        if key not in data:
+            return f"key change has no {key}"
+    if not _is_base64_of(data["publicKey"], 32):
+        return "key change public key is not a 32-byte base64 key"
+    if data["previousPublicKey"] is not None and not _is_base64_of(data["previousPublicKey"], 32):
+        return "key change previous key is not a 32-byte base64 key"
+    if data["fingerprint"] != _pubkey_fingerprint(data["publicKey"]):
+        return "key change fingerprint does not match its key"
+    if data["endorsement"] is not None and not _is_base64_of(data["endorsement"], 64):
+        return "key change endorsement is not a 64-byte base64 signature"
+    if not isinstance(data.get("reason"), str) or data.get("reason") not in KEY_CHANGE_REASONS:
+        return "key change reason is not one this verifier knows"
+    if "_ingest" in data and not _is_in_process_stamp(data["_ingest"]):
+        return "key change receiver stamp is not the one the app writes"
+    if "_clock_anomaly" in data and not _is_clock_anomaly(data["_clock_anomaly"]):
+        return "key change clock note is not the one the app writes"
+    return None
+
+
+def _is_base64_of(value: Any, size: int) -> bool:
+    """Canonical padded base64 of exactly `size` bytes (signer-keys.ts isBase64Of)."""
+    if not isinstance(value, str) or len(value) != 4 * -(-size // 3):
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", value):
+        return False
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except Exception:
+        return False
+    return len(raw) == size and base64.b64encode(raw).decode("ascii") == value
+
+
+_STAMP_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _is_in_process_stamp(value: Any) -> bool:
+    """signer-keys.ts isInProcessStamp: the in-process stamp, key for key."""
+    if not isinstance(value, dict):
+        return False
+    if sorted(value.keys()) != ["auth", "credential", "door", "event_id", "producer", "target_via", "v"]:
+        return False
+    v = value["v"]
+    return (isinstance(v, (int, float)) and not isinstance(v, bool) and v == 1 and value["door"] == "in-process"
+            and value["producer"] == "in-process" and value["auth"] == "in-process" and value["credential"] is None
+            and value["target_via"] == "none" and isinstance(value["event_id"], str)
+            and _STAMP_ID_RE.fullmatch(value["event_id"]) is not None)
+
+
+_CLOCK_ANOMALY_RE = re.compile(
+    r"ntp_offset -?\d+ms exceeds \d+ms threshold"
+    r"|monotonic_ns regressed within same session \(prev [0-9-]+ > cur [0-9-]+\)"
+    r"|wall_clock regressed by \d+ms since previous event")
+
+
+def _is_clock_anomaly(value: Any) -> bool:
+    """signer-keys.ts isClockAnomaly."""
+    return (isinstance(value, dict) and list(value.keys()) == ["reason"] and isinstance(value["reason"], str)
+            and _CLOCK_ANOMALY_RE.fullmatch(value["reason"]) is not None)
+
+
+def _is_key_change(row: Dict[str, Any], data: Any) -> bool:
+    return row.get("agent_type") == "system" and isinstance(data, dict) and data.get("subtype") == KEY_CHANGE_SUBTYPE
+
+
+def _iso_ms(at: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at // 1000)) + ".%03dZ" % (at % 1000)
+
+
+class KeyLedger:
+    """Each operator's key along the chain (Spec 073 FR-039). It starts at the
+    operator's first listed key and moves only at a key-change row. The same
+    rule as src/core/signer-keys.ts KeyLedger."""
+
+    def __init__(self, operators: Dict[str, List[SignerKey]]):
+        self.current: Dict[str, Optional[str]] = {}
+        self.derived: Dict[str, List[List[Any]]] = {}
+        self.changes: List[Dict[str, Any]] = []
+        for op, keys in operators.items():
+            first = keys[0][0] if keys else None
+            self.current[op] = first
+            self.derived[op] = [[first, None, None]] if first else []
+
+    def key_for(self, op: Any) -> Optional[str]:
+        return self.current.get(op) if isinstance(op, str) else None
+
+    def check(self, row: Dict[str, Any], data: Dict[str, Any]) -> Optional[str]:
+        op = row.get("operator_id")
+        if not isinstance(op, str) or not op:
+            return "key change names no operator"
+        shape = _key_change_shape_problem(data)
+        if shape:
+            return shape
+        pub, previous, endorsement = data.get("publicKey"), data.get("previousPublicKey"), data.get("endorsement")
+        if not isinstance(pub, str) or not pub:
+            return "key change carries no public key"
+        if data.get("fingerprint") != _pubkey_fingerprint(pub):
+            return "key change fingerprint does not match its key"
+        reason = data.get("reason")
+        if not isinstance(reason, str) or not reason:
+            return "key change carries no reason"
+        if endorsement is not None and not isinstance(endorsement, str):
+            return "key change endorsement is malformed"
+        now = self.key_for(op)
+        if previous != now:
+            return "key change does not follow the operator's current key"
+        if pub == now:
+            return "key change to the key already in use"
+        if endorsement is not None and now is None:
+            return "key change endorsed with no previous key"
+        sig = row.get("signature")
+        if not isinstance(sig, str) or not sig:
+            return "key change is not signed by its new key"
+        return None
+
+    def commit(self, row: Dict[str, Any], data: Dict[str, Any], endorsed: bool) -> Optional[str]:
+        op = row["operator_id"]
+        at = row.get("created_at")
+        if not isinstance(at, int) or isinstance(at, bool) or not _is_bound(at):
+            return "key change has no created_at to start its period"
+        periods = self.derived.setdefault(op, [])
+        if periods:
+            last = periods[-1]
+            if last[1] is not None and at <= last[1]:
+                return "key change starts before the period it ends"
+            last[2] = at
+        pub = data["publicKey"]
+        earlier = next((p for p in reversed(periods) if p[0] == pub), None)
+        returns_until = earlier[2] if earlier is not None else None
+        periods.append([pub, at, None])
+        previous = self.current.get(op)
+        self.current[op] = pub
+        self.changes.append({
+            "operatorId": op, "eventId": str(row.get("id")), "at": at, "fingerprint": _pubkey_fingerprint(pub),
+            "previousFingerprint": None if previous is None else _pubkey_fingerprint(previous),
+            "reason": str(data.get("reason")), "endorsed": endorsed, "returnsToKeyUsedUntil": returns_until,
+        })
+        return None
+
+    def mismatch(self, operators: Dict[str, List[SignerKey]]) -> Optional[str]:
+        names = list(dict.fromkeys(list(operators.keys()) + list(self.derived.keys())))
+        for op in names:
+            listed = [list(k) for k in operators.get(op, [])]
+            if listed != self.derived.get(op, []):
+                return f"the signing keys listed for operator {op} do not match the key changes on the chain"
+        return None
+
+
+def _key_change_line(c: Dict[str, Any]) -> str:
+    if c["previousFingerprint"] is None:
+        was = "no previous key"
+    else:
+        was = f"{'endorsed' if c['endorsed'] else 'not endorsed'} by the previous key sha256:{c['previousFingerprint']}"
+    back = "" if c["returnsToKeyUsedUntil"] is None else (
+        f"; returns to a key used earlier (sha256:{c['fingerprint']}, last used until {_iso_ms(c['returnsToKeyUsedUntil'])})")
+    return f"Key change       : {c['operatorId']} at {_iso_ms(c['at'])} to sha256:{c['fingerprint']}; {was}{back}"
+
+
+def _load_operators(path: Path) -> Dict[str, List[SignerKey]]:
+    """Return {operator_id: [keys]} from a regular file: `signerKeys` when the
+    operator lists them, else `signerPubKey` valid for every row (empty when it
+    has none)."""
     try:
         rows = _json_loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
@@ -697,7 +1005,19 @@ def _load_operators(path: Path) -> Dict[str, Optional[str]]:
     if not isinstance(rows, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str)
                                          for row in rows):
         raise ValueError("must contain operator objects with string IDs")
-    return {row["id"]: row.get("signerPubKey") for row in rows}
+    out: Dict[str, List[SignerKey]] = {}
+    for row in rows:
+        if "signerKeys" in row:
+            try:
+                out[row["id"]] = _parse_signer_keys(row["signerKeys"])
+            except ValueError as exc:
+                raise ValueError(f"malformed: {exc}") from exc
+        else:
+            # As before key history: any truthy value is the key, so a bundle
+            # from then gets the verdict it got then.
+            pub = row.get("signerPubKey")
+            out[row["id"]] = [(pub, None, None)] if pub else []
+    return out
 
 
 def _pubkey_fingerprint(pub_b64: str) -> str:
@@ -912,6 +1232,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
     # -- v5: the withheld counts and the selection (FR-042 items 3 and 6) --
     declared_withheld: Optional[Dict[str, Dict[str, int]]] = None
+    declared_redacted = 0
     selection = "all"
     if v5:
         ev5 = manifest.get("evidence")
@@ -934,6 +1255,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             malformed.append("v5 manifest has no valid withheld counts")
         else:
             declared_withheld = {"chained": wc, "logged": wl}
+        red = manifest.get("redacted")
+        if (not isinstance(red, dict) or list(red.keys()) != ["rows"] or not _is_int(red.get("rows"))
+                or red["rows"] < 0):
+            malformed.append("v5 manifest has no valid redacted count")
+        else:
+            declared_redacted = red["rows"]
         t5 = manifest.get("tiers")
         if not isinstance(t5, dict) or not _is_int(t5.get("chained")) or not _is_int(t5.get("logged")):
             malformed.append("v5 manifest has no valid per-tier counts")
@@ -984,8 +1311,14 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     seal_offset: Optional[int] = None
     seal_row: Optional[Dict[str, Any]] = None
     last: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
+    line_before: Optional[Tuple[int, Optional[Dict[str, Any]]]] = None
     total = 0
     operators = read_path(bundle_dir / "operators.json", _load_operators)
+    # Spec 073 FR-039: each operator starts at its first key and follows the
+    # chain's key-change rows; operators.json's periods must equal them.
+    ledger = KeyLedger(operators or {})
+    unendorsed_now: set = set()
+    unendorsed_signed = 0
     signed_no_operators = 0
     events_mode = read_path(events_path, _file_mode, regular=False, missing=0)
     unavailable_before = len(unavailable)
@@ -996,6 +1329,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             malformed.append("events.jsonl missing")
     else:
         for _lineno, offset, row in _iter_lines(events_path, malformed_events.append, unavailable.append):
+            line_before = last
             last = (offset, row)
             total += 1
             if operators is None and row is not None and row.get("signature"):
@@ -1009,6 +1343,25 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             # With a malformed seal declaration we can still check the final
             # row's hash and signature without assuming that it links directly.
             seal_offset, seal_row = last
+    # v5 (FR-053): the line just before the seal, when it is this export's
+    # redaction row. Like the seal it follows the boundary, so it is exempt
+    # from linking to the row before it; the seal's `events` commitment covers it.
+    redaction_offset: Optional[int] = None
+    redaction: Optional[Dict[str, Any]] = None
+    if v5 and seal_row is not None and seal_block_valid and line_before is not None and line_before[1] is not None:
+        d = _parsed_data(line_before[1])
+        if (line_before[1].get("agent_type") == "system" and isinstance(d, dict)
+                and d.get("subtype") == REDACTION_SUBTYPE and d.get("exportId") == seal_id):
+            read = read_redaction_record(d)
+            if isinstance(read, str):
+                if "does not understand" in read:
+                    return no_manifest_verdict(f"unsupported redaction row: {read}")
+                print(f"VERIFICATION FAILED: REDACTION MALFORMED: {read}", file=sys.stderr)
+                return 1
+            redaction_offset = line_before[0]
+            redaction = read
+    redacted_ids = {e["event"] for e in redaction["replacements"]} if redaction else set()
+    redacted_data: Dict[str, Any] = {}
 
     def print_unchecked_signatures(stream):
         if signed_no_operators:
@@ -1031,7 +1384,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     unsigned = 0
     any_signature = False
     first_unsigned: Optional[str] = None
-    signers: Dict[str, str] = {}
+    signers: Dict[str, List[str]] = {}
     last_hash: Optional[str] = None
     hash_before_seal: Optional[str] = None
     verified_rows: List[Tuple[Dict[str, Any], Any]] = []
@@ -1058,7 +1411,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             return report_failure(f"ERROR: missing or duplicate event identity: {rid}")
         seen_ids.add(rid)
         is_seal = seal_offset is not None and offset == seal_offset
-        if is_seal:
+        is_redaction = redaction_offset is not None and offset == redaction_offset
+        if is_redaction or (is_seal and redaction_offset is None):
             hash_before_seal = last_hash
         # The seal is exempt from linking to the row before it: rows recorded
         # between the export boundary and the seal are not in the bundle. What
@@ -1067,7 +1421,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # FR-043: a stub's link is checked; its hash is not recomputed and it
         # has no signature. The next row's prev_hash (or the chain head and the
         # seal's headHash, for the last position) is what proves it.
-        if v5 and not is_seal and "withheld" in row:
+        if v5 and not is_seal and not is_redaction and "withheld" in row:
             problem = _stub_problem(row)
             if problem:
                 return report_failure(f"STUB MALFORMED at line {lineno}: {problem}")
@@ -1081,7 +1435,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             expected_prev = row["hash"]
             last_hash = row["hash"]
             continue
-        if not projection and not is_seal and previous_row_readable and row_prev != expected_prev:
+        if not projection and not is_seal and not is_redaction and previous_row_readable and row_prev != expected_prev:
             return report_failure(
                 f"CHAIN BROKEN at event {rid}: prev_hash mismatch "
                 f"(expected {expected_prev!r}, got {row_prev!r})")
@@ -1093,6 +1447,23 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         if row.get("signature"):
             any_signature = True
+        # Without operators.json there is no first key to follow, so a key
+        # change is a signed row that cannot be checked, as every other one.
+        key_change = operators is not None and not is_seal and not is_redaction and _is_key_change(row, _parsed_data(row))
+        # A key change is read for what it says, so it must arrive as written.
+        if key_change and (rid in redacted_ids or rid in transformed):
+            return report_failure(f"KEY CHANGE INVALID at event {rid}: the row was not delivered as written")
+
+        # FR-053: a redacted row's link is checked; its hash and signature
+        # cover bytes that were not delivered, so neither is checked. What was
+        # delivered in their place is checked against the redaction row below.
+        if not is_seal and not is_redaction and rid in redacted_ids:
+            data = _parsed_data(row)
+            redacted_data[rid] = data
+            unverified_rows.append((row, data))
+            expected_prev = stored_hash
+            last_hash = stored_hash
+            continue
 
         # Transformed projections prove the delivered bytes via file digests,
         # not their original payload hash/signature. Never call that a chain.
@@ -1117,9 +1488,41 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         # Signature verification uses the same canonical payload.
         sig_b64 = row.get("signature")
-        if sig_b64:
+        if key_change:
+            change = _parsed_data(row)
+            problem = ledger.check(row, change)
+            if problem:
+                return report_failure(f"KEY CHANGE INVALID at event {rid}: {problem}")
+            op_id = row["operator_id"]
+            try:
+                sig_bytes = base64.b64decode(sig_b64, validate=True)
+            except (ValueError, TypeError):
+                sig_bytes = b""
+            if not ed_verify(change["publicKey"], canonical_strings[matched_label].encode("utf-8"), sig_bytes):
+                return report_failure(f"SIGNATURE INVALID at event {rid} (operator={op_id})")
+            endorsement = change.get("endorsement")
+            if endorsement is not None:
+                try:
+                    end_bytes = base64.b64decode(endorsement, validate=True)
+                except (ValueError, TypeError):
+                    end_bytes = b""
+                message = _handoff_message(op_id, change["previousPublicKey"], change["publicKey"], row.get("prev_hash"))
+                if not ed_verify(change["previousPublicKey"], message, end_bytes):
+                    return report_failure(f"KEY CHANGE INVALID at event {rid}: the endorsement does not verify with the previous key")
+            committed = ledger.commit(row, change, endorsement is not None)
+            if committed:
+                return report_failure(f"KEY CHANGE INVALID at event {rid}: {committed}")
+            if endorsement is None and change.get("previousPublicKey") is not None:
+                unendorsed_now.add(op_id)
+            else:
+                unendorsed_now.discard(op_id)
+            signed_ok += 1
+            fingerprint = _pubkey_fingerprint(change["publicKey"])
+            if fingerprint not in signers.setdefault(op_id, []):
+                signers[op_id].append(fingerprint)
+        elif sig_b64:
             op_id = row.get("operator_id", "")
-            pub_b64 = operators.get(op_id) if operators is not None and isinstance(op_id, str) else None
+            pub_b64 = ledger.key_for(op_id) if operators is not None else None
             if not pub_b64:
                 if operators is not None:
                     signed_no_pubkey += 1
@@ -1132,10 +1535,13 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if not ed_verify(pub_b64, msg, sig_bytes):
                     return report_failure(f"SIGNATURE INVALID at event {rid} (operator={op_id})")
                 signed_ok += 1
+                if op_id in unendorsed_now:
+                    unendorsed_signed += 1
                 if is_seal:
                     seal_signature_ok = True
-                if op_id not in signers:
-                    signers[op_id] = _pubkey_fingerprint(pub_b64)
+                fingerprint = _pubkey_fingerprint(pub_b64)
+                if fingerprint not in signers.setdefault(op_id, []):
+                    signers[op_id].append(fingerprint)
                 now = time.monotonic()
                 if now >= next_progress and "built-in verifier" in signature_backend():
                     print(f"Checking signatures: {walked} / {total} rows", file=sys.stderr, flush=True)
@@ -1152,13 +1558,19 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         if verbose and walked % 500 == 0:
             print(f"... walked {walked} events", file=sys.stderr)
 
+    if operators is not None:
+        cache_mismatch = ledger.mismatch(operators)
+        if cache_mismatch:
+            return report_failure(f"KEY CHANGE INVALID: {cache_mismatch}")
+    unendorsed_changes = [c for c in ledger.changes if not c["endorsed"] and c["previousFingerprint"] is not None]
+
     # The delivered chain the manifest's chainHead describes: everything
     # before this export's seal. chainHead is `sha256(lastHash || count)`
     # (see chainHeadHash in src/core/chain-anchor.ts).
     events_readable = events_readable and walked == total and len(unavailable) == unavailable_before
     if malformed_events:
         return report_failure(f"VERIFICATION FAILED: {malformed_events[0]}")
-    before_seal = walked - 1 if seal_row is not None else walked
+    before_seal = walked - (1 if seal_row is not None else 0) - (1 if redaction_offset is not None else 0)
     head_last = hash_before_seal if seal_row is not None else last_hash
     head_ok: Optional[bool] = None
     manifest_head = manifest.get("chainHead") or {}
@@ -1194,7 +1606,10 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             if not isinstance(rid, str) or rid in seen_ids:
                 return report_failure(f"ERROR: missing or duplicate event identity: {rid}")
             seen_ids.add(rid)
-            logged_list.append((row, _parsed_data(row)))
+            data = _parsed_data(row)
+            if rid in redacted_ids:
+                redacted_data[rid] = data
+            logged_list.append((row, data))
             logged_rows += 1
     if malformed_logged:
         return report_failure(f"VERIFICATION FAILED: {malformed_logged[0]}")
@@ -1214,6 +1629,21 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         withheld_lines.append(withheld_line(stub_tally, declared_withheld["logged"]))
     if events_readable and logged_readable and not transformed.issubset(seen_ids):
         return report_failure("ERROR: transformed event identity is not delivered")
+
+    # -- v5: what the redaction row declares against what was delivered --
+    redacted_lines: List[str] = []
+    if v5 and events_readable and logged_readable:
+        if len(redacted_ids) != declared_redacted:
+            return report_failure("VERIFICATION FAILED: redacted count in the manifest differs from the redaction row")
+        if redaction is not None:
+            for entry in redaction["replacements"]:
+                if entry["event"] not in redacted_data:
+                    return report_failure(f"VERIFICATION FAILED: REDACTION MISMATCH: {entry['event']} is declared "
+                                          "redacted but is not a delivered row")
+                problem = redaction_entry_problem(redacted_data[entry["event"]], entry)
+                if problem:
+                    return report_failure(f"VERIFICATION FAILED: REDACTION MISMATCH: {problem}")
+            redacted_lines.append(redacted_line(len(redacted_ids), redaction["policyVersion"]))
 
     if projection and file_entries_valid:
         covered = {entry.get("path") for entry in file_entries if entry.get("sha256")}
@@ -1292,7 +1722,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     # bundle shows signing was in use, a missing or uncheckable signature is
     # therefore a failure, not a counter.
     # ---------------------------------------------------------------------
-    signing_declared = any(bool(v) for v in (operators or {}).values())
+    signing_declared = any(bool(keys) for keys in (operators or {}).values())
     signing_in_use = any_signature or signing_declared
     auth_failures: List[str] = []
     if signing_in_use:
@@ -1469,6 +1899,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     print(f"Events walked    : {walked}")
     for line in withheld_lines:
         print(f"Withheld         : {line}")
+    for line in redacted_lines:
+        print(f"Redacted         : {line}")
     print(f"Manifest checksum: {checksum_state}")
     if projection:
         print("Evidence         : Projection (delivered subset)")
@@ -1516,11 +1948,16 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print(f"  no pubkey       : {signed_no_pubkey} (operator missing signerPubKey)")
     if unsigned:
         print(f"Unsigned events  : {unsigned}")
-    for op_id, fp in sorted(signers.items(), key=_signer_order):
-        print(f"Signer           : {op_id}  sha256:{fp}")
+    for op_id, fps in sorted(signers.items(), key=_signer_order):
+        for fp in fps:
+            print(f"Signer           : {op_id}  sha256:{fp}")
     if signers:
         print("  compare these fingerprints with the operator out of band;")
         print("  a key taken from this bundle only proves the bundle agrees with itself")
+    for change in ledger.changes:
+        print(_key_change_line(change))
+    if unendorsed_signed:
+        print(f"  rows signed by an unendorsed key: {unendorsed_signed}")
     for line in auth_failures_shown:
         print(line)
     if unauthenticated:
@@ -1616,6 +2053,13 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     if unauthenticated and not hash_only:
         print("Exit 3: not authenticated. Re-run with --hash-only to accept a hash-chain-only check.")
         return 3
+    if unendorsed_changes and not hash_only:
+        for c in unendorsed_changes:
+            print(f"KEY CHANGE NOT ENDORSED: operator {c['operatorId']} changed key at {_iso_ms(c['at'])} "
+                  f"to sha256:{c['fingerprint']}; not endorsed by the previous key")
+        print("Exit 6: a signing key changed without the previous key's endorsement. Compare the new key's")
+        print("        fingerprint with the operator out of band, or re-run with --hash-only to accept it.")
+        return 6
     return 0
 
 

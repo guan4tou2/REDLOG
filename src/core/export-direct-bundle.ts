@@ -7,10 +7,11 @@ import type { EvidenceBundle } from './bundle-export'
 import type { ExportTask, ExportTaskResult } from './export-task'
 import type { ProjectMeta } from './project-manager'
 import type { ScopeForSanitize } from './scope-sanitize'
+import type { ScopeBasis } from './delivery/deliver'
 
 /** Same shape as main's runExportTask (services/export-runner.ts). */
 export type ExportTaskRunnerLike = (task: ExportTask, isAllowed?: (completed?: boolean) => boolean) => Promise<ExportTaskResult>
-export type DirectBundleExporter = (engagementId: string, opts: { scope?: ScopeForSanitize }) => Promise<EvidenceBundle>
+export type DirectBundleExporter = (engagementId: string, opts: { scope?: ScopeForSanitize; scopeBasis?: ScopeBasis }) => Promise<EvidenceBundle>
 
 /** POST /api/export/bundle off the main thread (#695). The in-process
  *  exportBundle scans the whole logged tier, chains a
@@ -46,7 +47,7 @@ export function createDirectBundleExporter(run: ExportTaskRunnerLike, activeProj
 }
 
 async function exportDirectBundle(run: ExportTaskRunnerLike, activeProject: () => Readonly<ProjectMeta> | null,
-  engagementId: string, opts: { scope?: ScopeForSanitize }): Promise<EvidenceBundle> {
+  engagementId: string, opts: { scope?: ScopeForSanitize; scopeBasis?: ScopeBasis }): Promise<EvidenceBundle> {
   const opened = activeProject()
   if (!opened) throw new Error('no-active-project')
   const project: ProjectMeta = { ...opened }
@@ -78,7 +79,9 @@ async function exportDirectBundle(run: ExportTaskRunnerLike, activeProject: () =
 
   const built = await run({
     kind: 'direct-bundle', project, engagementId,
-    options: { scope: opts.scope, outRoot: path.join(project.path, 'exports'), snapshot, loggedDigest }
+    // The route wrote the scope version first (FR-115 item 2); a bundle whose
+    // scope is not on the chain is refused (FR-116).
+    options: { scope: opts.scope, outRoot: path.join(project.path, 'exports'), snapshot, loggedDigest, requireScopeVersion: true, ...(opts.scopeBasis ? { scopeBasis: opts.scopeBasis } : {}) }
   }, same)
   if (!('artifactPath' in built)) throw new Error('Invalid bundle result')
   const manifest = JSON.parse(fs.readFileSync(path.join(built.artifactPath, 'manifest.json'), 'utf8')) as EvidenceBundle['manifest']

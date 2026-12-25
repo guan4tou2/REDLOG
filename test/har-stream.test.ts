@@ -110,7 +110,7 @@ it('writes the delivery counts as the comment and the summary under _redlog, wit
 
 it('replaces a field the operator sanitized, as the planned path always did', () => {
   event('req', 1000, { subtype: 'http_request_start', flow_id: 'f', method: 'GET', url: 'https://example.test/original-path' })
-  getDB().prepare(`INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+  getDB().prepare(`INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
     VALUES ('req', 'url', 'https://example.test/replaced-path', 'x', 1, 'audit')`).run()
   const file = path.join(dir, 'sanitized.har')
   writeApprovedHar(file, { snapshot: takeExportSnapshot(), includeEventIds: new Set(['req']) }, delivery)

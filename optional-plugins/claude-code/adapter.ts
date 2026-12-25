@@ -1,7 +1,8 @@
 // Claude Code transcript adapter for the tailer host.
 //
 // Layout: `~/.claude/projects/<slug>/<session>.jsonl`, one JSON object per
-// line. This file is pure parsing — the line-type whitelist, the parser, the
+// line. A subagent writes `<slug>/<session>/subagents/agent-<id>.jsonl`, with
+// `agent-<id>.meta.json` beside it (see `subagentLink`). This file is pure parsing — the line-type whitelist, the parser, the
 // subtype mapping and the `TailerAdapter` object. The sidecar, redaction,
 // chain writes and session lifecycle are the host's (tailer-host.ts); the
 // adapters are registered by agent-tailer.ts, alongside Codex.
@@ -42,7 +43,10 @@ const KNOWN_IGNORED_TYPES = new Set([
   'agent-name',
   'file-history-delta',
   'file-history-snapshot',
-  'stop_hook_summary'
+  'stop_hook_summary',
+  // #15: the first line of a forked subagent's file. It names the parent
+  // session and carries no message.
+  'fork-context-ref'
 ])
 
 // ─── Path helpers (Claude-format specific) ──────────────────────────────────
@@ -282,6 +286,77 @@ export function parseTranscriptLine(raw: Record<string, unknown>): ParsedTurn | 
   return fallback
 }
 
+// ─── Subagent links (#15) ───────────────────────────────────────────────────
+//
+// What a subagent file records, from Claude Code 2.1 transcripts on macOS:
+// - every line carries `agentId`, equal to the `<id>` in `agent-<id>.jsonl`,
+//   and `isSidechain: true`;
+// - every line's `sessionId` names the session whose tool call started the
+//   agent. It is usually the directory the file sits in; a file can sit under
+//   another (later) session's directory and still name the first one, so the
+//   line's value wins and the directory is the fallback;
+// - `agent-<id>.meta.json` holds `toolUseId`, the `tool_use` id of the Agent
+//   (or Task) call. It is often written a fraction of a second after the
+//   first lines, so early rows can lack it;
+// - in the parent session, that call's tool result line carries
+//   `toolUseResult.agentId`. Older or resumed transcripts can lack it.
+// Nothing in the subagent's own lines names the spawning tool call.
+
+const SUBAGENT_FILE = /[\\/]([^\\/]+)[\\/]subagents[\\/]agent-([^\\/]+)\.jsonl$/
+const SAFE_ID = /^[A-Za-z0-9_.:-]{1,128}$/
+const safeId = (v: unknown): string | undefined => typeof v === 'string' && SAFE_ID.test(v) ? v : undefined
+
+/** Spawning tool_use ids already read, by subagent file. A missing meta file
+ *  is not remembered: it is read again for the next line. */
+const toolUseIdByFile = new Map<string, string>()
+
+function readSpawnToolUseId(sourcePath: string): string | undefined {
+  const known = toolUseIdByFile.get(sourcePath)
+  if (known) return known
+  try {
+    const meta = JSON.parse(fs.readFileSync(sourcePath.replace(/\.jsonl$/, '.meta.json'), 'utf-8')) as Record<string, unknown>
+    const id = safeId(meta.toolUseId)
+    if (id) {
+      if (toolUseIdByFile.size > 1000) toolUseIdByFile.clear()
+      toolUseIdByFile.set(sourcePath, id)
+    }
+    return id
+  } catch { return undefined }
+}
+
+/** The parent session and spawning tool call for a line of a subagent file,
+ *  or null when `sourcePath` is not one. */
+function subagentLink(sourcePath: string | undefined, raw: Record<string, unknown>): { agentId?: string; parentSessionId?: string; parentToolUseId?: string } | null {
+  const m = sourcePath ? SUBAGENT_FILE.exec(sourcePath) : null
+  if (!m || !sourcePath) return null
+  return {
+    agentId: safeId(raw.agentId) ?? safeId(m[2]),
+    parentSessionId: safeId(raw.sessionId) ?? safeId(m[1]),
+    parentToolUseId: readSpawnToolUseId(sourcePath)
+  }
+}
+
+function addLinks(result: ParsedTurn | ParsedTurn[] | null, raw: Record<string, unknown>, sourcePath: string | undefined): ParsedTurn | ParsedTurn[] | null {
+  if (!result) return result
+  const turns = Array.isArray(result) ? result : [result]
+  const link = subagentLink(sourcePath, raw)
+  if (link) for (const t of turns) {
+    if (link.agentId) t.agentId = link.agentId
+    if (link.parentSessionId) t.parentSessionId = link.parentSessionId
+    if (link.parentToolUseId) t.parentToolUseId = link.parentToolUseId
+  }
+  // The tool result of an Agent call names the agent it started. One line
+  // holds one `toolUseResult`, so it is only attributed when the line has
+  // exactly one tool result.
+  const tur = raw.toolUseResult
+  const spawned = tur && typeof tur === 'object' ? safeId((tur as Record<string, unknown>).agentId) : undefined
+  if (spawned) {
+    const results = turns.filter((t) => t.type === 'tool_result')
+    if (results.length === 1) results[0].spawnedAgentId = spawned
+  }
+  return result
+}
+
 // ─── Subtype mapping (Claude type → RedLog event subtype) ───────────────────
 
 function subtypeForClaude(t: ParsedTurn): string {
@@ -312,12 +387,12 @@ export const claudeCodeAdapter: TailerAdapter = {
   resolveCwd(sourcePath: string): string | null {
     return readTranscriptCwd(sourcePath)
   },
-  parseUnit(rawContent: string): ParsedTurn | ParsedTurn[] | null {
-    try {
-      const obj = JSON.parse(rawContent) as Record<string, unknown>
-      if (KNOWN_IGNORED_TYPES.has(String(obj.type)) && typeof obj.uuid === 'string') return { uuid: obj.uuid, parentUuid: typeof obj.parentUuid === 'string' ? obj.parentUuid : null, type: String(obj.type) }
-      return parseTranscriptLine(obj)
-    } catch { return null }
+  parseUnit(rawContent: string, sourcePath?: string): ParsedTurn | ParsedTurn[] | null {
+    let obj: Record<string, unknown>
+    try { obj = JSON.parse(rawContent) as Record<string, unknown> } catch { return null }
+    if (!obj || typeof obj !== 'object') return null
+    if (KNOWN_IGNORED_TYPES.has(String(obj.type)) && typeof obj.uuid === 'string') return { uuid: obj.uuid, parentUuid: typeof obj.parentUuid === 'string' ? obj.parentUuid : null, type: String(obj.type) }
+    try { return addLinks(parseTranscriptLine(obj), obj, sourcePath) } catch { return null }
   },
   // Claude's `/compact` inserts a shorter head; source-shrink detection is
   // the default host behaviour, so no override needed.

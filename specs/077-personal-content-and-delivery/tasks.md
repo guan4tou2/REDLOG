@@ -202,22 +202,28 @@
   > **進度（2026-12-07，切片 R1b-2，修訂 S54）**：`named`、`hex-key`、`pii` 已有規則，FR-052 的 13 個 id 都有實作。同起點的順序再改一次（S54 第 1 點）。獨立審查找到一處平方成本、四個漏失與一處既有的 JSON 損壞，都在提交前修掉；S51 第 7 點的起點清單因此改寫（S54 第 4 點），S50 第 5 點「再跑一次沒有替代」改成「可以多換，不可以少換」（S54 第 10 點）。仍沒有呼叫者。還沒做：`unredactable`、`scanWrite`、R2 的接線與量測。
   > **寫入端進度**：一般寫入與標記的欄位掃描共用 `scanWrite`，沿用高熵、放行清單及 UTF-16 的 span，保留原始文字。測試涵蓋命令列憑證、傳入已有 span 的標記、舊書籤，以及含空項目的外部 span 清單。
 
-- [ ] T052 `deliver` 每個出口套用 `redactForDelivery`；sidecar 重掃；`http-bodies/<sha>.redacted`；`system:redacted`（FR-051–053）。
+- [x] T052 `deliver` 每個出口套用 `redactForDelivery`；sidecar 重掃；`http-bodies/<sha>.redacted`；`system:redacted`（FR-051–053）。
   > **修訂註記（2026-12-06，修訂 S48 第 4 點）**：提前的四個出口在 T055 之前同時套用既有的 `sanitize` 結果（`replacementsOf`）與新引擎，先前者後後者。Q31 已裁定（裁定 45，修訂 S49）：放行清單在交付時不算，引擎的輸入沒有它。
   > **修訂註記（2026-12-07，裁定 46，修訂 S52）**：R2 在套用引擎之前算出 `lootValues`：讀整個專案的 loot 列，沿 `_causes` 讀回來源列，照寫入時的組法重跑 loot 的形狀。接線之前在 5 萬列以上量這一輪的成本。動工時要定並測試的三個缺口見 S52 第 5 點（分塊輸出的前一塊、沒有 `_causes` 的 loot 列、插件登記的 loot 樣式）。R2 的測試要有一案：值的 loot 列不在交付裡，值寫在一筆交付的列裡，交付後不含那個值。
   > **修訂註記（2026-12-07，裁定 47，修訂 S55）**：R2 的呼叫者把交付當時已登記的插件的字面 denylist 項目併進引擎的 `denylist`；插件的樣式項目略過。
   > **進度（2026-12-07，切片 R2a，修訂 S56）**：`src/core/delivery/loot-values.ts` 的 `lootValuesAt(snapshot)` 已有，沒有呼叫者。它讀整個專案的 loot 列，沿 `_causes` 讀來源列，重建寫入端掃過的文字（含搬進 sidecar 的長輸出，與分塊輸出的前幾塊），重跑內建的 loot 樣式。S52 第 5 點的缺口 (a)、(b) 已定並有測試；缺口 (c) 已由 Q35 裁定，只重跑內建規則。5 萬列以上的量測已做（10 萬列、1,000 列 loot：109 到 284 毫秒）。R2 的範圍定為四種檔案格式，API 的列讀取不在內（S56 第 1 點）。下一片是 R2a-2（引擎的字面值前置篩選，S56 第 13 點），之後才是 R2b 的接線。仍待 R2b：「值的 loot 列不在交付裡，值寫在一筆交付的列裡，交付後不含那個值」的出口層級測試。
   > **進度（2026-12-07，R2a-2／R2b／R2c）**：JSON、NDJSON、時間軸與 HAR（含 API 匯出）已接上引擎。匯出按快照重算內建 loot 值，使用操作者設定與啟用中插件登記的字面 denylist。交付列先套既有手動遮蔽，再以現行規則重掃。保存的文字經原始雜湊核對，替換後只輸出遮蔽內容並移除原始引用。測試涵蓋跨列、巢狀欄位、HAR 標頭、Cookie、編碼查詢值、本文及實際交付計數。其餘 T052 項目沿用 S47／S56。
   > **API 讀取進度**：事件清單與搜尋套用交付遮蔽。本文下載可傳回遮蔽後的文字與 `redacted`，有文字引用的檔案不會經另一筆二進位引用繞回原始位元組。終端回放遮蔽指令與顯示文字，保留原始 cast。證據包仍需 Phase 3 的格式及驗證器。
-- [ ] T053 verifier：遮蔽列的替代雜湊核對與報告行（FR-053）；共用向量。
+  > **完成（2026-12-24，bundle 部分，修訂 S58）**：bundle 的兩層交付列套用與檔案格式相同的遮蔽（先手動替代，再引擎；文字 body 讀入）。v5 在 seal 前寫 `system:redacted`，`v5Blockers` 不再因手動替代退回 v4；v4 也套用遮蔽並把列列入 `transformedEventIds`。匯出計畫對 bundle 用同一個遮蔽算計數與證據摘要，worker 從主行程拿到插件的字面 denylist。遮蔽後的 body 放在列裡，不另附 `.redacted` 檔（S58 第 1 點）。
+- [x] T053 verifier：遮蔽列的替代雜湊核對與報告行（FR-053）；共用向量。
   > **修訂註記（2026-12-06，修訂 S46 第 4 點）**：`replacements[].field` 是從 `data` 起算的 JSON Pointer；`bundle-verify.ts` 與 `tools/redlog-verify.py` 各自解析，共用向量含巢狀葉、陣列索引與要跳脫的鍵。
-- [ ] T054 [US6] `ExportMenu.tsx` 遮蔽區段（FR-032）：數字、就地展開的清單、PII 項；附件清單的「無法遮蔽」（FR-054）。
+  > **完成（2026-12-24）**：兩個 verifier 讀 seal 前一行的 `system:redacted`：被列名的列檢查連結、不重算雜湊、不驗簽章，每個宣告的葉要存在且 SHA-256 相符，`manifest.redacted.rows` 要等於列名的列數，並印出 `N rows redacted by policy <版本>; their content cannot be checked against the chain`。`test/evidence-vectors.test.ts` 多了 12 個共用向量（`/a~1b~0c/1/deep`、logged 列、刪掉遮蔽列、改計數、改雜湊、列名 stub、未知欄位等），兩個 verifier 結果相同。v1–v5 既有向量不變。
+- [x] T054 [US6] `ExportMenu.tsx` 遮蔽區段（FR-032）：數字、就地展開的清單、PII 項；附件清單的「無法遮蔽」（FR-054）。
   > **修訂註記（2026-12-06，修訂 S46）**：「遮蔽 N 個欄位」的 N 是葉的數目，等於 `replacements` 的筆數。展開的清單怎麼稱呼一個巢狀葉（例如由書籤轉成的標記的「當時的上一個指令」）還沒有定：S46 只定了檔案裡的寫法，沒有定畫面上的字。動工前依 `docs/UIUX-STANDARD.md` 提案。
   > **R3 進度**：[匯出遮蔽預覽](redaction-preview.md)記錄單欄設計。JSON、NDJSON 和時間軸的欄位總數、預設收合明細及個資選項已接上。HAR 也已在實際投影後計數，預覽與寫檔對照。依 Q35，匯出預覽已標示 loot 規則的涵蓋限制。附件預覽已標出無法遮蔽的截圖、錄影、二進位本文與 artifact，列出已勾選的數量，並可逐項取消。Bundle 的遮蔽欄位計數以及 manifest 的 `unredactable` 欄位仍隨第 5 版交付。
-- [ ] T055 刪除：`sanitize.ts`、`sanitized_events` 表、`/api/sanitize`、`redlog-cli sanitize`、`system:sanitized` 的寫入、`operator-pii.ts` 的獨立入口；`docs/redaction-design.md` 改寫為「寫入時偵測、交付時遮蔽」。
+  > **完成（2026-12-24，修訂 S58 第 6、7 點）**：bundle 的計畫走同一個遮蔽，匯出面顯示「自動遮蔽 N 個欄位」與明細；bundle 不顯示操作者個資開關。v5 manifest 的 `unredactable` 列出截圖、錄影、以位元組儲存的 body 與 artifact。
+- [x] T055 刪除：`sanitize.ts`、`sanitized_events` 表、`/api/sanitize`、`redlog-cli sanitize`、`system:sanitized` 的寫入、`operator-pii.ts` 的獨立入口；`docs/redaction-design.md` 改寫為「寫入時偵測、交付時遮蔽」。
   > **Q32 裁定**：先遷移既有遮蔽結果，再退役舊入口。新版列與本文出口目前先讀既有的替代值。實測將現有表改名再用同名相容 view 時，舊版的 SQLite schema 更新會因嘗試替 view 建索引而失敗。保留現有表直到第 5 版切換，屆時在同一交易保留替代值、替代雜湊與稽核列關聯。
-- [ ] T056 突變檢查（FR-093），CI 步驟；正式產物不含突變分支的 gate。
+  > **進度（2026-12-24，遷移）**：新表 `delivery_replacements`（`event_id`、`field`、`value`、`value_sha256`、`created_at`、`audit_event_id`）。專案每次開啟時，`migrateManualReplacements` 在一個交易裡把 `sanitized_events` 的每一列連同替代雜湊與 `system.sanitized` 稽核列的 id 複製過去；舊表不動，所以舊版再開啟同一專案仍讀得到它自己的表，舊版之後寫的替代在下一次開啟時補進來。四種檔案格式、bundle、HAR、API 讀取與範圍重算都改讀新表（`delivery/replacements.ts`）。`test/delivery/replacements-migration.test.ts`：已提交的 pre-071 專案逐列複製並保留稽核關聯；一個由舊版遮過、值不符合任何現行規則的專案，開啟後 json、ndjson、timeline、HAR、計畫的 bundle、直接 bundle 與 v4 bundle 都不含被遮的值，拿掉替代的對照組則含有。刪除舊入口是下一步。
+  > **完成（2026-12-24，刪除）**：刪了 `src/core/sanitize.ts`、`POST /api/sanitize`、`redlog-cli sanitize` 與 `system:sanitized` 的寫入；schema 不再建立 `sanitized_events`。讀那張舊表的只剩 `src/core/db/retired-manual-replacements.ts` 的遷移，它是 FR-097 gate（`scripts/verify-specs.mjs`，改成每個名稱各有一個豁免檔）唯一的例外；`/api/sanitize` 沒有例外，gate 也多掃 `tools/`。`operator-pii.ts` 搬進 `src/core/delivery/pii.ts`，函式不變。`system:sanitized` 改為 legacy 種類（舊專案的列照常顯示），`KIND_COUNT` 139 → 138。`docs/redaction-design.md` 改寫為「寫入時偵測、交付時遮蔽」。**舊表沒有 drop**：舊版開啟專案時讀它自己的表；drop 之後舊版會重建一張空表，在舊版匯出時露出先前遮過的值。是否在某個版本之後 drop，待擁有者決定。測試用的 `test/helpers/manual-replacements.ts` 照舊動作的方式寫出替代，供需要既有替代的測試使用。
+- [x] T056 突變檢查（FR-093），CI 步驟；正式產物不含突變分支的 gate。
   > **突變檢查進度**：`test/delivery/mutations.test.ts` 在現有 CI unit suite 自動執行九類，包含 T037 的兩種規則衝突。每一項在隔離來源副本上以同一個具名斷言驗證基線通過、突變後失敗。
+  > **完成（2026-12-24）**：FR-093 的五項突變另由 FR-091、FR-092 的性質本身殺死：「略過狀態判斷」「略過推導列承接」「把 `ask` 當 `deliver`」「忽略排除」由 `no-withheld.property.test.ts` 的「no withheld secret is in the stream」失敗，「略過遮蔽」由同檔新加的出口層級 FR-092 性質（每列植入 denylist 值，交付流裡不得出現，`summary.redacted` 等於帶植入值的交付列數，另有不遮蔽的正向對照）失敗。原本的九項照舊。兩個性質用 `includeErrorInReport`，讓突變檢查認得出失敗的是斷言。正式產物的 gate 在同一個檔：`out/main` 與 `out/preload` 含每一行原始程式、不含任何突變後的程式，也不讀任何突變開關；`src/` 也一樣。突變只存在於隔離的來源副本，沒有執行時的切換，所以沒有 `REDLOG_DELIVERY_MUTANT`。
 - **Gate**：T050、T056 綠；FR-074 的 (b) 成立。
 
 ## Phase 5 — 名稱與位址
@@ -274,10 +280,15 @@
 
 在 Phase 1–4 之後；T100 與 073 Phase 4 協調（同一個 `config-store`）。
 
-- [ ] T100 [P] RED：`test/delivery/scope-history.test.ts`（FR-119）：擁有者的 14:00／14:30 例子；建立時帶範圍、從未改過；關著時手改 `config.yaml`；只改 `scopeFile` 內容。今天第一案的 `scopeAtEvent` 不存在、後三案鏈上沒有範圍——全紅。
-- [ ] T101 FR-115：`logConfigDiff`（`src/main/index.ts:708-724`）在有效範圍改變時寫 `scope.effective` 與 `basis:'saved'`；`config-store` 在開專案（`startProject`）、套用存檔、建立匯出計畫前比對磁碟的 `snapshotScope` 與鏈上最後的 `scope.effective.to`，不同就先寫 `basis:'observed'`。072 登記 `config_changed` 的新鍵與欄位。
-- [ ] T102 FR-117：`src/core/delivery/scope-history.ts` 的版本重放與 `scopeAtEvent`；閱讀器第一行「當時範圍外」「當時無法確認」（FR-016）；查詢鍵 `scope-then:`（074 的查詢契約；074 未落地前不做這一半）。
-- [ ] T103 FR-116、FR-118：`DeliveryRecord.basis.scopeVersion`；建立計畫時快照 `hash` 不在鏈上即失敗；`deliver` 的 `scopeBasis`（API 與 CLI 參數；匯出面依 Q8）。
+- [x] T100 [P] RED：`test/delivery/scope-history.test.ts`（FR-119）：擁有者的 14:00／14:30 例子；建立時帶範圍、從未改過；關著時手改 `config.yaml`；只改 `scopeFile` 內容。今天第一案的 `scopeAtEvent` 不存在、後三案鏈上沒有範圍——全紅。
+  > **完成（2026-12-25）**：四案都在檔裡，在 `origin/main@77396fb5` 上全紅：寫入的格因為 `src/core/scope-version.ts` 不存在而失敗，重放與交付的格是 `it.fails`，標 T102、T103（`scopeAtEvent`、`scope-history.ts` 不存在）。T101 讓寫入的格翻綠；另加一格：只改範圍以外的設定不寫版本，手改之後的存檔先寫 `observed`。開專案與存檔在測試裡用同一組 core 呼叫代替（`main/index.ts` 匯入 Electron）。
+- [x] T101 FR-115：`logConfigDiff`（`src/main/index.ts:708-724`）在有效範圍改變時寫 `scope.effective` 與 `basis:'saved'`；`config-store` 在開專案（`startProject`）、套用存檔、建立匯出計畫前比對磁碟的 `snapshotScope` 與鏈上最後的 `scope.effective.to`，不同就先寫 `basis:'observed'`。072 登記 `config_changed` 的新鍵與欄位。
+  > **完成（2026-12-25）**：`src/core/scope-version.ts`：`effectiveScopeOf`（`{hash, targets, excludeTargets, scopeFile:{path, sha256, entries}|null}`，`hash` 是 `scopeHash`，`entries` 是筆數，與 `scope_recomputed.scope_file` 同形）、`scopeEffectiveChange`、`observeEffectiveScope`。`saved`：`logConfigDiff` 在有效範圍的 `hash` 改變時，在同一列的 `changed` 加 `scope.effective`、另帶 `basis: 'saved'`。`observed`：`startProject`（失敗只記 `noteDbError`，不讓開專案失敗）、`config-store` 的 `patch` 與目前目標切換的 `commit`（寫檔之前，失敗同上）、`data:resolveExportPlan` 交給 worker 之前、`GET /api/export/har` 與 `POST /api/export/bundle` 之前（後三者寫不進去時匯出失敗，FR-116）。比對只看 `hash`：只改 `scopeFile` 路徑而合併後的項目相同時，不是新版本。寫入走 `ingestEvent`；列的種類不變，雜湊方式不變。072 的登記：登記表（`src/core/kinds/registry.ts`）不帶欄位形狀，欄位寫在 `docs/event-schema.md` 的 `system.config_changed` 一節，`docs/audit-trail.md` 的表同步。對既有專案的影響：升級後第一次開啟多一列 `observed`（`from: null`，沒設範圍的專案也寫，清單是空的），之後每個整個專案的匯出多交付這一列（`system` 列一律交付）；改了數字的測試在同一個 PR。實機（Electron）沒有跑。
+- [x] T102 FR-117：`src/core/delivery/scope-history.ts` 的版本重放與 `scopeAtEvent`；閱讀器第一行「當時範圍外」「當時無法確認」（FR-016）；查詢鍵 `scope-then:`（074 的查詢契約；074 未落地前不做這一半）。
+  > **完成（2026-12-25）**：`replayScopeVersions`、`scopeAtEvent`、`scopeThenLabel`（`src/core/delivery/scope-history.ts`，純函式）與 `readScopeVersions`（`src/core/scope-version.ts`）。閱讀器第一行的兩個字由 `delivery:activitySelection` 的 `scopeThen` 帶到 renderer（en、zh-TW）。第一個版本之前的列不加字、仍算 `unknown`（R34，擁有者 2026-12-25）。T100 標 T102 的四格翻綠；另加 `test/delivery/scope-history-replay.test.ts`（純重放）與 `test/reader-scope-then.test.tsx`（閱讀器）。查詢鍵 `scope-then:` 照本項的文字等 074 落地，未做。條件的實際寫法見 spec FR-117 的 2026-12-25 修訂。
+- [x] T103 FR-116、FR-118：`DeliveryRecord.basis.scopeVersion`；建立計畫時快照 `hash` 不在鏈上即失敗；`deliver` 的 `scopeBasis`（API 與 CLI 參數；匯出面依 Q8）。
+  > **進度（2026-12-25）**：FR-116 的一半完成：`basis.scopeVersion` 是 `{id, scopeHash}`（`scopeVersionAt`，`src/core/scope-version.ts`），計畫建立與兩個 API 匯出在範圍不在鏈上時以 `scope-not-on-chain` 失敗，API 讀取只查不寫（spec FR-116 的 2026-12-25 修訂）。`scopeBasis`（FR-118）未做，T100 的對應格仍是 `it.fails`；本項不勾。
+  > **完成（2026-12-25）**：`deliver` 的 `scopeBasis: 'current' | 'at-event'`（`src/core/delivery/deliver.ts`；`at-event` 的關係由 `atEventTargets` 照 FR-117 給，`src/core/delivery/scope-history.ts`），`DeliveryRecord.basis.scopeBasis`。API：`GET /api/export/har?scope_basis=`、`POST /api/export/bundle` 的 `scope_basis`；CLI：`redlog-cli export bundle --scope-basis`。不出現在匯出面（Q8 (A)）。T100 的最後一格翻綠；另加 `test/delivery/scope-basis.test.ts`、`test/cli-export-scope-basis.test.ts` 與兩個 API 測試的格。細節見 spec FR-118 的 2026-12-25 修訂。
 - **Gate**：T100 綠；SC-012。
 
 ## Phase 9 — 文件與驗收

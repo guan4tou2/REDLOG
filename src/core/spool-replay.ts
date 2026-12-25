@@ -5,6 +5,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { retryBusy } from './private-fs'
+import { NotRegularSpoolFile, readRegularSpoolFile } from './spool-file'
 import { sourceTimeRejection } from './db/event-write'
 import { SHARED_DEFAULT_ENGAGEMENT } from './config'
 
@@ -129,6 +130,7 @@ export interface SpoolReplayResult {
 const QUARANTINE_MAX_FILES = 1000
 const QUARANTINE_MAX_BYTES = 256 * 1024 * 1024
 const WHY_SUFFIX = '.why'
+const NOT_REGULAR_DETAIL = 'not a regular file (a symbolic link, FIFO, device or directory); not opened'
 const SEPARATOR = '--'
 
 /** Room in the quarantine, measured once per drain and reserved as the drain
@@ -476,7 +478,12 @@ export function migrateLegacySpoolFiles(
     const file = path.join(directory, name)
     const base = name.slice(0, -(unattributed ? LEGACY_UNATTRIBUTED_SUFFIX : LEGACY_BAD_SUFFIX).length)
     let size: number
-    try { size = fs.statSync(file).size } catch { continue }
+    try {
+      const stat = fs.lstatSync(file)
+      // Never opened or moved: an earlier version wrote only regular files.
+      if (!stat.isFile()) { result.outcomes[name] = 'deferred'; continue }
+      size = stat.size
+    } catch { continue }
     if (unattributed) {
       // Not counted in any project: the #255 line is its trace. A move.
       const dir = quarantineDirFor(directory, 'no-project')
@@ -489,7 +496,7 @@ export function migrateLegacySpoolFiles(
       continue
     }
     let text: string
-    try { text = fs.readFileSync(file, 'utf8') } catch { result.outcomes[name] = 'deferred'; continue }
+    try { text = readRegularSpoolFile(file) } catch { result.outcomes[name] = 'deferred'; continue }
     let owner: 'this' | 'unknown' = 'unknown'
     let at = now
     try {
@@ -588,10 +595,18 @@ export function replaySpoolDirectory(
     }
     let stat: fs.Stats
     try {
-      stat = fs.statSync(file)
+      stat = fs.lstatSync(file)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') { backoff.delete(file); continue } // gone since the listing
       retryLater(file, name, (held?.attempts ?? 0) + 1)
+      continue
+    }
+    // A symbolic link, FIFO, device or directory is never opened: it is not
+    // something a hook wrote, and following it reads whatever it names
+    // (spool-file.ts). Whose it is cannot be read, so it goes to `_unknown`;
+    // the move renames the entry itself and touches nothing it points at.
+    if (!stat.isFile()) {
+      setAside(file, name, 0, 'malformed', NOT_REGULAR_DETAIL, 'unknown', clock())
       continue
     }
     // A read error — permissions, too many open files, an I/O error, a file
@@ -599,8 +614,9 @@ export function replaySpoolDirectory(
     // it, for as long as it takes; it is never this project's to count.
     let text: string
     try {
-      text = fs.readFileSync(file, 'utf8')
-    } catch {
+      text = readRegularSpoolFile(file)
+    } catch (e) {
+      if (e instanceof NotRegularSpoolFile) { setAside(file, name, 0, 'malformed', NOT_REGULAR_DETAIL, 'unknown', clock()); continue }
       retryLater(file, name, (held?.attempts ?? 0) + 1)
       continue
     }

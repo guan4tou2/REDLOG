@@ -4,8 +4,10 @@ import path from 'path'
 import os from 'os'
 import { createHash, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
-import { isExternalEventAllowed } from './external-event-policy'
-import { mkdirPrivate } from './private-fs'
+import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
+import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
+import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
@@ -21,7 +23,6 @@ import {
 import { eventBus } from './event-bus'
 import { detectCredentialUse } from './credential-detector'
 import { extractTargetWithProvenance } from './target-extractor'
-import { detectPivot } from './pivot-detector'
 import { detectCleanup, detectFileTransfer } from './technique-tagger'
 import { tagCommand } from './command-tagger'
 import { anchorNow, listAnchors, verifyLatestAnchor, verifyChainFullAsync, getAnchorById, buildOtsBundle, upgradeAnchor, upgradeAllPending } from './chain-anchor'
@@ -29,17 +30,17 @@ import { getChainLength } from './evidence-chain'
 import { readCastSlice, readCastRange } from './cast-slice'
 import { getNtpOffsetMs, getLastNtpQuery } from './clock'
 import { redact, getRules } from './redaction'
-import { sanitize } from './sanitize'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
+import { observeEffectiveScope, requireScopeVersion } from './scope-version'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
 import { writeApprovedHar } from './har-export-stream'
 import { sealExportedFile } from './export-file-seal'
 import { fileDeliveryMask } from './delivery/file-mask'
 import { deliver } from './delivery/deliver'
-import type { DeliverySummary } from './delivery/deliver'
+import type { DeliverySummary, ScopeBasis } from './delivery/deliver'
 import { deliveryBasis } from './delivery/record'
 import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
@@ -186,8 +187,65 @@ function writePrimaryToken(): string {
   mkdirPrivate(path.dirname(TOKEN_PATH))
   fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
   try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  mirrorOperatorToken(token)
   primaryToken = token
   return token
+}
+
+/** A project's operator token minted since the FR-078 upgrade. The prefix only
+ *  marks the project as upgraded; the token is still looked up by its hash in
+ *  the project database, and is not of a source credential's `rlc1.` shape. */
+const OPERATOR_PREFIX = 'rlo1.'
+function newOperatorToken(): string {
+  return `${OPERATOR_PREFIX}${generateToken()}`
+}
+
+/** FR-078: the operator credential's new home. `~/.redlog/api-token` keeps the
+ *  same value until T044 gives the hooks their own credentials (owner,
+ *  2026-12-25, option B), so a failure here costs nothing today. */
+function mirrorOperatorToken(token: string): void {
+  try { writeOperatorMirror(token) } catch (e) { console.error('[api] the operator credential was not mirrored:', (e as Error).message) }
+}
+
+/** FR-078, once per project: the project's token from before the upgrade
+ *  becomes `legacy` for this project (append only) and the project gets a new
+ *  operator token, returned. Holders of the old value (a copied hook, a VPS, a
+ *  plugin) keep recording and lose read, control and export. Anything that
+ *  reads ~/.redlog/api-token on each call, as the hooks and the CLI do, gets the
+ *  new value with the mirror below, as on a project switch.
+ *
+ *  A token minted since carries OPERATOR_PREFIX, so the file says whether it
+ *  was done. A crash after the registration and before the new token is
+ *  written is finished on the next open: the file still holds the demoted
+ *  value, which the registry recognises. A registry that cannot be read or
+ *  written leaves the token as it is, the operator's, and is tried again on the
+ *  next open. A project whose demoted token is not the one in its file (a
+ *  restored backup) keeps the file's token as the operator's: one legacy
+ *  value per project. */
+function upgradeProjectToken(file: string, token: string): string {
+  if (token.startsWith(OPERATOR_PREFIX)) return token
+  let state: { registered: boolean; matches: boolean }
+  try { state = registerLegacyToken(token, engagementId) } catch (e) {
+    console.error('[api] the project token was not demoted; it stays the operator\'s:', (e as Error).message)
+    return token
+  }
+  if (!state.matches) {
+    // A second token of the old shape for a project already upgraded: a
+    // restored backup, or two projects with one engagement id. Not demoted.
+    console.error('[api] the project token is of the old shape but this project was already upgraded; it stays the operator\'s')
+    return token
+  }
+  const fresh = newOperatorToken()
+  try {
+    writePrivateFileAtomic(file, fresh)
+  } catch (e) {
+    // The old value is still the operator's in the database, and the file
+    // still holds it: the next open finishes the upgrade (`matches`).
+    console.error('[api] the new operator token was not written; the old one stays the operator\'s:', (e as Error).message)
+    return token
+  }
+  try { restrictToOwner(file) } catch { /* best-effort on win32 */ }
+  return fresh
 }
 
 function writePort(port: number): void {
@@ -203,10 +261,152 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
   return parts[1]
 }
 
-function authenticate(req: http.IncomingMessage): Operator | null {
+// ---------------------------------------------------------------------------
+// Capabilities (Spec 071 FR-070). Every route names the one capability it
+// needs. A request that matches no row is a 404 before any handler runs, so a
+// handler reached is one whose row was matched and authorized.
+
+/** FR-070's closed set. */
+export type Capability = 'append' | 'read' | 'control' | 'export' | 'sanitize' | 'admin' | 'seed'
+
+interface RouteRule {
+  readonly method: 'GET' | 'POST'
+  /** `:sha` is 64 lowercase hex; `:id` is one path segment. */
+  readonly path: string
+  readonly capability: Capability | 'public'
+  /** An `append` route only these source classes may call (the operator always may). */
+  readonly sources?: readonly SourceClass[]
+  /** What an `append` route writes: `body` when the kind comes from the request,
+   *  or the one kind the route writes. Absent on a route that writes nothing
+   *  (whoami, the proxy's capture check). */
+  readonly writes?: 'body' | KindTag
+  /** Declared only while main has test hooks on (never in a release build). */
+  readonly testOnly?: true
+}
+
+/** The table. The dispatch conditions in handleRequest and
+ *  `docs/api-reference.md` §"Endpoint Summary" list the same rows
+ *  (test/route-capabilities.test.ts holds the three together).
+ *
+ *  `whoami` and the proxy's capture check are `append`: FR-070 lets every
+ *  source ask who it is, and the HTTP proxy report its capture checks, and a
+ *  source holds `append` only. */
+export const ROUTES = [
+  { method: 'GET', path: '/api/health', capability: 'public' },
+  { method: 'GET', path: '/api/whoami', capability: 'append' },
+  { method: 'POST', path: '/api/events', capability: 'append', writes: 'body' },
+  { method: 'POST', path: '/api/events/seed', capability: 'seed', testOnly: true },
+  { method: 'GET', path: '/api/events', capability: 'read' },
+  { method: 'GET', path: '/api/events/search', capability: 'read' },
+  { method: 'GET', path: '/api/events/count', capability: 'read' },
+  { method: 'GET', path: '/api/export/har', capability: 'export' },
+  { method: 'GET', path: '/api/http-body/:sha', capability: 'read' },
+  { method: 'POST', path: '/api/marker', capability: 'append', writes: 'marker:' },
+  { method: 'POST', path: '/api/artifact', capability: 'append', writes: 'file_transfer:artifact_added' },
+  { method: 'POST', path: '/api/loot/scan', capability: 'control' },
+  { method: 'POST', path: '/api/http-verify', capability: 'append', sources: ['http-proxy'] },
+  { method: 'POST', path: '/api/screenshot', capability: 'control' },
+  { method: 'GET', path: '/api/status', capability: 'read' },
+  { method: 'GET', path: '/api/capture', capability: 'read' },
+  { method: 'GET', path: '/api/config', capability: 'read' },
+  { method: 'GET', path: '/api/scope', capability: 'read' },
+  { method: 'GET', path: '/api/recording', capability: 'read' },
+  { method: 'POST', path: '/api/recording', capability: 'control' },
+  { method: 'GET', path: '/api/operators', capability: 'admin' },
+  { method: 'POST', path: '/api/terminal/replay', capability: 'read' },
+  { method: 'GET', path: '/api/chain', capability: 'read' },
+  { method: 'GET', path: '/api/anchors', capability: 'read' },
+  { method: 'POST', path: '/api/anchors', capability: 'control' },
+  { method: 'POST', path: '/api/export/bundle', capability: 'export' },
+  { method: 'GET', path: '/api/clock', capability: 'read' },
+  { method: 'GET', path: '/api/anchors/verify', capability: 'read' },
+  { method: 'POST', path: '/api/anchors/upgrade-all', capability: 'control' },
+  { method: 'POST', path: '/api/anchors/:id/upgrade', capability: 'control' },
+  { method: 'GET', path: '/api/anchors/:id/ots', capability: 'read' }
+] as const satisfies readonly RouteRule[]
+
+interface MatchedRoute { rule: RouteRule }
+
+const ROUTE_MATCHERS: ReadonlyArray<{ rule: RouteRule; pattern: RegExp }> = ROUTES.map((r) => ({
+  rule: r,
+  pattern: new RegExp(`^${r.path.split('/').map((seg) =>
+    seg === ':sha' ? '([a-f0-9]{64})' : seg === ':id' ? '([^/]+)' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('/')}$`)
+}))
+
+/** The declared route for this method and path, or null: a path is matched
+ *  exactly as the URL parser normalised it, case and trailing slash included,
+ *  and HEAD, PUT or any other method is no route. */
+function matchRoute(method: string | undefined, pathname: string): MatchedRoute | null {
+  for (const { rule, pattern } of ROUTE_MATCHERS) {
+    if (rule.method !== method || (rule.testOnly && !testHooksEnabled)) continue
+    if (pattern.test(pathname)) return { rule }
+  }
+  return null
+}
+
+/** Who sent a request: the operator's token (the project's, or a secondary
+ *  operator's), or a source credential (credentials.ts). */
+type Principal =
+  | { kind: 'operator'; operator: Operator }
+  | { kind: 'source'; credential: SourceCredential }
+
+const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'sanitize', 'admin']
+
+/** FR-070. The operator holds every capability but `seed`, and `seed` too
+ *  while test hooks are on, which is how e2e plants fixture rows. A source
+ *  holds `append` only. */
+function capabilitiesOf(principal: Principal): readonly Capability[] {
+  if (principal.kind === 'source') return ['append']
+  return testHooksEnabled ? [...OPERATOR_CAPABILITIES, 'seed'] : OPERATOR_CAPABILITIES
+}
+
+/** The one check every request passes before its handler runs. Null lets it
+ *  through; otherwise the 403 body. */
+export function authorize(rule: RouteRule, principal: Principal): { error: string; capability: Capability } | null {
+  if (rule.capability === 'public') return null
+  const capability = rule.capability
+  const refused = { error: `this credential may not call ${rule.method} ${rule.path}`, capability }
+  if (!capabilitiesOf(principal).includes(capability)) return refused
+  if (principal.kind === 'operator') return null
+  const { credential } = principal
+  if (rule.sources && !rule.sources.includes(credential.class)) return refused
+  if (rule.writes) {
+    // A remote host's credential writes to the one project it was issued for.
+    if (credential.project !== null && credential.project !== engagementId) {
+      return { error: 'this credential is bound to another project', capability }
+    }
+    if (rule.writes !== 'body') {
+      const agentType = rule.writes.slice(0, rule.writes.indexOf(':'))
+      if (!mayWriteKind(credential, rule.writes, agentType)) return refused
+    }
+  }
+  return null
+}
+
+/** What a write answers. The operator gets the stored row, as always. A source
+ *  gets the row's id and time only: the row carries the engagement, the
+ *  operator, the host and RedLog's enrichment, none of which a source needs,
+ *  and a remote host must never learn the project (FR-131). */
+function writtenRow(principal: Principal, event: import('./db/events').RedLogEvent): object {
+  if (principal.kind === 'operator') return withoutRowId(event)
+  return { id: event.id, timestamp: event.timestamp }
+}
+
+function authenticate(req: http.IncomingMessage): Principal | null {
   const token = extractBearerToken(req)
   if (!token) return null
-  return resolveOperatorByToken(token)
+  if (looksLikeSourceBearer(token)) {
+    const verdict = verifyBearer(token)
+    if (verdict.ok) return { kind: 'source', credential: verdict.credential }
+  }
+  // Also for a value of a source's shape that did not verify: an operator token
+  // is whatever its file holds, and one that happens to start `rlc1.` still works.
+  const operator = resolveOperatorByToken(token)
+  if (operator) return { kind: 'operator', operator }
+  // FR-078: a project's token from before the upgrade appends to that project
+  // only. Against another project it is unknown, as it was before (401).
+  const legacy = engagementId ? verifyLegacyToken(token, engagementId) : null
+  return legacy ? { kind: 'source', credential: legacy } : null
 }
 
 function json(res: http.ServerResponse, status: number, data: unknown): void {
@@ -279,6 +479,15 @@ async function readJsonObject(
   return parsed.body
 }
 
+/** Spec 077 FR-118: `scope_basis`, which scope an export judges rows by.
+ *  Absent is `current`, the scope now; `at-event` is each row's scope at the
+ *  time it happened. */
+function parseScopeBasis(value: unknown): { ok: true; value: ScopeBasis | undefined } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: true, value: undefined }
+  if (value === 'current' || value === 'at-event') return { ok: true, value }
+  return { ok: false, error: 'scope_basis must be current or at-event' }
+}
+
 /** A 500 says that something failed, never what: the message can carry paths,
  *  SQL and module layout. The detail goes to the main-process log. */
 function internalError(res: http.ServerResponse, where: string, err: unknown): void {
@@ -308,7 +517,7 @@ function activeExportScope(config = activeExportConfig()) {
 function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) {
   const config = activeExportConfig()
   const loaded = requestForRows(rows, activeExportScope(config))
-  loaded.redact = fileDeliveryMask('json', config, loaded.basis, false)
+  loaded.redact = fileDeliveryMask(config, loaded.basis, false)
   return loaded
 }
 
@@ -360,16 +569,39 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     return
   }
 
-  const operator = authenticate(req)
-  if (!operator) {
+  const matched = matchRoute(req.method, route)
+  const principal = authenticate(req)
+  if (!principal) {
     json(res, 401, { error: 'Unauthorized. Set Authorization: Bearer <token>' })
     return
   }
+  // Rows a source writes are the primary operator's, as they were when every
+  // source held the operator's token.
+  const actorId = principal.kind === 'operator' ? principal.operator.id : primaryOperatorId
 
   try {
+    if (!matched) {
+      json(res, 404, { error: `Unknown route: ${req.method} ${route}` })
+      return
+    }
+    // Every handler below is reached only through the row matched here: the
+    // dispatch conditions and ROUTES are the same set, held together by
+    // test/route-capabilities.test.ts and test/api-entry-contract.test.ts.
+    const refusal = authorize(matched.rule, principal)
+    if (refusal) {
+      json(res, 403, refusal)
+      return
+    }
 
     if (route === '/api/whoami' && req.method === 'GET') {
-      json(res, 200, { operator: publicOperator(operator), engagementId })
+      if (principal.kind === 'operator') {
+        json(res, 200, { operator: publicOperator(principal.operator), engagementId })
+        return
+      }
+      // FR-07B. The source's state comes from Spec 075, which has not landed:
+      // `unknown` until then. No engagement name: a remote host never learns it.
+      const { credential } = principal
+      json(res, 200, { credential: { id: credential.id, class: credential.class, generation: credential.generation }, status: 'unknown' })
       return
     }
 
@@ -385,6 +617,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     // (e2e/recording-pause.spec.ts, "a forged system event is refused"), and a
     // bypass reachable on the same route would have made that test pass while
     // the door stood open.
+    // The seed route is declared only while test hooks are on, and needs the
+    // `seed` capability, which only the operator's token holds then.
     const e2eSeed = testHooksEnabled && route === '/api/events/seed' && req.method === 'POST'
     if ((route === '/api/events' || e2eSeed) && req.method === 'POST') {
       const pinnedEngagement = req.headers['x-redlog-engagement']
@@ -412,7 +646,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       }
       const parsed = parseJsonObjectBody(raw, { maxDepth: EVENT_NESTING_CEILING })
       if (!parsed.ok && parsed.tooDeep) {
-        noteNestingRefusal({ engagementId, operatorId: operator.id, paused: eventBus.paused }, Buffer.byteLength(raw))
+        noteNestingRefusal({ engagementId, operatorId: actorId, paused: eventBus.paused }, Buffer.byteLength(raw))
         json(res, 413, { error: `request nested more than ${CEILING_TEXT} levels deep; not parsed, not recorded`, reason: NESTED_TOO_DEEP })
         return
       }
@@ -434,14 +668,25 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         return
       }
       const agentType = rawType
-      // Which types an outside tool may report lives in external-event-policy.ts;
-      // `system` is refused except for the producer heartbeat capture-health reads.
-      if (!e2eSeed && !isExternalEventAllowed(agentType, body.data)) {
+      // What a writer may append is one rule, `appendRefusal` in
+      // external-event-policy.ts: the types an outside tool may report (the
+      // only `system` row is the producer heartbeat), never a marker amendment,
+      // and for a source credential only its own kinds. The seed route holds
+      // `seed` and skips it. The type is judged before the shape of `data`, as
+      // it always was, so a forged type is a 403 whatever its data.
+      const writer = principal.kind === 'operator'
+        ? { class: 'operator' as const }
+        : { class: principal.credential.class, producer: principal.credential.producer, kinds: principal.credential.kinds }
+      const refuseKind = (why: 'type' | 'amendment' | 'scope'): void => {
         // Bound the sender-controlled type named in the error.
         const named = agentType.length > 64 ? `${agentType.slice(0, 64)}…` : agentType
-        json(res, 403, { error: `agent_type "${named}" is not allowed via external API` })
-        return
+        json(res, 403, why === 'type'
+          ? { error: `agent_type "${named}" is not allowed via external API` }
+          : why === 'amendment'
+            ? { error: 'marker amendments are written only from the app' }
+            : { error: `agent_type "${named}" is outside this credential's kinds`, capability: 'append' })
       }
+      if (!e2eSeed && !isExternalEventAllowed(agentType, body.data)) { refuseKind('type'); return }
       // `data` holds everything the readers index on — subtype, command,
       // output, url, tool. An assertion here is not a check: a caller that
       // posts `"data": "str"` used to be stored, and the Activity projection
@@ -460,9 +705,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // finding, and the chain would record it as the operator's own words.
       // Amendments are written from the Inspector or not at all. The E2E seed
       // door stays open so specs can plant amendment history.
-      if (!e2eSeed && agentType === 'marker' && (data as Record<string, unknown>).subtype === 'amended') {
-        json(res, 403, { error: 'marker amendments are written only from the app' })
-        return
+      if (!e2eSeed) {
+        const why = appendRefusal(writer, agentType, data)
+        if (why) { refuseKind(why); return }
       }
       let targetId = bodyTargetId(body)
 
@@ -489,7 +734,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // isolates each one and returns the written row (ingest.ts afterCommit).
       let result: ReturnType<typeof ingest>
       try {
-        result = ingest({ agentType, data, operatorId: operator.id, engagementId, targetId, entrance: LEGACY_API })
+        result = ingest({ agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API })
       } catch (error) {
         if (!committedEventOf(error)) noteDbError('api-event-write', error)
         throw error
@@ -515,11 +760,13 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // A command that hit a target the scope explicitly excludes: the shell
       // hook says so at the next prompt. The key comes first (the hook matches
       // that prefix) and only a host-like value is offered; it is not stored.
-      if (result.scopeExcluded && /^[A-Za-z0-9._:-]{1,253}$/.test(result.scopeExcluded)) {
-        json(res, 201, { scope_excluded: result.scopeExcluded, ...withoutRowId(result.event) })
+      // Not to a remote host: it would learn the scope's exclusions host by host.
+      if (result.scopeExcluded && /^[A-Za-z0-9._:-]{1,253}$/.test(result.scopeExcluded)
+        && !(principal.kind === 'source' && principal.credential.class === 'remote')) {
+        json(res, 201, { scope_excluded: result.scopeExcluded, ...writtenRow(principal, result.event) })
         return
       }
-      json(res, 201, withoutRowId(result.event))
+      json(res, 201, writtenRow(principal, result.event))
       return
     }
     if (route === '/api/events' && req.method === 'GET') {
@@ -605,7 +852,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
 
     if (route === '/api/export/har' && req.method === 'GET') {
-      if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit'], { target: 'target_id' })) return
+      if (rejectUnknownFields(res, url.searchParams.keys(), ['since', 'before', 'target_id', 'limit', 'scope_basis'], { target: 'target_id', scopeBasis: 'scope_basis' })) return
+      const scopeBasisP = parseScopeBasis(url.searchParams.get('scope_basis'))
+      if (!scopeBasisP.ok) { json(res, 400, { error: scopeBasisP.error }); return }
       const sinceP = parseTimeParam(url.searchParams.get('since'), 'since')
       const beforeP = parseTimeParam(url.searchParams.get('before'), 'before')
       const limitP = parseLimitParam(url.searchParams.get('limit'), 'limit', API_LIMITS.har.fallback, API_LIMITS.har.max)
@@ -622,14 +871,21 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // then sent. A seal that cannot be written sends nothing.
       const requestEngagement = engagementId
       const config = activeExportConfig()
+      // The scope this file is judged by is put on the chain first, if it is
+      // not the chain's last scope version (Spec 077 FR-115 item 2).
+      try { withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId })) }
+      catch (e) { console.error('[export/har] scope version not recorded:', (e as Error).message); json(res, 500, { error: 'export failed' }); return }
       const scope = activeExportScope(config)
       const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
       // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
-      const loaded = requestForRows(rows, scope, { snapshot: 'whole' })
+      const loaded = requestForRows(rows, scope, { snapshot: 'whole', scopeBasis: scopeBasisP.value })
       // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
-        const redact = fileDeliveryMask('har', config, loaded.basis, false)
+        // FR-116: a file is made only from a scope the chain holds (the observed
+        // row above put it there); a read leaves `null` as it is.
+        requireScopeVersion(loaded.scopeVersion)
+        const redact = fileDeliveryMask(config, loaded.basis, false)
         const includeEventIds = new Set<string>()
         let summary: DeliverySummary | undefined
         for (const item of deliver({ ...loaded, redact })) {
@@ -715,9 +971,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const event = ingest({ agentType: 'marker', data: {
         title: capMarkerText(body.title, MARKER_TITLE_MAX) || 'Untitled',
         notes: capMarkerText(body.notes, MARKER_NOTES_MAX) || ''
-      }, engagementId, operatorId: operator.id,
+      }, engagementId, operatorId: actorId,
       targetId: (body.target_id || body.targetId) as string | undefined, entrance: LEGACY_API }).event
-      json(res, 201, event && withoutRowId(event))
+      json(res, 201, event && writtenRow(principal, event))
       return
     }
 
@@ -738,7 +994,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         return
       }
       const outcome = withEntrance(LEGACY_API, () => addArtifactRow(getProjectDir(), filePath, {
-        source: 'terminal', engagementId, operatorId: operator.id, refuseEmpty: true,
+        source: 'terminal', engagementId, operatorId: actorId, refuseEmpty: true,
         ...(terminalId ? { terminalId } : {})
       }))
       if (!outcome.ok) {
@@ -982,11 +1238,19 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
     if (route === '/api/export/bundle' && req.method === 'POST') {
       if (rejectUnknownFields(res, url.searchParams.keys(), [])) return
-      if (!await readJsonObject(req, res, 'export', [], undefined, true)) return
+      const body = await readJsonObject(req, res, 'export', ['scope_basis'], { scopeBasis: 'scope_basis' }, true)
+      if (!body) return
+      const scopeBasisP = parseScopeBasis(body.scope_basis)
+      if (!scopeBasisP.ok) { json(res, 400, { error: scopeBasisP.error }); return }
+      const scopeBasis = scopeBasisP.value
       try {
-        const scope = activeExportScope()
+        const config = activeExportConfig()
+        // Spec 077 FR-115 item 2, as for the HAR above.
+        withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId }))
+        const scope = activeExportScope(config)
         const exporter = bundleExporterRef
-        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope }) : exportBundle(engagementId, { scope }))
+        const basisOpt = scopeBasis ? { scopeBasis } : {}
+        const bundle = await withEntrance(LEGACY_API, () => exporter ? exporter(engagementId, { scope, ...basisOpt }) : exportBundle(engagementId, { scope, requireScopeVersion: true, ...basisOpt }))
         json(res, 201, { outDir: bundle.outDir, manifest: bundle.manifest })
       } catch (e) {
         const err = e as Error
@@ -999,26 +1263,6 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
         // console.error for local debugging.
         console.error('[export/bundle] failed:', err.stack || err.message)
         json(res, 500, { error: 'export failed' })
-      }
-      return
-    }
-
-    // Four-layer redaction, layer 4 — sanitize event bytes for pre-delivery.
-    // POST /api/sanitize { event_ids, fields, reason?, dry_run? }
-    if (route === '/api/sanitize' && req.method === 'POST') {
-      const body = await readJsonObject(req, res, 'sanitize', ['event_ids', 'fields', 'reason', 'dry_run'], { eventIds: 'event_ids', dryRun: 'dry_run' })
-      if (!body) return
-      try {
-        const result = withEntrance(LEGACY_API, () => sanitize({
-          eventIds: Array.isArray(body.event_ids) ? body.event_ids : [],
-          fields: Array.isArray(body.fields) && body.fields.length ? body.fields : ['output', 'output_preview', 'command'],
-          engagementId, operatorId: operator.id,
-          reason: typeof body.reason === 'string' ? body.reason : undefined,
-          dryRun: body.dry_run === true
-        }))
-        json(res, result.dryRun ? 200 : 201, result)
-      } catch (e) {
-        internalError(res, 'sanitize', e)
       }
       return
     }
@@ -1128,8 +1372,11 @@ export function onApiProjectOpen(): void {
     if (fs.existsSync(projTokenPath)) {
       token = fs.readFileSync(projTokenPath, 'utf-8').trim()
     }
-    if (!token) {
-      token = generateToken()
+    if (token) {
+      token = upgradeProjectToken(projTokenPath, token)
+    } else {
+      // A new project has no token to demote; its first is of the new shape.
+      token = newOperatorToken()
       fs.writeFileSync(projTokenPath, token, { mode: 0o600 })
       try { restrictToOwner(projTokenPath) } catch { /* best-effort on win32 */ }
     }
@@ -1139,6 +1386,7 @@ export function onApiProjectOpen(): void {
     // Rewritten in place on every open, which keeps the file's ACL: icacls runs
     // again only when the file is not the one this process already restricted.
     try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+    mirrorOperatorToken(token)
   } catch { /* keep the bootstrap token from startApiServer */ }
   ensurePrimaryOperator(primaryOperatorId, primaryOperatorName, primaryToken)
   projectOpen = true

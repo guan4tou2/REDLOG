@@ -201,6 +201,14 @@ export function resetSigningCache(operatorId?: string): void {
 // v0.6.89, or a key that got wiped — so insertEvent can proceed with an
 // unsigned row rather than crash. The chain hash still protects that row;
 // verifyChainFullAsync surfaces it as "unsigned" (audit signal), not "broken".
+/** The public key this machine holds for `operatorId`, or null when it holds
+ *  none. Reads only; never creates a key. A restore compares it with the key a
+ *  backed-up project's chain was signed with (project-backup.ts). */
+export function readOperatorPublicKey(operatorId: string): string | null {
+  if (!isSafeOperatorId(operatorId)) return null
+  try { return fs.readFileSync(publicKeyPath(operatorId), 'utf8').trim() || null } catch { return null }
+}
+
 export function signEvent(canonicalJson: string, operatorId: string): string | null {
   const key = loadKeyObject(operatorId)
   if (!key) return null

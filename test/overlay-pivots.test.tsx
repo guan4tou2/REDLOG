@@ -8,12 +8,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import OverlayApp from '../src/renderer/src/OverlayApp'
 
-type Pivot = { via: string; tool: string; route?: string; ts: number }
+type Pivot = { via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }
 const unsub = (): void => {}
 const NOW = Date.now()
 const two: Pivot[] = [
-  { via: '192.0.2.24:11601', tool: 'ligolo-ng', route: '172.16.10.0/24', ts: NOW - 35_000 },
-  { via: '127.0.0.1:1080', tool: 'ssh -D', ts: NOW - 5_000 }
+  { via: '192.0.2.24:11601', tool: 'ligolo-ng', route: '172.16.10.0/24', ts: NOW - 35_000, end: 'running' },
+  { via: 'user@192.0.2.30', tool: 'ssh', ts: NOW - 5_000, end: 'background' }
 ]
 
 function install(getActive: () => Promise<Pivot[]>): void {
@@ -40,6 +40,15 @@ afterEach(() => { cleanup(); window.localStorage.clear() })
 // sentence under the list is gone (the list's lack of arrows and health is what
 // keeps it from claiming more — UX-005). Rows read "Route <cidr>" and the bare
 // age, with "last seen" kept as the age's title.
+// #176, decision 2026-12-25 §1: a tool left running in the background has no
+// recorded end, and its row says so; a node still running says nothing more.
+it('says when a node\'s end is not recorded because its tool runs in the background', async () => {
+  install(async () => two); await expanded()
+  const notes = await screen.findAllByTestId('hud-pivot-end-background')
+  expect(notes).toHaveLength(1)
+  expect(notes[0].textContent).toBe('End not recorded: the tool kept running in the background')
+})
+
 it('lists each node with tool, address, route and last seen — no arrows, no health claim', async () => {
   install(async () => two); await expanded()
   const block = await screen.findByTestId('hud-pivot-nodes')

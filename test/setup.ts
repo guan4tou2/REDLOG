@@ -14,7 +14,22 @@ installIcaclsRecorder()
 // ~/.redlog/keys directory. Every test session gets a fresh tmpdir so
 // createOperator (which mints an Ed25519 key on the fly) can't leak state
 // across runs, and CI environments without a writable $HOME still function.
-const keysDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-vitest-keys-'))
+//
+// This file runs once per test file, so anything it makes is made about a
+// thousand times a run. It used to make two tmpdirs per file and never remove
+// them: about 2,000 directories left behind by every run, 187,000 on one Mac in
+// a day. Now both live under one scratch root per file, inside the run's
+// capability directory when there is one (test/helpers/capability-report.ts
+// removes that at the end of the run, so a worker that dies during collection
+// leaves nothing either), and afterAll removes the root as soon as the file is
+// done. A test can replace either environment variable; only our own root is
+// removed.
+const scratch = fs.mkdtempSync(path.join(process.env.REDLOG_CAPABILITY_LOG || os.tmpdir(), 'redlog-vitest-'))
+afterAll(() => {
+  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 })
+})
+const keysDir = path.join(scratch, 'keys')
+fs.mkdirSync(keysDir, { mode: 0o700 })
 process.env.REDLOG_KEYS_DIR = keysDir
 
 // hooks-manager asks zsh where it reads `.zshrc` (`zsh -c`, which runs
@@ -22,7 +37,15 @@ process.env.REDLOG_KEYS_DIR = keysDir
 // without moving HOME, and a test must never run the developer's own
 // `~/.zshenv`. An empty ZDOTDIR per file makes every zsh a test starts read
 // nothing of the operator's. A test about ZDOTDIR itself deletes this first.
-process.env.ZDOTDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-vitest-zdotdir-'))
+const zdotdir = path.join(scratch, 'zdotdir')
+fs.mkdirSync(zdotdir, { mode: 0o700 })
+process.env.ZDOTDIR = zdotdir
+
+// A suite run from a tmux pane must not hand that pane to every shell it
+// starts: the hooks would ask the developer's tmux server about it and every
+// event would carry it (#176). A test about tmux passes its own.
+delete process.env.TMUX
+delete process.env.TMUX_PANE
 
 // The project writer sets `synchronous = FULL` (spec 071), which flushes the
 // disk on every commit; a derived index in WAL flushes at every checkpoint.

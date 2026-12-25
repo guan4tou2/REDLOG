@@ -1,53 +1,61 @@
-import { queryEvents } from '../core/db/events'
+import { queryCommandEnds, queryCommandStartsMentioning } from '../core/db/events'
+import { operationPairKey } from '../core/operation-pair-key'
+import { TUNNEL_PROGRAM_WORDS, tunnelsInCommand } from '../core/tunnel-command'
 
-// Recent distinct pivot nodes for the overlay — dedup by intermediate node,
-// most-recent first, capped. Lets the floating window show the live pivot chain.
-export interface ActivePivot { via: string; tool: string; route?: string; ts: number }
-// A pivot is only shown while it's plausibly still open. RedLog detects pivots
-// from the command that creates them (ssh -D/-L/-R, chisel, ligolo…). It closes
-// them on two signals, best-to-worst:
-//   1. command_end for a foreground tunnel — the shell hook fires it when the
-//      ssh/chisel process actually exits, so a Ctrl-C'd SOCKS tunnel drops at
-//      once. Ingest records that end as a pivot row of its own (subtype
-//      'closed', same command; see ingest.ts), and a backgrounded `-f`/`&` pivot,
-//      whose command ends at once while the tunnel lives on, gets none.
-//   2. a 30-min recency window — the fallback for backgrounded/remote pivots we
-//      can't observe closing; without it a single ssh command would pin a pivot
-//      to the HUD forever.
-// (PID liveness isn't viable: command_start fires before the process exists, the
-// hook's pid is the shell's $$, and -fN self-daemonizes — plus remote/agent-run
-// pivots have no PID this host could check.)
+/** A relay node for the HUD and the dashboard: a tunnel a recent command
+ *  opened (#176, decision 2026-12-25 §1). `via` is the host it goes through as
+ *  typed, else where it listens, else the option as written. `end` says why
+ *  it is still listed: `running`, no end row has been seen for the command;
+ *  `background`, the tool was told to keep running after the command returned
+ *  (`ssh -f`, `sshuttle -D`, a POSIX `&`), so its end is not recorded. */
+export interface ActivePivot { via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }
+
+// Read from the shell's command rows, the same reading the Timeline draws
+// (src/core/tunnel-command.ts): nothing is stored for it. The legacy `pivot`
+// rows of older projects are not read here; the Timeline still shows them.
 //
-// The close is read from the pivot rows, not from the shell rows around it. It
-// used to be looked for in the last 120 shell rows, so sixty commands after a
-// tunnel exited its close fell out of view and the tunnel came back on the HUD.
-// A close is always newer than the open it ends, so in the same newest-first
-// pivot window it is always seen first.
+// A tunnel is listed from the command that opened it until one of:
+//   1. its command_end, for a tool that ran in the foreground: the shell
+//      writes that row when the ssh/chisel process exits, so a Ctrl-C'd SOCKS
+//      tunnel leaves the list at once. A backgrounded tool's command returns at
+//      once while the tunnel lives on, so its end row says nothing about it.
+//   2. 30 minutes after the command started: the fallback for a backgrounded
+//      tunnel, whose end RedLog cannot see, and for a start whose end row never
+//      came or carries no command_id to pair it by.
+// (PID liveness isn't viable: command_start fires before the process exists,
+// the hook's pid is the shell's $$, and -fN self-daemonizes.)
 const PIVOT_ACTIVE_WINDOW_MS = 30 * 60 * 1000
+const PIVOT_LIST_CAP = 5
+// Command starts naming a tunnel program, newest first. queryCommandEnds pairs
+// at most 100 commands at once.
+const CANDIDATE_STARTS = 100
 
 export function readActivePivots(now = Date.now()): ActivePivot[] {
-  const evs = queryEvents({ agentType: 'pivot', limit: 40 })
-  const cutoff = now - PIVOT_ACTIVE_WINDOW_MS
-  // Commands whose tunnel has exited since it was opened. Newest first, so a
-  // close only hides the opens older than it: the same command run again
-  // afterwards is a new tunnel.
-  const closedCmds = new Set<string>()
+  const opened = queryCommandStartsMentioning(TUNNEL_PROGRAM_WORDS, now - PIVOT_ACTIVE_WINDOW_MS, CANDIDATE_STARTS)
+    .map((row) => ({ row, facts: tunnelsInCommand(row.data.command, row.data.shell) }))
+    .filter(({ facts }) => facts.length > 0)
+  if (opened.length === 0) return []
+  const foreground = opened.filter(({ facts }) => !facts.some((f) => f.background))
+  const ids = foreground.map(({ row }) => row.data.command_id).filter((id): id is string => typeof id === 'string' && id !== '')
+  const ended = new Set(queryCommandEnds(ids).map((end) => operationPairKey(end)).filter((k): k is string => k !== null))
   const seen = new Set<string>()
   const out: ActivePivot[] = []
-  for (const e of evs) {
-    if (e.timestamp < cutoff) continue
-    const d = (e.data ?? {}) as Record<string, unknown>
-    const cmd = (d.command as string) || ''
-    if (d.subtype === 'closed') {
-      if (cmd) closedCmds.add(cmd)
-      continue
+  for (const { row, facts } of opened) {
+    const background = facts.some((f) => f.background)
+    if (!background) {
+      const key = operationPairKey(row)
+      if (key !== null && ended.has(key)) continue
     }
-    const via = (d.via as string) || ''
-    if (!via || seen.has(via)) continue
-    if (cmd && closedCmds.has(cmd)) continue // foreground tunnel has since exited
-    seen.add(via)
-    out.push({ via, tool: String(d.tool ?? 'pivot'), route: d.route as string | undefined, ts: e.timestamp })
-    if (out.length >= 5) break
+    for (const fact of facts) {
+      const via = fact.via ?? fact.listen ?? fact.spec
+      if (seen.has(via)) continue
+      seen.add(via)
+      out.push({
+        via, tool: fact.tool, ts: row.timestamp, end: background ? 'background' : 'running',
+        ...(fact.kind === 'routes' && fact.target ? { route: fact.target } : {})
+      })
+      if (out.length >= PIVOT_LIST_CAP) return out
+    }
   }
   return out
 }

@@ -66,8 +66,19 @@ const api: RedLogAPI = {
     restoreIndex: () => ipcRenderer.invoke('project:restoreIndex'),
     create: (name: string, initialConfig?: unknown) => ipcRenderer.invoke('project:create', name, initialConfig),
     open: (id: string) => ipcRenderer.invoke('project:open', id),
+    cancelOpen: () => ipcRenderer.invoke('project:cancelOpen'),
+    onOpenCheck: (cb: (progress: import('../main/ipc/project').OpenCheckProgress) => void) => {
+      const handler = (_e: unknown, progress: import('../main/ipc/project').OpenCheckProgress): void => cb(progress)
+      ipcRenderer.on('project:openCheck', handler)
+      return () => ipcRenderer.removeListener('project:openCheck', handler)
+    },
     delete: (id: string) => ipcRenderer.invoke('project:delete', id),
     rename: (id: string, name: string) => ipcRenderer.invoke('project:rename', id, name),
+    archive: (id: string) => ipcRenderer.invoke('project:archive', id),
+    unarchive: (id: string) => ipcRenderer.invoke('project:unarchive', id),
+    backup: (id: string) => ipcRenderer.invoke('project:backup', id),
+    recover: (id: string) => ipcRenderer.invoke('project:recover', id),
+    restore: () => ipcRenderer.invoke('project:restore'),
     active: () => ipcRenderer.invoke('project:active'),
     close: () => ipcRenderer.invoke('project:close')
   },
@@ -84,7 +95,7 @@ const api: RedLogAPI = {
     save: (config: unknown, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('config:save', config, opts),
     patch: (patch: unknown) => ipcRenderer.invoke('config:patch', patch),
     exportProfile: () => ipcRenderer.invoke('config:exportProfile'),
-    importProfile: () => ipcRenderer.invoke('config:importProfile')
+    importProfile: (opts?: { scopeOnly?: boolean }) => ipcRenderer.invoke('config:importProfile', opts)
   },
   targetContext: {
     get: () => ipcRenderer.invoke('targetContext:get') as Promise<string | null>,
@@ -120,7 +131,8 @@ const api: RedLogAPI = {
 
     list: (req: { projectId: string; eventId: string }) => ipcRenderer.invoke('content:list', req) as Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentDescriptor[]>>,
     read: (req: import('../core/content-contract').ContentReadRequest) => ipcRenderer.invoke('content:read', req) as Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentWindow>>,
-    find: (req: import('../core/content-contract').ContentFindRequest) => ipcRenderer.invoke('content:find', req) as Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentFindResult>>
+    find: (req: import('../core/content-contract').ContentFindRequest) => ipcRenderer.invoke('content:find', req) as Promise<import('../core/content-contract').ContentResult<import('../core/content-contract').ContentFindResult>>,
+    scanPreview: (req: { projectId: string; eventId: string }) => ipcRenderer.invoke('content:scanPreview', req) as Promise<import('../core/content-contract').ContentResult<import('../core/scan-preview').ScanArtifactPreview | null>>
   },
   events: {
     commandEvidence: () => ipcRenderer.invoke('events:commandEvidence') as Promise<{ builtin: boolean; external: boolean }>,
@@ -288,6 +300,7 @@ const api: RedLogAPI = {
     start: () => ipcRenderer.invoke('httpCapture:start'),
     stop: () => ipcRenderer.invoke('httpCapture:stop'),
     verifyInBrowser: (nonce: string) => ipcRenderer.invoke('httpCapture:verifyInBrowser', nonce),
+    checkChain: (nonce: string, listener: string) => ipcRenderer.invoke('httpCapture:checkChain', nonce, listener),
     onVerify: (cb: (report: import('../core/http-verify').HttpVerifyReport) => void) => {
       const handler = (_e: Electron.IpcRendererEvent, report: import('../core/http-verify').HttpVerifyReport) => cb(report)
       ipcRenderer.on('httpCapture:verify', handler)
@@ -360,10 +373,10 @@ const api: RedLogAPI = {
     }
   },
   pivots: {
-    getActive: (): Promise<Array<{ via: string; tool: string; route?: string; ts: number }>> =>
+    getActive: (): Promise<Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>> =>
       ipcRenderer.invoke('pivots:getActive'),
-    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number }>) => void) => {
-      const handler = (_e: Electron.IpcRendererEvent, p: Array<{ via: string; tool: string; route?: string; ts: number }>) => cb(p)
+    onChange: (cb: (pivots: Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>) => void) => {
+      const handler = (_e: Electron.IpcRendererEvent, p: Array<{ via: string; tool: string; route?: string; ts: number; end: 'running' | 'background' }>) => cb(p)
       ipcRenderer.on('pivots:changed', handler)
       return () => ipcRenderer.removeListener('pivots:changed', handler)
     }

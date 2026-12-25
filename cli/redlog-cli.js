@@ -129,7 +129,6 @@ RedLog CLI v${VERSION}
 Usage:
   redlog-cli log <agent_type> [--target <id>] [--data '{"key":"val"}']
   redlog-cli mark <title> [--notes "..."] [--target <id>]
-  redlog-cli sanitize <event-id> [<event-id> …] [--fields output,command] [--dry-run|--confirm] [--reason "..."]
   redlog-cli search <query> [--limit N]
   redlog-cli events [--agent_type <type>] [--limit N] [--target <id>]
   redlog-cli loot <text>
@@ -142,7 +141,7 @@ Usage:
   redlog-cli whoami
   redlog-cli operators [list]
   redlog-cli chain [status|anchor|verify [--full]|anchors|export-ots <id> [--out <file>]|upgrade [<id>|--all]]
-  redlog-cli export bundle
+  redlog-cli export bundle [--scope-basis current|at-event]
 
 Credentials: ~/.redlog/api-token and ~/.redlog/api-port (no environment overrides).
 
@@ -384,42 +383,16 @@ Examples:
       break
     }
 
-    case 'sanitize': {
-      // Layer 4 of four-layer redaction (docs/redaction-design.md). Rewrites
-      // event bytes for pre-delivery scrub by writing a masked copy to the
-      // sanitized_events table + appending a system.sanitized chain event.
-      // The source events row is never mutated.
-      const eventIds = positional.filter((p) => !p.startsWith('--'))
-      if (eventIds.length === 0) {
-        console.error('Usage: redlog-cli sanitize <event-id> [<event-id> …] [--fields output,command] [--dry-run|--confirm] [--reason "..."]')
-        process.exit(1)
-      }
-      const fields = (flags.fields ? String(flags.fields).split(',') : ['output', 'output_preview', 'command']).map((s) => s.trim()).filter(Boolean)
-      const dryRun = !flags.confirm
-      const res = await request('POST', '/api/sanitize', {
-        event_ids: eventIds, fields,
-        reason: flags.reason || undefined,
-        dry_run: dryRun
-      })
-      if (res.status !== 200 && res.status !== 201) {
-        console.error(`Error ${res.status}:`, res.data); process.exit(1)
-      }
-      const r = res.data
-      if (r.planned.length === 0) {
-        console.log('No sanitizable fields (event has no redaction spans, or fields not string).')
-        break
-      }
-      console.log(dryRun ? '── Dry run — nothing written ──' : '── Applied ──')
-      for (const p of r.planned) console.log(`  ${p.eventId}  ${p.field}  ${p.spanCount} span(s)  sha256=${p.replacementSha256.slice(0, 16)}…`)
-      if (dryRun) console.log('Re-run with --confirm to write.')
-      else console.log(`Wrote ${r.applied} row(s). system.sanitized event: ${r.sanitizedEventId}`)
-      break
-    }
-
     case 'export': {
       const sub = positional[0]
       if (sub === 'bundle') {
-        const res = await request('POST', '/api/export/bundle')
+        // Spec 077 FR-118: judge each row by the scope at the time it happened.
+        const basis = flags['scope-basis']
+        if (basis !== undefined && basis !== 'current' && basis !== 'at-event') {
+          console.error('Usage: redlog-cli export bundle [--scope-basis current|at-event]')
+          process.exit(1)
+        }
+        const res = await request('POST', '/api/export/bundle', basis ? { scope_basis: basis } : undefined)
         if (res.status === 201) {
           console.log(`Bundle written: ${res.data.outDir}`)
           console.log(`  files: ${res.data.manifest.files.length}`)

@@ -78,11 +78,11 @@ export function identity(target: string): string | null {
  * it stays widened until the next app start, when the first call restricts it
  * again.
  */
-export function restrictToOwnerOnce(target: string): void {
+export function restrictToOwnerOnce(target: string, grant: 'target' | 'inheritable' = 'target'): void {
   if (process.platform !== 'win32') return
-  const key = path.resolve(target)
-  const id = identity(key)
+  const key = `${grant}:${path.resolve(target)}`
+  const id = identity(target)
   if (id !== null && restricted.get(key) === id) return
-  restrictToOwner(target)
+  restrictToOwner(target, grant)
   if (id !== null) restricted.set(key, id)
 }

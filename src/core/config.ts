@@ -5,9 +5,10 @@ import * as yaml from 'js-yaml'
 import { DEFAULT_BROWSER } from './browser-defaults'
 import { loadYamlDocument } from './yaml-document'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { ARCHIVE_MARKER, ProjectArchivedError } from './project-archive-marker'
 import { CONFIG_INVALID_TAG } from './config-invalid'
 import { LOCAL_TRAFFIC_RULES } from './scope-evaluator'
-import { readForeignScope } from './scope-import'
+import { planScopeImport, readForeignScope, type RefusedRule, type ScopeFormat } from './scope-import'
 import { readLegacyCapturePacks } from './optional-capture'
 import type { DeliveryRule } from './delivery/rules'
 
@@ -459,8 +460,25 @@ export function prepareOpenConfig(projectDir: string): RedLogConfig {
   return config
 }
 
+/** The config of an archived project's read-only session (Spec 073 FR-032):
+ *  parsed with the same refusal of an unusable file, and never saved. */
+export function prepareReadOnlyConfig(projectDir: string): RedLogConfig {
+  return loadConfig(projectDir)
+}
+
+/** Whose project a folder is and who writes in it, read the way an open reads
+ *  them (Spec 073 FR-039: a restore refuses an engagement already on this
+ *  machine, and checks the operator's signing key). Throws like loadConfig. */
+export function readProjectIdentity(projectDir: string): { engagementId: string; operatorId: string } {
+  const config = loadConfig(projectDir)
+  return { engagementId: config.engagement.id, operatorId: config.operator.id }
+}
+
 /** Writes the file and returns its revision (see `readConfigRevision`). */
 export function saveConfig(projectDir: string, config: RedLogConfig): string {
+  // Spec 073 FR-032: an archived project's settings are not written, by the
+  // settings page, a profile import or an open.
+  if (fs.existsSync(path.join(projectDir, ARCHIVE_MARKER))) throw new ProjectArchivedError('writing config.yaml')
   mkdirPrivate(projectDir)
   const configPath = path.join(projectDir, 'config.yaml')
   // Whole or not at all, owner-only like the database beside it (scope,
@@ -561,8 +579,24 @@ export function personalDomainsForScope(scope: ScopeInForce): string[] {
   return scope.personalDomains.filter(rule => !LOCAL_TRAFFIC_RULES.includes(rule))
 }
 
+/** What a Burp or Caido scope file holds that the scope file does not apply
+ *  (#176): its include rules with no exact RedLog entry, and its exclusion
+ *  rules, since the scope file is the targets. Shown beside the file so a
+ *  project is never narrowed without saying which rules. */
+export interface ScopeFileDropped {
+  format: ScopeFormat
+  /** Include rules not applied, with the reason. */
+  refused: RefusedRule[]
+  /** Exclusion rules in the file; none is applied. */
+  excludes: number
+  /** Rules past MAX_RULES, not read. */
+  unread: number
+  /** A Caido file with several presets: none is applied. */
+  presets?: number
+}
+
 export type ScopeFileRead =
-  | { ok: true; entries: string[] }
+  | { ok: true; entries: string[]; dropped?: ScopeFileDropped }
   /** `unreadable`: missing or no permission. `invalid`: JSON that does not parse. */
   | { ok: false; reason: 'unreadable' | 'invalid' }
 
@@ -578,9 +612,16 @@ export function readScopeFile(scopeFilePath: string): ScopeFileRead {
     // and exclude lists; the old reader took it for a list and turned
     // `^.*\.example\.com$` into `*\.example\.com$`, which matches nothing.
     // core/scope-import spells each rule as an entry or leaves it out. The
-    // scope file is the targets, so it is the include list (#175).
+    // scope file is the targets, so it is the include list (#175, #176).
     const foreign = readForeignScope(data)
-    if (foreign) return { ok: true, entries: foreign.ok ? foreign.scope.targets : [] }
+    if (foreign) {
+      if (!foreign.ok) return { ok: true, entries: [], dropped: { format: 'caido', refused: [], excludes: 0, unread: 0, presets: foreign.failure.count } }
+      const plan = planScopeImport(foreign.scope, { targets: [], excludeTargets: [] })
+      const refused = plan.refused.filter((r) => r.list === 'include')
+      const excludes = plan.addExcludes.length + plan.refused.length - refused.length
+      const dropped = refused.length + excludes + plan.unread > 0 ? { format: plan.format, refused, excludes, unread: plan.unread } : undefined
+      return { ok: true, entries: plan.addTargets, ...(dropped ? { dropped } : {}) }
+    }
     if (Array.isArray(data)) return { ok: true, entries: data.filter((x: unknown): x is string => typeof x === 'string') }
     return { ok: true, entries: [] }
   }

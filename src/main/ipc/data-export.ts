@@ -11,7 +11,7 @@ import { pluginDeliveryLiterals } from '../../core/redaction'
 import { loadConfig } from '../../core/config'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { getProjectDir, getReadonlyDB } from '../../core/db/index'
-import { createHash } from 'node:crypto'
+import { manualReplacementsRevision } from '../../core/delivery/replacements'
 import type { EventFileMetadata } from '../../core/export-events-file'
 import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportRequest } from '../../core/export-plan'
 import { deliveryMarkSince, writeAnswerMarks, writeDeliveryMark } from '../../core/delivery/marks'
@@ -22,26 +22,41 @@ import type { DeliveryRule } from '../../core/delivery/rules'
 import { exportableConfig } from '../../core/export-config'
 import { defaultExportDir, resolveExportDestination } from '../../core/export-destination'
 import { sealExportedFile } from '../../core/export-file-seal'
+import { observeEffectiveScope, requireScopeVersion } from '../../core/scope-version'
+import { getPrimaryOperator } from '../../core/db/operators'
+
+/** The export dialog's one read of the project file: the policy fingerprint
+ *  checks and the scope version before a plan both take it from here. */
+function projectConfig(project: Parameters<typeof getProjectPath>[0]) {
+  return loadConfig(getProjectPath(project))
+}
 
 function currentDeliveryFingerprint(project: Parameters<typeof getProjectPath>[0]): string {
-  return deliveryPolicyFingerprint(loadConfig(getProjectPath(project)))
+  return deliveryPolicyFingerprint(projectConfig(project))
 }
 
 function sanitizationRevision(): string {
-  const hash = createHash('sha256')
-  for (const row of getReadonlyDB().prepare('SELECT source_event_id,field,replacement_sha256 FROM sanitized_events ORDER BY source_event_id,field').iterate()) hash.update(JSON.stringify(row))
-  return hash.digest('hex')
+  return manualReplacementsRevision(getReadonlyDB())
 }
 
 async function resolveExportPlan(ctx: IpcContext, rawRequest: ExportRequest, splitGroups: string[], plans: ExportPlanRegistry, runTask: ExportTaskRunner): Promise<ExportPlan> {
   const project = ctx.getActiveProject()
   if (!project) throw new Error('no-active-project')
+  // Before the plan: the scope the worker will freeze is put on the chain if it
+  // is not the chain's last scope version (Spec 077 FR-115 item 2). A row that
+  // cannot be written fails the plan rather than plan against a scope the chain
+  // does not hold (FR-116).
+  const config = projectConfig(project)
+  observeEffectiveScope(config, { engagementId: config.engagement.id, operatorId: getPrimaryOperator()?.id ?? config.operator.id })
   const revision = sanitizationRevision()
   const pluginLiterals = pluginDeliveryLiterals()
   const result = await runTask({ kind: 'plan', project, request: rawRequest, splitGroups, pluginLiterals }, () => ctx.getActiveProject()?.id === project.id)
   if (!('plan' in result)) throw new Error('Invalid export plan result')
   const plan = result.plan
   if (ctx.getActiveProject()?.id !== project.id) throw new Error('project-changed')
+  // FR-116: no plan from a scope the chain does not hold. The row written above
+  // makes this fail only when the scope on disk moved before the worker read it.
+  requireScopeVersion(plan.scopeVersion)
   if (sanitizationRevision() !== revision) throw new Error('source-unavailable')
   if (currentDeliveryFingerprint(project) !== plan.policyFingerprint) throw new Error('policy-changed')
   if (deliveryMarkSince(plan.snapshot)) throw new Error('policy-changed')
@@ -184,6 +199,7 @@ export function registerDataExportIpc(
       return status && {
         excluded: status.excluded, excludedIds: status.excludedIds, ruleLocked: status.ruleLocked, pathRule: status.directory !== null,
         ...(status.state && { state: status.state }),
+        ...(status.scopeThen && { scopeThen: status.scopeThen }),
         ...(status.command && { command: true }),
         ...(status.aiSession && { aiSession: true }),
         ...(status.terminalRange && { terminalRange: { from: status.terminalRange.from, to: status.terminalRange.to ?? status.terminalRange.from } })
@@ -327,7 +343,7 @@ export function registerDataExportIpc(
       const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(
         engagementId,
         { exportId: plan.id, format: plan.request.format, destination: 'folder', artifactSha256: sha256 },
-        { chainHead: plan.chainHead, includeOutOfScope: plan.request.includeOutOfScope },
+        { chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope },
         plan.delivery
       )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
@@ -349,7 +365,7 @@ export function registerDataExportIpc(
           snapshot: plan.snapshot,
           includeEventIds: new Set(plan.selectedEventIds),
           exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
-          delivery: { summary: plan.delivery, chainHead: plan.chainHead },
+          delivery: { summary: plan.delivery, chainHead: plan.chainHead, scopeVersion: plan.scopeVersion },
           excludeAttachments: new Set(plan.request.excludeAttachments),
           attachments: plan.attachments,
           outRoot: destination.dir

@@ -96,7 +96,10 @@ export const PINNED_TABLES: ReadonlyArray<{ table: string; order: string }> = [
 export function dumpRows(db: { prepare: (sql: string) => { all: () => unknown[] } }): Record<string, Array<Record<string, unknown>>> {
   const out: Record<string, Array<Record<string, unknown>>> = {}
   for (const { table, order } of PINNED_TABLES) {
-    out[table] = db.prepare(`SELECT rowid AS _rowid, * FROM ${table} ORDER BY ${order}`).all() as Array<Record<string, unknown>>
+    // sanitized_events is no longer created (Spec 077 T055); a project made
+    // today has no such table, which is the same as an empty one here.
+    const exists = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = '${table}'`).all().length > 0
+    out[table] = exists ? db.prepare(`SELECT rowid AS _rowid, * FROM ${table} ORDER BY ${order}`).all() as Array<Record<string, unknown>> : []
   }
   return out
 }

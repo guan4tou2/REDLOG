@@ -111,6 +111,12 @@ describe('an app export leaves its delivery record on the chain (Spec 077 FR-113
   const sealRows = (): Array<{ id: string; data: Record<string, any> }> =>
     (getDB().prepare("SELECT id, data FROM events WHERE agent_type = 'system' AND subtype = 'export_sealed' ORDER BY rowid").all() as Array<{ id: string; data: string }>)
       .map((row) => ({ id: row.id, data: JSON.parse(row.data) }))
+  /** The last scope version on the chain, as a record names it. */
+  const scopeVersionRow = (): { id: string; scopeHash: string } => {
+    const rows = getDB().prepare("SELECT id, data FROM events WHERE agent_type = 'system' AND subtype = 'config_changed' ORDER BY rowid").all() as Array<{ id: string; data: string }>
+    const last = rows.at(-1)!
+    return { id: last.id, scopeHash: JSON.parse(last.data).changed['scope.effective'].to.hash }
+  }
   const published = (): string[] => fs.existsSync(path.join(dir, 'exports'))
     ? fs.readdirSync(path.join(dir, 'exports')) : []
 
@@ -140,9 +146,11 @@ describe('an app export leaves its delivery record on the chain (Spec 077 FR-113
     expect(delivery.result.stubIdsSha256).toBe(approved.delivery.stubIdsSha256)
     expect(delivery.result.delivered).toEqual({ chained: approved.delivery.tiers.chained.delivered, logged: approved.delivery.tiers.logged.delivered })
     expect(delivery.result.withheld.chained).toEqual(approved.delivery.tiers.chained.withheld)
-    expect(delivery.basis).toEqual({ chainHead: approved.chainHead, scopeVersion: null, includeOutOfScope: false })
+    // FR-116: the scope version is the `config_changed` row the plan's scope
+    // came from, with that scope's hash (not the row's chain hash).
+    expect(delivery.basis).toEqual({ chainHead: approved.chainHead, scopeVersion: scopeVersionRow(), scopeBasis: 'current', includeOutOfScope: false })
     // What is not computable yet is absent, not zero.
-    expect(Object.keys(delivery.basis).sort()).toEqual(['chainHead', 'includeOutOfScope', 'scopeVersion'])
+    expect(Object.keys(delivery.basis).sort()).toEqual(['chainHead', 'includeOutOfScope', 'scopeBasis', 'scopeVersion'])
     expect(Object.keys(delivery.result).sort()).toEqual(['artifactSha256', 'delivered', 'redacted', 'selectedIdsSha256', 'stubIdsSha256', 'withheld'])
     // The file's own summary carries the same basis (FR-113).
     expect(JSON.parse(file.toString('utf8')).delivery.basis).toEqual(delivery.basis)
@@ -212,7 +220,7 @@ describe('an app export leaves its delivery record on the chain (Spec 077 FR-113
     expect(data.delivery.result).not.toHaveProperty('artifactSha256')
     expect(data.delivery.result.selectedIdsSha256).toBe(approved.delivery.selectedIdsSha256)
     expect(data.delivery.result.stubIdsSha256).toBe(approved.delivery.stubIdsSha256)
-    expect(data.delivery.basis).toEqual({ chainHead: approved.chainHead, scopeVersion: null, includeOutOfScope: false })
+    expect(data.delivery.basis).toEqual({ chainHead: approved.chainHead, scopeVersion: scopeVersionRow(), scopeBasis: 'current', includeOutOfScope: false })
     // The fixture's rows are written with SQL and carry made-up hashes, so this
     // bundle's chain does not verify; the verifiers' reading of a seal that has a
     // `delivery` is test/export-runner.test.ts (real rows) and
@@ -231,6 +239,8 @@ describe('an app export leaves its delivery record on the chain (Spec 077 FR-113
     expect(seal.subtype).toBe('export_sealed')
     expect(seal.delivery).toMatchObject({ v: 1, exportId: seal.exportId, format: 'bundle', destination: 'api' })
     expect(seal.delivery.result).not.toHaveProperty('artifactSha256')
+    // Called directly, with no version on the chain: the record says so. The
+    // route writes the version first and refuses a bundle without one.
     expect(seal.delivery.basis).toMatchObject({ scopeVersion: null, includeOutOfScope: false })
     // What the seal says left is what the bundle holds: the ids of every row in
     // both files, bar the seal itself.

@@ -1362,3 +1362,20 @@ Phase 1 全部合併之後的預期，還不是結果。切換（T014–T017、T
 - 同一筆指令連同輸出維持在一組。不同工作目錄的相對路徑、Python 模組與腳本以不同用途分組。
 - 細分的排除規則以相同解析比對後續列，舊規則依原比對方式執行。含串接或不能確認路徑的指令只接受當次的組別回答。
 - 原有合成樣本分錯 50 → 2，第一次問題 25 → 29（依裁定 27 不計 17 個 DNS 組），第二次新增問題維持 6。全部符合 20／30／10 的門檻。
+
+## Bundle 遮蔽與 verifier（T052 bundle 部分、T053、T054，2026-12-24）
+
+- `test/evidence-vectors.test.ts` 新增 12 個遮蔽向量，TS 與 Python verifier 結果一致；v1–v5 的既有向量 87 項全數照舊通過。
+- `test/bundle-v5-writer.test.ts` 用 denylist、指令密碼、跳脫鍵 `a/b~c`、文字 body、logged 列與手動替代各一列，涵蓋計畫路徑、直接路徑、沒有替代與縮小選取（v4）四種情況。
+- macOS 實際資料：三個真實專案的複本（463、86、46,172 列）逐列標成交付後匯出 v5，兩個 verifier 都判為 verified（exit 0）。分別有 6、1、383 列被遮蔽，報告行相同。新列以臨時金鑰簽章，所以用 `--hash-only`。未標交付的複本（多數列待回答）沒有遮蔽列，同樣通過。
+- 本機的 e2e：`export-delivery-counts`、`export-do-not-export`、`export-preview` 共 12 項通過。
+
+## 突變檢查（T056，2026-12-24）
+
+- `test/delivery/mutations.test.ts`：14 項突變，每項在隔離副本上先確認基線通過、再確認突變後同一個具名斷言失敗，全部通過。其中 5 項由 FR-091、FR-092 的性質殺死。
+- 同檔的正式產物 gate 2 項通過：建置後的 `out/main`、`out/preload` 與 `src/` 不含突變，也沒有突變開關。
+
+## 手動替代的遷移與舊入口刪除（T055，2026-12-24）
+
+- `test/delivery/replacements-migration.test.ts` 4 項：已提交的 pre-071 專案（真實的舊版資料庫）開啟後逐列複製，保留替代雜湊與 `system.sanitized` 稽核列的關聯，舊表不變，第二次開啟不重複複製。另一個專案由舊版遮過、值不符合任何現行規則；開啟後 json、ndjson、timeline、HAR、計畫的 bundle、直接 bundle 與 v4 bundle 都不含被遮的值，對照組（拿掉替代）則含有。舊版在遷移之後寫的替代，下次開啟時補進。
+- 實際資料：本機三個真實專案的 `sanitized_events` 都是 0 列，所以遷移在真實資料上沒有東西可搬；有替代的情況只在上面兩個資料庫上驗過。

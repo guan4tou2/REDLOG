@@ -33,11 +33,10 @@
 // Nothing here opens the database, reads a clock, or keeps module state.
 
 import { activityClassification, isScopeVerdict } from '../activity-projection'
-import { detectPivot } from '../pivot-detector'
-import { firstSimpleCommand } from '../target-extractor'
 import type { ScopePolicy } from '../scope-evaluator'
 import { isScopeClearedRecord } from '../scope-observation-standing'
-import { candidateRows, compileSelector, indexRows, isDeliveryAudit, isMarkerOrSystem, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { tunnelsInCommand } from '../tunnel-command'
+import { candidateRows, compileSelector, indexRows, isDeliveryAudit, isMarkerOrSystem, isSigningKeyChange, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 import type { RuleDecision } from './rules'
 
@@ -246,17 +245,18 @@ export function resolveMarks(marks: readonly ParsedMark[], rows: readonly Delive
   }
 }
 
+/** FR-022 item 4 (S9, T061): a recorded command that sets up a pivot — `ssh -D`,
+ *  `sshuttle -r`, `chisel client`, a ligolo-ng agent's `-connect`. Read by the
+ *  tunnel reader the Timeline uses (`tunnelsInCommand`), in the row's own shell
+ *  syntax, so a line it refuses, or reads as no such tunnel, is not one. */
 function isRecordedPivotSetup(row: DeliveryRow): boolean {
-  const command = row.data.command
-  if (typeof command !== 'string') return false
   const classification = activityClassification(row)
   if (classification.action !== 'command' || classification.provider !== null) return false
-  const segment = firstSimpleCommand(command)
-  const pivot = segment === null ? null : detectPivot(segment)
-  if (!pivot?.via) return false
-  return (pivot.tool === 'ssh' && pivot.subtype === 'socks_up')
-    || (pivot.tool === 'ligolo-ng' && pivot.subtype === 'agent_connect')
-    || pivot.tool === 'sshuttle' || pivot.tool === 'chisel'
+  return tunnelsInCommand(row.data.command, row.data.shell).some((t) =>
+    (t.tool === 'ssh' && t.kind === 'dynamic')
+    || (t.tool === 'ligolo-ng' && t.kind === 'agent' && t.via !== null)
+    || t.tool === 'sshuttle'
+    || (t.tool === 'chisel' && t.via !== null))
 }
 
 /** FR-021: where the row's own target stands in the frozen scope.
@@ -384,6 +384,11 @@ function amendmentState(amendment: DeliveryRow, context: DeliveryContext): Deliv
  *  reading, recorded as spec S22; the spec's own text says only that a derived
  *  row has its source's state. */
 export function deliveryOf(row: DeliveryRow, context: DeliveryContext): DeliveryState {
+  // Spec 073 FR-039: without the signing-key change the verifiers cannot tell
+  // which key signed the rows after it, so a stub in its place fails every one
+  // of them. Here and not in ownState, which is also asked about a derived
+  // row's source: a row derived from a key change gets no pass from it.
+  if (isSigningKeyChange(row)) return { state: 'deliver', reason: 'in-scope' }
   if (isAmendment(row)) return amendmentState(row, context)
   if (!isDerived(row)) return ownState(row, !isScopeCleared(row), context)
 

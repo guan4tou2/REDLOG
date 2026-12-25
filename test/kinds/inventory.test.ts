@@ -32,7 +32,15 @@ const getInventory = (): Inventory => (inv ??= scanInventory(ROOT))
 // 2026-12-06, D11 ruling 41: `system:bookmarks_pruned` lost its only writer
 // (sweepBookmarks) and is a LEGACY kind in examples.ts. 138 -> 137.
 // Spec 077 FR-024 adds the chained audit row for changes to delivery rules.
-const KIND_COUNT = 138
+// Spec 077 FR-053: `system:redacted`, written by bundle-export.ts just before a
+// v5 bundle's seal. 138 -> 139.
+// Spec 077 T055: `system:sanitized` lost its only writer (sanitize.ts) and is a
+// LEGACY kind in examples.ts. 139 -> 138.
+// Decision 2026-12-25 §1 (#176): ingest no longer derives the eight `pivot:*`
+// kinds; they are LEGACY kinds in examples.ts. 138 -> 130.
+// Spec 073 FR-039: `system:signing_key_added`, the chained signing-key change,
+// written by signing-key-change.ts. 130 -> 131.
+const KIND_COUNT = 131
 
 describe('the writer inventory (Spec 072 T002)', () => {
   it('leaves no TypeScript call site unanswered', () => {
@@ -90,6 +98,6 @@ describe('the inventory blind spots stay empty', () => {
 
   it('the one PowerShell helper that forwards -Subtype $Subtype is the only one', () => {
     const hits = read('hooks/*.ps1').filter(live).filter((l) => /-Subtype\s+\$/.test(l.text))
-    expect(hits.map((l) => `${l.file}:${l.line}`)).toEqual(['hooks/shell-hook.ps1:403'])
+    expect(hits.map((l) => `${l.file}:${l.line}`)).toEqual(['hooks/shell-hook.ps1:453'])
   })
 })

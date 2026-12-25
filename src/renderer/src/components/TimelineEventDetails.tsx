@@ -3,6 +3,7 @@ import { OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
 import { screenshotSrc } from '../lib/screenshotSrc'
 import { EventContentReader, type ReaderControl } from './EventContentReader'
 import { Button } from './Button'
+import { ScanOutputPreview } from './ScanOutputPreview'
 // Structured detail-panel bodies for specific event types, pulled out of
 // Timeline.tsx. Each renders in the inspector when its event type is selected.
 // Reuses CollapsibleStream + MetadataGrid from HttpDetail for consistent
@@ -155,7 +156,13 @@ export function CommandEndDetail({ data, projectId, eventId, reader }: {
 /** A file the operator added: what it is, its hash, and where RedLog keeps its
  *  copy. "Show in folder" reveals that copy and never opens it — the file may
  *  be a sample the operator was handed. */
-export function EvidenceFileDetail({ data }: { data: Record<string, unknown> }): JSX.Element {
+export function EvidenceFileDetail({ data, projectId, eventId, onOpenEvent }: {
+  data: Record<string, unknown>
+  /** With both, an Nmap, ffuf or nuclei file shows its rows (#176). */
+  projectId?: string
+  eventId?: string
+  onOpenEvent?: (eventId: string) => void
+}): JSX.Element {
   const { t } = useI18n()
   const stored = typeof data.stored === 'string' && data.stored !== '' ? data.stored : null
   const original = typeof data.path === 'string' ? data.path : ''
@@ -186,6 +193,7 @@ export function EvidenceFileDetail({ data }: { data: Record<string, unknown> }):
           {t('artifacts.reveal')}
         </button>
       )}
+      {stored && projectId && eventId && <ScanOutputPreview key={eventId} projectId={projectId} eventId={eventId} onOpenEvent={onOpenEvent} />}
     </div>
   )
 }

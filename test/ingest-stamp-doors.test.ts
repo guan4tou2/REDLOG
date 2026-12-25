@@ -98,10 +98,10 @@ sqlite.describe('the in-process doors and the spool', () => {
   })
 
   it('a companion the pipeline derives is `derived`; the row it came from is not', () => {
-    const r = ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_start', command: 'sshuttle -r user@jump 10.10.0.0/16', terminalId: 't-p', pid: 8 }, ...who })
-    expect(r.companions.map((c) => c.agentType)).toContain('pivot')
+    const r = ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_start', command: 'shred -u /tmp/s-a', terminalId: 't-p', pid: 8 }, ...who })
+    expect(r.companions.map((c) => c.agentType)).toContain('cleanup')
     expect(door(stampsOf(`agent_type = 'shell'`)[0].stamp)).toEqual({ ...IN_PROCESS, terminal: 't-p' })
-    expect(stampsOf(`agent_type = 'pivot'`).map((s) => door(s.stamp))).toEqual([DERIVED])
+    expect(stampsOf(`agent_type = 'cleanup'`).map((s) => door(s.stamp))).toEqual([DERIVED])
   })
 
   it('a spooled file: legacy-handoff, auth none — and a forged `_ingest` in it is stripped and named', () => {
@@ -165,10 +165,10 @@ sqlite.describe('the in-process doors and the spool', () => {
     const loot = new LootDetector()
     loot.configure({ identity: { projectId: 'p', engagementId: ENG, operatorId: who.operatorId } })
     ingestMod.configureIngest({ lootDetector: loot })
-    ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_end', command: 'sshuttle -r user@jump 10.10.0.0/16', terminalId: 't-a', pid: 13,
+    ingestMod.ingest({ agentType: 'shell', data: { subtype: 'command_end', command: 'git clone https://op:pw@jump/r.git', terminalId: 't-a', pid: 13,
       exit_code: 0, duration_sec: 5, stdout: fakeCredential('An0ther', 'S3cret', 'Value!') + '\n' }, ...who, entrance: stampMod.LEGACY_API })
     expect(door(stampsOf(`agent_type = 'shell'`)[0].stamp)).toEqual({ ...LEGACY_API_STAMP, terminal: 't-a' })
-    const derived = stampsOf(`agent_type IN ('pivot', 'loot')`)
+    const derived = stampsOf(`agent_type IN ('credential_use', 'loot')`)
     expect(derived.length).toBeGreaterThanOrEqual(2)
     expect(derived.map((r) => door(r.stamp))).toEqual(derived.map(() => DERIVED))
   })
@@ -213,13 +213,14 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
     // rows are (test/ingest-depth-doors.test.ts checks its door).
     noteNestingRefusal: 'writes RedLog\'s own gap row, in-process',
     flushNestingRefusals: 'writes RedLog\'s own gap row, in-process, before the project closes',
-    CEILING_TEXT: 'a constant'
+    CEILING_TEXT: 'a constant',
+    requireScopeVersion: 'a check: throws when the scope is not on the chain, writes nothing'
   }
   const INJECTED = ['lootDetectorRef.scan', 'screenshotAgentRef.captureNow', 'bundleExporterRef']
 
   it('names every writer it imports', () => {
     expect(writerImports().filter((n) => !READ_ONLY[n] && n !== 'ingest').sort()).toEqual(
-      ['addArtifactRow', 'anchorNow', 'exportBundle', 'sanitize', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
+      ['addArtifactRow', 'anchorNow', 'exportBundle', 'observeEffectiveScope', 'upgradeAllPending', 'upgradeAnchor', 'verifyChainFullAsync'])
   })
 
   it('every call of a writer is inside withEntrance(LEGACY_API, …) on the same line', () => {
@@ -313,14 +314,16 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
   //   /api/loot/scan     LootDetector.scan -> emit: one `loot` row when the
   //                      text has a match (this text: generic_api_key);
   //   /api/screenshot    the agent's own row (the stand-in above writes one);
-  //   /api/export/bundle exportBundle (no exporter configured here): a
-  //                      `logged_tier_digest` row, only when the logged tier
-  //                      has rows, then the `export_sealed` seal. `setup`
-  //                      writes one logged row first so both are driven.
+  //   /api/export/bundle first the project's scope version, a `config_changed`
+  //                      row, when the chain does not hold it yet (Spec 077
+  //                      FR-115); then exportBundle (no exporter configured
+  //                      here): a `logged_tier_digest` row, only when the
+  //                      logged tier has rows, then the `export_sealed` seal.
+  //                      `setup` writes one logged row first so both are driven.
   const ROUTES: Array<{ route: string; body: Record<string, unknown>; status: number; rows: Array<[string, string | null]>; setup?: () => void }> = [
     { route: '/api/loot/scan', body: { text: fakeCredential('Th1rd', 'S3cret', 'Value!') }, status: 200, rows: [['loot', 'credential_detected']] },
     { route: '/api/screenshot', body: {}, status: 200, rows: [['screenshot', null]] },
-    { route: '/api/export/bundle', body: {}, status: 201, rows: [['system', 'logged_tier_digest'], ['system', 'export_sealed']],
+    { route: '/api/export/bundle', body: {}, status: 201, rows: [['system', 'config_changed'], ['system', 'logged_tier_digest'], ['system', 'export_sealed']],
       setup: () => { expect(ingestMod.ingestEvent('dns', { subtype: 'dns_query', qname: 'export-doors.test' }, who)?.tier).toBe('logged') } }
   ]
   for (const r of ROUTES) {
@@ -332,35 +335,14 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
     })
   }
   // GET /api/export/har seals the HAR it answers with: one `export_sealed` row,
-  // caused by the request (Spec 077 ruling 29).
+  // caused by the request (Spec 077 ruling 29). The scope version is already on
+  // the chain: the bundle route above wrote it, and the scope has not moved.
   it('/api/export/har: its seal row is legacy-api', async () => {
     const rows = await newRows(() => fetch(`${base}/api/export/har`, { headers: { Authorization: `Bearer ${token}` } }), 200)
     expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'export_sealed']])
     expect(rows.map((x) => door(x.stamp))).toEqual([LEGACY_API])
   })
-  it('/api/sanitize: its system.sanitized row is legacy-api', async () => {
-    // sanitize() masks only spans redaction recorded at write time, and
-    // answers a request with nothing to mask as a dry run (200, no row). A
-    // denylisted word in the command gives it one span to apply.
-    const redaction = await import('../src/core/redaction')
-    redaction.configureRedaction({ denylist: ['doors-redact-me'] })
-    try {
-      const ev = ingestMod.ingestEvent('shell', { subtype: 'command_start', command: 'cat doors-redact-me.txt', terminalId: 't-z', pid: 14 }, who)!
-      expect(ev.data.redactions).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'command' })]))
-      let answer: Record<string, unknown> = {}
-      const rows = await newRows(async () => {
-        const res = await send('/api/sanitize', { event_ids: [ev.id], fields: ['command'], reason: 'doors' })
-        answer = await res.clone().json() as Record<string, unknown>
-        return res
-      }, 201)
-      expect(answer).toMatchObject({ dryRun: false, applied: 1 })
-      expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'sanitized']])
-      expect(rows.map((x) => door(x.stamp))).toEqual([LEGACY_API])
-    } finally {
-      redaction.configureRedaction(redaction.DEFAULT_RULES)
-    }
-  })
-  it('a marker written through /api/marker or /api/events carries spans, so /api/sanitize can mask its note', async () => {
+  it('a marker written through /api/marker or /api/events carries spans, so the UI can mask its note', async () => {
     const redaction = await import('../src/core/redaction')
     const word = 'doors-redact-me-0001'
     const notes = `found ${word} on the host`
@@ -373,14 +355,6 @@ describeApi('POST /api/events and /api/marker: legacy-api, auth bearer', () => {
         expect(row.data.notes).toBe(notes)
         expect(row.data.redactions).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'notes' })]))
       }
-      let answer: Record<string, unknown> = {}
-      const rows = await newRows(async () => {
-        const res = await send('/api/sanitize', { event_ids: [viaMarker.id], fields: ['notes'], reason: 'doors' })
-        answer = await res.clone().json() as Record<string, unknown>
-        return res
-      }, 201)
-      expect(answer).toMatchObject({ dryRun: false, applied: 1 })
-      expect(rows.map((x) => [x.agent_type, x.subtype])).toEqual([['system', 'sanitized']])
     } finally {
       redaction.configureRedaction(redaction.DEFAULT_RULES)
     }

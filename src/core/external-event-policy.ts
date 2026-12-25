@@ -1,7 +1,11 @@
 // Which events an outside tool may post to POST /api/events. Pure, so the rule
 // is testable without binding a port.
 
+import type { SourceClass } from './credentials'
 import { RESERVED_DATA_KEYS } from './ingest/stamp'
+import { exactKind, KINDS } from './kinds/registry'
+import { kindTagOf } from './kinds/tag'
+import type { KindTag } from './kinds/types'
 
 /** Types an outside tool may report. The ones deliberately absent are
  *  derived — `system`, `pivot`, `cleanup`, `loot`, `scope_violation` are
@@ -68,4 +72,58 @@ const KIND_POLICY: Readonly<Record<ProducerClass, (agentType: string, data: unkn
  *  own asks this; the spool drain is the one that did not (Spec 071 T010). */
 export function isKindAllowed(producer: ProducerClass, agentType: string, data: unknown): boolean {
   return KIND_POLICY[producer](agentType, data)
+}
+
+/** Why a write of this kind is refused on an API route, or null when it may be
+ *  written (Spec 071 FR-070 `append`, limited to kinds; FR-065).
+ *
+ *  - The operator's token writes what `legacy` may: `isExternalEventAllowed`,
+ *    and never a marker amendment. The two refusals keep the two answers the
+ *    event route has always given (`type`, `amendment`).
+ *  - A source credential writes, on top of that, only kinds whose registry
+ *    `writers` name its class (a plugin: the kinds its manifest `emits`), and
+ *    the liveness beat every source may send (`scope` otherwise). */
+export function appendRefusal(
+  writer: { class: 'operator' } | { class: SourceClass; producer: string; kinds: readonly string[] | null },
+  agentType: string,
+  data: Record<string, unknown>
+): 'type' | 'amendment' | 'scope' | null {
+  if (!isExternalEventAllowed(agentType, data)) return 'type'
+  if (agentType === 'marker' && data.subtype === 'amended') return 'amendment'
+  if (writer.class === 'operator' || writer.class === 'legacy') return null
+  // Past the check above, a type outside the list is the heartbeat, the one
+  // `system` row an outside producer may post: a source
+  // beats for itself only (heartbeatName).
+  if (!EXTERNAL_ALLOWED_AGENT_TYPES.has(agentType)) return data.producer === heartbeatName(writer.producer) ? null : 'scope'
+  return mayWriteKind(writer, kindTagOf(agentType, data), agentType) ? null : 'scope'
+}
+
+/** The name a source's heartbeat carries: its class (`shell`), a plugin's id
+ *  (`c2` for `plugin:c2`, what pcap-capture already sends), or `remote-<name>`
+ *  for a remote host, so a remote name cannot pass for a plugin. */
+function heartbeatName(producer: string): string {
+  const colon = producer.indexOf(':')
+  if (colon < 0) return producer
+  return producer.startsWith('remote:') ? `remote-${producer.slice(colon + 1)}` : producer.slice(colon + 1)
+}
+
+const CORE_AGENT_TYPES: ReadonlySet<string> = new Set(KINDS.map((k) => k.id.slice(0, k.id.indexOf(':'))))
+
+/** May this source class write a row of this kind? The kind registry's
+ *  `writers` decide; a plugin's credential carries its own list. */
+export function mayWriteKind(writer: { class: SourceClass; kinds: readonly string[] | null }, tag: KindTag, agentType: string): boolean {
+  if (writer.class === 'legacy') return true
+  const def = exactKind(tag) ?? exactKind(`${agentType}:*`)
+  if (writer.class === 'plugin') {
+    // Its manifest's `emits`, and of the core kinds only those the registry
+    // lets a plugin write: `emits` cannot claim a shell command, a derived
+    // row or an artifact copy.
+    // A subtype the registry does not list is the plugin's own only under an
+    // agent type the core does not use: `shell:x` is still a shell row.
+    const emitted = !!writer.kinds && (writer.kinds.includes(tag) || writer.kinds.includes(`${agentType}:*`))
+    if (!emitted) return false
+    if (def) return (def.writers as readonly string[]).includes('plugin')
+    return !CORE_AGENT_TYPES.has(agentType)
+  }
+  return !!def && (def.writers as readonly string[]).includes(writer.class)
 }

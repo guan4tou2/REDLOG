@@ -198,6 +198,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'A description of the detector\'s own rules (flag names, program names, pattern sources) that the delivery engine hashes into policyVersion; no event content.'
   },
+  'src/core/credentials.ts': {
+    notEvents: 1,
+    why: 'Writes the machine-level credential registry: ids, classes, digests and MAC keys, no event content.'
+  },
   'src/core/db/activity-queries.ts': {
     internal: 2, notEvents: 4,
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
@@ -213,6 +217,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/core/delivery/redact.ts': {
     delivery: 1,
     why: 'A description of the engine\'s built-in rules, hashed into policyVersion: rule ids and pattern sources, nothing from a row and nothing from the operator\'s lists.'
+  },
+  'src/core/delivery/replacements.ts': {
+    delivery: 1,
+    why: 'A revision hash over the manual replacements\' event ids, field names and value digests (Spec 077 T055); the replaced values are not in it.'
   },
   'src/core/delivery/rule-store.ts': {
     delivery: 1,
@@ -302,6 +310,26 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'The project index file.'
   },
+  'src/core/project-archive.ts': {
+    notEvents: 2,
+    why: 'The archive marker and the archive log in the project folder (Spec 073 FR-031).'
+  },
+  'src/core/project-backup.ts': {
+    notEvents: 2,
+    why: 'The backup manifest (paths, sizes, SHA-256) and the restored-from note (Spec 073 FR-038, FR-039); the evidence is copied as files, not serialized.'
+  },
+  'src/core/project-recover.ts': {
+    notEvents: 2,
+    why: 'The recovery report and the backup manifest of the copy (Spec 073 FR-039a); the rows are copied by SQL, not serialized.'
+  },
+  'src/core/db/integrity.ts': {
+    notEvents: 1,
+    why: 'One line of integrity-log.jsonl per in-place REINDEX: time, quick_check before and after, the indexes (Spec 073 FR-039a).'
+  },
+  'src/core/signing-key-change.ts': {
+    notEvents: 1,
+    why: 'The restored-from note, given the key-change row\'s id and time on the first open (Spec 073 FR-039).'
+  },
   'src/core/projections/intervals.ts': {
     internal: 2,
     why: 'Internal SQLite pairing tuples and state values; the projection itself has no file writer.'
@@ -355,8 +383,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'A routing signature made of proxy settings, and the saved window bounds.'
   },
   'src/main/ipc/data-export.ts': {
-    notEvents: 2,
-    why: 'A revision hash over sanitized_events source ids, field names and replacement hashes, and the manifest written beside an export artifact (plan id, request, snapshot, scope lists, counts); neither holds event rows.'
+    notEvents: 1,
+    why: 'The manifest written beside an export artifact (plan id, request, snapshot, scope lists, counts); it holds no event rows.'
   },
   'src/main/ipc/overlay.ts': {
     notEvents: 2,
@@ -439,8 +467,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'Compares configuration patch paths by their JSON text.'
   },
   'src/renderer/src/components/Timeline.tsx': {
-    operator: 1, notEvents: 1,
-    why: 'The copy-JSON action puts the selected event, as JSON, on the operator\'s clipboard; the other site is a filter key. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts, and the query key to hooks/useParsedQuery.ts (#179).'
+    notEvents: 1,
+    why: 'The filter key: the event filter and the scope policy key, as JSON text. The hidden-lane and collapsed-band lists moved to lib/timelineViewStore.ts, and the query key to hooks/useParsedQuery.ts. The copy-JSON action had no control that called it and was removed (#179).'
   },
   'src/renderer/src/hooks/useParsedQuery.ts': {
     notEvents: 1,

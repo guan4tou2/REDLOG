@@ -14,7 +14,37 @@ All endpoints except `GET /api/health` and `OPTIONS` require a Bearer token:
 Authorization: Bearer <token>
 ```
 
-The token is resolved to an `Operator` via `resolveOperatorByToken()`. The former secondary-operator management workflow has been removed; the current handlers do not apply a separate primary-only gate.
+Two kinds of token are accepted:
+
+- **The operator's token** (`~/.redlog/api-token`, the project's, or a secondary
+  operator's) is resolved to an `Operator` via `resolveOperatorByToken()`. It
+  holds every capability below except `seed`, and `seed` too in a build with
+  test hooks on.
+- **A source credential** (`rlc1.<id>.<gen>.<secret>`, Spec 071 FR-071–076;
+  `src/core/credentials.ts`) holds `append` only, limited to the kinds its class
+  may write. Rows it writes are attributed to the primary operator. Nothing
+  issues one yet (Spec 071 T044); until then every client holds the operator's
+  token and nothing has changed for it.
+- **A project's token from before the upgrade** (Spec 071 FR-078). The first
+  time a project is opened after the upgrade, its token is registered as a
+  `legacy` credential for that project and the project gets a new operator
+  token (`rlo1.<hex>`), written to the project, `~/.redlog/api-token` and
+  `~/.redlog/credentials/operator`. Anything that reads `api-token` on each
+  call picks up the new token, as on a project switch. A copy of the old value
+  held elsewhere (a hook copied by hand, a VPS, a plugin) keeps `append` on
+  that project only, gets `403` on every other route, and `401` while another
+  project is open.
+
+### Capabilities
+
+Every route needs exactly one capability (Spec 071 FR-070): `append`, `read`,
+`control`, `export`, `sanitize`, `admin` or `seed`; the Endpoint Summary lists
+which. `seed` belongs to the e2e fixture route, which exists only in a build
+with test hooks on and is not listed here. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
+before the route reads its body. An `append` route takes a source credential
+only for the kinds its class may write (the kind registry's `writers`; a
+plugin's own `emits`), and `POST /api/http-verify` only from the HTTP proxy's.
+A path or method that is not in the table is `404` for every valid token.
 
 ## Security
 
@@ -53,6 +83,13 @@ No auth required. Liveness check.
 }
 ```
 
+With a source credential (FR-07B) the answer names the credential, not an
+operator or the engagement. `status` is `unknown` until Spec 075 lands:
+
+```json
+{ "credential": { "id": "...", "class": "shell", "generation": 1 }, "status": "unknown" }
+```
+
 ---
 
 ### What the API hands out
@@ -74,9 +111,25 @@ A read answers with two more fields:
 - `delivery`: `{ basis, result }` — the chain head the answer was judged at, and
   the counts and the SHA-256 digests of the ids delivered and withheld.
 
+`basis.scopeVersion` is `{ id, scopeHash }`: the `id` of the
+`system:config_changed` row whose `scope.effective` version was in force at
+`basis.chainHead`, and `scopeHash`, the hash of that scope (the row's
+`scope.effective.to.hash`, not the row's chain `hash`). A read only looks the
+version up. It is `null` when the project's scope on disk is not the last
+version on the chain (no version yet, or `config.yaml` or the scope file was
+edited since); the read still answers.
+
+`basis.scopeBasis` says which scope the rows were judged by: `current` (the
+project's scope now) or `at-event` (each row's scope at the time it happened).
+A read is always `current`. The two exports take `scope_basis` (below).
+
 A read writes nothing to the chain. Each of the two exports writes one chained
 `system:export_sealed` row whose `delivery` is the same record with an export
-id, the format and `destination: "api"` (see `docs/audit-trail.md`).
+id, the format and `destination: "api"` (see `docs/audit-trail.md`). Before it
+reads, an export writes a `scope.effective` version (`basis: "observed"`) when
+the scope on disk is not the last one on the chain. Its `basis.scopeVersion`
+is never `null`: when the version cannot be written or does not match, the
+export answers `500` and writes no file.
 
 ### Events
 
@@ -101,7 +154,7 @@ stamp to pin the engagement.
 | `data` | object | `{}` | Event payload. Shell events expect `command`, `subtype` (`command_start`/`command_end`), etc. |
 | `target_id` | string | — | Target host/IP |
 
-**Auto-processing for `shell` events:** target extraction, scope violation checks, pivot detection (ssh -D/-L/-R, chisel, ligolo, proxychains, socat), cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction.
+**Auto-processing for `shell` events:** target extraction, scope violation checks, cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction. No `pivot` row is written ([2026-12-25 decision](records/2026-12-25/DECISIONS.md) §1); tunnels are read from the command rows for display.
 
 **Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
 
@@ -342,13 +395,25 @@ Download `.ots` proof file.
 
 #### `POST /api/export/bundle`
 
-Produce a signed project bundle in `<projectDir>/exports/`. Send no body or
-an empty JSON object. Body fields and query parameters return `400`, with the
-unsupported names in the error. This route has no time or target filters.
+Produce a signed project bundle in `<projectDir>/exports/`. Send no body, an
+empty JSON object, or `{ "scope_basis": "current" | "at-event" }`. Other body
+fields and any query parameter return `400`, with the unsupported names in the
+error. This route has no time or target filters.
+
+`scope_basis` (Spec 077 FR-118) chooses the scope each row is judged by.
+`current`, the default, is the project's scope now. `at-event` is the scope in
+force when the row happened, replayed from the chain's scope versions: a row
+that was in scope then is delivered, a row that was out of scope then is
+withheld as out of scope, and a row whose scope then cannot be told is asked
+about (withheld as unanswered). Rows recorded before the project's first scope
+version are in that last group. The seal's `delivery.basis.scopeBasis` says
+which was used. Any other value returns `400 { error: "scope_basis must be
+current or at-event" }`.
 
 The bundle holds the rows the delivery lets leave (see "What the API hands
 out"). Its seal carries `delivery` with `destination: "api"`.
-`redlog-cli export bundle` calls this route.
+`redlog-cli export bundle` calls this route; `--scope-basis at-event` sends
+`scope_basis`.
 
 Appends a chained `system.logged_tier_digest` event (when the logged tier has
 rows and a primary operator exists) and bundles both tiers as they stood at
@@ -361,7 +426,8 @@ Requests are handled one at a time; a second waits for the first.
 
 #### `GET /api/export/har`
 
-**Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000).
+**Query params:** `since`, `before`, `target_id`, `limit` (maximum 50000),
+`scope_basis` (`current`, the default, or `at-event`; as for the bundle above).
 
 Returns a HAR attachment of the scanner rows the delivery lets leave. Before
 the HAR is sent, RedLog writes one chained `system:export_sealed` row whose
@@ -379,25 +445,8 @@ and the error names them.
 
 Returns `{ data, encoding, file, delivery }` while a delivered row still refers
 to the body. A body no delivered row refers to — missing, withheld with its
-rows, or replaced by the operator's sanitize action — returns
+rows, or replaced by one of the operator's manual replacements — returns
 `404 { error: "body not found" }`.
-
-### Sanitize
-
-#### `POST /api/sanitize`
-
-Layer 4 of four-layer redaction.
-
-**Body:**
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `event_ids` | string[] | required | Events to sanitize |
-| `fields` | string[] | `["output", "output_preview", "command"]` | Fields to redact |
-| `reason` | string | — | Audit reason |
-| `dry_run` | boolean | `false` | Preview without applying |
-
-Writes masked bytes to `sanitized_events` table + appends chained `system.sanitized` event.
 
 ---
 
@@ -413,36 +462,35 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 
 ## Endpoint Summary
 
-| Method | Path | Auth | Category |
+| Method | Path | Capability | Category |
 |--------|------|------|----------|
-| GET | `/api/health` | no | Health |
-| GET | `/api/whoami` | yes | Identity |
-| POST | `/api/events` | yes | Events |
-| GET | `/api/events` | yes | Events |
-| GET | `/api/events/search` | yes | Events |
-| GET | `/api/events/count` | yes | Events |
-| POST | `/api/marker` | yes | Markers |
-| POST | `/api/loot/scan` | yes | Loot |
-| POST | `/api/artifact` | yes | Evidence files |
-| POST | `/api/screenshot` | yes | Screenshot |
-| GET | `/api/status` | yes | Status |
-| GET | `/api/capture` | yes | Status |
-| GET | `/api/config` | yes | Config |
-| GET | `/api/scope` | yes | Scope |
-| GET | `/api/recording` | yes | Recording |
-| POST | `/api/recording` | yes | Recording |
-| GET | `/api/operators` | yes | Operators |
-| POST | `/api/terminal/replay` | yes | Terminal |
-| GET | `/api/chain` | yes | Chain |
-| GET | `/api/anchors` | yes | Chain |
-| POST | `/api/anchors` | yes | Chain |
-| GET | `/api/anchors/verify` | yes | Chain |
-| POST | `/api/anchors/upgrade-all` | yes | Chain |
-| POST | `/api/anchors/:id/upgrade` | yes | Chain |
-| GET | `/api/anchors/:id/ots` | yes | Chain |
-| GET | `/api/clock` | yes | Clock |
-| POST | `/api/export/bundle` | yes | Export |
-| POST | `/api/sanitize` | yes | Redaction |
-| GET | `/api/export/har` | yes | Export |
-| GET | `/api/http-body/<sha>` | yes | Events |
-| POST | `/api/http-verify` | yes | Capture |
+| GET | `/api/health` | none | Health |
+| GET | `/api/whoami` | append | Identity |
+| POST | `/api/events` | append | Events |
+| GET | `/api/events` | read | Events |
+| GET | `/api/events/search` | read | Events |
+| GET | `/api/events/count` | read | Events |
+| POST | `/api/marker` | append | Markers |
+| POST | `/api/loot/scan` | control | Loot |
+| POST | `/api/artifact` | append | Evidence files |
+| POST | `/api/screenshot` | control | Screenshot |
+| GET | `/api/status` | read | Status |
+| GET | `/api/capture` | read | Status |
+| GET | `/api/config` | read | Config |
+| GET | `/api/scope` | read | Scope |
+| GET | `/api/recording` | read | Recording |
+| POST | `/api/recording` | control | Recording |
+| GET | `/api/operators` | admin | Operators |
+| POST | `/api/terminal/replay` | read | Terminal |
+| GET | `/api/chain` | read | Chain |
+| GET | `/api/anchors` | read | Chain |
+| POST | `/api/anchors` | control | Chain |
+| GET | `/api/anchors/verify` | read | Chain |
+| POST | `/api/anchors/upgrade-all` | control | Chain |
+| POST | `/api/anchors/:id/upgrade` | control | Chain |
+| GET | `/api/anchors/:id/ots` | read | Chain |
+| GET | `/api/clock` | read | Clock |
+| POST | `/api/export/bundle` | export | Export |
+| GET | `/api/export/har` | export | Export |
+| GET | `/api/http-body/<sha>` | read | Events |
+| POST | `/api/http-verify` | append | Capture |

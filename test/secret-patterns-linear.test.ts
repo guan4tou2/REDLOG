@@ -25,8 +25,13 @@ import { LootDetector } from '../src/core/loot-detector'
 
 const R = String.raw
 const J = 'ey' + 'J'
+// Shapes added after the rewrite (#176) have no earlier source: each is
+// compared with itself, so the equivalence checks still cover the whole table
+// and its work bound below is its own.
+const ADDED_AFTER_REWRITE = ['ntlmv2_response', 'kerberos_tgs_hash', 'kerberos_asrep_hash', 'sam_ntds_line', 'openssh_private_key_block', 'putty_private_key'] as const
 // The table before the linear rewrite, source and flags verbatim.
 const OLD: Record<SecretShapeId, [string, string]> = {
+  ...Object.fromEntries(ADDED_AFTER_REWRITE.map((id) => [id, [SECRET_SHAPES[id].pattern.source, SECRET_SHAPES[id].pattern.flags]])) as Record<typeof ADDED_AFTER_REWRITE[number], [string, string]>,
   named_secret_assignment: [R`(?<name>api[_-]?key|api[_-]?secret|token|password|passwd|secret|authorization)[=: ]+\S+`, 'gi'],
   bearer_token: [R`bearer\s+[A-Za-z0-9_\-.]+`, 'gi'],
   aws_access_key: [R`AK` + R`IA[0-9A-Z]{16}`, 'g'],
@@ -220,6 +225,10 @@ const lead = (head: string, fill: string) => (n: number): string => head + rep(f
 const run = (s: string) => (n: number): string => rep(s, n)
 // Adversarial inputs per shape: long runs of its own prefix, of its character
 // class, and near-misses that fail only at the end.
+const KRB_TGS = '$krb5' + 'tgs$23$'
+const KRB_ASREP = '$krb5' + 'asrep$23$'
+const OSSH_H = '-----BEGIN OPENSSH PRIV' + 'ATE KEY-----'
+const PPK_H = 'PuTTY-User-Key' + '-File-3: ssh-ed25519\n'
 const ADVERSARIAL: Record<SecretShapeId, Array<[string, (n: number) => string]>> = {
   named_secret_assignment: [['token*', run('token')], ['(token )*', run('token ')], ['token sp*', lead('token', ' ')]],
   bearer_token: [['bearer*', run('bearer ')], ['bearer sp*', lead('bearer', ' ')]],
@@ -242,7 +251,13 @@ const ADVERSARIAL: Record<SecretShapeId, Array<[string, (n: number) => string]>>
   named_secret_value: [[`${P}=*`, run(P + '=')], ['(apikey ")*', run('apikey="')], ['secret:*', run('secret:')], [`${P} sp*`, lead(P, ' ')]],
   database_url: [['mysql://*', run('mysql://')], [':*', run(':')]],
   shadow_entry: [['(a:$x:nl)*', run('a:$x:\n')], ['(a:$)*', run('a:$')], ['a:$ x*', lead('a:$', 'x')]],
-  basic_auth_header: [['auth: Basic sp*', lead('auth: Basic', ' ')], ['auth:*', run('auth:')]]
+  basic_auth_header: [['auth: Basic sp*', lead('auth: Basic', ' ')], ['auth:*', run('auth:')]],
+  ntlmv2_response: [['a*', run('a')], ['(a::)*', run('a::')], ['(a::b:hex16:)*', run('a::b:' + '0'.repeat(16) + ':')], ['a::b: hex*', lead('a::b:', '0')], ['( a)*', run(' a')]],
+  kerberos_tgs_hash: [['$krb5tgs$23$*', run(KRB_TGS)], ['$krb5tgs$23$a ($a)*', lead(KRB_TGS + 'a', '$a')], ['($krb5tgs$23$a$b$hex24$)*', run(KRB_TGS + 'a$b$' + '0'.repeat(24) + '$')]],
+  kerberos_asrep_hash: [['$krb5asrep$23$*', run(KRB_ASREP)], ['$krb5asrep$23$a (:a)*', lead(KRB_ASREP + 'a', ':a')], ['($krb5asrep$23$a:hex32$)*', run(KRB_ASREP + 'a:' + '0'.repeat(32) + '$')]],
+  sam_ntds_line: [['a*', run('a')], ['(a:1:)*', run('a:1:')], ['( a)*', run(' a')], ['( a:1:hex32:hex32::)*', run(' a:1:' + '0'.repeat(32) + ':' + '0'.repeat(32) + '::')]],
+  openssh_private_key_block: [['BEGIN*', run(OSSH_H + '\n')], ['BEGIN (A64)*', lead(OSSH_H + '\n', 'A'.repeat(64) + '\n')], ['(BEGIN A4)*', run(OSSH_H + '\nAAAA\n')]],
+  putty_private_key: [['header*', run(PPK_H)], ['header (x)*', lead(PPK_H, 'x\n')], ['header (Private-Lines: 1 A64)*', run(PPK_H + 'Private-Lines: 1\n' + 'A'.repeat(64) + '\n')]]
 }
 
 function bestOf(times: number, fn: () => void): number {

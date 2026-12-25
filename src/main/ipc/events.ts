@@ -1,5 +1,7 @@
 import { querySourceSessions, type SourceSessionRequest } from '../../core/source-sessions'
-import { prepareEventContent, describeEventContent, readEventContent, findEventContent, createContentAnchor, resolveContentAnchor, readContentForClipboard } from '../../core/evidence-content'
+import { prepareEventContent, describeEventContent, readEventContent, findEventContent, createContentAnchor, resolveContentAnchor, readContentForClipboard, previewSavedScan } from '../../core/evidence-content'
+import { commandsNamingArtifact } from '../../core/scan-output-flags'
+import type { ScanArtifactPreview } from '../../core/scan-preview'
 import { saveEventContent } from '../../core/saved-content-delivery'
 import { streamCompletion } from '../../core/stream-completion'
 import { clipboard, dialog } from 'electron'
@@ -112,6 +114,14 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   }
   ipcMain.handle('content:list', (_e, req: { projectId: string; eventId: string }) =>
     prepared(req?.projectId, req?.eventId, () => describeEventContent(req.projectId, req.eventId)))
+  // #176: a fact preview of an attached Nmap, ffuf or nuclei file, read from
+  // the verified copy; null when the file is none of those. Display only.
+  ipcMain.handle('content:scanPreview', (_e, req: { projectId: string; eventId: string }) =>
+    prepared(req?.projectId, req?.eventId, () => {
+      const read = previewSavedScan(req.projectId, req.eventId)
+      if (!read.ok || !read.value) return read as import('../../core/content-contract').ContentResult<ScanArtifactPreview | null>
+      return { ok: true as const, value: { preview: read.value, namedBy: commandsNamingArtifact(req.eventId) } }
+    }))
   ipcMain.handle('content:read', (_e, req: ContentReadRequest) =>
     prepared(req?.ref?.projectId, req?.ref?.eventId, () => readEventContent(req)))
   ipcMain.handle('content:find', (_e, req: ContentFindRequest) =>

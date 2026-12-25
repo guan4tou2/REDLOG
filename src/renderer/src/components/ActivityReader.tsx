@@ -195,11 +195,15 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
   const [chosen, setChosen] = useState<{ itemId: string; event: RedLogEvent } | null>(null)
   const current = chosen?.itemId === item.id ? chosen.event : null
   const deliveryId = current?.id ?? item.anchor.id
-  const delivery = useReadState(async () => ({
-    id: deliveryId,
-    state: (await window.redlog.delivery?.activitySelection?.(request.projectId, [deliveryId]))?.state
-  }), active, [request.projectId, deliveryId, deliveryRevision])
-  const state = delivery.state.value?.id === deliveryId ? delivery.state.value.state : undefined
+  const delivery = useReadState(async () => {
+    const status = await window.redlog.delivery?.activitySelection?.(request.projectId, [deliveryId])
+    return { id: deliveryId, state: status?.state, scopeThen: status?.scopeThen }
+  }, active, [request.projectId, deliveryId, deliveryRevision])
+  const read = delivery.state.value?.id === deliveryId ? delivery.state.value : undefined
+  const state = read?.state
+  // FR-117: a word when the scope at the time differs from the scope now.
+  const scopeThenLabel = read?.scopeThen === 'out-of-scope-then' ? t('activity.delivery.scopeThenOut')
+    : read?.scopeThen === 'unknown-then' ? t('activity.delivery.scopeThenUnknown') : null
   const stateLabel = state === 'deliver' ? t('activity.delivery.stateDeliver')
     : state === 'ask' ? t('activity.delivery.stateAsk')
       : state === 'out-of-scope' ? t('activity.delivery.stateOutOfScope')
@@ -230,7 +234,10 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
           <kbd aria-hidden className="ml-1 font-mono">Esc</kbd>
         </div>
       </div>
-      {stateLabel && <p data-testid="reader-delivery-state" className="mt-2 text-xs text-redlog-text-dim">{stateLabel}</p>}
+      {(stateLabel || scopeThenLabel) && <p className="mt-2 flex flex-wrap gap-x-3 text-xs text-redlog-text-dim">
+        {stateLabel && <span data-testid="reader-delivery-state">{stateLabel}</span>}
+        {scopeThenLabel && <span data-testid="reader-scope-then">{scopeThenLabel}</span>}
+      </p>}
       <div className="mt-2">
         <ActivityRowStatic item={item} filtering={filtering} place="reader" />
       </div>

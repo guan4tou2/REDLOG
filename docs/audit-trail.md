@@ -8,7 +8,7 @@ RedLog's timeline is designed to be **tamper-evident**, not tamper-proof. Anyone
 
 1. **Per-event SHA-256 hash chain** — every event's hash covers the previous event's hash. Any single-row edit invalidates every event after it.
 2. **Hourly OpenTimestamps anchoring** — the chain head is submitted to public Bitcoin-backed timestamp servers, so an auditor can prove the chain existed at that time from evidence that is not on the operator's machine.
-3. **Drift-detection events** — RedLog logs every observable state change of its own configuration and network posture (config edits, recording pauses, IP flips, VPN/DNS changes, scope violations, cleanup commands, pivot closures) as chained events, so a reviewer can distinguish "nothing happened" from "the rules were quietly changed".
+3. **Drift-detection events** — RedLog logs every observable state change of its own configuration and network posture (config edits, recording pauses, IP flips, VPN/DNS changes, scope violations, cleanup commands; pivot closures in projects recorded before 2026-12-25) as chained events, so a reviewer can distinguish "nothing happened" from "the rules were quietly changed".
 
 ## Layer 1: the SHA-256 hash chain
 
@@ -77,14 +77,14 @@ chain (layer 1 → layer 2 detection).
 | Event | Fires when | Why it matters for review |
 |---|---|---|
 | `system.recording_paused` / `recording_resumed` | Operator (or an agent) toggles recording | A 20-min timeline gap without a `recording_paused` = operator was idle. With one = the gap is authorized and dated. Since v0.9.5 pause genuinely suppresses capture, so these two rows are the *entire* record of what happened in between — they carry `source` (`ui` / `api` / `mcp`) alongside the usual `operator_id`, so a reviewer can tell an operator pausing from an agent pausing itself |
-| `system.config_changed` | Any security-relevant setting saved (scope warn-on-violation/targets/excludeTargets/scopeFile, IP whitelist/blacklist, engagement/operator id, deconfliction endpoint) — with a from→to diff | Silently turning scope warnings off or removing an IP from the blacklist leaves a chained record naming *when*, *by whom*, and *what changed* |
+| `system.config_changed` | Any security-relevant setting saved (scope warn-on-violation/targets/excludeTargets/scopeFile, IP whitelist/blacklist, engagement/operator id, deconfliction endpoint) — with a from→to diff. Also each scope version (`scope.effective`, Spec 077 FR-115): on the save that moved the effective scope (`basis: saved`), or on a row of its own when the scope on disk is not the last version on the chain at a project open, a save or an export plan (`basis: observed`) | Silently turning scope warnings off or removing an IP from the blacklist leaves a chained record naming *when*, *by whom*, and *what changed* |
 | `system.scope_violation` (own `scope` lane) | Command target falls outside allowed scope | Chained record of every action that RedLog itself flagged as out-of-scope |
 | `system.ip_transition` | External IP or safety state (safe/exposed/unknown) changes | VPN dropped mid-op, egress switched pool, IP flipped to EXPOSED — the moment is dated, not only shown in the HUD |
 | `system.opsec_state_changed` | VPN interfaces up/down, DNS resolvers, primary MAC, or hostname change (30 s poll) | Proves the tunnel was actually up during a given command, and catches DNS leaks / MAC randomization events |
-| `pivot` `subtype: closed` | A foreground pivot's `command_end` lands (duration ≥ 2 s) | Both ends of a tunnel appear in the audit trail, not only when it opened |
+| `pivot` `subtype: closed` | Legacy: no longer written from 2026-12-25 ([decision](records/2026-12-25/DECISIONS.md) §1). It was written when a foreground pivot's `command_end` landed (duration ≥ 2 s) | Older projects keep these rows and they verify as before. A tunnel's start and end are now read from its command's own rows, which are already in the chain |
 | `cleanup` events (own `cleanup` lane) | `history -c`, `journalctl --vacuum`, `wevtutil cl`, `shred`, `touch -t`, `chattr +i` detected in a shell command | NIST SP 800-86 mandates anti-forensics actions be tracked distinctly — buried in a shell row they can hide, on their own lane they can't |
 | `system.secret_revealed` | Reviewer clicked "Reveal" on an event with redaction spans (four-layer redaction, layer 3) | Raw secret bytes stay in the chain; a viewer who unmasks them leaves a chained record of *when*, *by whom*, and *which fields* — impossible to peek "silently" during review |
-| `system.sanitized` | `redlog-cli sanitize --confirm` wrote a masked copy for pre-delivery scrub (four-layer redaction, layer 4) | Bundle carries sanitized copies of the named fields; a bundle where a field looks masked without a matching `system.sanitized` event is detectably tampered |
+| `system.sanitized` | No longer written: the `sanitize` action was retired (Spec 077 T055). It recorded a manual replacement, which every export still applies | The replacement keeps a chained record of when it was made; a v5 bundle declares the delivered value in `system.redacted` |
 
 The `system.*` and `pivot.closed` events are best-effort — RedLog can't
 observe things it can't see (a tunnel closed on the remote side, a config
@@ -189,6 +189,7 @@ Ed25519 verifier when the optional `cryptography` package is unavailable.
 |---|---|---|
 | `events.jsonl` rows | their own hash, the previous row's hash, and the operator's Ed25519 signature | authenticated when signed |
 | `events.jsonl` stubs (v5) | the previous position's hash, and the next row's `prev_hash` (or the chain head and the seal) | the link only: a stub has no content to rehash and no signature |
+| `events.jsonl` redacted rows (v5) | their link, and each replaced leaf against the digest the export's `system.redacted` row declared | the link and the declared values only: the replaced bytes are not the chain's |
 | `kinds.json`, `intervals.jsonl` (v5) | their `sha256` in the manifest, under the seal | interpretation rebuilt from the delivered rows, not evidence |
 | screenshots | `data.sha256` of the `screenshot` event that captured it | authenticated (the event is signed) |
 | casts, each segment | `castSegments[].sha256` of the terminal's `session_end` (older recordings: `castSha256`) | authenticated |
@@ -216,11 +217,12 @@ recomputable by anyone holding the bundle. A file is reported as one of:
   reported but cannot fail — that version had no way to declare one.
 - **differs** — the bytes are not what the event recorded. Always a failure.
 
-Layer-4 sanitizing and scope masking change **rows**, never attachment bytes:
-a masked row (its bodies, `params`, header, cookie and query values replaced by
-the marker) is listed in `evidence.transformedEventIds`, its body references
-are dropped (so the body is not referenced and not shipped), and screenshots
-of out-of-scope targets are left out and declared. No attachment is ever
+Delivery masking changes **rows**, never attachment bytes: a masked row (its
+bodies, `params`, header, cookie and query values replaced by the marker) is
+declared in `system.redacted` (v5) or listed in `evidence.transformedEventIds`
+(v4), a replaced body is inlined masked and its reference dropped (so the body
+is not shipped), and screenshots of out-of-scope targets are left out and
+declared. No attachment is ever
 substituted by policy, so there is nothing for the verifier to excuse.
 
 ### Export seal (bundle version 4)
@@ -235,7 +237,7 @@ row written by the exporting app for this export. Its `data`:
 | `events.count`, `events.headHash` | how many rows precede it in `events.jsonl` and the last one's hash |
 | `events.bytes`, `events.sha256` | the exact bytes of `events.jsonl` before the seal line |
 | `manifestSha256` | sha256 of the canonical JSON (keys sorted, as the chain hashes rows) of `manifest.json` **without** its `seal` block and **without** the `events.jsonl` entry of `files` |
-| `delivery` (optional) | the delivery record (Spec 077 FR-113): what the export was worked out from (`basis`) and what left and what was held back (`result`). Every bundle carries it, with `v` 1, `format` `bundle` and the seal's own `exportId`: one the Export menu plans with `destination` `folder`, the direct bundle of `POST /api/export/bundle` (and `redlog-cli export bundle`, which calls it) with `api`. A verifier that does not understand `delivery.v` does not check the seal; one that finds another `exportId` or format in it reports a seal mismatch |
+| `delivery` (optional) | the delivery record (Spec 077 FR-113): what the export was worked out from (`basis`) and what left and what was held back (`result`). Every bundle carries it, with `v` 1, `format` `bundle` and the seal's own `exportId`: one the Export menu plans with `destination` `folder`, the direct bundle of `POST /api/export/bundle` (and `redlog-cli export bundle`, which calls it) with `api`. `basis.scopeVersion` is `{ id, scopeHash }`: the `system.config_changed` row whose `scope.effective` was in force at `basis.chainHead`, and that scope's hash (not the row's chain hash); a bundle made before scope versions carries `null`. `basis.scopeBasis` is `current` or `at-event` (Spec 077 FR-118: the scope now, or each row's scope at the time); a bundle made before it has none, and was `current`. A verifier that does not understand `delivery.v` does not check the seal; one that finds another `exportId` or format in it reports a seal mismatch |
 
 **Circularity.** The seal is inside the bundle it describes, so it cannot
 commit to the two things written after it: its own line in `events.jsonl`, and
@@ -302,8 +304,45 @@ Both verifiers check each stub's link, compare the stubs with the manifest
 
 and, for a filtered bundle, the line that says it is not the complete original
 chain. Both keep verifying versions 1 to 4. The app writes version 5 unless
-the export is a narrowed selection or a delivered row carries a manual
-replacement; those are still written as version 4.
+the export is a narrowed selection; that is still written as version 4, with
+its masked rows listed in `evidence.transformedEventIds`.
+
+### Redacted rows (bundle version 5)
+
+A delivered row is masked the way every export format masks it (Spec 077
+FR-051): the operator's manual replacements first, then the current policy over
+every string leaf, with bodies saved as text read in. A replaced body is
+delivered inline, masked, and its reference is dropped, so the stored body is
+not shipped.
+
+What a masked row delivers that its hash does not cover is declared on the
+chain (FR-053). After the export boundary and before the seal, the export writes
+a chained, signed `system.redacted` row, the line just before the seal:
+
+| Field | Says |
+|---|---|
+| `exportId` | this export, as the seal |
+| `policyVersion` | the first 12 hex characters of the sha256 of the built-in rules |
+| `replacements[]` | `{event, field, sha256}` for each delivered leaf that is not the chain's: `field` is a JSON Pointer (RFC 6901) from the row's `data`, `sha256` the digest of the delivered string's UTF-8 bytes, or `null` for a member that was removed |
+
+Like the seal it is exempt from linking to the row before it, and the seal's
+`events.sha256` covers its line; `events.count`, `events.headHash` and
+`manifest.chainHead` stay the boundary's. `manifest.redacted.rows` counts the
+rows it names, both tiers.
+
+For a row it names, both verifiers check the link, do not recompute its hash
+or check its signature, and require every declared leaf to be there with that
+digest (exit 1 otherwise). They print:
+
+    N rows redacted by policy <policyVersion>; their content cannot be checked against the chain
+
+What this shows: the row was there, at that position, not swapped for another,
+and what was delivered in place of each value is what the export declared. It
+cannot show that the fields not replaced equal the original (plan D9).
+
+`manifest.unredactable` lists the files carried as captured that the mask could
+not read: screenshots, recordings, bodies stored as bytes, and added artifacts.
+They are never called redacted.
 
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown
@@ -323,6 +362,49 @@ a top-level manifest field it does not know, or a seal with an unknown
 Reportable outcomes take precedence in this order: 1, 4, 5, 2, 3.
 `--hash-only` also relaxes unsigned rows and missing keys. The app still
 reports missing signer keys as `failed` and unsupported formats as `malformed`. In a signed bundle, unreadable `operators.json` prevents authentication and exits 1.
+
+**An operator whose key changed (Spec 073 FR-039).** One operator id can sign
+with more than one key over a chain, for example after a project is restored on
+another computer. The chain is the only authority for a change: a chained
+`system:signing_key_added` row of that operator, signed by the new key, naming
+the previous key (`previousPublicKey`), the new key and its SHA-256
+`fingerprint`, a `reason`, and an `endorsement`. The endorsement is the previous
+key's signature over `redlog-signing-key-handoff/1`, the operator id, both keys
+and the `prev_hash` the change row links to, each on its own line; it is null
+when the previous key is not at hand, which is always the case for a restore on
+another computer. Every verifier starts each operator at its first key and moves
+it only at such a row, which is checked against the key it starts and, when
+endorsed, the key it ends. `operators.json` then lists, besides `signerPubKey`
+(the current key), `signerKeys`: every key with its period in milliseconds of
+`created_at` (`validFrom` inclusive, `validUntil` exclusive, `null` open), in
+chain order, contiguous, open at both ends, each bound a plain JSON integer.
+This list, and the `operator_keys` table in the project database, is a cache of
+the change rows and must equal them exactly: a period added, moved or dropped,
+or a key swapped, fails the check, so the list cannot vouch for a key. A
+malformed `signerKeys` fails the bundle, `--hash-only` included. A change the
+previous key did not endorse is not a single-key bundle: both verifiers print a
+`Key change` line with its time and the new key's fingerprint and the number of
+rows signed by that key, and exit 6 (`keyChangeUnendorsed`) when nothing else
+failed; `--hash-only` accepts it. Anyone who can write the chain and holds some
+key can append such a change, so compare the new fingerprint with the operator
+out of band, as for any key. A key-change row is read for what it says, so
+delivery always sends it and never rewrites it, whatever a mark, a rule, the
+scope or the masking policy says; it holds public keys, a fingerprint, the
+endorsement, the reason and the receiver's stamp, and nothing of the evidence.
+That holds only for a row with exactly those fields, each in the one form the
+app writes (32-byte base64 keys, the new key's SHA-256, a 64-byte base64
+endorsement or null, the app's own receiver stamp), and a reason from a closed
+list (today `restore-other-computer`); both verifiers fail a key-change row
+with any other field or reason, and delivery treats it as any other row. No
+outside writer (API or spool) may post a `system` row of this kind. A key-change
+row that arrives redacted or transformed fails the check. A change back to a key
+the operator used before is reported as one, with the time that key was last
+used until: whoever still holds the retired key could also write it. A project
+whose restore left a change pending is not opened when the change row cannot be
+written (this computer holds another key, or the write fails), so no row is
+signed before it. An operator with
+one key, which is every bundle from before this, has no change row and no
+`signerKeys`, and its `signerPubKey` checks every row, as before.
 
 ### The app's own walk (the Evidence page's Verify)
 

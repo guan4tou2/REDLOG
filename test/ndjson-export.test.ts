@@ -3,7 +3,7 @@ import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { operatorPiiReplacements } from '../src/core/operator-pii'
+import { operatorPiiReplacements } from '../src/core/delivery/pii'
 
 // The operator-PII scrub is pure given explicit identifiers — test it without a
 // DB so it's deterministic regardless of the machine the suite runs on.
@@ -93,7 +93,7 @@ describeDB('ndjson-export — eventsToNdjson', () => {
     const secret = events.insertEvent('shell', { subtype: 'command_end', command: 'cat k', stdout: 'plain-secret-text' }, { operatorId })!
     const other = events.insertEvent('scanner', { subtype: 'http_request_start', url: 'https://other.test/', request_body: 'payload' }, { operatorId, targetId: 'other.test' })!
     dbIndex.getDB().prepare(
-      `INSERT INTO sanitized_events (source_event_id, field, sanitized_value, replacement_sha256, created_at, sanitized_event_id)
+      `INSERT INTO delivery_replacements (event_id, field, value, value_sha256, created_at, audit_event_id)
        VALUES (?, 'stdout', '[redacted]', 'x', 1, ?)`
     ).run(secret.id, other.id)
     const all = events.queryEvents({ limit: -1 })

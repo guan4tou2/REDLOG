@@ -111,9 +111,13 @@ const defaults = {
     family: 'traffic', lane: 'scanner', labelKey: 'pcap', role: 'effect', tier: 'logged', action: 'network',
     reader: 'packet-flow', writers: ['pcap-agent', 'legacy'],
   },
+  // Decision 2026-12-25 §1 (#176): ingest no longer derives pivot rows; the
+  // tunnels a command opens are read from the command rows for display. The
+  // rows older projects hold stay readable and verifiable.
   pivot: {
     family: 'signals', lane: 'pivot', labelKey: 'timeline.pivot', role: 'annotation', action: 'other',
-    cause: 'derived', writers: ['derived'], annotation: 'cause',
+    cause: 'derived', writers: ['legacy'], annotation: 'cause',
+    legacy: { lastWrittenIn: '0.20.0-rc.3', reason: 'Replaced by tunnels read from the command rows (decision 2026-12-25 §1).' },
   },
   process: {
     family: 'commands', lane: 'process', labelKey: 'timeline.process', role: 'effect', tier: 'logged',
@@ -399,10 +403,14 @@ export const KINDS = [
     writers: ['legacy'],
     legacy: { lastWrittenIn: null, reason: 'FR-007 keeps old plugin heartbeats on the legacy ingress.' },
   }),
+  kind('system:redacted', defaults.system),
   kind('system:recording_paused', defaults.system, { role: 'state', shape: 'start', delivery: { summary: 'pause' } }),
   kind('system:recording_resumed', defaults.system, { role: 'state', shape: 'end' }),
   kind('system:retention_pruned_logged', defaults.system, { appliesRange: { from: 'applies_from', to: 'applies_to' } }),
-  kind('system:sanitized', defaults.system, { appliesRange: { from: 'applies_from', to: 'applies_to' } }),
+  kind('system:sanitized', defaults.system, {
+    writers: ['legacy'], appliesRange: { from: 'applies_from', to: 'applies_to' },
+    legacy: { lastWrittenIn: '0.20.0-rc.3', reason: 'The sanitize action was retired (Spec 077 T055); its replacements are applied from delivery_replacements.' },
+  }),
   kind('system:scope_cleared', defaults.system, { family: 'signals', lane: 'scope', invalidates: ['scope'] }),
   kind('system:scope_recomputed', defaults.system, { family: 'signals', lane: 'scope', invalidates: ['scope'] }),
   kind('system:scope_violation', defaults.system, {
@@ -413,6 +421,7 @@ export const KINDS = [
   kind('system:screenshot_evicted', defaults.system, { badges: ['evidence'] }),
   kind('system:screenshot_pruned', defaults.system, { badges: ['evidence'] }),
   kind('system:session_start', defaults.system, { role: 'state', shape: 'start', housekeeping: 'always' }),
+  kind('system:signing_key_added', defaults.system),
   kind('system:update_completed', defaults.system),
   kind('system:update_not_applied', defaults.system),
   kind('system:update_pending', defaults.system),

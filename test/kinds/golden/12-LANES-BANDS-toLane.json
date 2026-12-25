@@ -248,35 +248,35 @@
    "band": "traffic",
    "lane": "scanner"
   },
-  "pivot:agent_connect": {
+  "pivot:agent_connect#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:closed": {
+  "pivot:closed#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:interactive": {
+  "pivot:interactive#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:port_forward": {
+  "pivot:port_forward#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:proxied": {
+  "pivot:proxied#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:route_add": {
+  "pivot:route_add#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:socks_up": {
+  "pivot:socks_up#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
-  "pivot:tunnel_start": {
+  "pivot:tunnel_start#legacy": {
    "band": "traffic",
    "lane": "pivot"
   },
@@ -652,11 +652,15 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:redacted": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:retention_pruned_logged": {
    "band": "signals",
    "lane": "system"
   },
-  "system:sanitized": {
+  "system:sanitized#legacy": {
    "band": "signals",
    "lane": "system"
   },
@@ -693,6 +697,10 @@
    "lane": "system"
   },
   "system:session_start#api": {
+   "band": "signals",
+   "lane": "system"
+  },
+  "system:signing_key_added": {
    "band": "signals",
    "lane": "system"
   },

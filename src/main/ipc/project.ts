@@ -1,25 +1,68 @@
-import type { IpcMain } from 'electron'
+import { dialog, type BrowserWindow, type IpcMain } from 'electron'
 import type { ProjectRuntime } from '../../core/project-runtime'
 import type { ConfigStore } from '../config-store'
-import { loadConfig, mergeInitialConfig, type RedLogConfig } from '../../core/config'
+import { loadConfig, mergeInitialConfig, readProjectIdentity, type RedLogConfig } from '../../core/config'
+import { backupProject, restoreBackup, type BackupResult, type RestoreResult } from '../../core/project-backup'
+import { recoverProject, type RecoverResult } from '../../core/project-recover'
+import { generateOperatorKeyPair, readOperatorPublicKey } from '../../core/signing'
 import {
   listProjects, listProjectEntries, projectsRoot, summarizeProjectScopes, inheritableFromLatest, createProject, openProject, deleteProject, renameProject,
+  archiveProject, unarchiveProject, adoptRestoredProject,
   canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, type ProjectMeta
 } from '../../core/project-manager'
 import { availableProjectBytes } from '../project-storage'
+const availableBytes = availableProjectBytes
+import { dbReadOnly, type OpenOptions } from '../../core/db/index'
+import { isProjectArchived } from '../../core/project-archive'
+import { checkProjectDatabase, type CheckOutcome, type CheckPhase } from '../services/integrity-service'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const appVersion = (): string => typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'
 
 /** What the project handlers need from index.ts: the runtime that holds the
  *  open project, the config store, and the open/close sequence. */
 export interface ProjectIpcDeps {
   runtime: Pick<ProjectRuntime, 'current' | 'project' | 'renameProject'>
   configStore: Pick<ConfigStore, 'commit'>
-  startProject: (project: ProjectMeta) => void
+  startProject: (project: ProjectMeta, options?: OpenOptions) => void
   stopProject: () => void
+  getMainWindow: () => BrowserWindow | null
+  /** e2e only: the integrity worker pauses this long before each phase. */
+  integrityHoldMs?: number
+}
+
+/** What the picker shows while the open waits for the check. */
+export type OpenCheckProgress = { id: string; phase: CheckPhase; bytes: number }
+
+function databaseBytes(projectDir: string): number {
+  let total = 0
+  for (const name of ['timeline.db', 'timeline.db-wal']) {
+    try { total += fs.statSync(path.join(projectDir, name)).size } catch { /* not there */ }
+  }
+  return total
+}
+
+async function pickFolder(win: BrowserWindow | null, create: boolean): Promise<string | null> {
+  const options = { properties: create ? ['openDirectory' as const, 'createDirectory' as const] : ['openDirectory' as const] }
+  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+}
+
+/** The engagement each listed project records; a config that cannot be read
+ *  counts as its project id, which is what an open would use for one without. */
+function engagementInUse(engagementId: string): boolean {
+  return listProjectEntries().some((p) => {
+    try { return readProjectIdentity(p.path).engagementId === engagementId } catch { return p.id === engagementId }
+  })
 }
 
 // #179: moved out of src/main/index.ts unchanged.
 export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void {
-  const { runtime, configStore, startProject, stopProject } = deps
+  const { runtime, configStore, startProject, stopProject, getMainWindow } = deps
+  // Spec 073 FR-039a: the check of the open that is waiting for it. A second
+  // open, or Cancel, ends it; the open it belonged to is then not made.
+  let pendingCheck: AbortController | null = null
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
   ipcMain.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
@@ -42,16 +85,88 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
     startProject(project)
     return project
   })
-  ipcMain.handle('project:open', (_e, id: string) => {
+  ipcMain.handle('project:open', async (_e, id: string) => {
+    const entry = listProjectEntries().find((p) => p.id === id)
+    if (!entry) return null
+    // Spec 073 FR-039a: the check runs in the integrity worker, and the open
+    // waits for it; until it passes nothing reads or writes the database and
+    // the API, hooks and capture of this project do not start. The open
+    // project, if any, keeps running meanwhile. Reopening the open project
+    // checks in-process: its database is in use here.
+    let outcome: CheckOutcome = { kind: 'unavailable', reason: 'the project is open' }
+    if (runtime.project()?.id !== id) {
+      pendingCheck?.abort()
+      const controller = new AbortController()
+      pendingCheck = controller
+      const bytes = databaseBytes(entry.path)
+      const progress = (phase: CheckPhase): void => {
+        const win = getMainWindow()
+        if (win && !win.isDestroyed()) win.webContents.send('project:openCheck', { id, phase, bytes } satisfies OpenCheckProgress)
+      }
+      try {
+        outcome = await checkProjectDatabase(
+          { projectDir: entry.path, readOnly: isProjectArchived(entry.path), holdMs: deps.integrityHoldMs ?? 0 },
+          { signal: controller.signal, onPhase: progress }
+        )
+      } finally {
+        if (pendingCheck === controller) pendingCheck = null
+      }
+    }
+    if (outcome.kind === 'cancelled') return { cancelled: true as const, repaired: outcome.repaired }
+    if (outcome.kind === 'refused') throw new Error(outcome.message)
+    if (outcome.kind === 'unavailable' && outcome.reason !== 'the project is open') console.warn(`[project] integrity worker unavailable, checking in-process: ${outcome.reason}`)
     const project = openProject(id)
     if (!project) return null
-    startProject(project)
-    return project
+    startProject(project, { checked: outcome.kind === 'passed' })
+    return { ...project, readOnly: dbReadOnly() }
+  })
+  ipcMain.handle('project:cancelOpen', () => {
+    if (!pendingCheck) return false
+    pendingCheck.abort()
+    return true
   })
   // Never the open project: its database, casts and API token are in use, and
   // the API answered 401 once the folder went. The picker deletes from the
   // closed state; `false` is the refusal it already reports.
   ipcMain.handle('project:delete', (_e, id: string) => deleteProject(id, runtime.project()?.id))
+  // Spec 073 FR-031: only a project that is not open, and only from the picker,
+  // which is on screen only while none is. Null is the refusal.
+  ipcMain.handle('project:archive', (_e, id: string) => runtime.current() ? null : archiveProject(id, runtime.project()?.id, appVersion()))
+  ipcMain.handle('project:unarchive', (_e, id: string) => runtime.current() ? null : unarchiveProject(id, runtime.project()?.id, appVersion()))
+  // Spec 073 FR-038, FR-039 (owner, 2026-12-25). A backup only of a project
+  // that is not open; a restore only into a new folder. Both pick their folder
+  // here, so the renderer never names a path.
+  ipcMain.handle('project:backup', async (_e, id: string): Promise<BackupResult | { ok: false; reason: 'open' | 'unknown' | 'cancelled' }> => {
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    const project = listProjectEntries().find((p) => p.id === id)
+    if (!project) return { ok: false, reason: 'unknown' }
+    const dest = await pickFolder(getMainWindow(), true)
+    if (!dest) return { ok: false, reason: 'cancelled' }
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    return backupProject(project.path, project, dest, { appVersion: appVersion(), availableBytes })
+  })
+  // Spec 073 FR-039a (owner, 2026-12-25): the readable rows of a project that
+  // is not open, into a new folder with a report. The original is only read.
+  ipcMain.handle('project:recover', async (_e, id: string): Promise<RecoverResult | { ok: false; reason: 'open' | 'unknown' | 'cancelled' }> => {
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    const project = listProjectEntries().find((p) => p.id === id)
+    if (!project) return { ok: false, reason: 'unknown' }
+    const dest = await pickFolder(getMainWindow(), true)
+    if (!dest) return { ok: false, reason: 'cancelled' }
+    if (runtime.project()?.id === id) return { ok: false, reason: 'open' }
+    return recoverProject(project.path, project, dest, { appVersion: appVersion(), availableBytes })
+  })
+  ipcMain.handle('project:restore', async (): Promise<RestoreResult | { ok: false; reason: 'cancelled' }> => {
+    const from = await pickFolder(getMainWindow(), false)
+    if (!from) return { ok: false, reason: 'cancelled' }
+    const restored = await restoreBackup(from, {
+      projectsRoot: projectsRoot(), engagementInUse, readIdentity: readProjectIdentity,
+      localPublicKey: readOperatorPublicKey, createLocalKey: (id) => generateOperatorKeyPair(id).publicKey, availableBytes
+    })
+    if (!restored.ok) return restored
+    const listed = adoptRestoredProject(restored.project)
+    return listed ? restored : { ok: false, reason: 'failed', detail: 'the restored folder could not be listed' }
+  })
   ipcMain.handle('project:rename', (_e, id: string, name: string) => {
     const updated = renameProject(id, name)
     // Keep the open project's name in sync if it is the one renamed — the
@@ -65,7 +180,7 @@ export function registerProjectIpc(ipcMain: IpcMain, deps: ProjectIpcDeps): void
   })
   ipcMain.handle('project:active', () => {
     const project = runtime.project()
-    return project ? { id: project.id, name: project.name, createdAt: project.createdAt } : null
+    return project ? { id: project.id, name: project.name, createdAt: project.createdAt, readOnly: dbReadOnly() } : null
   })
   ipcMain.handle('project:close', () => {
     if (runtime.current()) stopProject()

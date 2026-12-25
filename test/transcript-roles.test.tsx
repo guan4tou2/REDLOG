@@ -53,6 +53,8 @@ describe('Transcript: who said what (#15)', () => {
     install(conversation)
     render(<TranscriptView reading="ai" />)
     await screen.findByText('enumerate the host')
+    // Thinking is a row of its own only in the full transcript (the default hides it).
+    fireEvent.click(screen.getByTestId('transcript-mode-full'))
     expect(within(row('u1')).getByTestId('transcript-label').textContent).toBe('timeline.detail.agentUser')
     expect(within(row('a1')).getByTestId('transcript-label').textContent).toBe('timeline.detail.agentAssistant')
     expect(within(row('th1')).getByTestId('transcript-label').textContent).toBe('timeline.detail.agentThinking')
@@ -67,6 +69,7 @@ describe('Transcript: who said what (#15)', () => {
     install(conversation)
     render(<TranscriptView reading="ai" />)
     await screen.findByText('SSH is open.')
+    fireEvent.click(screen.getByTestId('transcript-mode-full'))
     expect(screen.queryByText(/PRIVATE_REASONING/)).toBeNull()
     const thinking = row('th1')
     expect(within(thinking).getByTestId('transcript-meta').textContent).toBe(`transcript.chars:${'PRIVATE_REASONING about which scan to run'.length}`)

@@ -21,8 +21,8 @@ test('picker · Tab contrast across the list', async ({ page }, info) => {
   await page.setViewportSize({ width: 800, height: 500 })
   await open(page, 'view=picker&lang=zh-TW')
   await expect(page.getByRole('option')).toHaveCount(3)
-  // New, search, selected name and its actions.
-  expect(await measureFocus(page, info)).toHaveLength(4)
+  // New, search, selected name, its actions, and Restore from backup.
+  expect(await measureFocus(page, info)).toHaveLength(5)
 })
 
 for (const lang of ['zh-TW', 'en']) {
@@ -232,13 +232,16 @@ test('picker · returns to the open row even after recent projects reorder', asy
       const row = el.querySelector('[aria-posinset="200"]')
       return !!row && row.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1
     })).toBe(true)
-    const before = await list.evaluate(el => el.scrollTop)
     await last.click()
     await button(page, 'Back').click()
     await expect(last).toBeFocused()
     await expect(last).toBeInViewport({ ratio: 1 })
     await expect(last.locator('..')).toHaveAttribute('aria-posinset', order ? '1' : '200')
-    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeCloseTo(order ? 0 : before, 0)
+    // Back at the end of the list, measured on the list as it is now. The
+    // test used to compare with a scrollTop read before the click; on macOS
+    // CI the two differed by 30px (#262, twice) while the row was focused and
+    // fully in view, most likely because the end moved after that read.
+    await expect.poll(() => list.evaluate((el, top) => top ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop, !!order)).toBeLessThanOrEqual(1)
     await expect(page.getByRole('searchbox')).toHaveValue('')
   }
 })
@@ -251,9 +254,21 @@ test('picker · context shortcut, Escape, focus and outside dismissal', async ({
   await name.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem').first()).toBeFocused()
-  await page.keyboard.press('ArrowDown')
+  // Rename, Archive, Back up, Recover into a copy, Delete (last, apart from
+  // the others): ArrowDown walks them in order and wraps.
+  const items = menu.getByRole('menuitem')
+  await expect(items).toHaveText(['重新命名F2', '封存', '備份…', '復原到副本…', '刪除專案'])
+  const count = await items.count()
+  for (let i = 1; i < count; i++) {
+    await page.keyboard.press('ArrowDown')
+    await expect(items.nth(i)).toBeFocused()
+  }
   await expect(menu.getByRole('menuitem').last()).toBeFocused()
   await expect(menu.getByRole('menuitem').last()).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('ArrowDown')
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(menu.getByRole('menuitem').last()).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(button(page, 'Summer 的操作')).toBeFocused()
   await name.click({ button: 'right' })

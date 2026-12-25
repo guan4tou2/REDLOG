@@ -37,6 +37,7 @@
 
 import { activityClassification, operationKey } from '../activity-projection'
 import type { JudgingData } from './judging-row'
+import { KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
 
 // plan.md 「資料形狀」. Closed union.
 export type Selector =
@@ -239,6 +240,17 @@ export function isMarkerOrSystem(row: SelectorRow): boolean {
  *  that carries this subtype is not a mark. */
 export function isDeliveryMark(row: SelectorRow): boolean {
   return isSystemRow(row) && row.data.subtype === 'delivery_mark'
+}
+
+/** Spec 073 FR-039: a signing-key change. Every verifier moves the operator's
+ *  key only at this row and reads it for what it says, so it is delivered
+ *  whatever a mark, a rule or the scope would decide, and nothing rewrites it
+ *  (`deliver.ts` maskDeliveredRow, `redact.ts` KIND_SUBTREE_ROOT_KEYS). It
+ *  carries public keys, a fingerprint, a signature and a reason, no evidence;
+ *  a row with any other field, or a reason no verifier knows, is not one. */
+export function isSigningKeyChange(row: SelectorRow): boolean {
+  return isSystemRow(row) && row.data.subtype === KEY_CHANGE_SUBTYPE
+    && keyChangeShapeProblem(row.data as Record<string, unknown>) === null
 }
 
 /** Rule-change audit rows and marks accompany the evidence they describe. */

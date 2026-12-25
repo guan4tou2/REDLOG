@@ -42,7 +42,13 @@ const SAMPLES: Record<SecretShapeId, string> = {
   named_secret_value: 'apikey = "longsecretvalue123"',
   database_url: 'mongodb://cluster.local/db',
   shadow_entry: 'root:$6$xyz$hash:19000:0:99999:7:::',
-  basic_auth_header: cat('Authorization: Bas', 'ic ', Buffer.from('admin:' + 'pass').toString('base64'))
+  basic_auth_header: cat('Authorization: Bas', 'ic ', Buffer.from('admin:' + 'pass').toString('base64')),
+  ntlmv2_response: cat('alice::CORP:', '1'.repeat(16), ':', 'a'.repeat(32), ':', '0101', '0'.repeat(60)),
+  kerberos_tgs_hash: cat('$krb5', 'tgs$23$*svc$CORP.LOCAL$http/web*$', 'b'.repeat(32), '$', 'c'.repeat(80)),
+  kerberos_asrep_hash: cat('$krb5', 'asrep$23$bob@CORP.LOCAL:', 'd'.repeat(32), '$', 'e'.repeat(80)),
+  sam_ntds_line: cat('Administrator:500:', 'aad3b435b51404eeaad3b435b51404ee', ':', 'f'.repeat(32), ':::'),
+  openssh_private_key_block: cat('-----BEGIN OPENSSH PRIV', 'ATE KEY-----\n', 'A'.repeat(70), '\n-----END OPENSSH PRIV', 'ATE KEY-----'),
+  putty_private_key: cat('PuTTY-User-Key', '-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 1\n', 'B'.repeat(44))
 }
 
 describe('the secret shape table', () => {

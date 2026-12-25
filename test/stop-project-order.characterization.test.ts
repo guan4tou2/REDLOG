@@ -89,6 +89,10 @@ describe('project close and open order, as it is today (Spec 073 T004)', () => {
     expect(at('  apply.step agentTailer')).toBeLessThan(at('configureApi('))
     expect(at('configureApi(')).toBeLessThan(at('onApiProjectOpen('))
     expect(at('writeSpoolIdentity(')).toBeGreaterThan(at('onApiProjectOpen('))
+    // The open's scope version is signed: it is written once the API has
+    // registered the primary operator and made its key (Spec 077 FR-115; #244's
+    // install-smoke found it unsigned when it ran before).
+    expect(at('observeEffectiveScope(')).toBeGreaterThan(at('onApiProjectOpen('))
     expect(calls.at(-1)).toBe('projectRuntime.activate(<projectRuntime.begin()>)')
   })
 
@@ -101,6 +105,31 @@ describe('project close and open order, as it is today (Spec 073 T004)', () => {
     const between = source.slice(from, to)
     expect(between).toMatch(/try \{[\s\S]*carryOverDoNotExport\([\s\S]*\} catch \([a-zA-Z]+\) \{[\s\S]*noteDbError\('delivery-carry-over'/)
     expect(between).not.toContain('throw')
+  })
+
+  // Spec 073 FR-039 (third review of #260): a restored project's signing-key
+  // change is the first row the open can write. Before it run only steps that
+  // write no row (the DB opens and binds; none of these signs or ingests), and
+  // when it fails nothing after it runs but the stop.
+  it('nothing that can write a row runs before applyRestoredKeyChange, and a failed change stops the open there', () => {
+    for (const platform of ['linux', 'darwin']) {
+      const calls = open(platform)
+      const at = calls.findIndex((c) => c.startsWith('applyRestoredKeyChange('))
+      expect(calls.slice(0, at).map((c) => c.slice(0, c.indexOf('(')))).toEqual([
+        'getProjectPath', 'isProjectArchived', 'prepareOpenConfig', 'projectRuntime.current', 'projectRuntime.begin',
+        'initDB', 'restrictProjectDirs', 'bindDBEngagement'
+      ])
+    }
+    const h = makeHarness({
+      platform: 'linux',
+      initial: { overlayWindow: null, tray: '@double', recomputeTimer: null, recomputePending: null },
+      overrides: { applyRestoredKeyChange: () => { throw new Error('[signing-key-change] key-mismatch: test') } }
+    })
+    expect(() => h.startProject({ id: 'p' })).toThrow('[signing-key-change] key-mismatch')
+    const calls = h.trace.calls
+    const at = calls.findIndex((c) => c.startsWith('applyRestoredKeyChange('))
+    // The same stop a project opened without a HUD gets.
+    expect(calls.slice(at + 1)).toEqual(stop({ overlayWindow: null }))
   })
 
   it('the open sequence hooks run at the places OPEN_SEQUENCE gives them', () => {

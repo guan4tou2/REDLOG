@@ -254,7 +254,17 @@ sqlite.describe('rows written before Spec 071', () => {
           : committed.map((line) => (scopeMasked(line) ? asRecorded.get(String((JSON.parse(line) as { id: string }).id)) ?? line : line))
         if (name === 'projection') expect(committed.filter(scopeMasked).length, 'the committed projection has masked rows to compare').toBeGreaterThan(0)
         if (name === 'complete' && file === 'events.jsonl') expect(want.filter((l, i) => l !== committed[i])).toHaveLength(1)
-        const differ = want.filter((line) => now.get(String((JSON.parse(line) as { id: string }).id)) !== line)
+        // A row the export masks (Spec 077 FR-051) is declared, leaf by leaf,
+        // in the export's `system.redacted` row; both verifiers hold it to that
+        // declaration. Every other old line is held to its bytes.
+        const redaction = jsonl(path.join(name === 'complete' ? complete : projection, 'events.jsonl'))
+          .map((line) => JSON.parse(line) as { agent_type: string; data: string })
+          .find((row) => row.agent_type === 'system' && (JSON.parse(row.data) as { subtype?: string }).subtype === 'redacted')
+        const redacted = new Set(redaction ? (JSON.parse(redaction.data) as { replacements: Array<{ event: string }> }).replacements.map((r) => r.event) : [])
+        const differ = want.filter((line) => {
+          const id = String((JSON.parse(line) as { id: string }).id)
+          return now.get(id) !== line && !(redacted.has(id) && now.has(id))
+        })
         expect(differ, `${differ.length} of ${committed.length} old lines differ or are missing`).toEqual([])
       })
     }

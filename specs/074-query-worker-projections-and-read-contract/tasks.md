@@ -82,6 +82,7 @@
 - [ ] T052 [US3] `terminal_targets` 投影契約：071 T024 建表後，納入登記表與等價測試；舊專案的回填由 `heavy` 計算、`tt-backfill` 訊息交給主行程以小交易寫入；完成時通知寫入路徑開始套用 `terminal-last`。先 RED：回填期間寫入的列為 `target_via: "none"`，回填完成後新列為 `terminal-last`，已寫入的列不變（071 FR-010）。
   > **Superseded（2026-11-15，DECISIONS 2026-11-15 §7）**：不做。`terminal_targets` 表不建，沒有這個投影，也沒有回填（071 FR-010）。
 - [ ] T053 [US3] HUD 與 `pivots:getActive` 改讀 `intervals` 的 tunnel，移除 `active-pivots.ts` 的 30 分鐘猜測；呈現仍為「偵測於」（UX-005）。
+  > **修訂（2026-12-25，[決策](../../docs/records/2026-12-25/DECISIONS.md) §1）**：通道區間不進 `intervals` 投影。`pivots:getActive` 改從最近 30 分鐘的 `shell:command_start` 以 `src/core/tunnel-command.ts` 讀出通道，並以同一指令的 `command_end` 結束前景工具。30 分鐘視窗保留，因為它是送到背景的工具唯一的上限；這類列標示「未記錄結束」。
 - [ ] T054 [P] 等價測試擴充到 `intervals`、`cause_counts`（SC-004）。
 - [ ] T055 [P] [real shell] 真實 zsh hook 與 mitmproxy：`ffuf … &` 加前景指令、暫停一分鐘、`ssh -L` tunnel；以 `stateAt` 與 `cause_counts` 讀回，與資料庫查詢對照。
 - [ ] T056 [US3] （修訂 E1）FR-049：`intervals` 的 `rebuild` 對任意一組列執行。先 RED：`test/intervals-subset.test.ts`：(a) 以 in-memory 資料庫對一個子集執行，不呼叫 `getDB`／`getReadonlyDB`、不開 `derived.db`（以替身斷言）；(b) 起點不在子集中的區間產生 `start_id = null` 的一行而不丟錯；終點不在子集中的區間 `end_basis = open`；(c) 對全部列執行的結果與 `derived.db` 的 `intervals` 表相同（等價測試的一組）。072 T064 依賴本任務。已驗證記憶體內的子集重建與完整、分批結果一致，待串接 `derived.db` 後補實際衍生表等價測試。

@@ -95,14 +95,18 @@
 
 ## Phase 4 — 憑證與能力（O1、O6、O9）
 
-- [ ] T040 [US4] 先 RED：`test/route-capabilities.test.ts`。每條路由都要宣告能力；每一類來源憑證對非寫入路由都得到 403（SC-006）。
-- [ ] T041 [US4] 實作 `src/core/credentials.ts`：登記檔、發放、輪替（寬限期）、撤銷、bearer 驗證、MAC 金鑰導出。登記檔以 0600 原子寫入。憑證檔的寫入與收回經 Spec 073 的 `install-ledger`（`credential-file`）；073 T071 落地前直接寫，接上帳本是 073 T076。
-- [ ] T042 [US4] 在 `api-server.ts` 加入中央的 `authorize(route, credential)`；把 seed、amend、heartbeat 等現有特例改寫成能力規則。
+- [x] T040 [US4] 先 RED：`test/route-capabilities.test.ts`。每條路由都要宣告能力；每一類來源憑證對非寫入路由都得到 403（SC-006）。
+  - 2026-12-25：T042 之前的十二個案例以 `it.fails` 標示（失敗原因：沒有路由能力表；來源憑證在每條路由都得到 401）；另四個案例鎖住今天的行為（無 bearer 的 401、操作者與次要操作者 token 的全部能力、相似路徑的 404、secret 不進日誌），T042 前後都必須通過。
+- [x] T041 [US4] 實作 `src/core/credentials.ts`：登記檔、發放、輪替（寬限期）、撤銷、bearer 驗證、MAC 金鑰導出。登記檔以 0600 原子寫入。憑證檔的寫入與收回經 Spec 073 的 `install-ledger`（`credential-file`）；073 T071 落地前直接寫，接上帳本是 073 T076。
+  - 2026-12-25：073 T071（`install-ledger`）尚未落地，憑證檔由本模組直接以 0600 原子寫入。發放、輪替、撤銷在 T044、T045、T047 有正式呼叫者之前只由測試呼叫（`scripts/architecture-allowlist.json`）。輪替與撤銷的 chained 紀錄（FR-075、FR-076）不在本任務內。
+- [x] T042 [US4] 在 `api-server.ts` 加入中央的 `authorize(route, credential)`；把 seed、amend、heartbeat 等現有特例改寫成能力規則。
+  - 2026-12-25：路由能力表 `ROUTES`；分派只經比對到的那一列。seed 改為 `seed` 能力（只在 test hooks 開著時宣告，操作者此時才持有）；amend、型別限制與 heartbeat 改為 `appendRefusal`（`external-event-policy.ts`）的種類規則。操作者 token 維持 `seed` 以外的全部能力，既有用戶端行為不變。`whoami` 與 `http-verify` 宣告為 `append`（來源只持有 `append`）；`loot/scan` 為 `control`；`operators` 為 `admin`。來源寫入的列目前仍以主要操作者、`legacy-api` 入口寫入，看不出是哪個憑證寫的（`_ingest.producer`／`credential` 由憑證蓋章是 FR-093、FR-133 的工作）；在那之前不要發放 `remote:<名稱>` 憑證（T107）。
 - [ ] T043 [US5] 升級遷移（FR-078）：
   - 每個專案在第一次開啟時換新操作者憑證，舊值降為 `legacy`；
   - 鏡像改到 `credentials/operator`；
   - `api-token` 改放機器層級的 `legacy`；
   - 修訂 `per-project-token.test.ts`。
+  - 2026-12-25（擁有者選 B，部分完成，未勾選）：已做三項。專案第一次開啟時，舊 token 登記為綁定該專案的 `legacy`（登記檔只存 SHA-256，不寫檔），並換發新的操作者 token（`rlo1.<hex>`，前綴只用來標記已升級）。新值寫入專案、`~/.redlog/api-token` 與 `~/.redlog/credentials/operator`。舊值只能寫入該專案，其他路由回 403，其他專案開著時回 401。未做：`api-token` 改放機器層級的 `legacy`。擁有者決定這一步與 T044 同一個 PR：在那之前 shell 的 `redlog status`、mitmproxy 的 `/api/http-verify`、CLI 與 AI 工具都讀 `api-token`，換成 `legacy` 會讓它們拿到 403。登記檔無法讀寫時，token 維持原值與操作者身分，下次開啟再試。測試：`test/legacy-token-upgrade.test.ts`、`test/per-project-token.test.ts`、`test/acl-lifecycle-count.test.ts`（鏡像與目錄在每個行程各 restrict 一次）。
 - [ ] T044 [P] [US4] app 啟動時為已安裝的 hook、`builtin-terminal`、受管代理寫憑證檔（FR-072）。
 - [ ] T045 [P] [US4] 外掛 Source：第一次在任一專案啟用時依 `emits` 發放機器層的 `plugin:<id>`，機器層停用、撤銷、內容雜湊改變、移除即撤銷（O6、FR-076）；寫入 chained 的發放與撤銷紀錄。專案層的 `on`／`off` 只由 FR-07A 的政策判斷，不發放、不撤銷。觸發點是 Spec 075 T082。
 - [ ] T046 [P] [US4] `system.producer_enrolled`（FR-077）。

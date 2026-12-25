@@ -25,13 +25,14 @@
 // is a different thing (`export-file-seal.ts`).
 
 import { takeExportSnapshot, type ExportScopeSnapshot, type ExportSnapshot } from '../export-plan'
-import type { DeliverableRow, DeliveryItem, DeliveryRequest, DeliverySummary } from './deliver'
+import type { DeliverableRow, DeliveryItem, DeliveryRequest, DeliverySummary, ScopeBasis } from './deliver'
 import { loadClosureRequest, loadDeliveryRequest } from './load'
 import { recordDelivery, type ChainHead, type DeliveryBasis, type DeliveryResult } from './record'
+import type { ScopeVersionRef } from '../scope-version'
 
 /** The request, the chain head it was loaded at, and the snapshot it was worked
  *  out at (an export that writes the rows itself is bounded by the same one). */
-export type LoadedDelivery<R extends DeliverableRow> = DeliveryRequest<R> & { chainHead: ChainHead | null; basis: ExportSnapshot }
+export type LoadedDelivery<R extends DeliverableRow> = DeliveryRequest<R> & { chainHead: ChainHead | null; scopeVersion: ScopeVersionRef | null; scopeBasis: ScopeBasis; basis: ExportSnapshot }
 
 /** `deliver`'s request for rows that were already read. Takes the snapshot now,
  *  after the read, and never asks for rows the caller did not choose: a read
@@ -44,11 +45,11 @@ export type LoadedDelivery<R extends DeliverableRow> = DeliveryRequest<R> & { ch
  *  seals those bytes, so its `marks.selectorsUnresolvable` must describe the
  *  project, as the planned HAR's does. */
 export function requestForRows<R extends DeliverableRow>(
-  rows: readonly R[], scope: ExportScopeSnapshot, options: { snapshot?: 'closure' | 'whole' } = {}
+  rows: readonly R[], scope: ExportScopeSnapshot, options: { snapshot?: 'closure' | 'whole'; scopeBasis?: ScopeBasis } = {}
 ): LoadedDelivery<R> {
   const basis = takeExportSnapshot()
   const load = options.snapshot === 'whole' ? loadDeliveryRequest : loadClosureRequest
-  return { ...load({ rows, basis, scope, includeOutOfScope: false }), basis }
+  return { ...load({ rows, basis, scope, includeOutOfScope: false, scopeBasis: options.scopeBasis }), basis }
 }
 
 /** What an API read answers with, besides the rows. */
