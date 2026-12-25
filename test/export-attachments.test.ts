@@ -229,6 +229,15 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
     expect([...held(rows, ['w1']).casts.entries()].sort()).toEqual([['term-1.cast', 1], ['term-2.cast', 1]])
   })
 
+  // A session row written before the stamp existed (a pre-restart import) has
+  // no `_ingest`, and may not say `source`. It still names its recording's
+  // cast, so a withheld row that names only the recording keeps its hold.
+  it('counts an unstamped session row toward the recording, whatever its source', () => {
+    const rows = [ev('s1', 'shell', '10.0.0.1', { subtype: 'session_end', recordingId: 'rec-1', castPath: '/p/casts/term-1.cast' }),
+      ev('w1', 'shell', '10.0.0.1', { subtype: 'command_end', command_id: 'c1', recordingId: 'rec-1' })]
+    expect([...held(rows, ['w1']).casts.entries()]).toEqual([['term-1.cast', 1]])
+  })
+
   it('falls back to the pane when only a forged row names the recording', () => {
     const rows = [session('s1', 't1', '/p/casts/term-1.cast'),
       ev('f1', 'shell', '10.0.0.1', { subtype: 'session_start', source: 'builtin-terminal', terminalId: 't9', recordingId: 'rec-1', castPath: '/p/casts/decoy.cast', ...viaApi }),

@@ -203,12 +203,15 @@ export function withheldCastCount(withheld: WithheldAttachments | undefined, cas
   return withheld.casts.get(castRoot(cast.startsWith('casts/') ? cast.slice('casts/'.length) : cast)) ?? 0
 }
 
-/** A session row of the built-in terminal that RedLog wrote in process (or
- *  before the stamp existed): the one row that may say which cast a recording
- *  id names. */
+/** A session row that may say which cast a recording id names: one of the
+ *  built-in terminal that RedLog wrote in process, or any session row written
+ *  before the stamp existed, whatever its `source`. An unstamped row only adds
+ *  a cast to the hold, so a recording imported from before the stamp keeps its
+ *  hold. */
 function isRecordingSessionRow(event: RedLogEvent): boolean {
   const kind = kindOf(event)?.id
-  return (kind === 'shell:session_start' || kind === 'shell:session_end') && isBuiltinTerminalRecording(event.data)
+  if (kind !== 'shell:session_start' && kind !== 'shell:session_end') return false
+  return isBuiltinTerminalRecording(event.data) || !Object.prototype.hasOwnProperty.call(event.data, '_ingest')
 }
 
 /**
@@ -240,10 +243,10 @@ function isRecordingSessionRow(event: RedLogEvent): boolean {
  * terminal that is exactly the pane's one recording. The recording map is
  * built from every in-process session row, and the pane map from every row,
  * not only the withheld ones, because the session row that names a recording
- * is usually not itself withheld. A recording id names only what an
- * in-process session row says it does (isRecordingSessionRow); a row that
- * names a recording no such row does falls back to its pane. A
- * `.partNNNNNN` segment answers for its root.
+ * is usually not itself withheld. A recording id names only the casts that
+ * an in-process or unstamped session row gives it (isRecordingSessionRow). A
+ * withheld row whose recording id no such row names falls back to its pane.
+ * A `.partNNNNNN` segment answers for its root.
  *
  * Commands are counted, not rows: a marked command's background output rows
  * share its `command_id` and count once. A row with no `command_id` counts as
@@ -286,7 +289,7 @@ export function withheldAttachments(
 
   // Which cast a recording id names is read from the session rows RedLog's own
   // terminal code writes in process, the rule queryBuiltinTerminalSessionStart
-  // applies (#328). The pane's shell hook writes through the API or the spool,
+  // applies (#328), and from unstamped session rows, which only hold more. The pane's shell hook writes through the API or the spool,
   // and so can anything that holds the project token: a row from there that
   // pairs a recording id with another cast would otherwise send a marked
   // command's real cast out. Every cast those rows name for one recording is
