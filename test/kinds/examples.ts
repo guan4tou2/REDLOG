@@ -169,6 +169,9 @@ const DATA: Record<string, Record<string, unknown>> = {
   'system:chain_sample_broken': { at: 'e-1' },
   'system:export_sealed': { manifestSha256: SHA },
   'system:redacted': { exportId: 'x-1', policyVersion: '0123456789ab', replacements: [{ event: 'e-1', field: '/command', sha256: SHA }] },
+  // A well-formed change (signer-keys.ts keyChangeShapeProblem), so the delivery
+  // property tests reach the exemption: two 32-byte keys and the new one's fingerprint.
+  'system:signing_key_added': { publicKey: 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=', previousPublicKey: 'AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=', fingerprint: '72cd6e8422c407fb6d098690f1130b7ded7ec2f7f5e1d30bd9d521f015363793', reason: 'restore-other-computer', endorsement: null },
   'system:producer_heartbeat': { producer: 'pcap-capture' },
   'system:process_monitor_saturated': { dropped: 10 },
   'system:process_monitor_ps_unavailable': {},

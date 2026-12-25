@@ -175,6 +175,7 @@
   "system:screenshot_pruned": null,
   "system:session_start": null,
   "system:session_start#api": null,
+  "system:signing_key_added": null,
   "system:update_completed": null,
   "system:update_not_applied": null,
   "system:update_pending": null,

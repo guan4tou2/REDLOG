@@ -2,7 +2,8 @@ import crypto from 'crypto'
 import { getChainLength } from './evidence-chain'
 import { ingestEvent } from './ingest'
 import { engagementForWrite } from './ingest/stamp'
-import { getPrimaryOperator } from './db/operators'
+import { getPrimaryOperator, operatorSignerPeriods } from './db/operators'
+import { handoffMessage, isKeyChangeRow, KeyLedger, type KeyChange, type SignerKey } from './signer-keys'
 import https from 'https'
 import { URL } from 'url'
 import { getDB, openReadOnlyDB, dbGeneration, getProjectDir } from './db/index'
@@ -483,6 +484,11 @@ export interface FullVerifyResult {
   authenticationReasons: string[]
   firstUncheckedEventId: string | null
   badSignatureAtEventId: string | null
+  /** Spec 073 FR-039: the signing-key changes on the chain, in chain order.
+   *  The operator_keys table must equal what they give, or the walk fails. */
+  keyChanges: KeyChange[]
+  /** Signed rows whose key came from a change the previous key did not endorse. */
+  unendorsedSignedCount: number
 }
 
 const CLOCK_TOLERANCE_MS = 5000
@@ -527,10 +533,16 @@ interface WalkerState {
   /** an operator has a signer key: signing is in use even before a row is signed */
   signingDeclared: boolean
   badSignatureAtEventId: string | null
-  lookupPubKey: (opId: string) => string | null
+  /** Spec 073 FR-039: each operator's key along the chain, from its first
+   *  listed key and the key-change rows walked so far. */
+  ledger: KeyLedger
+  /** What operator_keys lists, compared with the ledger once the walk ends. */
+  listedKeys: Map<string, SignerKey[]>
+  unendorsedNow: Set<string>
+  unendorsedSignedCount: number
 }
 
-function brokenResult(state: WalkerState, eventId: string, reason: string, currentHeadHash: string | null, anchor: ChainAnchor | null): FullVerifyResult {
+function brokenResult(state: WalkerState, eventId: string | null, reason: string, currentHeadHash: string | null, anchor: ChainAnchor | null): FullVerifyResult {
   return {
     ok: false,
     walked: state.walked,
@@ -546,7 +558,9 @@ function brokenResult(state: WalkerState, eventId: string, reason: string, curre
     authentication: 'failed',
     authenticationReasons: [],
     firstUncheckedEventId: state.firstUncheckedEventId,
-    badSignatureAtEventId: state.badSignatureAtEventId
+    badSignatureAtEventId: state.badSignatureAtEventId,
+    keyChanges: state.ledger.changes,
+    unendorsedSignedCount: state.unendorsedSignedCount
   }
 }
 
@@ -599,14 +613,36 @@ function processRow(row: WalkRow, state: WalkerState, currentHeadHash: string | 
   // Verify the Ed25519 signature over the canonical payload. A row that
   // carries none, or whose operator has no key to check it against, is
   // counted here and judged once the walk knows whether signing is in use.
-  if (row.signature) {
+  if (isKeyChangeRow(row, parsedData)) {
+    // Spec 073 FR-039: signed by the key it starts, endorsed (when it is) by
+    // the one it ends, and the only thing that moves an operator's key.
+    const change = parsedData as Record<string, unknown>
+    const problem = state.ledger.check(row, change)
+    if (problem) return brokenResult(state, row.id, problem, currentHeadHash, anchor)
     state.anySignature = true
-    const pubKey = state.lookupPubKey(row.operator_id)
+    if (!verifyEventSignature(matched.canonicalJsonForSig, row.signature as string, change.publicKey as string)) {
+      state.badSignatureAtEventId ??= row.id
+      return brokenResult(state, row.id, 'signature invalid', currentHeadHash, anchor)
+    }
+    const endorsement = change.endorsement as string | null
+    if (endorsement !== null && !verifyEventSignature(
+      handoffMessage(row.operator_id, change.previousPublicKey as string, change.publicKey as string, row.prev_hash), endorsement, change.previousPublicKey as string)) {
+      return brokenResult(state, row.id, 'key change endorsement does not verify with the previous key', currentHeadHash, anchor)
+    }
+    const committed = state.ledger.commit(row, change, endorsement !== null)
+    if (committed) return brokenResult(state, row.id, committed, currentHeadHash, anchor)
+    if (endorsement === null && change.previousPublicKey !== null) state.unendorsedNow.add(row.operator_id)
+    else state.unendorsedNow.delete(row.operator_id)
+    state.signedCount++
+  } else if (row.signature) {
+    state.anySignature = true
+    const pubKey = state.ledger.keyFor(row.operator_id)
     if (!pubKey) {
       state.noPubKeyCount++
       state.firstUncheckedEventId ??= row.id
     } else if (verifyEventSignature(matched.canonicalJsonForSig, row.signature, pubKey)) {
       state.signedCount++
+      if (state.unendorsedNow.has(row.operator_id)) state.unendorsedSignedCount++
     } else {
       if (state.badSignatureAtEventId == null) state.badSignatureAtEventId = row.id
       return brokenResult(state, row.id, 'signature invalid', currentHeadHash, anchor)
@@ -662,8 +698,13 @@ function processRow(row: WalkRow, state: WalkerState, currentHeadHash: string | 
 
 function initWalkerState(): WalkerState {
   const db = getDB()
-  const pubKeyCache = new Map<string, string | null>()
-  const pubKeyStmt = db.prepare(`SELECT signer_pub_key FROM operators WHERE id = ?`)
+  // Spec 073 FR-039: every operator starts at the first key operator_keys
+  // lists for it (its one key, for an operator from before key history), and
+  // only the chain's key-change rows move it. The list is checked against the
+  // chain once the walk ends, so a period added, moved or dropped in the
+  // table, or a key swapped in operators.signer_pub_key, fails the walk.
+  const listedKeys = new Map<string, SignerKey[]>()
+  for (const { id } of db.prepare(`SELECT id FROM operators`).all() as Array<{ id: string }>) listedKeys.set(id, operatorSignerPeriods(id, db))
   return {
     walked: 0,
     expectedPrev: null,
@@ -679,20 +720,16 @@ function initWalkerState(): WalkerState {
     // means signing was in use, and so it does here.
     signingDeclared: db.prepare(`SELECT 1 FROM operators WHERE signer_pub_key IS NOT NULL AND signer_pub_key <> '' LIMIT 1`).get() !== undefined,
     badSignatureAtEventId: null,
-    // v0.6.89: cache operator → public key lookups. verifyChainFullAsync walks the
-    // full events table; a typical operator set is <20, so a Map keyed by
-    // operator_id is cheaper than a JOIN.
-    lookupPubKey: (opId: string): string | null => {
-      if (pubKeyCache.has(opId)) return pubKeyCache.get(opId) ?? null
-      const row = pubKeyStmt.get(opId) as { signer_pub_key: string | null } | undefined
-      const key = row?.signer_pub_key ?? null
-      pubKeyCache.set(opId, key)
-      return key
-    }
+    ledger: new KeyLedger(new Map([...listedKeys].map(([op, keys]) => [op, keys[0]?.publicKey ?? null]))),
+    listedKeys,
+    unendorsedNow: new Set(),
+    unendorsedSignedCount: 0
   }
 }
 
 function finaliseWalk(state: WalkerState, anchor: ChainAnchor | null, currentHead: ReturnType<typeof computeChainHead>): FullVerifyResult {
+  const listed = state.ledger.mismatch(state.listedKeys)
+  if (listed) return brokenResult(state, state.ledger.changes[0]?.eventId ?? null, listed, currentHead?.hash ?? null, anchor)
   // The head at the anchored row count, as verifyLatestAnchor computes it.
   // This used to fall back to "the anchored count has been reached", so once
   // the chain grew past an anchor any anchor passed — including one a chain
@@ -726,7 +763,9 @@ function finaliseWalk(state: WalkerState, anchor: ChainAnchor | null, currentHea
     authentication: auth.state,
     authenticationReasons: auth.reasons,
     firstUncheckedEventId: state.firstUncheckedEventId,
-    badSignatureAtEventId: state.badSignatureAtEventId
+    badSignatureAtEventId: state.badSignatureAtEventId,
+    keyChanges: state.ledger.changes,
+    unendorsedSignedCount: state.unendorsedSignedCount
   }
 }
 

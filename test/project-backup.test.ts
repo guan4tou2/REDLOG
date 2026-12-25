@@ -22,6 +22,7 @@ const sqlite = requires('better-sqlite3')
 const backup = await import('../src/core/project-backup')
 const pm = await import('../src/core/project-manager')
 const signing = await import('../src/core/signing')
+const keyChange = await import('../src/core/signing-key-change')
 let db: typeof import('../src/core/db/index')
 let events: typeof import('../src/core/db/events')
 let ops: typeof import('../src/core/db/operators')
@@ -43,8 +44,10 @@ const sha = (file: string): string => crypto.createHash('sha256').update(fs.read
 
 afterAll(() => { fs.rmSync(tmpHome, { recursive: true, force: true }) })
 
+const open = (): void => { db.initDB(project.path); db.bindDBEngagement(ENG) }
+let project: ReturnType<typeof pm.createProject>
+
 sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
-  let project: ReturnType<typeof pm.createProject>
   let dest = ''
   let keys = ''
   const prevKeys = process.env.REDLOG_KEYS_DIR
@@ -58,6 +61,7 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     engagementInUse: () => false,
     readIdentity: config.readProjectIdentity,
     localPublicKey: signing.readOperatorPublicKey,
+    createLocalKey: (id) => signing.generateOperatorKeyPair(id).publicKey,
     availableBytes: plenty,
     ...over
   })
@@ -143,7 +147,7 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     expect(fs.existsSync(project.path)).toBe(false)
 
     const r = await backup.restoreBackup(dir, restoreDeps())
-    expect(r).toMatchObject({ ok: true, path: project.path, files: 3 })
+    expect(r).toMatchObject({ ok: true, path: project.path, files: 3, signingKey: { kind: 'unchanged' } })
     expect(pm.adoptRestoredProject(project)?.id).toBe(project.id)
     expect(pm.listProjectEntries().map((p) => p.id)).toContain(project.id)
     expect(sha(path.join(project.path, 'screenshots', 'shot.png'))).toBe(sha(path.join(dir, 'screenshots', 'shot.png')))
@@ -193,13 +197,153 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     expect(listing()).toEqual(before)
   })
 
-  sqlite.it('refuses a project whose rows were signed with a key this machine does not hold, or holds differently', async () => {
+  // Spec 073 FR-039 (owner, 2026-12-25): on another computer the restore adds
+  // that computer's key for the same operator id; the old rows keep theirs.
+  for (const kind of ['none', 'different'] as const) {
+    sqlite.it(`on a computer with ${kind === 'none' ? 'no key' : 'a different key'} for the operator, adds a key entry and every row still verifies`, async () => {
+      const dir = await made()
+      pm.deleteProject(project.id)
+      const oldKey = signing.readOperatorPublicKey(OP)!
+      const otherComputer = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-other-'))
+      process.env.REDLOG_KEYS_DIR = otherComputer
+      signing.resetSigningCache()
+      try {
+        const preexisting = kind === 'different' ? signing.generateOperatorKeyPair(OP).publicKey : null
+        const r = await backup.restoreBackup(dir, restoreDeps({ now: Date.now() + 1000 }))
+        expect(r.ok).toBe(true)
+        const newKey = signing.readOperatorPublicKey(OP)!
+        expect(newKey).not.toBe(oldKey)
+        if (preexisting) expect(newKey).toBe(preexisting)
+        const fingerprint = crypto.createHash('sha256').update(Buffer.from(newKey, 'base64')).digest('hex')
+        // The restore names the new key's fingerprint, to be compared out of
+        // band, and records it beside the copy.
+        expect((r as { signingKey: unknown }).signingKey).toEqual({
+          kind: 'added', operatorId: OP, publicKey: newKey, fingerprint, previousFingerprint: crypto.createHash('sha256').update(Buffer.from(oldKey, 'base64')).digest('hex'), endorsed: false, created: kind === 'none'
+        })
+        const recordFile = path.join(project.path, backup.RESTORED_FROM)
+        expect(JSON.parse(fs.readFileSync(recordFile, 'utf8')).signingKey).toMatchObject({ kind: 'added', publicKey: newKey, fingerprint })
+
+        // The first open, as startProject does it: the change row before any other.
+        open()
+        expect(keyChange.applyRestoredKeyChange(project.path, ENG, signing.readOperatorPublicKey)).toMatchObject({ fingerprint, endorsed: false })
+        expect(JSON.parse(fs.readFileSync(recordFile, 'utf8')).signingKey).toMatchObject({ eventId: expect.any(String), at: expect.any(Number) })
+        // A second open writes nothing.
+        expect(keyChange.applyRestoredKeyChange(project.path, ENG, signing.readOperatorPublicKey)).toBeNull()
+        expect(ops.operatorKeyHistory(OP).map((k) => k.publicKey)).toEqual([oldKey, newKey])
+        // The change is a chained row signed by the new key; the walk reads
+        // the periods from it and names it as not endorsed.
+        const walk = await chain.verifyChainFullAsync()
+        expect(walk).toMatchObject({ ok: true, walked: 7, signedCount: 7, unendorsedSignedCount: 0 })
+        expect(walk.keyChanges).toEqual([expect.objectContaining({ operatorId: OP, fingerprint, endorsed: false, reason: 'restore-other-computer' })])
+        expect(events.insertEvent('marker', { subtype: 'note', text: 'on the other computer' }, id)).not.toBeNull()
+        expect(await chain.verifyChainFullAsync()).toMatchObject({ ok: true, walked: 8, signedCount: 8, unendorsedSignedCount: 1 })
+        db.closeDB()
+      } finally {
+        fs.rmSync(otherComputer, { recursive: true, force: true })
+        process.env.REDLOG_KEYS_DIR = keys
+        signing.resetSigningCache()
+      }
+    })
+  }
+
+  // The re-review's M-new: a pending change whose row is not written refuses
+  // the open (startProject lets this throw, and stops the project), so this
+  // computer signs nothing before the change that names its key.
+  for (const failure of ['key-mismatch', 'not-written'] as const) {
+    sqlite.it(`a pending key change that cannot be written (${failure}) refuses the open and writes no row`, async () => {
+      const dir = await made()
+      pm.deleteProject(project.id)
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-mnew-'))
+      const third = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-third-'))
+      const useKeys = (d: string): void => { process.env.REDLOG_KEYS_DIR = d; signing.resetSigningCache() }
+      try {
+        useKeys(other)
+        expect(await backup.restoreBackup(dir, restoreDeps({ now: Date.now() + 1000 }))).toMatchObject({ ok: true, signingKey: { kind: 'added' } })
+        if (failure === 'key-mismatch') {
+          // The folder moved on to a third computer before its first open.
+          useKeys(third)
+          signing.generateOperatorKeyPair(OP)
+        } else {
+          // The key's public half is there and its private half is not.
+          fs.rmSync(path.join(other, `${OP}.key`))
+          signing.resetSigningCache()
+        }
+        open()
+        const count = (): number => (db.getDB().prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n
+        const before = count()
+        expect(() => keyChange.applyRestoredKeyChange(project.path, ENG, signing.readOperatorPublicKey)).toThrow(`[signing-key-change] ${failure}:`)
+        expect(count()).toBe(before)
+        expect(ops.operatorKeyHistory(OP)).toHaveLength(1)
+        const record = JSON.parse(fs.readFileSync(path.join(project.path, backup.RESTORED_FROM), 'utf8'))
+        expect(record.signingKey.eventId).toBeUndefined()
+        db.closeDB()
+      } finally {
+        for (const d of [other, third]) fs.rmSync(d, { recursive: true, force: true })
+        useKeys(keys)
+      }
+    })
+  }
+
+  sqlite.it('the open refusal reads the same in the renderer as it is thrown', async () => {
+    const { keyChangeRefusal, keyChangeRefusalMessage } = await import('../src/core/key-change-refused')
+    // Electron prefixes the message it carries across IPC.
+    for (const why of ['key-mismatch', 'not-written'] as const) {
+      expect(keyChangeRefusal(`Error invoking remote method 'project:open': Error: ${keyChangeRefusalMessage(why, 'x')}`)).toBe(why)
+    }
+    expect(keyChangeRefusal('database is locked')).toBeNull()
+  })
+
+  sqlite.it('back on the first computer after the second (M1): the first key gets a new period and every row verifies', async () => {
+    const first = keys
+    const second = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-second-'))
+    const useKeys = (dir: string): void => { process.env.REDLOG_KEYS_DIR = dir; signing.resetSigningCache() }
+    try {
+      const keyA = signing.readOperatorPublicKey(OP)!
+      const there = await made()
+      pm.deleteProject(project.id)
+      useKeys(second)
+      expect(await backup.restoreBackup(there, restoreDeps({ now: Date.now() + 1000 }))).toMatchObject({ ok: true, signingKey: { kind: 'added' } })
+      expect(pm.adoptRestoredProject(project)).not.toBeNull()
+      const keyB = signing.readOperatorPublicKey(OP)!
+      open()
+      keyChange.applyRestoredKeyChange(project.path, ENG, signing.readOperatorPublicKey)
+      events.insertEvent('marker', { subtype: 'note', text: 'on the second computer' }, id)
+      db.closeDB()
+      const back = await backup.backupProject(project.path, project, dest, { appVersion: 'test', availableBytes: plenty, now: Date.now() + 2000 })
+      expect(back).toMatchObject({ ok: true })
+      pm.deleteProject(project.id)
+      useKeys(first)
+      const r = await backup.restoreBackup((back as { path: string }).path, restoreDeps({ now: Date.now() + 3000 }))
+      expect(r).toMatchObject({ ok: true, signingKey: { kind: 'added', publicKey: keyA, created: false, endorsed: false } })
+      open()
+      expect(keyChange.applyRestoredKeyChange(project.path, ENG, signing.readOperatorPublicKey)).toMatchObject({ publicKey: keyA })
+      expect(ops.operatorKeyHistory(OP).map((k) => k.publicKey)).toEqual([keyA, keyB, keyA])
+      const walk = await chain.verifyChainFullAsync()
+      expect(walk).toMatchObject({ ok: true, walked: 9, signedCount: 9 })
+      expect(walk.keyChanges.map((c) => c.endorsed)).toEqual([false, false])
+      db.closeDB()
+    } finally {
+      fs.rmSync(second, { recursive: true, force: true })
+      useKeys(keys)
+    }
+  })
+
+  sqlite.it('a key that cannot be made refuses the restore with its own reason and leaves nothing', async () => {
     const dir = await made()
     pm.deleteProject(project.id)
-    expect(await backup.restoreBackup(dir, restoreDeps({ localPublicKey: () => null }))).toMatchObject({ ok: false, reason: 'signing-key-missing', detail: OP })
-    const other = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'jwk' }).x!
-    expect(await backup.restoreBackup(dir, restoreDeps({ localPublicKey: () => Buffer.from(other, 'base64url').toString('base64') }))).toMatchObject({ ok: false, reason: 'signing-key-differs' })
-    expect(fs.existsSync(project.path)).toBe(false)
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-backup-keys-fail-'))
+    process.env.REDLOG_KEYS_DIR = other
+    signing.resetSigningCache()
+    try {
+      const r = await backup.restoreBackup(dir, restoreDeps({ createLocalKey: () => { throw new Error('the key directory is not writable') } }))
+      expect(r).toMatchObject({ ok: false, reason: 'signing-key-failed' })
+      expect(fs.existsSync(project.path)).toBe(false)
+      expect(fs.readdirSync(pm.projectsRoot()).filter((n) => n.startsWith('.restore-'))).toEqual([])
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true })
+      process.env.REDLOG_KEYS_DIR = keys
+      signing.resetSigningCache()
+    }
   })
 
   sqlite.it('a folder without a valid manifest is not a backup, and a manifest cannot name a path outside it', async () => {
@@ -217,11 +361,11 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     expect(fs.existsSync(project.path)).toBe(false)
   })
 
-  sqlite.it('signingFit: no key on the chain needs none here', () => {
-    expect(backup.signingFit(null, null)).toBe('ok')
-    expect(backup.signingFit(undefined, null)).toBe('ok')
-    expect(backup.signingFit('k', 'k')).toBe('ok')
-    expect(backup.signingFit('k', null)).toBe('signing-key-missing')
-    expect(backup.signingFit('k', 'j')).toBe('signing-key-differs')
+  sqlite.it('signingNeed: a chain without a key, or with this computer\'s key, needs nothing', () => {
+    expect(backup.signingNeed(null, null)).toBe('none')
+    expect(backup.signingNeed(undefined, null)).toBe('none')
+    expect(backup.signingNeed('k', 'k')).toBe('none')
+    expect(backup.signingNeed('k', null)).toBe('create')
+    expect(backup.signingNeed('k', 'j')).toBe('add')
   })
 })

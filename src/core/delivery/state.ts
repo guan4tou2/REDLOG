@@ -36,7 +36,7 @@ import { activityClassification, isScopeVerdict } from '../activity-projection'
 import type { ScopePolicy } from '../scope-evaluator'
 import { isScopeClearedRecord } from '../scope-observation-standing'
 import { tunnelsInCommand } from '../tunnel-command'
-import { candidateRows, compileSelector, indexRows, isDeliveryAudit, isMarkerOrSystem, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
+import { candidateRows, compileSelector, indexRows, isDeliveryAudit, isMarkerOrSystem, isSigningKeyChange, isMarkerRow, isSystemRow, type Coverage, type ParsedMark, type SelectorRow } from './selectors'
 import { classifyTarget, isDerivedRow, type TargetRow } from './target'
 import type { RuleDecision } from './rules'
 
@@ -384,6 +384,11 @@ function amendmentState(amendment: DeliveryRow, context: DeliveryContext): Deliv
  *  reading, recorded as spec S22; the spec's own text says only that a derived
  *  row has its source's state. */
 export function deliveryOf(row: DeliveryRow, context: DeliveryContext): DeliveryState {
+  // Spec 073 FR-039: without the signing-key change the verifiers cannot tell
+  // which key signed the rows after it, so a stub in its place fails every one
+  // of them. Here and not in ownState, which is also asked about a derived
+  // row's source: a row derived from a key change gets no pass from it.
+  if (isSigningKeyChange(row)) return { state: 'deliver', reason: 'in-scope' }
   if (isAmendment(row)) return amendmentState(row, context)
   if (!isDerived(row)) return ownState(row, !isScopeCleared(row), context)
 

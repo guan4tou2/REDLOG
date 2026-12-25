@@ -1457,6 +1457,22 @@
     "src/core/tunnel-command.ts#SSHUTTLE_VALUES": {
       "class": "constant",
       "reason": "Option table of a tunnel tool, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/delivery/judging-row.ts#KEY_CHANGE_KEYS": {
+      "class": "constant",
+      "reason": "The five fields of a signing-key change (Spec 073 FR-039), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/signer-keys.ts#KEY_CHANGE_FIELDS": {
+      "class": "constant",
+      "reason": "The fields a signing-key change row defines (Spec 073 FR-039), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/signer-keys.ts#KEY_CHANGE_REASONS": {
+      "class": "constant",
+      "reason": "The closed list of signing-key change reasons (Spec 073 FR-039), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/signer-keys.ts#RECEIVER_KEYS": {
+      "class": "constant",
+      "reason": "The receiver keys a signing-key change row may carry (Spec 073 FR-039), filled at declaration; nothing mutates it afterwards."
     }
   }
 }

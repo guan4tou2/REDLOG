@@ -4,7 +4,6 @@
   project file, and `redlog-backup.json` with each file's size and SHA-256.
   Signing keys and the API token are not in it; the old rows verify with the
   public keys the database holds. "Restore from backup" checks the manifest,
-  every hash, the engagement, the signing key and the free space before it
+  every hash, the engagement and the free space before it
   writes, then restores to a new project folder. It never overwrites a project
-  and refuses an engagement that is already on this computer. A restore on a
-  computer without the operator's signing key is refused for now.
+  and refuses an engagement that is already on this computer.

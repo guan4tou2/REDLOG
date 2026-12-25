@@ -36,6 +36,9 @@ export interface FullVerifyResult {
   authenticationReasons?: string[]
   firstUncheckedEventId?: string | null
   badSignatureAtEventId?: string | null
+  /** Spec 073 FR-039: the signing-key changes the walk followed. */
+  keyChanges?: Array<{ operatorId: string; eventId: string; at: number; fingerprint: string; previousFingerprint: string | null; reason: string; endorsed: boolean; returnsToKeyUsedUntil?: number | null }>
+  unendorsedSignedCount?: number
 }
 
 /** What one verify result concludes, worst first. The detail card's headline

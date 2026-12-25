@@ -175,6 +175,7 @@
   "system:screenshot_pruned": "event",
   "system:session_start": "event",
   "system:session_start#api": "event",
+  "system:signing_key_added": "event",
   "system:update_completed": "event",
   "system:update_not_applied": "event",
   "system:update_pending": "event",

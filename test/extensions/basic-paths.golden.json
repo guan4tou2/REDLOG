@@ -577,7 +577,7 @@
    "data": {
     "subtype": "redacted",
     "exportId": "00000000-0000-4000-8000-000000000043",
-    "policyVersion": "9dd19d43fe36",
+    "policyVersion": "d4e70d3d56b8",
     "replacements": [
      {
       "event": "<row 27>",
@@ -670,11 +670,11 @@
      }
     },
     "bundleVersion": 5,
-    "manifestSha256": "c2e4ba2942ad5b90e5e79364b9a25cc267bb4c603d9d2a1f1b0a9a95bac296b1",
+    "manifestSha256": "0042cf2b590c378441a84b85738092e9c3415062235cd918285d04169d20a488",
     "events": {
      "count": 18,
      "bytes": 12417,
-     "sha256": "cbba96a356433f2205afbe54f1f935af42cb61c70e93305e3b1d4e53efc310e9",
+     "sha256": "a011ff7d7fe15aaf638eb6bd87143a94e4b443f785018cba4fb6df69dbbe1ec0",
      "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
     "description": "export sealed: 18 chained row(s), 9 file(s), 0 omitted attachment(s)"
@@ -1064,8 +1064,8 @@
    },
    "bundleEvents": {
     "bytes": 14578,
-    "sha256": "4d881ead429c7e0959f2bd6c9e7f2abc2c639a508027f4ac723e11f03ae495d5",
-    "normalizedSha256": "8b8d13b7fc99e525ec5817290d83ba1c8ace372e5d7e3f029a1f5551c61200f4",
+    "sha256": "5680dfa86657fc57a80cf75965cd7446a8c20bfd70839bf178e919b121fdaec2",
+    "normalizedSha256": "6b959c410bde854d06b8dcb0c8aee4e418f60bfdbb251f5a3b9980e21d29fbce",
     "rows": 20
    },
    "bundleLogged": {
@@ -1089,16 +1089,16 @@
     "verify.cmd",
     "verify.sh"
    ],
-   "bundleVerifierSha256": "29a80bade13a08df239a90942d6191ba1a9427060839f7294586db51f55d7a6d"
+   "bundleVerifierSha256": "d77d321f8b2c926c9abe97e8db00872196280b0c8839ece61e55e27eca5e16cb"
   },
   "final": {
    "json": {
     "rows": 29,
-    "normalizedSha256": "411b382c459084f8188ca668581fd90da8a81a19dc5c4892f7ab5d0270930b92"
+    "normalizedSha256": "56fe3a9f5503dd2f42dadeea39b15ae4fc8e529550c0b7aa31283b7d30453903"
    },
    "ndjson": {
     "rows": 29,
-    "normalizedSha256": "411b382c459084f8188ca668581fd90da8a81a19dc5c4892f7ab5d0270930b92"
+    "normalizedSha256": "56fe3a9f5503dd2f42dadeea39b15ae4fc8e529550c0b7aa31283b7d30453903"
    }
   }
  }

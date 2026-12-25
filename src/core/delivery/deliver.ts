@@ -68,7 +68,8 @@
 
 import type { EventTier } from '../db/event-types'
 import { isLocalTrafficTarget, scopeListsLocalTraffic, type ScopePolicy } from '../scope-evaluator'
-import type { ParsedMark } from './selectors'
+import { isSigningKeyChange, type ParsedMark } from './selectors'
+import { KEY_CHANGE_FIELDS } from '../signer-keys'
 import { resolveRules, type DeliveryRules } from './rules'
 import { idListSha256 } from './record'
 import { classifyTarget, resolveRecordedTargets } from './target'
@@ -115,11 +116,19 @@ export type DeliveryMask = <R extends DeliverableRow>(row: R) => R
 /** FR-118: the scope a delivery judges by. */
 export type ScopeBasis = 'current' | 'at-event'
 
+function withoutKeyChangeFields(replacements: Replacements): Replacements {
+  return Object.fromEntries(Object.entries(replacements).filter(([field]) => !(KEY_CHANGE_FIELDS as readonly string[]).includes(field)))
+}
+
 /** Apply manual replacements before the current policy (Spec 077 S48). */
 export function maskDeliveredRow<R extends DeliverableRow>(
   row: R, replacements: Replacements, redact?: DeliveryMask
 ): { row: R; changed: boolean } {
-  const masked = applyReplacements(row, replacements)
+  // Spec 073 FR-039: the fields of a signing-key change leave as they were
+  // written; a value replaced in one would fail its hash, signature and
+  // fingerprint. Any other field is masked as in any row (redact.ts leaves the
+  // same five alone).
+  const masked = applyReplacements(row, isSigningKeyChange(row) ? withoutKeyChangeFields(replacements) : replacements)
   if (!redact) return masked
   let redacted = redact(masked.row)
   if (masked.changed && Object.hasOwn(redacted.data, 'redactions')) {

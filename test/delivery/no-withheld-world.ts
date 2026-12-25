@@ -39,6 +39,7 @@ import { addExportEvent } from '../helpers/export-fixtures'
 import { classifyTier } from '../../src/core/db/event-write'
 import type { DeliverableRow } from '../../src/core/delivery/deliver'
 import { isMarkerOrSystem } from '../../src/core/delivery/selectors'
+import { keyChangeShapeProblem } from '../../src/core/signer-keys'
 import { isScopeVerdict } from '../../src/core/activity-projection'
 import type { BodyRef } from '../../src/core/http-body-store'
 
@@ -259,7 +260,13 @@ export function oracle(world: World, rows: DeliverableRow[]): Own[] {
     if (markEffect(world, i) === 'deliver') return { s: 'deliver', reason: 'answer' }
     return own(j, true)
   }
+  /** Spec 073 FR-039: a signing-key change that carries exactly its own
+   *  fields is always delivered, before any other rule, and gives nothing to a
+   *  row derived from it. One with a planted or extra field is any row. */
+  const keyChange = (k: number): boolean => rows[k].agentType === 'system' && rows[k].data.subtype === 'signing_key_added'
+    && keyChangeShapeProblem(rows[k].data) === null
   const expected = (i: number): Own => {
+    if (keyChange(i)) return { s: 'deliver', reason: 'in-scope' }
     const j = world.rows[i].derivedFrom
     if (isAmendment(i)) return amendmentOf(i, j)
     const derived = j !== undefined || isScopeVerdict(rows[i])

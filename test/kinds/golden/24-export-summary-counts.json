@@ -1771,6 +1771,16 @@
    "pauses": 0,
    "truncated": 0
   },
+  "system:signing_key_added": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "system:update_completed": {
    "gaps": [],
    "interrupted": {

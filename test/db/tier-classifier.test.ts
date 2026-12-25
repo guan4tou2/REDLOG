@@ -212,7 +212,7 @@ const CHAINED_TODAY: readonly string[] = [
   'system:retention_pruned_logged', 'system:scope_cleared',
   'system:scope_recomputed', 'system:scope_violation', 'system:screenshot_deleted',
   'system:screenshot_evicted', 'system:screenshot_pruned', 'system:session_start',
-  'system:update_completed', 'system:update_not_applied', 'system:update_pending'
+  'system:signing_key_added', 'system:update_completed', 'system:update_not_applied', 'system:update_pending'
 ]
 
 describe('classifyTier — every kind a writer writes has a decided tier (Spec 072 T010)', () => {

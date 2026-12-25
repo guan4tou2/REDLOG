@@ -700,6 +700,10 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:signing_key_added": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:update_completed": {
    "hasContentReader": true,
    "reader": "generic"

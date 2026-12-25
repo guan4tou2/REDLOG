@@ -48,6 +48,23 @@ describe('external event policy', () => {
     }
   })
 
+  // Spec 073 FR-039: delivery never withholds or masks a well-formed
+  // signing-key change, so no outside writer may post one. The API (`legacy`,
+  // the operator's token, a source credential) and the spool drain
+  // (`legacy-handoff`, spool-drain.ts) all refuse it.
+  it('refuses a signing-key change from every outside writer, the spool drain included', () => {
+    const change = { subtype: 'signing_key_added', publicKey: 'AAAA', previousPublicKey: 'BBBB', fingerprint: 'a'.repeat(64), reason: 'restore-other-computer', endorsement: null }
+    for (const data of [change, { ...change, _ingest: { v: 1 } }]) {
+      expect(isExternalEventAllowed('system', data)).toBe(false)
+      expect(isKindAllowed('legacy', 'system', data)).toBe(false)
+      expect(isKindAllowed('legacy-handoff', 'system', data)).toBe(false)
+      expect(appendRefusal({ class: 'operator' }, 'system', data)).toBe('type')
+      expect(appendRefusal({ class: 'plugin', producer: 'p', kinds: ['system:signing_key_added'] }, 'system', data)).toBe('type')
+    }
+    const drain = fs.readFileSync(path.join(__dirname, '../src/core/spool-drain.ts'), 'utf8')
+    expect(drain).toContain(`isKindAllowed('legacy-handoff', agentType, spooled)`)
+  })
+
   it('does not open other derived types', () => {
     for (const t of ['pivot', 'cleanup', 'loot', 'scope_violation', 'nonsense']) {
       expect(isExternalEventAllowed(t, { subtype: 'producer_heartbeat', producer: 'pcap-capture' })).toBe(false)

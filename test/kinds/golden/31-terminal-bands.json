@@ -195,6 +195,7 @@
   "system:screenshot_pruned": [],
   "system:session_start": [],
   "system:session_start#api": [],
+  "system:signing_key_added": [],
   "system:update_completed": [],
   "system:update_not_applied": [],
   "system:update_pending": [],
