@@ -18,7 +18,7 @@ import { rebuildBundleCompanions } from './bundle-companions'
 import type { ScopeBasis } from './delivery/deliver'
 import { requireScopeVersion, type ScopeVersionRef } from './scope-version'
 import { listAnchors, computeChainHead, chainHeadHash } from './chain-anchor'
-import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash } from './db/operators'
+import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash, operatorSignerPeriods } from './db/operators'
 import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
@@ -732,11 +732,21 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // in ~/.redlog/keys/<operator>.key.
   files.push(writeAndHash(
     path.join(bundleDir, 'operators.json'),
-    JSON.stringify(listOperators().map((op) => ({
-      id: op.id, name: op.name, isPrimary: op.isPrimary,
-      createdAt: op.createdAt, revokedAt: op.revokedAt,
-      signerPubKey: op.signerPubKey
-    })), null, 2)
+    // Spec 073 FR-039: an operator whose key changed also lists every key
+    // with its period (signer-keys.ts), as the app's own walk reads them. The
+    // list is a cache of the chain's key-change rows, and both verifiers fail
+    // it unless it equals them. One unbounded key, the common case, writes the
+    // file exactly as before, so a verifier that predates the list reads it.
+    JSON.stringify(listOperators().map((op) => {
+      const keys = operatorSignerPeriods(op.id)
+      const bounded = keys.some((k) => k.validFrom !== null || k.validUntil !== null)
+      return {
+        id: op.id, name: op.name, isPrimary: op.isPrimary,
+        createdAt: op.createdAt, revokedAt: op.revokedAt,
+        signerPubKey: op.signerPubKey,
+        ...(bounded || keys.length > 1 ? { signerKeys: keys } : {})
+      }
+    }), null, 2)
   ))
 
   // 5. screenshots/ — a screenshot file follows its own row (Spec 077 FR-046):
@@ -1046,9 +1056,14 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
       '| 3 | Hash chain consistent, nothing signed | `notAuthenticated` |',
       '| 4 | Attachment differs from its capture digest or is absent despite being listed or required by the export | `attachmentMismatch` |',
       '| 5 | Export seal mismatch or required seal missing, including an evidence declaration changed to an empty list | `sealMismatch` |',
+      '| 6 | Everything verified, but a signing key changed without the previous key\'s endorsement; compare the new key\'s fingerprint with the operator out of band | `keyChangeUnendorsed` |',
       '',
       'A failed check (1, 4 or 5) takes precedence over malformed bundle metadata or an unavailable check (2).',
       'A signed bundle with unreadable operator keys fails authentication (1).',
+      '',
+      'A signing key change is a chained row signed by the new key. The report prints',
+      'each change with its time and the new key\'s fingerprint, and says whether the',
+      'previous key endorsed it.',
       '',
       '`--hash-only` exits 0 for a consistent unsigned bundle and lets the chain',
       'check proceed with unsigned rows or missing signer keys. Invalid signatures',

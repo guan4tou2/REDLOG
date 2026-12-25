@@ -421,6 +421,7 @@ export const KINDS = [
   kind('system:screenshot_evicted', defaults.system, { badges: ['evidence'] }),
   kind('system:screenshot_pruned', defaults.system, { badges: ['evidence'] }),
   kind('system:session_start', defaults.system, { role: 'state', shape: 'start', housekeeping: 'always' }),
+  kind('system:signing_key_added', defaults.system),
   kind('system:update_completed', defaults.system),
   kind('system:update_not_applied', defaults.system),
   kind('system:update_pending', defaults.system),

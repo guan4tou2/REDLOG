@@ -175,6 +175,7 @@
   "system:screenshot_pruned": "system",
   "system:session_start": "system",
   "system:session_start#api": "system",
+  "system:signing_key_added": "system",
   "system:update_completed": "system",
   "system:update_not_applied": "system",
   "system:update_pending": "system",

@@ -17,7 +17,7 @@ import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
 import { CreateProjectModal } from './CreateProjectModal'
 import { isComposing } from '../lib/ime'
-import { configInvalidDetail } from '../../../core/config-invalid'
+import { openFailure } from '../lib/openFailure'
 import { PROJECT_NAME_MAX } from '../../../core/project-name'
 import type { ProjectMeta, ProjectScopeSummary } from '../../../preload/api-contract'
 
@@ -240,12 +240,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       else toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') })
     } catch (e) {
       const message = String((e as Error)?.message ?? e)
-      const configFile = configInvalidDetail(message)
-      toast(t('project.openFailedTitle'), {
-        type: 'error',
-        why: configFile ? t('project.openFailedConfigWhy') : t('project.openFailedWhy'),
-        detail: configFile ?? message
-      })
+      toast(t('project.openFailedTitle'), { type: 'error', ...openFailure(message, t) })
     } finally {
       openPending.current = false
       setOpening(null)
@@ -315,7 +310,9 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
       if (!res.ok) return
       const r = res.value
       if (r.ok) {
-        toast(t('project.restoreDone', { name: r.project.name }), { type: 'success', why: r.path })
+        // Spec 073 FR-039: say when this computer's key now signs new rows.
+        const why = r.signingKey?.kind === 'added' ? t('project.restoreKeyAdded', { path: r.path, fingerprint: r.signingKey.fingerprint }) : r.path
+        toast(t('project.restoreDone', { name: r.project.name }), { type: 'success', why })
         retryList()
         setSelectedId(r.project.id)
       } else if (r.reason !== 'cancelled') toast(t('project.restoreFailed'), { type: 'error', why: backupWhy(r.reason), detail: r.detail })
@@ -323,7 +320,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   }
   function backupWhy(reason: string): string | undefined {
     const known = ['open', 'no-database', 'no-space', 'space-unknown', 'exists', 'not-a-backup', 'format-newer',
-      'engagement-exists', 'folder-exists', 'hash-mismatch', 'signing-key-missing', 'signing-key-differs']
+      'engagement-exists', 'folder-exists', 'hash-mismatch', 'signing-key-failed']
     return known.includes(reason) ? t(`project.backupWhy.${reason}`) : undefined
   }
 

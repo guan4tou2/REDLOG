@@ -175,6 +175,7 @@
   "system:screenshot_pruned": false,
   "system:session_start": false,
   "system:session_start#api": false,
+  "system:signing_key_added": false,
   "system:update_completed": false,
   "system:update_not_applied": false,
   "system:update_pending": false,

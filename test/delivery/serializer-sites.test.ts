@@ -318,6 +318,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 2,
     why: 'The backup manifest (paths, sizes, SHA-256) and the restored-from note (Spec 073 FR-038, FR-039); the evidence is copied as files, not serialized.'
   },
+  'src/core/signing-key-change.ts': {
+    notEvents: 1,
+    why: 'The restored-from note, given the key-change row\'s id and time on the first open (Spec 073 FR-039).'
+  },
   'src/core/projections/intervals.ts': {
     internal: 2,
     why: 'Internal SQLite pairing tuples and state values; the projection itself has no file writer.'

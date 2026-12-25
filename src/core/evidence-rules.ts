@@ -40,7 +40,12 @@ export const VERIFY_EXIT = {
   attachmentMismatch: 4,
   /** the bundle differs from what its export sealed, or a signed v4 bundle
    *  carries no seal (and `--require-seal` on an unsealed bundle) */
-  sealMismatch: 5
+  sealMismatch: 5,
+  /** Spec 073 FR-039: everything else verified, but an operator's signing key
+   *  changed on the chain without the previous key's endorsement, so the rows
+   *  after the change are signed by a key only the change row vouches for.
+   *  `--hash-only` accepts it, as it accepts an unsigned chain. */
+  keyChangeUnendorsed: 6
 } as const
 export type VerifyCategory = keyof typeof VERIFY_EXIT
 

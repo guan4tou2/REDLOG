@@ -1109,6 +1109,12 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
+  "system:signing_key_added": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
   "system:update_completed": {
    "detail": null,
    "lane": "system",

@@ -363,6 +363,49 @@ Reportable outcomes take precedence in this order: 1, 4, 5, 2, 3.
 `--hash-only` also relaxes unsigned rows and missing keys. The app still
 reports missing signer keys as `failed` and unsupported formats as `malformed`. In a signed bundle, unreadable `operators.json` prevents authentication and exits 1.
 
+**An operator whose key changed (Spec 073 FR-039).** One operator id can sign
+with more than one key over a chain, for example after a project is restored on
+another computer. The chain is the only authority for a change: a chained
+`system:signing_key_added` row of that operator, signed by the new key, naming
+the previous key (`previousPublicKey`), the new key and its SHA-256
+`fingerprint`, a `reason`, and an `endorsement`. The endorsement is the previous
+key's signature over `redlog-signing-key-handoff/1`, the operator id, both keys
+and the `prev_hash` the change row links to, each on its own line; it is null
+when the previous key is not at hand, which is always the case for a restore on
+another computer. Every verifier starts each operator at its first key and moves
+it only at such a row, which is checked against the key it starts and, when
+endorsed, the key it ends. `operators.json` then lists, besides `signerPubKey`
+(the current key), `signerKeys`: every key with its period in milliseconds of
+`created_at` (`validFrom` inclusive, `validUntil` exclusive, `null` open), in
+chain order, contiguous, open at both ends, each bound a plain JSON integer.
+This list, and the `operator_keys` table in the project database, is a cache of
+the change rows and must equal them exactly: a period added, moved or dropped,
+or a key swapped, fails the check, so the list cannot vouch for a key. A
+malformed `signerKeys` fails the bundle, `--hash-only` included. A change the
+previous key did not endorse is not a single-key bundle: both verifiers print a
+`Key change` line with its time and the new key's fingerprint and the number of
+rows signed by that key, and exit 6 (`keyChangeUnendorsed`) when nothing else
+failed; `--hash-only` accepts it. Anyone who can write the chain and holds some
+key can append such a change, so compare the new fingerprint with the operator
+out of band, as for any key. A key-change row is read for what it says, so
+delivery always sends it and never rewrites it, whatever a mark, a rule, the
+scope or the masking policy says; it holds public keys, a fingerprint, the
+endorsement, the reason and the receiver's stamp, and nothing of the evidence.
+That holds only for a row with exactly those fields, each in the one form the
+app writes (32-byte base64 keys, the new key's SHA-256, a 64-byte base64
+endorsement or null, the app's own receiver stamp), and a reason from a closed
+list (today `restore-other-computer`); both verifiers fail a key-change row
+with any other field or reason, and delivery treats it as any other row. No
+outside writer (API or spool) may post a `system` row of this kind. A key-change
+row that arrives redacted or transformed fails the check. A change back to a key
+the operator used before is reported as one, with the time that key was last
+used until: whoever still holds the retired key could also write it. A project
+whose restore left a change pending is not opened when the change row cannot be
+written (this computer holds another key, or the write fails), so no row is
+signed before it. An operator with
+one key, which is every bundle from before this, has no change row and no
+`signerKeys`, and its `signerPubKey` checks every row, as before.
+
 ### The app's own walk (the Evidence page's Verify)
 
 It walks the project database rather than a bundle and now judges signatures

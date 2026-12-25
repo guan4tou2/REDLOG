@@ -255,7 +255,7 @@ export interface RedLogAPI {
     /** Spec 073 FR-038: asks for a folder, then writes the backup into it. */
     backup: (id: string) => Promise<{ ok: true; path: string; files: number; bytes: number } | { ok: false; reason: string; detail?: string }>
     /** Spec 073 FR-039: asks for a backup folder, then restores it as a new project. */
-    restore: () => Promise<{ ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number } | { ok: false; reason: string; detail?: string }>
+    restore: () => Promise<{ ok: true; project: { id: string; name: string; createdAt: number }; path: string; files: number; bytes: number; signingKey: { kind: 'unchanged' } | { kind: 'added'; operatorId: string; publicKey: string; fingerprint: string; previousFingerprint: string | null; endorsed: false; created: boolean } } | { ok: false; reason: string; detail?: string }>
   }
   ip: {
     getStatus: () => Promise<IPStatus>

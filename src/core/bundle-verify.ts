@@ -8,6 +8,7 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
+import { handoffMessage, isKeyChangeRow, KeyLedger, parseSignerKeys, strictIntegerBounds, type KeyChange, type SignerKey } from './signer-keys'
 import {
   ATTACHMENT_DIRS, BUNDLE_VERSION, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
@@ -55,6 +56,19 @@ export interface BundleVerdict {
   /** v5 (Spec 077 FR-053): the delivered rows the export declared redacted,
    *  when its `system.redacted` row was read and every declared leaf matched. */
   redacted?: { rows: number; policyVersion: string; line: string }
+  /** Spec 073 FR-039: the signing-key changes the chain records, and the lines
+   *  both verifiers print for them. Absent when there is none, which is every
+   *  bundle from before key history. */
+  keyChanges?: { changes: KeyChange[]; unendorsedSigned: number; lines: string[] }
+}
+
+/** The report line for one key change; tools/redlog-verify.py prints the same. */
+function keyChangeLine(c: KeyChange): string {
+  const was = c.previousFingerprint === null ? 'no previous key'
+    : `${c.endorsed ? 'endorsed' : 'not endorsed'} by the previous key sha256:${c.previousFingerprint}`
+  const back = c.returnsToKeyUsedUntil === null ? ''
+    : `; returns to a key used earlier (sha256:${c.fingerprint}, last used until ${new Date(c.returnsToKeyUsedUntil).toISOString()})`
+  return `Key change       : ${c.operatorId} at ${new Date(c.at).toISOString()} to sha256:${c.fingerprint}; ${was}${back}`
 }
 
 /** v4 manifest fields. Anything else in a v4 manifest is a field this
@@ -268,7 +282,15 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const redactedData = new Map<string, unknown>()
 
   // ── Walk the chained tier ─────────────────────────────────────────────────
-  const operators = loadOperators(dir)
+  const loaded = loadOperators(dir)
+  if ('error' in loaded) return verdict('failed', [`operators.json: malformed: ${loaded.error}`])
+  const operators = loaded.keys
+  // Spec 073 FR-039: each operator starts at its first key and follows the
+  // chain's key-change rows; operators.json's periods must equal what they give.
+  const ledger = new KeyLedger(new Map([...operators].map(([op, keys]) => [op, keys[0]?.publicKey ?? null])))
+  /** Operators whose key in force came from a change its previous key did not endorse. */
+  const unendorsedNow = new Set<string>()
+  let unendorsedSigned = 0
   const seen = new Set<string>()
   let walked = 0, expectedPrev: string | null = null, lastHash: string | null = null
   /** hash of the row the seal follows in events.jsonl */
@@ -311,6 +333,11 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (!stored) return verdict('failed', [`CHAIN BROKEN at event ${rid}: row has no stored hash`])
     if (row.signature) anySignature = true
     const data = parsedData(row)
+    // Without operators.json there is no first key to follow, so a key change
+    // is a signed row that cannot be checked, as every other one.
+    const keyChange = loaded.readable && !isSeal && !isRedaction && isKeyChangeRow(row, data)
+    // A key change is read for what it says, so it must arrive as written.
+    if (keyChange && (redactedIds.has(rid) || transformed.has(rid))) return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: the row was not delivered as written`])
     // FR-053: a redacted row's link is checked; its hash and signature cover
     // bytes that were not delivered, so neither is checked. What was
     // delivered in its place is checked against the redaction row below.
@@ -327,12 +354,30 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     }
     const canonical = chainedRowCanonical(row as Parameters<typeof chainedRowCanonical>[0], data)
     if (sha256Hex(canonical) !== stored) return verdict('failed', [`CHAIN BROKEN at event ${rid}: hash mismatch`])
-    if (row.signature) {
-      const pub = operators.get(String(row.operator_id ?? ''))
+    if (keyChange) {
+      const change = data as Record<string, unknown>
+      const problem = ledger.check(row, change)
+      if (problem) return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: ${problem}`])
+      // Signed by the key it starts; endorsed, when it is, by the one it ends.
+      const op = String(row.operator_id)
+      if (!opts.selfCheck && !verifyEventSignature(canonical, String(row.signature), change.publicKey as string)) {
+        return verdict('failed', [`SIGNATURE INVALID at event ${rid} (operator=${op})`])
+      }
+      const endorsement = change.endorsement as string | null
+      if (endorsement !== null && !opts.selfCheck && !verifyEventSignature(
+        handoffMessage(op, change.previousPublicKey as string, change.publicKey as string, (row.prev_hash ?? null) as string | null), endorsement, change.previousPublicKey as string)) {
+        return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: the endorsement does not verify with the previous key`])
+      }
+      const committed = ledger.commit(row, change, endorsement !== null)
+      if (committed) return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: ${committed}`])
+      if (endorsement === null && change.previousPublicKey !== null) unendorsedNow.add(op); else unendorsedNow.delete(op)
+    } else if (row.signature) {
+      const pub = ledger.keyFor(String(row.operator_id ?? ''))
       if (!pub) noPubKey++
       // The exporter's self-check is about what it wrote, not the keys: the
       // rows were signed by this app, and a recipient checks them anyway.
       else if (!opts.selfCheck && !verifyEventSignature(canonical, String(row.signature), pub)) return verdict('failed', [`SIGNATURE INVALID at event ${rid} (operator=${String(row.operator_id)})`])
+      else if (unendorsedNow.has(String(row.operator_id))) unendorsedSigned++
     } else {
       unsigned++
       firstUnsigned ??= rid
@@ -348,6 +393,13 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const problems: string[] = []
   let failed = false, sealFailed = false, attachmentFailed = false
   const fail = (m: string): void => { failed = true; problems.push(m) }
+  const cacheMismatch = loaded.readable ? ledger.mismatch(operators) : null
+  if (cacheMismatch) return verdict('failed', [`KEY CHANGE INVALID: ${cacheMismatch}`])
+  const keyChanges: BundleVerdict['keyChanges'] = ledger.changes.length === 0 ? undefined : {
+    changes: ledger.changes, unendorsedSigned,
+    lines: [...ledger.changes.map(keyChangeLine), ...(unendorsedSigned ? [`  rows signed by an unendorsed key: ${unendorsedSigned}`] : [])]
+  }
+  const unendorsed = ledger.changes.some((c) => !c.endorsed && c.previousFingerprint !== null)
   const sealFail = (m: string): void => { sealFailed = true; problems.push(`SEAL MISMATCH: ${m}`) }
 
   const chainHead = (manifest.chainHead ?? {}) as Record<string, unknown>
@@ -481,7 +533,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
 
   // ── Authentication ────────────────────────────────────────────────────────
-  const signingInUse = anySignature || [...operators.values()].some(Boolean)
+  const signingInUse = anySignature || [...operators.values()].some((keys) => keys.length > 0)
   const auth = authenticationVerdict({ signingInUse, unsigned, noPubKey, hashOnly: opts.hashOnly })
   if (auth.state === 'failed') for (const r of auth.reasons) fail(`AUTHENTICATION FAILED: ${r}${firstUnsigned && r.includes('no signature') ? `; first: ${firstUnsigned}` : ''}`)
   if (sealState === 'not-sealed') {
@@ -571,20 +623,44 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
 
   const category: VerifyCategory = failed ? 'failed' : attachmentFailed ? 'attachmentMismatch' : sealFailed ? 'sealMismatch'
-    : auth.state !== 'verified' && !opts.hashOnly ? 'notAuthenticated' : 'verified'
+    : auth.state !== 'verified' && !opts.hashOnly ? 'notAuthenticated'
+      : unendorsed && !opts.hashOnly ? 'keyChangeUnendorsed' : 'verified'
+  if (category === 'keyChangeUnendorsed') {
+    for (const c of ledger.changes) if (!c.endorsed && c.previousFingerprint !== null) problems.push(`KEY CHANGE NOT ENDORSED: operator ${c.operatorId} changed key at ${new Date(c.at).toISOString()} to sha256:${c.fingerprint}; not endorsed by the previous key`)
+  }
   const asProvenance = (list: Array<{ row: Row; data: unknown }>, tier: 'chained' | 'logged', hashChecked: boolean) =>
     list.map(({ row, data }) => ({ tier, hashChecked, sessionId: row.session_id, agentType: row.agent_type, data }))
   const provenance = receiverProvenance([
     ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(loggedList, 'logged', false)
   ])
-  return verdict(category, problems, sealState, provenance, withheld, redacted)
+  return { ...verdict(category, problems, sealState, provenance, withheld, redacted), ...(keyChanges ? { keyChanges } : {}) }
 }
 
-function loadOperators(dir: string): Map<string, string | null> {
-  const out = new Map<string, string | null>()
+/** Each operator's keys as operators.json lists them (Spec 073 FR-039):
+ *  `signerKeys` when the bundle has it, else `signerPubKey` for every row,
+ *  which is every bundle from before key history. Empty for an operator with
+ *  no key. A malformed `signerKeys` fails the bundle, as in
+ *  tools/redlog-verify.py; an unreadable file leaves nothing to check
+ *  signatures against, as before. */
+function loadOperators(dir: string): { keys: Map<string, SignerKey[]>; readable: boolean } | { error: string } {
+  const out = new Map<string, SignerKey[]>()
+  let rows: Array<Record<string, unknown>>
+  let text: string
   try {
-    const rows = JSON.parse(fs.readFileSync(path.join(dir, 'operators.json'), 'utf8')) as Array<Record<string, unknown>>
-    for (const r of rows) if ('id' in r) out.set(String(r.id), typeof r.signerPubKey === 'string' && r.signerPubKey ? r.signerPubKey : null)
-  } catch { /* no operators: nothing to check signatures against */ }
-  return out
+    text = fs.readFileSync(path.join(dir, 'operators.json'), 'utf8')
+    rows = JSON.parse(text) as Array<Record<string, unknown>>
+    if (!Array.isArray(rows)) return { keys: out, readable: false }
+  } catch { return { keys: out, readable: false } /* no operators: nothing to check signatures against */ }
+  for (const r of rows) {
+    if (!r || typeof r !== 'object' || !('id' in r)) continue
+    if ('signerKeys' in r) {
+      const keys = parseSignerKeys(r.signerKeys)
+      if (!Array.isArray(keys)) return { error: keys.error }
+      if (!strictIntegerBounds(text)) return { error: 'signerKeys entry is malformed' }
+      out.set(String(r.id), keys)
+    } else {
+      out.set(String(r.id), typeof r.signerPubKey === 'string' && r.signerPubKey ? [{ publicKey: r.signerPubKey, validFrom: null, validUntil: null }] : [])
+    }
+  }
+  return { keys: out, readable: true }
 }

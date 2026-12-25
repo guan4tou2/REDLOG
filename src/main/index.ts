@@ -20,6 +20,8 @@ import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
 import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB } from '../core/db/index'
 import { isProjectArchived } from '../core/project-archive'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
+import { applyRestoredKeyChange } from '../core/signing-key-change'
+import { readOperatorPublicKey } from '../core/signing'
 import { reconcileDeliveryRules } from '../core/delivery/rule-changes'
 import { migrateBookmarksToMarks } from '../core/bookmark-migration'
 import { restrictRedlogHome } from '../core/private-fs'
@@ -879,6 +881,14 @@ function startProject(project: ProjectMeta): void {
     initDB(projectDir)
     restrictProjectDirs(projectDir)
     bindDBEngagement(config.engagement.id)
+    // Spec 073 FR-039: a project restored on another computer gets its chained
+    // signing-key change before any other row, so every row this computer
+    // signs comes after it. When the change is pending and cannot be written
+    // the call fails, and so does the open (the catch below stops the
+    // project): a row signed before the change would leave the chain
+    // unverifiable from there.
+    const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
+    if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
     projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
     // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
     // ruling 31). A failure keeps the table and the next open tries again; it
