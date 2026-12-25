@@ -600,3 +600,23 @@ describe('serializer sites (Spec 077 FR-090, T001): every place src/ turns a val
     expect(verdict, `${count} exit sites (baseline ${EXIT_SERIALIZER_BASELINE}):\n${exits.map(([f, e]) => `${f}: ${e.exit}`).join('\n')}`).toBe('as recorded')
   })
 })
+
+// #317 review: the session Markdown row writer is an exit (see its entry
+// above). It may be reached only through the event file writer, which hands
+// it rows `deliver()` has masked for an approved plan. A second importer, a
+// renderer bundle among them, would be a way to write a row that skipped that.
+const ROW_WRITER_IMPORTERS = ['src/core/export-events-file.ts']
+
+/** The files under src/ that import `session-markdown`, statically or not. */
+function sessionMarkdownImporters(root: string): string[] {
+  const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/session-markdown(?:\.[cm]?[jt]sx?)?['"]/
+  return glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root })
+    .filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+}
+
+describe('the session Markdown row writer has one caller (#317 review)', () => {
+  it('only export-events-file.ts imports session-markdown.ts', () => {
+    expect(sessionMarkdownImporters(path.join(__dirname, '..', '..'))).toEqual(ROW_WRITER_IMPORTERS)
+  })
+})
+

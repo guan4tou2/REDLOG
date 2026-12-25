@@ -75,7 +75,7 @@ test('exports the AI session on screen as Markdown, in its reading, masked as th
     expect(delivery.artifactPath.endsWith('.md')).toBe(true)
     const text = readFileSync(delivery.artifactPath, 'utf8')
     expect(text).toContain('Reading: Commands only.')
-    expect(text).toContain('### Tool call: Bash')
+    expect(text).toContain('### Tool call: `Bash`')
     expect(text).toContain('22/tcp open ssh')
     expect(text).not.toContain(CANARY)
     expect(text).toContain('[REDACTED:denylist]')

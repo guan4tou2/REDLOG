@@ -14,16 +14,16 @@
 // A single-line field (an id, a tool name, an exit status, the agent or the
 // session) is never written raw: it would be read as Markdown or HTML when the
 // file is opened in GitHub, VS Code or Obsidian (#317 review). It loses its
-// line breaks, control and bidi characters, and then goes into inline code
-// whose delimiter no backtick run inside it can match, or, in a heading, is
-// escaped. Only `export-events-file.ts` imports this file; the renderer reads
+// line breaks, control, bidi and invisible characters, and then goes into
+// inline code whose delimiter no backtick run inside it can match, headings
+// included, so a bare URL in one is not autolinked either. Only `export-events-file.ts` imports this file; the renderer reads
 // the modes and the fence rule from `transcript-reading.ts`.
 
 import { fenceFor, type SessionMarkdownMode } from './transcript-reading'
 
-/** Line breaks, C0 and C1 controls and bidi overrides, which can hide or
- *  reorder what a reader sees. */
-const UNSAFE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\u2028\u2029]+/g
+/** Line breaks, C0 and C1 controls, bidi overrides and zero-width or
+ *  invisible characters, which can hide or reorder what a reader sees. */
+const UNSAFE = /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u2064\u2066-\u2069\uFEFF]+/g
 
 function oneLine(value: unknown): string {
   return String(value).replace(UNSAFE, ' ').trim()
@@ -39,14 +39,6 @@ function code(value: unknown): string {
   // with a backtick is padded and every other value is written as it is.
   const pad = /^`|`$/.test(text) ? ' ' : ''
   return `${tick}${pad}${text}${pad}${tick}`
-}
-
-/** A single-line field as plain heading text: Markdown punctuation escaped,
- *  and `<`, `>` and `&` as entities, so it stays one heading's words. */
-function headingText(value: unknown): string {
-  return oneLine(value)
-    .replace(/[\\`*_[\]()#!|~]/g, '\\$&')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 function fenced(text: string, info = ''): string {
@@ -130,7 +122,7 @@ export function rowToMarkdown(row: SessionMarkdownRow, mode: SessionMarkdownMode
     const input = toolInput(d.tool_input ?? d.input)
     const id = str(d.tool_use_id)
     const output = str(d.output_preview) ?? str(d.output)
-    return `### Tool call: ${headingText(tool)}\n\n${source(row)}${id ? `, tool use ${code(id)}` : ''}\n\n${fenced(input.text, input.info)}`
+    return `### Tool call: ${code(tool)}\n\n${source(row)}${id ? `, tool use ${code(id)}` : ''}\n\n${fenced(input.text, input.info)}`
       + (output ? `\nOutput:\n\n${fenced(output, 'text')}` : '')
   }
   if (kind === 'result') {
@@ -158,7 +150,7 @@ export function sessionMarkdownHeader(header: SessionMarkdownHeader, first: Sess
   const d = first?.data ?? {}
   const agent = str(d.agent) ?? 'AI'
   const session = str(d.session_id)
-  return `# ${headingText(agent)} session${session ? ` ${code(session)}` : ''}\n\n`
+  return `# ${code(agent)} session${session ? ` ${code(session)}` : ''}\n\n`
     + `Exported from RedLog at ${code(header.exportedAt)}. Reading: ${MODE_TITLE[header.mode]}.\n`
     + `Export plan ${code(header.exportPlan.id)}, fingerprint ${code(header.exportPlan.fingerprint)}.\n`
     + 'Times are UTC. Recorded text is quoted as delivered, after masking.\n\n'

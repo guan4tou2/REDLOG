@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import glob from 'fast-glob'
 import { describe, expect, it } from 'vitest'
 import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader, type SessionMarkdownRow } from '../src/core/session-markdown'
 import { fenceFor, isSessionMarkdownMode } from '../src/core/transcript-reading'
@@ -28,7 +25,7 @@ describe('one row as Markdown', () => {
     expect(shown.map(s => s !== null)).toEqual([true, false, true, true, true])
     expect(shown[0]).toContain('## User')
     expect(shown[0]).toContain('scan the host')
-    expect(shown[3]).toContain('### Tool call: Bash')
+    expect(shown[3]).toContain('### Tool call: `Bash`')
     expect(shown[3]).toContain('$ nmap -sV 10.0.0.5')
     expect(shown[3]).toContain('tool use `toolu_1`')
     expect(shown[4]).toContain('22/tcp open ssh')
@@ -69,7 +66,7 @@ describe('one row as Markdown', () => {
 describe('the file around the rows', () => {
   it('names the session, the reading and the approved plan', () => {
     const head = sessionMarkdownHeader({ mode: 'commands', exportedAt: '2026-12-25T12:00:00.000Z', exportPlan: { id: 'plan-1', fingerprint: 'fp-1' } }, user)
-    expect(head).toContain('# claude-code session `sess-1`')
+    expect(head).toContain('# `claude-code` session `sess-1`')
     expect(head).toContain('Reading: Commands only.')
     expect(head).toContain('Export plan `plan-1`, fingerprint `fp-1`.')
   })
@@ -125,7 +122,9 @@ const HOSTILE = [
   '[x](javascript:alert(1))',
   '![](http://evil.test/b.png)',
   'a``b```c\n<b>bold</b>',
-  'bidi\u202Eevil\u2066x\u0007bell'
+  'bidi\u202Eevil\u2066x\u0007bell',
+  'zero\u200Bwidth\u200Cjoin\u200Dx\u2060w\u2061f\u2064i\uFEFFbom',
+  'http://evil.test/autolink www.evil.test'
 ]
 
 describe('single-line fields cannot become Markdown or HTML (#317 review)', () => {
@@ -144,24 +143,18 @@ describe('single-line fields cannot become Markdown or HTML (#317 review)', () =
     expect(left).not.toMatch(/!\[/)
     // Only the writer's own headings start a line with '#'.
     const headings = md.split('\n').filter(l => /^#{1,6} /.test(l))
-    expect(headings.every(h => /^(# .* session|### Tool call: |### Tool result$|### Command$|## User$)/.test(h)), headings.join(' | ')).toBe(true)
+    expect(headings.every(h => /^(# `+[^\n]*`+ session|### Tool call: `+[^\n]*`+$|### Tool result$|### Command$|## User$)/.test(h)), headings.join(' | ')).toBe(true)
     expect(headings).toHaveLength(5)
     // No control or bidi character survives anywhere outside a fence.
-    expect(left).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/)
+    expect(left).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/)
+    // A bare URL outside code is autolinked by GitHub; none is left there.
+    expect(left).not.toMatch(/https?:\/\/|www\./)
+    // Inside code too, nothing invisible survives.
+    expect(md).not.toMatch(/[\u200B-\u200D\u2060-\u2064\uFEFF\u202A-\u202E]/)
   })
 
   it('keeps an ordinary id readable', () => {
     expect(rowToMarkdown(user, 'full')).toContain('event `u1`')
-    expect(rowToMarkdown(call, 'full')).toContain('### Tool call: Bash')
+    expect(rowToMarkdown(call, 'full')).toContain('### Tool call: `Bash`')
   })
 })
-
-describe('who may write a Markdown row (#317 review)', () => {
-  it('only the event file writer imports the row writer, and the renderer never bundles it', () => {
-    const root = path.join(__dirname, '..')
-    const importers = glob.sync('src/**/*.{ts,tsx}', { cwd: root })
-      .filter(file => /from\s+['"][^'"]*\/session-markdown['"]/.test(fs.readFileSync(path.join(root, file), 'utf8')))
-    expect(importers).toEqual(['src/core/export-events-file.ts'])
-  })
-})
-

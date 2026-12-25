@@ -158,12 +158,13 @@ how many of the session's rows were withheld and why, and the delivery
 record. The view's target and Verified filters and folded steps do not change
 the file. The file name ends in `.md`. A single-line field (an event id, a
 tool name or tool-use id, a non-numeric exit status, the agent or the session)
-is never written raw: line breaks, control and bidi characters are removed,
-then it goes into inline code whose delimiter is longer than any backtick run
-inside it, or, in a heading, has Markdown punctuation backslash-escaped and
-`<`, `>` and `&` written as entities, so no field can open HTML, a link, an
-image or a heading where the file is rendered (#317 security review). Only
-`export-events-file.ts` imports the row writer; the renderer takes the
+is never written raw: line breaks, C0/C1 controls, bidi characters and the
+zero-width and invisible characters (U+200B–U+200D, U+2060–U+2064, U+FEFF)
+are removed, then it goes into inline code whose delimiter is longer than any
+backtick run inside it, in headings too, so no field can open HTML, a link,
+an image or a heading, or be autolinked, where the file is rendered (#317
+security review). Only `export-events-file.ts` imports the row writer
+(`test/delivery/serializer-sites.test.ts` enforces it); the renderer takes the
 reading list and the fence rule from `transcript-reading.ts`.
 
 ### Evidence Bundle attachments (Spec 040)
