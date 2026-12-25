@@ -420,6 +420,10 @@ export interface RedLogAPI {
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
+    /** The evidence basket: pinned ids, local and off the chain (UI v2 spec section 13.1). */
+    pins: () => Promise<PinsState>
+    /** Refused with `project-read-only` in an archived project or a bundle's view. */
+    setPinned: (ids: string[], pinned: boolean) => Promise<PinChange>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
   }
   delivery: {
@@ -773,6 +777,14 @@ export interface CaptureSourceInfo {
   /** #688: core/capture-health.ts CapturePrerequisite. */
   prerequisites?: Array<import('../core/capture-health').CapturePrerequisite>
 }
+
+export type PinsState =
+  | { ok: true; ids: string[]; readOnly: boolean }
+  | { ok: false; error: 'no-project' }
+
+export type PinChange =
+  | { ok: true; ids: string[] }
+  | { ok: false; error: 'no-project' | 'project-read-only' | 'invalid-request' | 'pin-limit' }
 
 export interface EventNote {
   note: string

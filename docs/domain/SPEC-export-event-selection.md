@@ -167,6 +167,28 @@ security review). Only `export-events-file.ts` imports the row writer
 (`test/delivery/serializer-sites.test.ts` enforces it); the renderer takes the
 reading list and the fence rule from `transcript-reading.ts`.
 
+### The evidence basket as a pick (C3.3b, 2026-12-25)
+
+The operator's pinned rows (UI v2 spec section 13.1) reach an export only as
+the subset `{ kind: 'picked', projectId, eventIds }`: the basket's ids when the
+dialog opened. Normalizing sorts and de-duplicates the ids, so the plan does
+not depend on pin order; an empty pick, one over 5000 ids, a non-string id, or
+any format but JSON, NDJSON and the evidence bundle is refused. A pick for a
+project other than the open one is refused as `project-changed`.
+
+Membership is the picked rows at the plan's snapshot, plus the saved output of
+a picked command whose output was stored apart from its end row, as a
+selection carries it. A picked id stored after the snapshot or removed since is
+not found. A pick is bounded like an activity or a session: a bundle's files
+are attributed from the whole snapshot. `deliver()` judges every member as in
+any export, so a pin never overrides a "do not deliver" mark, the scope or an
+unanswered row (DECISIONS 2026-12-25 section 4 item 3).
+
+The pins themselves are in the project's `event_pins` side table, local and
+off the chain like `event_notes`. No export reads that table, and in a
+read-only project (archived, or a bundle opened to read) pins can be read but
+not changed.
+
 ### Evidence Bundle attachments (Spec 040)
 
 The bundle carries four kinds of file, each only with an approved Event that
