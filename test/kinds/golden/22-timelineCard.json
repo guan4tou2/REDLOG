@@ -1031,6 +1031,12 @@
    "meta": [],
    "typeTag": "timeline.system"
   },
+  "system:raw_transcripts_approved": {
+   "detail": null,
+   "lane": "system",
+   "meta": [],
+   "typeTag": "timeline.system"
+  },
   "system:recording_paused": {
    "detail": null,
    "lane": "system",

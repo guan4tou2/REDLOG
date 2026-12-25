@@ -1954,6 +1954,18 @@
     "io": null
    }
   },
+  "system:raw_transcripts_approved": {
+   "badges": [],
+   "commandOutputState": null,
+   "dotShape": {
+    "scale": 1,
+    "shape": "circle"
+   },
+   "ioMark": {
+    "fail": false,
+    "io": null
+   }
+  },
   "system:recording_paused": {
    "badges": [],
    "commandOutputState": null,

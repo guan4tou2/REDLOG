@@ -648,6 +648,10 @@
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"
   },
+  "system:raw_transcripts_approved": {
+   "agentTypeLabel": "timeline.system",
+   "laneLabel": "timeline.system"
+  },
   "system:recording_paused": {
    "agentTypeLabel": "timeline.system",
    "laneLabel": "timeline.system"

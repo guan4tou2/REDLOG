@@ -162,6 +162,7 @@
   "system:process_monitor_ps_unavailable": false,
   "system:process_monitor_saturated": false,
   "system:producer_heartbeat": true,
+  "system:raw_transcripts_approved": false,
   "system:recording_paused": false,
   "system:recording_resumed": false,
   "system:redacted": false,

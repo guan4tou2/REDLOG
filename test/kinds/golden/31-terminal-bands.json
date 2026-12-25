@@ -177,6 +177,7 @@
   "system:process_monitor_ps_unavailable": [],
   "system:process_monitor_saturated": [],
   "system:producer_heartbeat": [],
+  "system:raw_transcripts_approved": [],
   "system:recording_paused": [
    {
     "kind": "paused",

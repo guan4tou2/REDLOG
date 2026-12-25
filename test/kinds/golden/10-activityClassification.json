@@ -162,6 +162,7 @@
   "system:process_monitor_ps_unavailable": "system",
   "system:process_monitor_saturated": "system",
   "system:producer_heartbeat": "system",
+  "system:raw_transcripts_approved": "system",
   "system:recording_paused": "system",
   "system:recording_resumed": "system",
   "system:redacted": "system",

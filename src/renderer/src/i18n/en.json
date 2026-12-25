@@ -1656,7 +1656,7 @@
   "settings.agents.pathRequired": "Enter a path first.",
   "settings.agents.pickWork": "Add working directory…",
   "settings.agents.projectWork": "Working directories allowed for this project",
-  "settings.agents.rawCopy": "The raw copy keeps each transcript as written, including thinking, unredacted credentials, tool input and output, and files the agent read outside the working directory; “Include thinking blocks” does not change it. Nothing is saved while capture is paused or off, resuming does not backfill, and no export includes the raw copy.",
+  "settings.agents.rawCopy": "The raw copy keeps each transcript as written, including thinking, unredacted credentials, tool input and output, and files the agent read outside the working directory; “Include thinking blocks” does not change it. Nothing is saved while capture is paused or off, resuming does not backfill, and no export includes the raw copy unless you preview and approve it for that export.",
   "settings.agents.removeCapture": "Remove integration",
   "settings.agents.removeConfirm": "Remove",
   "settings.agents.removeDirectory": "Remove",

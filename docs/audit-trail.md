@@ -195,7 +195,8 @@ Ed25519 verifier when the optional `cryptography` package is unavailable.
 | casts, each segment | `castSegments[].sha256` of the terminal's `session_end` (older recordings: `castSha256`) | authenticated |
 | HTTP / output bodies | the `*_ref.sha256` of the row that references it (the name is that digest) | authenticated from a chained row; from a logged row only as strong as the logged tier (below) |
 | operator artifacts | `sha256` of the `file_transfer.artifact_added` event | authenticated |
-| AI transcripts (opt-in) | the first `cumulative_bytes` against `cumulative_sha256` of each `agent.transcript_snapshot` — a prefix, because the transcript keeps growing after the snapshot | authenticated prefix; bytes after it are not |
+| AI transcripts (v4 opt-in, unmasked) | the first `cumulative_bytes` against `cumulative_sha256` of each `agent.transcript_snapshot` — a prefix, because the transcript keeps growing after the snapshot | authenticated prefix; bytes after it are not |
+| AI transcripts (v5, by approval) | the masked bytes against `files[].sha256` of the export's `system.raw_transcripts_approved` row; its `sourceBytes`/`sourceSha256` against a `agent.transcript_snapshot` in the bundle | authenticated when the approval row is signed; the masked bytes are the approval's, not the chain's |
 | `events_logged.jsonl` | the logged-tier digest (`tiers.loggedDigest`, chained as `system.logged_tier_digest` on direct exports), recomputed when the delivered tier is the whole digested tier and untransformed | not chained or signed per row; from v4 its bytes are sealed |
 | everything else in the manifest | the seal (v4) | as strong as the seal's signature |
 
@@ -343,6 +344,41 @@ cannot show that the fields not replaced equal the original (plan D9).
 `manifest.unredactable` lists the files carried as captured that the mask could
 not read: screenshots, recordings, bodies stored as bytes, and added artifacts.
 They are never called redacted.
+
+### AI transcripts by approval (bundle version 5)
+
+By default no bundle carries the raw AI transcripts in `agent-transcripts/`.
+A planned bundle of the whole project carries the sessions the operator chose
+after a masked preview (Spec 080). The approval is a chained, signed
+`system.raw_transcripts_approved` row, written by the app when the operator
+approves, before the export runs. It names:
+
+| Field | Says |
+|---|---|
+| `exportId` | the export it is for; it becomes the seal's `exportId` |
+| `planId`, `planFingerprint` | the export plan; the manifest's `exportPlan` must name the same |
+| `policyVersion` | the masking policy, as in `system.redacted` |
+| `files[]` | `{path, sessionId, agentKind, bytes, sha256, sourceBytes, sourceSha256, replacements}`: the masked file, and the snapshot prefix it was masked from |
+
+The row travels after the export boundary, before `system.redacted` (if any)
+and the seal, exempt from linking like them. `manifest.rawAgentTranscripts`
+repeats `{approvalId, files}`. Both verifiers fail the bundle (exit 1) when a
+file under `agent-transcripts/` is not in the approval, the manifest block has
+no approval, the approval names another export, plan or file list, a file's
+bytes differ from the approval, or the approval's source prefix matches no
+snapshot row in the bundle, a number in the approval or the manifest block is
+not written as an integer (`1.0`), or any path in the bundle is a symbolic
+link. An approval row with a field they do not know is an unavailable check
+(exit 2). The app offers no transcript while the export withholds any row,
+and masks every JSON line on its parsed value, keys included. They print:
+
+    AI transcripts   : N AI transcript file(s) included by the operator's approval <id> (operator <id>), masked by policy <policyVersion>; digests match the approval
+
+The app writes the approval only in its main process, after the operator
+presses include in a native dialog of the main window (Cancel is the
+default); a request from the page alone writes nothing. The API, plugin
+credentials and the spool cannot write a `system` row, and the exporter uses
+only an approval this app process recorded, once.
 
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown

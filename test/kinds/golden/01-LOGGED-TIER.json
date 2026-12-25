@@ -162,6 +162,7 @@
   "system:process_monitor_ps_unavailable": "logged",
   "system:process_monitor_saturated": "logged",
   "system:producer_heartbeat": "chained",
+  "system:raw_transcripts_approved": "chained",
   "system:recording_paused": "chained",
   "system:recording_resumed": "chained",
   "system:redacted": "chained",
