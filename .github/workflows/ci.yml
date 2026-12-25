@@ -216,6 +216,11 @@ jobs:
         # build, and every other file still reports.
         id: vitest
         if: success() || (failure() && steps.build.outcome == 'failure')
+        # Each file's use of processes and sockets is kept beside the JUnit
+        # report, so test/native-tests.json can be rewritten from what every OS
+        # saw (scripts/test-tracks.mjs update; docs/TESTING.md, "Two tracks").
+        env:
+          REDLOG_NATIVE_USE_LOG: ${{ github.workspace }}/test-results/native-use
         run: npm test -- --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
       - name: Upload the unit report
@@ -238,6 +243,7 @@ jobs:
           path: |
             test-results/unit-junit.xml
             test-results/capabilities-*.json
+            test-results/native-use/
           if-no-files-found: warn
           retention-days: 14
 

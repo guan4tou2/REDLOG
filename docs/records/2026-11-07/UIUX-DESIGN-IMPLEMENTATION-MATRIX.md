@@ -7,7 +7,7 @@
 ## 依據與限制
 
 - `docs/UIUX-STITCH-DESIGN.md` 與 `design.md` 在 repo 中不存在(git 歷史也沒有)。整合設計契約目前只在作者的本機,未進 repo,**本矩陣不以它為基準**。
-- 2026-11-11 補記:作者的整合設計契約已以原文加入 repo,位於 [`docs/design/UIUX-STITCH-DESIGN.md`](../../design/UIUX-STITCH-DESIGN.md)(2026-11-06 快照);上一行是本矩陣寫成時的狀態,本矩陣內容未據此重比。
+- 2026-11-11 補記:作者的整合設計契約已以原文加入 repo,位於 [`docs/design/UIUX-STITCH-DESIGN.md`](../../archive/UIUX-STITCH-DESIGN.md)(2026-11-06 快照);上一行是本矩陣寫成時的狀態,本矩陣內容未據此重比。
 - 2026-11-11 補記:下表「設定」列的「群組仍是五組」與程式不符。本矩陣基準 `9ca36509` 已含 `351b7741`(#590),`Settings.tsx` 的 `HOME_SECTIONS` 是 capture／project／other 三區塊。
 - 實際依據:`specs/069-activity-timeline-alignment/tasks.md`、`docs/records/2026-11-04/UIUX-REMAINING-IMPLEMENTATION-PLAN.md`、`docs/records/2026-11-05/UIUX-SYNC-STATUS.md`、open issue、`main` 的程式與 e2e。
 - 標 † 的列只依文件或 PR 記載,**沒有重新驗證**。沒有逐頁用瀏覽器重走一遍。

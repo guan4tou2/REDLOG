@@ -24,6 +24,9 @@ import { defaultExportDir, resolveExportDestination } from '../../core/export-de
 import { sealExportedFile } from '../../core/export-file-seal'
 import { observeEffectiveScope, requireScopeVersion } from '../../core/scope-version'
 import { getPrimaryOperator } from '../../core/db/operators'
+import { fileDeliveryPolicy } from '../../core/delivery/file-mask'
+import { planGate, prepareRawTranscripts, rawTranscriptSessions, writeRawTranscriptApproval } from '../../core/delivery/raw-transcripts'
+import { confirmLocale, rawTranscriptConfirmDialog } from '../raw-transcript-confirm'
 
 /** The export dialog's one read of the project file: the policy fingerprint
  *  checks and the scope version before a plan both take it from here. */
@@ -128,6 +131,24 @@ export function registerDataExportIpc(
   const runTask = options.runTask ?? runExportTask
   const exportPlans = options.planRegistry ?? new ExportPlanRegistry()
   const recentExports = options.recentExports ?? new RecentExportStore()
+  /** Spec 080: the operator's approval of AI transcripts, per plan, written by
+   *  `data:approveRawTranscripts` in this process. Only an entry here is ever
+   *  handed to the bundle writer: an approval row that reached the database
+   *  any other way is never consumed. Spent with the plan. */
+  const rawApprovals = new Map<string, { eventId: string; exportId: string }>()
+  /** The plan a transcript preview or approval may be made for: a bundle of
+   *  the whole project, the one format that carries transcripts (v5). */
+  const transcriptPlan = (planId: unknown) => {
+    const project = ctx.getActiveProject()
+    if (!project) return { ok: false as const, error: 'no-active-project' }
+    if (typeof planId !== 'string' || !planId) return { ok: false as const, error: 'invalid-request' }
+    const peeked = exportPlans.peek(planId, project.id)
+    if (!peeked.ok) return peeked
+    if (peeked.plan.request.format !== 'bundle' || peeked.plan.request.subset.kind !== 'all') return { ok: false as const, error: 'raw-transcripts-need-whole-bundle' }
+    return { ok: true as const, project, plan: peeked.plan }
+  }
+  const transcriptPolicy = (project: NonNullable<ReturnType<typeof ctx.getActiveProject>>, plan: ExportPlan) =>
+    fileDeliveryPolicy(projectConfig(project), plan.snapshot, false, pluginDeliveryLiterals())
   ipcMain.handle('data:recentExport', () => {
     const project = ctx.getActiveProject()
     if (!project) return { ok: false as const, error: 'no-active-project' }
@@ -302,6 +323,76 @@ export function registerDataExportIpc(
     } catch { return false }
   })
 
+  // Spec 080 step 1: every saved AI transcript the plan's boundary offers,
+  // with what would leave for each one that can: the transcript after this
+  // export's masking policy, prepared by the function the bundle writer runs.
+  ipcMain.handle('data:rawTranscriptPreview', (_e, planId: unknown) => {
+    const found = transcriptPlan(planId)
+    if (!found.ok) return found
+    try {
+      const dir = getProjectPath(found.project)
+      const policy = transcriptPolicy(found.project, found.plan)
+      const sessions = rawTranscriptSessions(dir, found.plan.snapshot, planGate(found.plan))
+      const prepared = new Map(prepareRawTranscripts(dir, sessions, policy).map((p) => [p.path, p]))
+      return {
+        ok: true as const, policyVersion: policy.policyVersion,
+        sessions: sessions.map((s) => {
+          const p = prepared.get(s.path)
+          return {
+            path: s.path, sessionId: s.sessionId, agentKind: s.agentKind, status: s.status, withheldRows: s.withheldRows, sourceBytes: s.sourceBytes,
+            ...(p && { bytes: p.file.bytes, sha256: p.file.sha256, lines: p.lines, changedLines: p.changedLines, replacements: p.file.replacements, content: p.content.toString('utf8') })
+          }
+        })
+      }
+    } catch (error) { return { ok: false as const, error: (error as Error)?.message ?? String(error) } }
+  })
+
+  // Spec 080 step 2: the operator's approval of exactly these transcripts,
+  // each named with the digest the preview showed, for this plan's export.
+  // Only the main window may ask, and asking is not approving: main shows its
+  // own dialog naming every session and its counts, and writes the row only
+  // when the operator presses the include button there (Cancel is the
+  // default). One dialog at a time.
+  let confirming = false
+  ipcMain.handle('data:approveRawTranscripts', async (e, input: unknown) => {
+    const win = ctx.getMainWindow()
+    if (!win || e.sender !== win.webContents || (e.senderFrame && e.senderFrame !== e.sender.mainFrame)) return { ok: false as const, error: 'not-main-window' }
+    const { planId, files, locale } = (input ?? {}) as { planId?: unknown; files?: unknown; locale?: unknown }
+    const found = transcriptPlan(planId)
+    if (!found.ok) return found
+    const engagementId = ctx.getCurrentEngagementId()
+    const operatorId = ctx.getCurrentOperatorId()
+    if (!engagementId || !operatorId || !Array.isArray(files) || files.length === 0 || files.length > 1000
+      || !files.every((f) => f && typeof f.path === 'string' && typeof f.sha256 === 'string')) return { ok: false as const, error: 'invalid-request' }
+    if (confirming) return { ok: false as const, error: 'approval-pending' }
+    const approved = (files as Array<{ path: string; sha256: string }>).map((f) => ({ path: f.path, sha256: f.sha256 }))
+    const projectDir = getProjectPath(found.project)
+    confirming = true
+    try {
+      // What the dialog names is what main prepares now, not what the page said.
+      const policy = transcriptPolicy(found.project, found.plan)
+      const wanted = new Map(approved.map((f) => [f.path, f.sha256]))
+      if (wanted.size !== approved.length) return { ok: false as const, error: 'invalid-request' }
+      const sessions = rawTranscriptSessions(projectDir, found.plan.snapshot, planGate(found.plan))
+      const prepared = prepareRawTranscripts(projectDir, sessions, policy, new Set(wanted.keys()))
+      if (prepared.length !== wanted.size || prepared.some((p) => wanted.get(p.path) !== p.file.sha256)) return { ok: false as const, error: 'raw-transcripts-changed' }
+      const answer = await dialog.showMessageBox(win, rawTranscriptConfirmDialog(
+        prepared.map((p) => ({ file: p.file, lines: p.lines, changedLines: p.changedLines })), confirmLocale(locale)))
+      if (answer.response !== 1) return { ok: false as const, error: 'canceled' }
+      // The plan may have been spent or the project closed while the dialog was open.
+      const still = transcriptPlan(planId)
+      if (!still.ok) return still
+      const written = writeRawTranscriptApproval({ projectDir, plan: still.plan, policy, approved, who: { engagementId, operatorId } })
+      rawApprovals.set(still.plan.id, { eventId: written.eventId, exportId: written.approval.exportId })
+      return { ok: true as const, approvalId: written.eventId, exportId: written.approval.exportId, files: written.approval.files }
+    } catch (error) { return { ok: false as const, error: (error as Error)?.message ?? String(error) } }
+    finally { confirming = false }
+  })
+
+  // Withdraw an approval before the export runs. The row stays on the chain
+  // as an approval no export used.
+  ipcMain.handle('data:withdrawRawTranscripts', (_e, planId: unknown) => typeof planId === 'string' && rawApprovals.delete(planId))
+
   ipcMain.handle('data:executeExportPlan', async (_e, input?: { planId?: string; destDir?: string }) => {
     const project = ctx.getActiveProject()
     if (!project) return { ok: false as const, error: 'no-active-project' }
@@ -313,6 +404,8 @@ export function registerDataExportIpc(
     const claimed = exportPlans.claim(input.planId, project.id)
     if (!claimed.ok) return claimed
     const plan = claimed.plan
+    const rawApproval = rawApprovals.get(plan.id)
+    rawApprovals.delete(plan.id)
     // `check` names which comparison refused. The operator sees `error`; a
     // test that fails once in fourteen needs to know which of the three
     // source-unavailable checks it was (#344).
@@ -368,7 +461,8 @@ export function registerDataExportIpc(
           delivery: { summary: plan.delivery, chainHead: plan.chainHead, scopeVersion: plan.scopeVersion },
           excludeAttachments: new Set(plan.request.excludeAttachments),
           attachments: plan.attachments,
-          outRoot: destination.dir
+          outRoot: destination.dir,
+          ...(rawApproval && { rawTranscripts: { approvalEventId: rawApproval.eventId } })
         }, attachmentDigest: plan.attachmentDigest }, deliveryAllowed)
         if (!('artifactPath' in result)) throw new Error('Invalid bundle result')
         artifactPath = result.artifactPath

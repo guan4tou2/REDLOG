@@ -63,7 +63,9 @@ function summaryFor(answer: Record<string, ProjectScopeSummary> | null, id: stri
 }
 
 // Kept by this window only. Never persist a query or a project name.
-export type PickerPosition = { id: string; top: number; rowHeight: number }
+// `offset` is how far the opened row's top sat below the top of the visible
+// list, in layout pixels (before the app's CSS zoom).
+export type PickerPosition = { id: string; offset: number; rowHeight: number }
 
 interface ProjectPickerProps {
   position?: { current: PickerPosition | null }
@@ -161,6 +163,10 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   const createRef = useRef<HTMLButtonElement>(null)
   const [actions, setActions] = useState<{ project: ProjectMeta; trigger: HTMLButtonElement } | null>(null)
   const closeActions = useCallback(() => setActions(null), [])
+  // Where the list was when the menu opened. A scroll event can arrive a
+  // frame or more after the scroll itself (a keyboard move, a restore), so
+  // only an actual change of position closes the menu.
+  const actionsScrollTop = useRef(0)
   const [renamed, setRenamed] = useState<{ id: string; name: string } | null>(null)
   const showRenamed = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -179,6 +185,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   function showActions(project: ProjectMeta, trigger: HTMLButtonElement): void {
     if (trigger.disabled) return
     setSelectedId(project.id)
+    actionsScrollTop.current = listRef.current?.scrollTop ?? 0
     setActions({ project, trigger })
   }
   const recoveringList = useRef(false)
@@ -259,7 +266,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
         const name = labelOf(id)
         toast(t('project.openCancelled', { name }), { type: 'info', why: project.repaired ? t('project.openCancelledRepaired') : t('project.openCancelledWhy') })
       } else if (project) {
-        if (position) position.current = { id, top: listRef.current?.scrollTop ?? 0, rowHeight: estimate.current }
+        if (position) position.current = { id, offset: rowOffset(id), rowHeight: estimate.current }
         onProjectOpen({ id: project.id, name: project.name, readOnly: project.readOnly === true })
       }
       else toast(t('project.openMissing'), { type: 'error', why: t('project.openMissingWhy') })
@@ -420,28 +427,57 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
   })
   const visibleRows = windowed ? rows.getVirtualItems() : filtered.map((_, index) => ({ index, start: 0 }))
   const measuring = windowed && visibleRows.length > 0
+  // Where a row's top sits below the top of the visible list, in layout pixels.
+  // getBoundingClientRect() is in zoomed pixels and scrollTop is not.
+  const topInList = (list: HTMLElement, row: Element): number =>
+    (row.getBoundingClientRect().top - list.getBoundingClientRect().top) / (parseFloat(getComputedStyle(document.body).zoom) || 1)
+  function rowOffset(id: string): number {
+    const list = listRef.current
+    const index = filtered.findIndex(p => p.id === id)
+    const row = index < 0 ? null : list?.querySelector(`[role=option][data-index="${index}"]`)
+    return list && row ? topInList(list, row) : 0
+  }
+  // Holds the returned-to row in place until the operator scrolls, types or
+  // points (see below). Released on unmount.
+  const releaseReturn = useRef<(() => void) | null>(null)
+  useEffect(() => () => releaseReturn.current?.(), [])
   useLayoutEffect(() => {
     const list = listRef.current
     const previous = position?.current
     if (!list || !position || !previous || listRead.phase !== 'loaded' || (windowed && !measuring)) return
     position.current = null
     if (selected?.id !== previous.id || document.activeElement !== document.body) return
-    const name = list.querySelector<HTMLElement>('[aria-selected=true] [data-project-row]')
-    if (!name) return
+    const option = list.querySelector<HTMLElement>('[aria-selected=true]')
+    const name = option?.querySelector<HTMLElement>('[data-project-row]')
+    if (!option || !name) return
     name.focus({ preventScroll: true })
     const restore = (): void => {
-      if (document.activeElement !== name) return
+      if (document.activeElement !== name) { release(); return }
       // A more recent lastOpened can move this project to the top.
-      list.scrollTop = selectedIndex === 0 ? 0 : previous.top
-      name.closest('[role=option]')?.scrollIntoView?.({ block: 'nearest' })
+      list.scrollTop = selectedIndex === 0 ? 0 : list.scrollTop + topInList(list, option) - previous.offset
+      option.scrollIntoView?.({ block: 'nearest' })
     }
+    // The layout keeps changing after this first pass. The virtualizer
+    // measures the mounted rows over the next frames and the scroll range
+    // grows in steps; the scope badges arrive in a separate read after the
+    // list (FR-018) and make every row taller. Each change moves the row, so
+    // restore again after every resize of the list, its content or the row,
+    // until the operator scrolls, types or points. A fixed two frames left the
+    // list short of the row on a machine drawing at 15 to 20 frames a second.
+    const observer = new ResizeObserver(restore)
+    const stop = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const
+    function release(): void {
+      observer.disconnect()
+      for (const type of stop) document.removeEventListener(type, release, true)
+      if (releaseReturn.current === release) releaseReturn.current = null
+    }
+    releaseReturn.current?.()
+    releaseReturn.current = release
     restore()
-    // ResizeObserver replaces estimates after the first animation frame.
-    // The scroll range can still be too short in that frame.
-    if (windowed) {
-      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(restore) })
-      return () => cancelAnimationFrame(frame)
-    }
+    observer.observe(list)
+    observer.observe(option)
+    if (windowed && list.firstElementChild) observer.observe(list.firstElementChild)
+    for (const type of stop) document.addEventListener(type, release, true)
   }, [listRead.phase, measuring, position, selected, selectedIndex, windowed])
   useLayoutEffect(() => {
     const list = listRef.current
@@ -585,7 +621,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
         <div ref={listRef} role="listbox" hidden={listStatus === 'empty'} aria-label={t('project.recent')} data-testid="project-list"
           className={`min-h-16 empty:min-h-0 overflow-y-auto pr-1 ${windowed ? 'relative' : 'space-y-1 py-1'}`}
           aria-busy={!!opening || renamingPending || listStatus === 'loading'} onKeyDown={onListKeyDown}
-          onScroll={actions ? closeActions : undefined}
+          onScroll={actions ? e => { if (Math.abs(e.currentTarget.scrollTop - actionsScrollTop.current) > 0.5) closeActions() } : undefined}
           onFocusCapture={windowed ? e => setFocusedRow(Number(e.target.closest<HTMLElement>('[role=option]')?.dataset.index)) : undefined}>
           {windowed && <div aria-hidden style={{ height: rows.getTotalSize() }} />}
           {visibleRows.map(({ index, start }) => {

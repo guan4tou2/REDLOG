@@ -1,8 +1,8 @@
 # RedLog 全應用程式改版規格：Forensic Editorial
 
-> **狀態**：draft（見下文自述）  
-> **範圍**：全產品視覺基礎與舊表面驗收責任，由 Spec 062 承接  
-> **最後核對**：本次整理未重新核對（not re-verified in this pass）；「Settings 五分類」與目前程式的三區塊設定首頁不一致，見 CURRENT-STATUS
+> **狀態**：superseded-by [UIUX-STANDARD](../UIUX-STANDARD.md)；2026-12-25 自 `docs/design/` 移入 archive（[MASTER-BACKLOG](../records/2026-12-24/MASTER-BACKLOG.md) T0.5）  
+> **範圍**：2026-10-26 的全產品視覺基礎與舊表面驗收矩陣；內文不改。現行視覺與文案規則在 UIUX-STANDARD；工作區的操作、版面與互動規則及驗收在 [Spec 064 UX 契約](../../specs/064-recording-first-workspace/ux-contract.md) 與 [acceptance](../../specs/064-recording-first-workspace/acceptance.md)。Obsidian Red 色票只是候選，本檔自己量出它不符合可讀對比，沒有採用  
+> **最後核對**：2026-12-25 於 `main@bb409ddf` 核對：書籤頁已於 2026-12-06 移除，設定首頁是十頁（標準 UX-011），本檔 §4 的十一頁表與「Settings 五分類」都不是現況。Spec 062 的 T091／T092 仍開著並以本檔路徑引用這份矩陣
 
 日期：2026-10-26。狀態：Draft。本文件保留全產品的視覺基礎與舊表面驗收責任。
 

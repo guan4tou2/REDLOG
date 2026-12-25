@@ -14,13 +14,27 @@ reuse `e2e/` against an actual executable. Historical results are not new runs.
 
 ## Commands
 
-Run the repository gates before pushing:
+The full suite runs on GitHub CI (owner decision, 2026-12-25). Before pushing,
+run locally only what the change reaches:
 
 ```sh
 git fetch origin main
-npm run build
-npm run verify
+npm run typecheck
+npm run test:changed            # or: npx vitest run test/<file>.test.ts
+npm run build && npx playwright test e2e/<spec>.spec.ts --reporter=line   # affected specs only
 ```
+
+1. Locally: typecheck and the affected tests (`test:changed` or single files,
+   and the affected e2e specs).
+2. Push early as a draft PR. CI runs `npm run verify` and e2e on every
+   platform.
+3. When CI fails, rerun only the failing files locally.
+4. Merge only when CI is fully green; a local result never replaces it.
+
+Batch pushes: every push runs the whole matrix and the macOS runners queue.
+Real macOS desktop operations and installed-package acceptance stay local (the
+table below). A full local `npm run verify` is allowed through `heavy` but is
+not required.
 
 `npm run verify` runs the five gates in CI's order — `typecheck`,
 `verify:specs`, `verify:architecture`, `verify:i18n`, `npm test` — and stops at
@@ -40,6 +54,8 @@ and the installed package for that platform and architecture.
 | --- | --- | --- |
 | One behavior | `npx vitest run test/<file>.test.ts` | The selected domain, storage or rendered behavior. |
 | Local iteration | `npm run test:watch` | Vitest watch mode. |
+| Offline unit track | `npm run test:unit` | Every file that starts no process, opens no socket and watches no file; runs inside a command sandbox. See "Two tracks". |
+| Native track | `npm run test:native` | The files in `test/native-tests.json`: real shells, PTYs, loopback servers, spawned helpers. |
 | Changed source unit tests | `npm run test:changed` | Prepares the unit-test artifacts, then uses Vitest's import graph against `origin/main`; no automatic pass when no tests are selected. |
 | Source app journey | `npm run build` then `npm run e2e -- e2e/<file>.spec.ts` | Real Electron/IPC interaction with isolated test homes. |
 | Core source workflows | `npm run build` then `npm run e2e:core` | Export/delivery, evidence/query/Session/return and network recovery; 33 cases in 3 files. Other affected journeys must be selected explicitly. |
@@ -65,12 +81,50 @@ REDLOG_EXPECTED_BUILD="$(git rev-parse --short=8 HEAD)" npm run e2e:smoke
 
 以上 commit 必須是產生該安裝包的乾淨 checkout；測另一個已知候選時明確指定它的 Build，不能把目前來源版本套到舊安裝包。
 
+### Two tracks
+
+The suite is one Vitest run in two parts:
+
+- `npm run test:unit` runs every file that starts no child process, opens no
+  socket (listening or connecting) and sets no OS file watch (`fs.watch`, which
+  chokidar uses). It needs no shell, no PTY, no port and no network, so it runs offline and inside an agent's command sandbox. It is the
+  run to repeat while editing.
+- `npm run test:native` runs the files listed in `test/native-tests.json`:
+  real bash, zsh and PowerShell, PTYs, loopback collectors and proxies,
+  spawned helpers. Outside a sandbox only.
+- `npm test` and `npm run verify` run both, as before. CI runs `npm test`, so
+  its shards, the duration plan and the per-OS skip baseline are unchanged.
+
+Which track a file is in is not a naming convention. `test/setup.ts` records,
+in every file of every run, each child process started, each socket that
+listens, connects, binds or sends, and each `fs.watch`
+(`test/helpers/native-use.ts`), and fails a file that did any of these and is not in `test/native-tests.json`. A unit file
+that starts using a port fails the next `npm test`, locally and in CI, with the
+call named.
+
+The list is rewritten from records, not by hand. CI's unit legs keep each
+file's record beside the JUnit report (`unit-report-<os>-<n>/native-use/`);
+after a change in what files do, download a main run's reports for every OS and
+run `node scripts/test-tracks.mjs update <dir>...`. A file that uses the
+machine only on one OS (a Windows-only spawn) is native everywhere. A file whose
+every case skips leaves no record, because Vitest runs no hooks for it, and
+keeps the track it had; the gate sees it once a case runs.
+
+`test/setup.ts` also gives each file, on POSIX, an empty `HOME`, and removes
+the proxy variables of the shell the suite started from, so a run on a
+developer's machine or in a sandbox sees what a CI runner does: no RedLog
+installed under `~/.redlog`, no sandbox proxy handed to terminal panes. A test
+about either sets its own.
+
+Before you push, `npm run verify` is still the bar: the unit track alone leaves
+out every real-shell and loopback test.
+
 ## Local iteration and process reuse
 
-Run the affected fast tests while editing. Run the ordered full gates once on
-one coherent implementation candidate, before submission; a later docs-only or
-test-only cleanup does not require repeatedly running every shell benchmark.
-A new failure or product change is a reason to rerun its affected checks.
+Run the affected fast tests while editing. The ordered full gates run on CI
+for each pushed candidate, so push a coherent candidate rather than every
+commit. A new failure or product change is a reason to rerun its affected
+checks locally.
 
 Use one Electron process for a normal user journey, with a fresh project and
 reset preferences/viewport for independent settings cases. Keep separate
