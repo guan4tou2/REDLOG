@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { RedLogEvent } from './db/event-types'
+import { isSessionMarkdownMode, type SessionMarkdownMode } from './transcript-reading'
 import { capabilitiesFor, isExportFormat, type ExportCapabilities, type ExportFormat } from './export-capabilities'
 import { isAttachmentId, storedArtifactOf, withheldCastCount, type ExportAttachment, type WithheldAttachments } from './export-attachments'
 import { BODY_REF_FIELDS } from './http-body-store'
@@ -48,6 +49,8 @@ export interface ExportRequest {
   /** Attachments the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: string[]
   includeAttachments?: string[]
+  /** Markdown only, and required there: the transcript reading to write (C3.3a). */
+  transcriptMode?: SessionMarkdownMode
 }
 
 export interface NormalizedExportRequest {
@@ -58,6 +61,7 @@ export interface NormalizedExportRequest {
   scrubPii: boolean
   excludeAttachments: readonly string[]
   includeAttachments: readonly string[]
+  transcriptMode?: SessionMarkdownMode
 }
 
 export interface CaptureGapCount {
@@ -463,7 +467,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     for (const key of ['chainedTailId','loggedTailId'] as const) {
       if (subset.snapshot[key] !== null && typeof subset.snapshot[key] !== 'string') throw new Error('Invalid operation export boundary')
     }
-    if (!['json','ndjson','bundle'].includes(request.format)) throw new Error('Unsupported operation export format')
+    if (!['json','ndjson','bundle', ...(subset.kind === 'session' ? ['markdown'] : [])].includes(request.format)) throw new Error('Unsupported operation export format')
     Object.freeze(subset.snapshot)
   }
   if (subset.kind === 'selection') {
@@ -491,6 +495,9 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     }
     Object.freeze(subset.filter)
   }
+  // Markdown is one AI session in one reading, and only Markdown has a reading.
+  if (request.format === 'markdown' && (subset.kind !== 'session' || !isSessionMarkdownMode(request.transcriptMode))) throw new Error('Invalid Markdown export')
+  if (request.format !== 'markdown' && request.transcriptMode !== undefined) throw new Error('Invalid export reading')
   if (subset.kind === 'time-range' && (!Number.isFinite(subset.since) || !Number.isFinite(subset.before) || subset.since >= subset.before)) {
     throw new Error('Invalid export time range')
   }
@@ -503,7 +510,8 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     scopeOnly: request.scopeOnly === true,
     scrubPii: request.scrubPii === true,
     excludeAttachments: Object.freeze([...new Set((request.excludeAttachments ?? []).filter(isAttachmentId))].sort()),
-    includeAttachments: Object.freeze([...new Set((request.includeAttachments ?? []).filter(isAttachmentId))].sort())
+    includeAttachments: Object.freeze([...new Set((request.includeAttachments ?? []).filter(isAttachmentId))].sort()),
+    ...(request.format === 'markdown' ? { transcriptMode: request.transcriptMode } : {})
   })
 }
 
