@@ -4,6 +4,7 @@ import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { Download, X } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { ExportTranscripts } from './ExportTranscripts'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
 import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
@@ -425,8 +426,20 @@ const FORMAT_KEY = 'redlog.export.format'
  *  anything else is shown as the raw message alone. */
 const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination'])
 
+/** The view's request without its transcript reading, which only Markdown carries. */
+function withoutReading(request: ExportRequest | undefined): Omit<ExportRequest, 'transcriptMode'> | undefined {
+  if (!request) return undefined
+  const { transcriptMode: _reading, ...rest } = request
+  return rest
+}
+
+/** Markdown is offered for one AI session that says which reading it is in. */
+function markdownOffered(selection: { subset: ExportSubset; request?: ExportRequest } | null): boolean {
+  return selection?.subset.kind === 'session' && !!selection.request?.transcriptMode
+}
+
 export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps): JSX.Element {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const narrow = useNarrowViewport()
   const viewExport = useViewExport()
   const { filter } = useSharedFilter()
@@ -507,9 +520,11 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   }, [])
 
   const requestFor = (next: typeof draft): ExportRequest => ({
-    ...selection.current?.request,
+    ...withoutReading(selection.current?.request),
     format: next.format,
-    subset: next.range === 'all' ? { kind: 'all' } : selection.current!.subset,
+    // Markdown is the one session in the reading the view gave (C3.3a).
+    ...(next.format === 'markdown' ? { transcriptMode: selection.current?.request?.transcriptMode } : {}),
+    subset: next.range === 'all' && next.format !== 'markdown' ? { kind: 'all' } : selection.current!.subset,
     // A format that cannot scrub has no control for it; the plan's Policy row
     // then says nothing was scrubbed rather than the request being refused.
     scrubPii: next.scrubPii && capabilitiesFor(next.format).piiScrubbing,
@@ -553,10 +568,13 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     catch { setRevealError(true) }
   }
 
-  const openDialog = (): void => {
+  const openDialog = (asked?: ExportFormat): void => {
     selection.current = JSON.parse(JSON.stringify({ subset: currentSubset, request: viewExport?.request, disabledReason: viewExport?.disabledReason }))
-    const format = viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
-      ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' ? 'bundle' : draft.format
+    // A view's own button can ask for its format: the transcript's Markdown
+    // button opens this dialog on Markdown, through the same preview.
+    const markdown = asked === 'markdown' && markdownOffered(selection.current)
+    const format = markdown ? 'markdown' : viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
+      ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' || draft.format === 'markdown' ? 'bundle' : draft.format
     setDestDir(null)
     setReceipt(null)
     setRevealError(false)
@@ -565,7 +583,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     restoreRedactionFocus.current = false
     setOpen(true)
     void loadRecent()
-    updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
+    updateDraft({ ...draft, format, range: markdown ? 'current' : 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
   }
 
   // The Evidence page's Export button asks for this dialog by event, so the
@@ -575,7 +593,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const openState = useRef({ open, busy })
   openState.current = { open, busy }
   useEffect(() => {
-    const onRequest = (): void => { if (!openState.current.open && !openState.current.busy) openRequest.current() }
+    const onRequest = (event: Event): void => {
+      const asked = (event as CustomEvent<{ format?: ExportFormat } | null>).detail?.format
+      if (!openState.current.open && !openState.current.busy) openRequest.current(asked)
+    }
     window.addEventListener(OPEN_EXPORT_EVENT, onRequest)
     return () => window.removeEventListener(OPEN_EXPORT_EVENT, onRequest)
   }, [])
@@ -584,7 +605,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     if (format === 'json' || format === 'ndjson' || format === 'bundle') {
       try { localStorage.setItem(FORMAT_KEY, format) } catch { /* convenience only */ }
     }
-    updateDraft({ ...draft, format })
+    // Markdown has no whole-project form: it is the session on screen.
+    updateDraft({ ...draft, format, ...(format === 'markdown' ? { range: 'current' as const } : {}) })
   }
 
   const toggleAttachment = (id: string): void => {
@@ -719,7 +741,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   // Two tiers (#138 S5): what is handed over is a button in plain sight; the
   // raw dumps sit behind one select.
   const formats: ExportFormat[] = ['bundle', ...(viewFormat === 'har' || !operation ? ['har' as const] : [])]
-  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : []),
+    ...(markdownOffered(selection.current) ? ['markdown' as const] : [])]
   const otherFormat = otherFormats.includes(draft.format) ? draft.format : ''
   const withheld = completion?.counts ? withheldLine(completion.counts, t) : null
   const capability = capabilitiesFor(draft.format)
@@ -789,7 +812,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             <div className="px-3 pt-3 pb-2 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="min-w-0 text-redlog-text-dim">
                 {t('export.rangeLabel')}
-                <select aria-label={t('export.rangeLabel')} value={draft.range} disabled={busy} onChange={e => updateDraft({ ...draft, range: e.target.value as 'current' | 'all' })} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
+                <select aria-label={t('export.rangeLabel')} value={draft.range} disabled={busy || draft.format === 'markdown'} onChange={e => updateDraft({ ...draft, range: e.target.value as 'current' | 'all' })} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
                   <option value="current">{t('export.current')}</option>
                   <option value="all">{t('export.range.all')}</option>
                 </select>
@@ -952,6 +975,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         <AttachmentList rows={resolvedPlan.attachments ?? []} onToggle={toggleAttachment} busy={busy || previewLoading} t={t} />
                       </>
                     )}
+                    {/* Spec 080: only a bundle of the whole project can carry AI transcripts. */}
+                    {resolvedPlan.request.format === 'bundle' && resolvedPlan.request.subset.kind === 'all' && (
+                      <ExportTranscripts key={resolvedPlan.id} planId={resolvedPlan.id} locale={locale} disabled={busy || previewLoading} t={t} />
+                    )}
                     <PreviewRow label={t('export.preview.unsupportedAttachments')} value={resolvedPlan.counts.unsupported} warn />
                     <PreviewRow label={t('export.preview.truncatedOutputs')} value={resolvedPlan.counts.truncatedOutputs ?? 0} warn />
                     <PreviewRow label={t('export.preview.pauseWindows')} value={resolvedPlan.counts.pauseWindows ?? 0} warn />
@@ -996,7 +1023,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             </div>
             <div className="shrink-0 bg-redlog-surface border-t border-redlog-border px-3 py-2 flex gap-2 justify-end">
               <Button size="compact" level="quiet" type="button" onClick={closeAll} disabled={busy}>{t(completion ? 'common.close' : 'common.cancel')}</Button>
-              {completion && <Button size="compact" level="secondary" onClick={openDialog}>{t('export.another')}</Button>}
+              {completion && <Button size="compact" level="secondary" onClick={() => openDialog()}>{t('export.another')}</Button>}
               {(completion || (resolvedPlan && !previewLoading)) && <Button size="compact" level="primary"
                 data-testid={completion ? 'export-reveal' : 'export-confirm'}
                 onClick={() => { if (completion) void reveal(); else void confirmExport() }}
