@@ -207,6 +207,25 @@ describeDB('ingest brackets built-in terminal output by the command\'s own times
       disjoint([a, forged])
       expect(forged.off).toBeGreaterThanOrEqual(a.off + a.len)
     })
+
+    // #328 M1: a session row resets the floor with the pane's starts. One sent
+    // through the API or the spool must not, or an old start reaches back again.
+    for (const [door, entrance] of [['the API', LEGACY_API], ['the spool', LEGACY_HANDOFF]] as const) {
+      for (const subtype of ['session_start', 'session_end'] as const) {
+        it(`a ${subtype} through ${door} does not clear the floor`, () => {
+          const t = Date.now() - 100
+          write(t - 50, 20)
+          write(t - 40, 5)
+          const a = run('A', t - 45, t - 35)!
+          ingestMod.ingest({ agentType: 'shell', operatorId: op, engagementId: 'eng-cast', entrance, data: {
+            subtype, terminalId: 'T1', source: 'builtin-terminal', source_timestamp: t - 30
+          } })
+          write(t - 10, 9)
+          const forged = run('F', t - 60, t)!
+          expect(forged.off).toBeGreaterThanOrEqual(a.off + a.len)
+        })
+      }
+    }
   })
 
   it('falls back to arrival when the start carries no usable time', () => {
