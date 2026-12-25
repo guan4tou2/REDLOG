@@ -198,6 +198,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'A description of the detector\'s own rules (flag names, program names, pattern sources) that the delivery engine hashes into policyVersion; no event content.'
   },
+  'src/core/credentials.ts': {
+    notEvents: 1,
+    why: 'Writes the machine-level credential registry: ids, classes, digests and MAC keys, no event content.'
+  },
   'src/core/db/activity-queries.ts': {
     internal: 2, notEvents: 4,
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
