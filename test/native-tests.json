@@ -126,6 +126,7 @@
     "test/shell-hook-double-source.test.ts",
     "test/shell-hook-overhead.test.ts",
     "test/shell-identity-directory.test.ts",
+    "test/shell-outbox.test.ts",
     "test/shell-payload-fast.test.ts",
     "test/shell-project-adoption.test.ts",
     "test/shell-project-switch.test.ts",

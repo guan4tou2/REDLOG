@@ -2622,9 +2622,10 @@ class OutboxSender:
     def __init__(self, opts):
         self.base = opts["spool"]
         self.redlog_dir = opts["redlog_dir"]
-        # Under WSL RedLog may be on the Windows side, reached at the default
-        # gateway: resolved once, as `_redlog_resolve_host` does it.
-        self.host = opts["host"] or ("" if os.environ.get("WSL_DISTRO_NAME") else "127.0.0.1")
+        # Only 127.0.0.1 answers: RedLog's API binds it and refuses another
+        # Host (#284), so under WSL2 the Windows gateway the shell's own
+        # `_redlog_resolve_host` still tries is never it (#302). Not tried here.
+        self.host = opts["host"] or "127.0.0.1"
         self.owner = int(opts["owner"]) if opts["owner"] else os.getppid()
         self.status_path = self.base + ".status"
         self.seq = self.gen = self.offset = self.ok_seq = self.drop_seq = self.scope_seq = 0
@@ -2673,39 +2674,9 @@ class OutboxSender:
             return None
         return port, token
 
-    def _resolve_host(self, port):
-        import http.client
-        candidates = ["127.0.0.1"]
-        try:
-            with open("/proc/net/route") as fh:
-                for row in fh.read().splitlines()[1:]:
-                    cols = row.split()
-                    if len(cols) > 2 and cols[1] == "00000000":
-                        raw = bytes.fromhex(cols[2])[::-1]
-                        candidates.append(".".join(str(b) for b in raw))
-                        break
-        except (OSError, ValueError):
-            pass
-        for host in candidates:
-            try:
-                conn = http.client.HTTPConnection(host, int(port), timeout=2)
-                conn.request("GET", "/api/health")
-                ok = conn.getresponse().status == 200
-                conn.close()
-                if ok:
-                    return host
-            except (OSError, ValueError, http.client.HTTPException):
-                continue
-        return None
-
     def _post(self, port, token, body):
         """(status, head of the answer), or (None, None) when nothing answered."""
         import http.client
-        if not self.host:
-            resolved = self._resolve_host(port)
-            if not resolved:
-                return None, None
-            self.host = resolved
         key = (self.host, port)
         if self.conn is not None and (self.conn_key != key or self._stale()):
             self._close()
