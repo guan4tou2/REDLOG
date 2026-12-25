@@ -122,7 +122,9 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   const rules = loadDeliveryRules(cfg)
   const scopeSnap = snapshotScope(cfg)
   const scope = exportScopePolicy(scopeSnap)
-  const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
+  const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' || request.subset.kind === 'picked' ? request.subset : null
+  // A pick is bounded the way an operation is: its rows are the operator's,
+  // and a bundle's files are attributed from the whole snapshot around them.
   const bounded = operation !== null
   if (operation && operation.projectId !== project.id) throw new Error('project-changed')
   // The plan's own position, for every subset. The rows of an activity or a
@@ -311,7 +313,7 @@ export function validateExportSources(
   const evidence = sequenceFingerprint()
   // As in `buildExportPlan`: the bundle's files are collected in the walk that
   // rechecks the evidence, not in eight more of their own.
-  const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
+  const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session' || plan.request.subset.kind === 'picked'
   const attachmentListing = plan.request.format === 'bundle' ? attachmentListingFold() : null
   const attachmentTally = plan.request.format === 'bundle' && !bounded ? attachmentCountsFold() : null
   let delivery: DeliverySummary | null = null

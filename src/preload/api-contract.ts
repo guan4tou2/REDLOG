@@ -335,6 +335,11 @@ export interface RedLogAPI {
     /** Add or remove them; machine-wide, not per project. */
     setCauseBridge: (on: boolean) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   }
+  /** C2.1: what this machine has that RedLog can record. Read-only; runs only
+   *  when asked. A result says "detected" or "set up", never "verified". */
+  environment: {
+    scan: () => Promise<import('../core/environment-scan').EnvironmentScan>
+  }
   hookConfig: {
     get: () => Promise<{ excludedPaths: string[] }>
     save: (cfg: { excludedPaths?: string[] }) => Promise<boolean>
@@ -420,6 +425,10 @@ export interface RedLogAPI {
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
+    /** The evidence basket: pinned ids, local and off the chain (UI v2 spec section 13.1). */
+    pins: () => Promise<PinsState>
+    /** Refused with `project-read-only` in an archived project or a bundle's view. */
+    setPinned: (ids: string[], pinned: boolean) => Promise<PinChange>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
   }
   delivery: {
@@ -773,6 +782,14 @@ export interface CaptureSourceInfo {
   /** #688: core/capture-health.ts CapturePrerequisite. */
   prerequisites?: Array<import('../core/capture-health').CapturePrerequisite>
 }
+
+export type PinsState =
+  | { ok: true; ids: string[]; readOnly: boolean }
+  | { ok: false; error: 'no-project' }
+
+export type PinChange =
+  | { ok: true; ids: string[] }
+  | { ok: false; error: 'no-project' | 'project-read-only' | 'invalid-request' | 'pin-limit' }
 
 export interface EventNote {
   note: string
