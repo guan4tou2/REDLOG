@@ -77,7 +77,13 @@ const QUIET_ARGS = [
     // PreconnectToSearch opens a socket to www.google.com; the omnibox AI Mode
     // eligibility service (`Aim*`) fetches www.google.com/async/folae.
     + 'PreconnectToSearch,AimEnabled,AimServerEligibilityEnabled,'
-    + 'AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled',
+    + 'AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,'
+    // #38, measured on macOS (Chrome 159) through the managed proxy: with the
+    // rest of this list in place, the only requests a three-page browse added
+    // outside scope were autofill's field-type lookups for each form the
+    // pages showed (POST content-autofill.googleapis.com). Local autofill
+    // keeps working; only the server lookup stops.
+    + 'AutofillServerCommunication',
   // Chrome's own bundled component extensions are what register for GCM
   // (android.clients.google.com/c2dm) and poll the update service. This does
   // NOT touch extensions the operator installs — those are often the point of

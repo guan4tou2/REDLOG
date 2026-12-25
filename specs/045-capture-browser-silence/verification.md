@@ -27,6 +27,30 @@ Sections of RELEASE-SMOKE-TEST.md run, and the result: none as a section. The
 60 s idle probe above ran the real Chromium with the real arguments behind
 mitmproxy. The packaged build is still to be checked in the release smoke (#226).
 
+### 2026-12-25 follow-up (#38)
+
+Real capture on macOS 27.3, Google Chrome 159.0.8154.113, built app from this
+branch, RedLog's isolated profile through the managed mitmdump. Measured with
+the opt-in `e2e/capture-browser-noise.spec.ts`: three minutes idle on
+`about:blank` (the launch included), then three Wikipedia pages opened in the
+running browser, scope `*.wikipedia.org`, `*.wikimedia.org`. One run each.
+
+| | idle, 3 min | browse, 1.2 min, out of scope | browse, in scope |
+|---|---:|---:|---:|
+| `main@be239993` | 1 (`www.gstatic.com`, Safe Browsing key) | 3 (`content-autofill.googleapis.com`) | 60 |
+| with `AutofillServerCommunication` off | 1 (the same) | 0 | 60 |
+
+The one idle request is Safe Browsing fetching its relay key; turning that off
+turns Safe Browsing off, which is not this change's to decide. An earlier
+1-minute smoke run also saw one `update.googleapis.com` and one
+`connectivitycheck.gstatic.com`; neither showed in the 3-minute runs.
+
+The fake HOME has no login keychain, and Chrome's cookie store waits for one:
+every navigation hung while the browser's own requests still went out. The
+measurement passes `--use-mock-keychain` in `browser.extraArgs` for that
+reason; RedLog's own launch does not. Not measured: Edge, Brave, Chromium,
+Windows, Linux, a signed-in or extended profile.
+
 ## Release Impact
 
 | | |
