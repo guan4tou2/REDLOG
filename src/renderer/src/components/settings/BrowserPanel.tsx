@@ -193,6 +193,33 @@ export default function BrowserPanel({
             <li>{t('settings.httpCaptureLimitsDns')}</li>
           </ul>
         </details>
+      {/* C3.2: what the proxy keeps of each body. A cut body is marked as cut,
+          with its original size; a skipped one leaves its type, size and
+          SHA-256 on the event. Neither is silent. In this group, not one of its
+          own: the settings page holds its group count (settings-ia). */}
+        <p className="text-xs font-semibold text-redlog-text">{t('settings.captureLimitsGroup')}</p>
+        <NumberField
+          label={t('settings.maxBodyKib')}
+          value={Math.round(limits.maxBodyBytes / 1024)}
+          min={MIN_BODY_LIMIT_BYTES / 1024}
+          max={MAX_BODY_LIMIT_BYTES / 1024}
+          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, maxBodyBytes: kib * 1024 } })}
+          invalid={t('settings.maxBodyKibInvalid', { min: MIN_BODY_LIMIT_BYTES / 1024, max: MAX_BODY_LIMIT_BYTES / 1024 })}
+          pending={t('settings.numberPending')}
+          resetKey={config.engagement?.id}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.maxBodyKibHint')}</p>
+        <NumberField
+          label={t('settings.skipBinaryKib')}
+          value={Math.round(limits.skipBinaryMinBytes / 1024)}
+          min={0}
+          max={MAX_BODY_LIMIT_BYTES / 1024}
+          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, skipBinaryMinBytes: kib === 0 ? 0 : Math.max(kib, MIN_BODY_LIMIT_BYTES / 1024) * 1024 } })}
+          invalid={t('settings.skipBinaryKibInvalid', { max: MAX_BODY_LIMIT_BYTES / 1024 })}
+          pending={t('settings.numberPending')}
+          resetKey={config.engagement?.id}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.skipBinaryKibHint', { min: MIN_BODY_LIMIT_BYTES / 1024 })}</p>
       </FieldGroup>
       <FieldGroup title={t('settings.httpListenerGroup')}>
         <NumberField
@@ -237,33 +264,6 @@ export default function BrowserPanel({
           label={t('settings.routeTerminals')}
         />
         <p className="text-xs text-redlog-text-faint">{t('settings.routeTerminalsHint')}</p>
-      </FieldGroup>
-      {/* C3.2: what the proxy keeps of each body. A cut body is marked as cut,
-          with its original size; a skipped one leaves its type, size and
-          SHA-256 on the event. Neither is silent. */}
-      <FieldGroup title={t('settings.captureLimitsGroup')}>
-        <NumberField
-          label={t('settings.maxBodyKib')}
-          value={Math.round(limits.maxBodyBytes / 1024)}
-          min={MIN_BODY_LIMIT_BYTES / 1024}
-          max={MAX_BODY_LIMIT_BYTES / 1024}
-          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, maxBodyBytes: kib * 1024 } })}
-          invalid={t('settings.maxBodyKibInvalid', { min: MIN_BODY_LIMIT_BYTES / 1024, max: MAX_BODY_LIMIT_BYTES / 1024 })}
-          pending={t('settings.numberPending')}
-          resetKey={config.engagement?.id}
-        />
-        <p className="text-xs text-redlog-text-faint">{t('settings.maxBodyKibHint')}</p>
-        <NumberField
-          label={t('settings.skipBinaryKib')}
-          value={Math.round(limits.skipBinaryMinBytes / 1024)}
-          min={0}
-          max={MAX_BODY_LIMIT_BYTES / 1024}
-          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, skipBinaryMinBytes: kib === 0 ? 0 : Math.max(kib, MIN_BODY_LIMIT_BYTES / 1024) * 1024 } })}
-          invalid={t('settings.skipBinaryKibInvalid', { max: MAX_BODY_LIMIT_BYTES / 1024 })}
-          pending={t('settings.numberPending')}
-          resetKey={config.engagement?.id}
-        />
-        <p className="text-xs text-redlog-text-faint">{t('settings.skipBinaryKibHint', { min: MIN_BODY_LIMIT_BYTES / 1024 })}</p>
       </FieldGroup>
       {afterListener}
       <FieldGroup title={t('settings.browser')}>
