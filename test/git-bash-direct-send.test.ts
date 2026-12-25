@@ -86,4 +86,29 @@ describeGitBash('Git Bash on Windows delivers hook events directly (#345)', () =
     }
     expect(collector.events.slice(from).map(e => e.data.command)).toContain(command)
   })
+
+  // #15: the cause stamp is shared by every Git Bash event. The bridge that
+  // sets these variables is not offered on Windows, but the check runs on each
+  // event here, so a valid cause must be stamped and an invalid one dropped
+  // without costing the event.
+  const CAUSE = { REDLOG_CAUSE_ID: 'toolu_01GitBash', REDLOG_CAUSE_SESSION: '0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6', REDLOG_CAUSE_AGENT: 'claude-code' }
+  for (const sender of ['shell-common', 'redlog-send'] as const) {
+    it(`${sender} records the cause of a command, and only a valid one (#15)`, async () => {
+      for (const [env, want] of [
+        [CAUSE, { agent: 'claude-code', session_id: CAUSE.REDLOG_CAUSE_SESSION, tool_use_id: CAUSE.REDLOG_CAUSE_ID }],
+        [{ ...CAUSE, REDLOG_CAUSE_ID: 'toolu_01"x' }, undefined]
+      ] as const) {
+        const from = collector.events.length
+        const command = `echo git-bash-cause-${sender}-${want ? 'valid' : 'invalid'}`
+        const { status, stderr } = await send({ MSYS_NO_PATHCONV: '1', ...env }, command, sender)
+        expect(status, stderr).toBe(0)
+        for (let i = 0; i < 50 && !collector.events.slice(from).some(e => e.data.command === command); i++) {
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        const sent = collector.events.slice(from).find(e => e.data.command === command)
+        expect(sent, command).toBeDefined()
+        expect(sent!.data.agent_cause).toEqual(want)
+      }
+    })
+  }
 })

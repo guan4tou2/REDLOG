@@ -162,6 +162,10 @@ const SITES: Record<string, SiteEntry> = {
     internal: 3, notEvents: 1,
     why: 'Pairing and operation keys built from an event row\'s ids and `data` ids (flow_id, command_id, transcript_uuid) for RedLog\'s own projection; the one `notEvents` site is the constant list of HTTP agent types bound as an SQL parameter.'
   },
+  'src/core/agent-cause-bridge.ts': {
+    notEvents: 3,
+    why: 'Claude Code\'s own settings.json, rewritten with or without the #15 cause bridge hooks, and compared before and after so an unchanged file is not rewritten. No event row is read.'
+  },
   'src/core/api-server.ts': {
     exit: 1,
     why: 'The one `json()` response helper of the local API: every route answers through it, so event rows leave in the response body on the routes that return events and nothing but status fields on the others.'

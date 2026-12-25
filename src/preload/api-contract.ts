@@ -307,6 +307,10 @@ export interface RedLogAPI {
     sessions: () => Promise<Array<{ agentKind: string; sessionId: string; cwd?: string; recording: boolean }>>,
     /** The AI tools whose local session files RedLog can read, and whether each folder exists here. */
     sources: (roots?: Record<string, string>) => Promise<Array<{ id: string; label: string; root: string; detected: boolean }>>
+    /** #15: whether Claude Code's settings hold the cause bridge's hooks. */
+    causeBridge: () => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
+    /** Add or remove them; machine-wide, not per project. */
+    setCauseBridge: (on: boolean) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   }
   hookConfig: {
     get: () => Promise<{ excludedPaths: string[] }>

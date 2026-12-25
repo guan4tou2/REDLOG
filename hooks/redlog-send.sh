@@ -138,6 +138,12 @@ d = {
 }
 if sys.argv[3]:
     d['data'].update(json.loads(sys.argv[3]))
+# #15: the AI agent tool call whose shell ran this, as redlog-agent-cause-env.sh
+# set it; the same check shell-common.sh makes.
+ok = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-')
+cid, sess = os.environ.get('REDLOG_CAUSE_ID', ''), os.environ.get('REDLOG_CAUSE_SESSION', '')
+if os.environ.get('REDLOG_CAUSE_AGENT') == 'claude-code' and 0 < len(cid) <= 128 and 0 < len(sess) <= 128 and set(cid + sess) <= ok:
+    d['data']['agent_cause'] = {'agent': 'claude-code', 'session_id': sess, 'tool_use_id': cid}
 print(json.dumps(d))
 " "$SUBTYPE" "$COMMAND" "$EXTRA" "$REPORTED_SHELL" 2>/dev/null) || exit 0
 

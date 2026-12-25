@@ -22,6 +22,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/agent-cause-bridge.ts#ENTRIES": {
+      "class": "constant",
+      "reason": "The hooks the cause bridge writes (#15), filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/api-server.ts#ROUTES": {
       "class": "constant",
       "reason": "The route capability table (Spec 071 FR-070), filled at declaration; nothing mutates it afterwards."
