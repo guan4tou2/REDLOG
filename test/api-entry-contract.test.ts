@@ -18,8 +18,8 @@ import os from 'os'
 // gap are marked "TODAY" and are pinned as they are, not as they should be.
 //
 // Gate order, as read from the source:
-//   sidecar self-heal -> Host allowlist (400 `bad host`) -> Origin reflection ->
-//   OPTIONS (204) -> GET /api/health (no auth) -> no project (503) ->
+//   sidecar self-heal -> Host allowlist (400 `bad host`) -> any Origin or a
+//   cross-site Sec-Fetch-Site (403) -> GET /api/health (no auth) -> no project (503) ->
 //   Bearer token (401) -> route -> 404 `Unknown route`.
 //   The 20 MiB body cap lives in `readBody`, which each body-reading route calls.
 //   Inside a route that reads a JSON body, `readJsonObject` is the one helper:
@@ -398,67 +398,43 @@ describeDB('api entry gate', () => {
 
   // ── 3. CORS and OPTIONS ─────────────────────────────────────────────────
   describe('Origin and OPTIONS', () => {
-    const REFLECTED = [
+    // No client RedLog ships sends an Origin, so every Origin is a web page's,
+    // loopback names included (test/api-cross-site.test.ts has the attacks).
+    const ORIGINS = [
       'app://localhost',
       'file://localhost',
       'http://localhost',
       'http://localhost:5173',
-      'http://127.0.0.1',
       'http://127.0.0.1:6660',
-      'http://[::1]',
-      'http://[::1]:6660'
-    ]
-    const NOT_REFLECTED = [
+      'http://[::1]:6660',
       'http://evil.example',
       'https://evil.example',
       'http://localhost.evil.example',
-      'http://127.0.0.1.evil.example',
-      'http://localhostevil',
-      'http://evil.example/localhost',
-      'http://evil.example:6660',
-      // TODAY: the allowlist is `app|file|http`, so https on a loopback name is
-      // not reflected, nor is the opaque `null` origin a file:// page sends.
-      'https://localhost',
       'null'
     ]
 
-    it.each(['OPTIONS', 'GET'])('reflects a loopback Origin, with Vary, on %s', async (method) => {
-      for (const origin of REFLECTED) {
+    it.each(['OPTIONS', 'GET'])('refuses any Origin on %s, with no CORS header', async (method) => {
+      for (const origin of ORIGINS) {
         const r = await rawCall(port, { method, path: '/api/health', headers: { Origin: origin } })
-        expect(r.status, origin).toBe(method === 'OPTIONS' ? 204 : 200)
-        expect(r.headers['access-control-allow-origin'], origin).toBe(origin)
-        expect(r.headers['vary'], origin).toBe('Origin')
-      }
-    })
-
-    it.each(['OPTIONS', 'GET'])('does not reflect any other Origin on %s', async (method) => {
-      for (const origin of NOT_REFLECTED) {
-        const r = await rawCall(port, { method, path: '/api/health', headers: { Origin: origin } })
-        expect(r.status, origin).toBe(method === 'OPTIONS' ? 204 : 200)
-        expect(r.headers['access-control-allow-origin'], origin).toBeUndefined()
+        expect(r.status, origin).toBe(403)
+        expect(r.text, origin).toBe('cross-site request refused')
+        expect(Object.keys(r.headers).filter((h) => h.startsWith('access-control-')), origin).toEqual([])
         expect(r.headers['vary'], origin).toBeUndefined()
       }
     })
 
-    it('never answers with a wildcard origin', async () => {
-      for (const origin of [undefined, 'http://evil.example', 'http://localhost']) {
-        const r = await rawCall(port, { path: '/api/health', headers: origin ? { Origin: origin } : {} })
-        expect(r.headers['access-control-allow-origin']).not.toBe('*')
-      }
-    })
-
-    // The preflight is answered before the project gate and before the token,
-    // for any path, including a path nothing serves.
-    it('answers OPTIONS 204 with no token, on a protected route and on an unknown one', async () => {
+    // OPTIONS has no handler: without an Origin it is one more request, behind
+    // the token, and a route that answers no OPTIONS.
+    it('answers OPTIONS like any unserved method: 401 without a token, 404 with one', async () => {
       for (const p of ['/api/events', '/api/marker', '/api/nope']) {
-        const r = await rawCall(port, { method: 'OPTIONS', path: p })
-        expect(r.status, p).toBe(204)
-        expect(r.text).toBe('')
-        expect(r.headers['access-control-allow-headers']).toBe('Authorization, Content-Type')
+        expect((await rawCall(port, { method: 'OPTIONS', path: p })).status, p).toBe(401)
+        const authed = await rawCall(port, { method: 'OPTIONS', path: p, headers: bearer(token) })
+        expect(authed.status, p).toBe(404)
+        expect(authed.headers['access-control-allow-headers']).toBeUndefined()
       }
     })
 
-    it('refuses a rebinding Host before it answers a preflight', async () => {
+    it('refuses a rebinding Host before it looks at the Origin', async () => {
       const r = await rawCall(port, { method: 'OPTIONS', path: '/api/events', host: 'evil.example', headers: { Origin: 'http://localhost' } })
       expect(r.status).toBe(400)
       expect(r.text).toBe('bad host')
@@ -467,24 +443,35 @@ describeDB('api entry gate', () => {
 
   // ── 4. Host ─────────────────────────────────────────────────────────────
   describe('Host allowlist', () => {
+    // The name decides; the port is not compared (a remote hook over
+    // `ssh -R` writes the remote port, Spec 071 FR-130).
     it.each([
-      ['an empty Host header', ''],
       ['localhost', 'localhost'],
       ['localhost with the listener port', 'localhost:6660'],
       ['127.0.0.1 with a port', '127.0.0.1:6660'],
       ['mixed case', 'LocalHost:6660'],
-      // TODAY: the allowlist holds `::1`, which is not a valid Host form.
-      ['bare ::1', '::1']
+      ['bracketed IPv6 loopback', '[::1]'],
+      ['bracketed IPv6 loopback with a port', '[::1]:6660']
     ])('accepts %s', async (_label, host) => {
       const r = await rawCall(port, { path: '/api/whoami', host, headers: bearer(token) })
       expect(r.status).toBe(200)
     })
 
-    // An HTTP/1.0 request has no Host header at all; the handler reads it as
-    // empty and accepts it, the same as the empty header above.
-    it('accepts a request with no Host header (HTTP/1.0)', async () => {
+    it.each([
+      ['an empty Host header', ''],
+      ['bare ::1, not a valid Host form', '::1'],
+      ['a port that is not a number', 'localhost:abc'],
+      ['a trailing dot', 'localhost.:6660']
+    ])('refuses %s', async (_label, host) => {
+      const r = await rawCall(port, { path: '/api/whoami', host, headers: bearer(token) })
+      expect(r.status).toBe(400)
+      expect(r.text).toBe('bad host')
+    })
+
+    // An HTTP/1.0 request has no Host header at all. No RedLog client sends one.
+    it('refuses a request with no Host header (HTTP/1.0)', async () => {
       const r = await rawCall(port, { path: '/api/whoami', host: null, version: '1.0', headers: bearer(token) })
-      expect(r.status).toBe(200)
+      expect(r.status).toBe(400)
     })
 
     it.each([
@@ -502,19 +489,6 @@ describeDB('api entry gate', () => {
       const r = await rawCall(port, { path: '/api/whoami', host, headers: bearer(token) })
       expect(r.status).toBe(400)
       expect(r.text).toBe('bad host')
-    })
-
-    // TODAY: the bracketed IPv6 forms are in the allowlist but can never match.
-    // The check cuts the header at the first ':' (`[::1]:6660` -> `[`), so a
-    // loopback client that says `Host: [::1]:6660` is refused. The safe
-    // direction, and unreachable in practice because the server listens on
-    // 127.0.0.1 only; pinned so a rewrite of the check does not change it unseen.
-    it('refuses a bracketed IPv6 Host, with or without a port', async () => {
-      for (const host of ['[::1]', '[::1]:6660']) {
-        const r = await rawCall(port, { path: '/api/whoami', host, headers: bearer(token) })
-        expect(r.status, host).toBe(400)
-        expect(r.text).toBe('bad host')
-      }
     })
   })
 
@@ -759,8 +733,8 @@ describeDB('api entry gate', () => {
       expect(JSON.parse(r.text)).toMatchObject({ ok: true, projectOpen: false })
     })
 
-    it('answers the preflight, and still refuses a rebinding Host', async () => {
-      expect((await rawCall(port, { method: 'OPTIONS', path: '/api/events' })).status).toBe(204)
+    it('refuses an Origin before the project gate, and still refuses a rebinding Host', async () => {
+      expect((await rawCall(port, { method: 'OPTIONS', path: '/api/events', headers: { Origin: 'http://localhost' } })).status).toBe(403)
       const bad = await rawCall(port, { path: '/api/health', host: 'evil.example' })
       expect(bad.status).toBe(400)
       expect(bad.text).toBe('bad host')

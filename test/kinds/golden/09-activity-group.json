@@ -161,6 +161,7 @@
   "system:process_monitor_ps_unavailable": "event",
   "system:process_monitor_saturated": "event",
   "system:producer_heartbeat": "event",
+  "system:raw_transcripts_approved": "event",
   "system:recording_paused": "event",
   "system:recording_resumed": "event",
   "system:redacted": "event",
