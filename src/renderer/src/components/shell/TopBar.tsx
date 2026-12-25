@@ -62,7 +62,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
       ref={bar}
       data-testid="titlebar"
       data-recording={recording === null ? 'unknown' : recording ? 'on' : 'paused'}
-      className={`relative flex h-11 shrink-0 select-none items-center ${tight ? 'gap-2' : 'gap-3'} whitespace-nowrap border-b border-redlog-border bg-redlog-bg px-pad`}
+      className={`relative flex h-11 shrink-0 select-none items-center ${tight ? 'gap-2' : 'gap-3'} whitespace-nowrap border-b border-redlog-border bg-redlog-bg px-pad overflow-x-clip`}
       style={{ WebkitAppRegion: 'drag' } as CSSProperties}
     >
       {/* A pause is on the strip the eye returns to: a 2px warn line along
@@ -158,7 +158,12 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
     const el = bar.current
     if (!el) return
     const current = Math.max(baseRef.current, level.current) as Squeeze
-    if (el.scrollWidth > el.clientWidth + 1 && current < 3) {
+    // The row clips sideways (overflow-x: clip), so a frame between a resize
+    // and the next step never widens the page: the last group's edge past
+    // the row's says it overflows.
+    const end = right.current?.getBoundingClientRect().right ?? 0
+    const over = end > el.getBoundingClientRect().right + 1 || el.scrollWidth > el.clientWidth + 1
+    if (over && current < 3) {
       at.current[current] = el.clientWidth
       level.current = (current + 1) as Squeeze
       setExtra(level.current)
