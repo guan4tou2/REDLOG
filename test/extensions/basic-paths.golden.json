@@ -577,7 +577,7 @@
    "data": {
     "subtype": "redacted",
     "exportId": "00000000-0000-4000-8000-000000000043",
-    "policyVersion": "d4e70d3d56b8",
+    "policyVersion": "33c7ba6dc12b",
     "replacements": [
      {
       "event": "<row 27>",
@@ -670,11 +670,11 @@
      }
     },
     "bundleVersion": 5,
-    "manifestSha256": "0042cf2b590c378441a84b85738092e9c3415062235cd918285d04169d20a488",
+    "manifestSha256": "3e6c7b213e10b94e3e0ab0a39660e4b339f40644874b334beca64d79163eea7d",
     "events": {
      "count": 18,
      "bytes": 12417,
-     "sha256": "a011ff7d7fe15aaf638eb6bd87143a94e4b443f785018cba4fb6df69dbbe1ec0",
+     "sha256": "17f110f4876d89a741c4bd4dd02f4516cc65c89166d75781896a04585d6b6344",
      "headHash": "7f5c9c634c8069a2a6ff290e00c51fb0b0d62bb6674cbb53ad0058aee39c4583"
     },
     "description": "export sealed: 18 chained row(s), 9 file(s), 0 omitted attachment(s)"
@@ -1064,8 +1064,8 @@
    },
    "bundleEvents": {
     "bytes": 14578,
-    "sha256": "5680dfa86657fc57a80cf75965cd7446a8c20bfd70839bf178e919b121fdaec2",
-    "normalizedSha256": "6b959c410bde854d06b8dcb0c8aee4e418f60bfdbb251f5a3b9980e21d29fbce",
+    "sha256": "f705904f99901a375253c71eadb2f47b90318309da438ca793aef8fb8469b24b",
+    "normalizedSha256": "279f2bc49bc56f61328174dad3e3163d595b8b3a39e790a72d13752661d4ea76",
     "rows": 20
    },
    "bundleLogged": {
@@ -1089,16 +1089,16 @@
     "verify.cmd",
     "verify.sh"
    ],
-   "bundleVerifierSha256": "d77d321f8b2c926c9abe97e8db00872196280b0c8839ece61e55e27eca5e16cb"
+   "bundleVerifierSha256": "f80ecb95a7d97ac6276b6a8c26238d97e6f9898d8842d4ee782d77fea7181aa5"
   },
   "final": {
    "json": {
     "rows": 29,
-    "normalizedSha256": "56fe3a9f5503dd2f42dadeea39b15ae4fc8e529550c0b7aa31283b7d30453903"
+    "normalizedSha256": "6de06c9c53f67271f6f8ecb00b543ba0598472845d6062aa0c653751081f7819"
    },
    "ndjson": {
     "rows": 29,
-    "normalizedSha256": "56fe3a9f5503dd2f42dadeea39b15ae4fc8e529550c0b7aa31283b7d30453903"
+    "normalizedSha256": "6de06c9c53f67271f6f8ecb00b543ba0598472845d6062aa0c653751081f7819"
    }
   }
  }

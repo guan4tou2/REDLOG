@@ -373,6 +373,12 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       // covers: the selector is the operator's search, and a mark is always
       // delivered.
       if (d.subtype === 'delivery_rule') return t(d.op === 'remove' ? 'eventTitle.deliveryRuleRemoved' : 'eventTitle.deliveryRuleAdded')
+      if (d.subtype === 'capture_source_down') {
+        return t(d.reason === 'unavailable' ? 'eventTitle.sourceDownUnavailable' : 'eventTitle.sourceDownFailed', { source: String(d.source ?? '') })
+      }
+      if (d.subtype === 'capture_source_up') {
+        return t(d.why === 'stopped' ? 'eventTitle.sourceUpStopped' : 'eventTitle.sourceUpRecovered', { source: String(d.source ?? '') })
+      }
       if (d.subtype === 'delivery_mark') {
         if (d.decision === 'withhold') return t('eventTitle.deliveryMarkWithhold')
         if (d.decision === 'deliver') return t('eventTitle.deliveryMarkDeliver')

@@ -856,6 +856,86 @@ def _key_change_shape_problem(data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+# -- #4: the capture-gap contract --------------------------------------------
+# Owner decision 2026-12-25: capture gaps are always exported, never
+# scope-classified and never withheld by do-not-export marks. Only a row of
+# exactly this shape gets that pass, so a row that claims it (`gap_contract`)
+# and has any other key or value form fails verification. The same rule as
+# src/core/gap-contract.ts gapShapeProblem.
+GAP_CONTRACT = 1
+GAP_SUBTYPES = ("capture_gap", "capture_source_down", "capture_source_up")
+GAP_SOURCES = ("api", "file-watcher", "hook-spool", "managed-http-proxy")
+GAP_REASONS = (
+    "credential-revoked", "delivery-interrupted", "delivery-unconfirmed", "encode-failed", "ended-unclean", "failed",
+    "gap-unsaved", "handoff-full", "handoff-write-failed", "incomplete-write", "key-conflict", "kind-not-allowed",
+    "legacy-bad", "malformed", "nested-too-deep", "no-project", "pause-end-unknown", "paused", "project-switched",
+    "proxy-stopped", "queue-full", "sequence-gap", "source-disabled", "terminal-not-recording", "too-large",
+    "unauthenticated", "unavailable", "unknown-project", "unreadable",
+)
+_GAP_COUNT_KEYS = ("bytes", "content_not_kept", "down_since", "gap_ended_at", "gap_started_at", "max_nesting",
+                   "part", "parts", "quarantined", "skipped_units", "watch_paths")
+_GAP_KEYS = {"subtype", "gap_contract", "source", "reason", "gap_reason", "intentional", "capture_delivery",
+             "door", "by_owner", "files", "why", "error", "_ingest", "_clock_anomaly", *_GAP_COUNT_KEYS}
+_GAP_ERROR_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{1,31}")
+_GAP_SPOOL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,159}")
+_GAP_MAX_FILES = 100
+
+
+def _is_gap_count(value: Any) -> bool:
+    return (isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9007199254740991) or (
+        isinstance(value, float) and value.is_integer() and 0 <= value <= 9007199254740991)
+
+
+def _claims_gap_contract(row: Dict[str, Any], data: Any) -> bool:
+    return (row.get("agent_type") == "system" and isinstance(data, dict) and "gap_contract" in data
+            and data.get("subtype") in GAP_SUBTYPES)
+
+
+def _gap_shape_problem(data: Dict[str, Any]) -> Optional[str]:
+    """Why `data` is not exactly a content-free gap, or None."""
+    extra = sorted(k for k in data if k not in _GAP_KEYS)
+    if extra:
+        return f"capture gap carries a field it does not define: {extra[0]}"
+    if not (_is_gap_count(data.get("gap_contract")) and data.get("gap_contract") == GAP_CONTRACT):
+        return "capture gap contract is not one this verifier knows"
+    if data.get("subtype") not in GAP_SUBTYPES:
+        return "capture gap kind is not one this verifier knows"
+    if not isinstance(data.get("source"), str) or data.get("source") not in GAP_SOURCES:
+        return "capture gap source is not one this verifier knows"
+    if not isinstance(data.get("reason"), str) or data.get("reason") not in GAP_REASONS:
+        return "capture gap reason is not one this verifier knows"
+    if "gap_reason" in data and (not isinstance(data["gap_reason"], str) or data["gap_reason"] not in GAP_REASONS):
+        return "capture gap inner reason is not one this verifier knows"
+    for key in _GAP_COUNT_KEYS:
+        if key in data and not _is_gap_count(data[key]):
+            return f"capture gap {key} is not a count"
+    if "intentional" in data and not isinstance(data["intentional"], bool):
+        return "capture gap intentional is not a boolean"
+    if "capture_delivery" in data and data["capture_delivery"] != "unknown":
+        return "capture gap delivery is not unknown"
+    if "door" in data and data["door"] != "legacy-api":
+        return "capture gap door is not one this verifier knows"
+    if "why" in data and data["why"] not in ("recovered", "stopped"):
+        return "capture gap end is not one this verifier knows"
+    if "error" in data and (not isinstance(data["error"], str) or _GAP_ERROR_CODE_RE.fullmatch(data["error"]) is None):
+        return "capture gap error is not a code"
+    if "by_owner" in data:
+        owners = data["by_owner"]
+        if (not isinstance(owners, dict) or sorted(owners.keys()) != ["this", "unknown"]
+                or not _is_gap_count(owners["this"]) or not _is_gap_count(owners["unknown"])):
+            return "capture gap owners are not two counts"
+    if "files" in data:
+        files = data["files"]
+        if (not isinstance(files, list) or len(files) > _GAP_MAX_FILES
+                or not all(isinstance(f, str) and _GAP_SPOOL_NAME_RE.fullmatch(f) for f in files)):
+            return "capture gap files are not spool file names"
+    if "_ingest" in data and not _is_in_process_stamp(data["_ingest"]):
+        return "capture gap receiver stamp is not the one the app writes"
+    if "_clock_anomaly" in data and not _is_clock_anomaly(data["_clock_anomaly"]):
+        return "capture gap clock note is not the one the app writes"
+    return None
+
+
 def _is_base64_of(value: Any, size: int) -> bool:
     """Canonical padded base64 of exactly `size` bytes (signer-keys.ts isBase64Of)."""
     if not isinstance(value, str) or len(value) != 4 * -(-size // 3):
@@ -1449,6 +1529,12 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             any_signature = True
         # Without operators.json there is no first key to follow, so a key
         # change is a signed row that cannot be checked, as every other one.
+        # #4: a row that claims the gap contract is exported whatever the
+        # scope or a mark says, so it must be exactly the content-free shape.
+        if not is_seal and not is_redaction and _claims_gap_contract(row, _parsed_data(row)):
+            gap_problem = _gap_shape_problem(_parsed_data(row))
+            if gap_problem:
+                return report_failure(f"CAPTURE GAP INVALID at event {rid}: {gap_problem}")
         key_change = operators is not None and not is_seal and not is_redaction and _is_key_change(row, _parsed_data(row))
         # A key change is read for what it says, so it must arrive as written.
         if key_change and (rid in redacted_ids or rid in transformed):

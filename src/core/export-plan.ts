@@ -202,6 +202,17 @@ export function captureGapsFold(): EventFold<CaptureGapCount[]> {
   const byReason = new Map<string, CaptureGapCount>()
   return {
     add: e => {
+      // #4: a source that stopped recording (`capture_source_down`, its end is
+      // a separate row) is a gap of unknown amount; one stopped on purpose is not.
+      if (e.agentType === 'system' && e.data.subtype === 'capture_source_down') {
+        if (e.data.intentional === true) return
+        const reason = typeof e.data.reason === 'string' && e.data.reason ? `source-${e.data.reason}` : UNSPECIFIED_GAP_REASON
+        const row = byReason.get(reason) ?? { reason, gaps: 0, skippedUnits: 0, unknownAmount: 0 }
+        row.gaps++
+        row.unknownAmount++
+        byReason.set(reason, row)
+        return
+      }
       if ((e.agentType !== 'scanner' && e.agentType !== 'system') || e.data.subtype !== 'capture_gap') return
       if (e.agentType === 'system' && (e.data.source === 'hook-spool' || e.data.source === 'api') && e.data.intentional === true) return
       const reason = typeof e.data.reason === 'string' && e.data.reason ? e.data.reason : UNSPECIFIED_GAP_REASON

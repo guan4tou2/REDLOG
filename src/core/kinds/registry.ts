@@ -379,6 +379,8 @@ export const KINDS = [
   }),
   kind('system:browser_launched', defaults.system),
   kind('system:capture_gap', defaults.system, { shape: 'span-in-data', delivery: { summary: 'gap' } }),
+  kind('system:capture_source_down', defaults.system, { role: 'state', shape: 'start', delivery: { summary: 'gap' } }),
+  kind('system:capture_source_up', defaults.system, { role: 'state', shape: 'end' }),
   kind('system:cast_evicted', defaults.system, { badges: ['evidence'] }),
   kind('system:cast_pruned', defaults.system, { badges: ['evidence'] }),
   kind('system:chain_sample_broken', defaults.system, { badges: ['sample-broken'] }),

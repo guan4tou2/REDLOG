@@ -5,6 +5,7 @@ import { ingestEvent } from '../../core/ingest'
 import { eventBus } from '../../core/event-bus'
 import { noteDbError } from '../../core/capture-health'
 import type { ProjectIdentity } from '../../core/project-runtime'
+import { GAP_CONTRACT, gapErrorCode } from '../../core/gap-contract'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // File watcher (v0.6.92)
@@ -120,21 +121,86 @@ let watcher: ChokidarWatcher | null = null
 // per change while the pack was on, and on after it was turned off.
 let generation = 0
 
+// A failed watcher is a gap, not silence (docs/domain/SPEC-capture-source-
+// lifecycle.md "Not recording is recorded"). chokidar's 'error' was ignored on
+// the guess that the watcher recovers by itself; nothing then said whether it
+// had. Now the first error of an episode writes `capture_source_down`, the
+// watcher is rebuilt with a growing delay, and the first rebuild that reaches
+// 'ready' writes `capture_source_up`. One pair per episode, however many
+// errors came in between.
+const SOURCE = 'file-watcher'
+const RETRY_FIRST_MS = 2_000
+const RETRY_MAX_MS = 60_000
+type Reason = 'failed' | 'unavailable'
+let down: { since: number; reason: Reason; identity: { engagementId: string; operatorId: string } } | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+let retryDelay = RETRY_FIRST_MS
+
+function recordSource(subtype: 'capture_source_down' | 'capture_source_up', data: Record<string, unknown>,
+  identity: { engagementId: string; operatorId: string }): void {
+  try {
+    // The gap contract's shape: always exported, so never a path or a message.
+    ingestEvent('system', { subtype, gap_contract: GAP_CONTRACT, source: SOURCE, ...data }, identity)
+  } catch (e) {
+    noteDbError('file-watcher', e)
+  }
+}
+
+function markDown(reason: Reason, error: unknown): void {
+  const identity = cfg.identity
+  if (down || !identity?.engagementId || !identity.operatorId) return
+  const ids = { engagementId: identity.engagementId, operatorId: identity.operatorId }
+  down = { since: Date.now(), reason, identity: ids }
+  recordSource('capture_source_down', {
+    reason, intentional: false, error: gapErrorCode(error), watch_paths: (cfg.watchPaths ?? []).filter(Boolean).length
+  }, ids)
+}
+
+/** Ends an open episode: recovered, or turned off / moved to another project
+ *  while it was down. Written under the identity it started in. */
+function markUp(why: 'recovered' | 'stopped'): void {
+  if (!down) return
+  const { since, reason, identity } = down
+  down = null
+  recordSource('capture_source_up', { reason, why, down_since: since }, identity)
+}
+
+function scheduleRetry(run: number): void {
+  if (retryTimer || run !== generation) return
+  const delay = retryDelay
+  retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS)
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    if (run === generation && cfg.enabled) void restartFileWatcher(true)
+  }, delay)
+  retryTimer.unref?.()
+}
+
 export function configureFileWatcher(next: Partial<FileWatcherConfig>): Promise<void> {
   cfg = { ...cfg, ...next }
   return restartFileWatcher()
 }
 
 export function stopFileWatcher(): void {
+  closeWatcher()
+  // Off, or another project: an open episode ends here, in its own project.
+  markUp('stopped')
+  retryDelay = RETRY_FIRST_MS
+}
+
+function closeWatcher(): void {
   generation++
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
   if (watcher) {
     watcher.close().catch(() => {})
     watcher = null
   }
 }
 
-async function restartFileWatcher(): Promise<void> {
-  stopFileWatcher()
+/** `retry`: a rebuild after an error keeps the episode open until it is ready. */
+async function restartFileWatcher(retry = false): Promise<void> {
+  if (retry) closeWatcher()
+  else stopFileWatcher()
   const run = generation
   if (!cfg.enabled) return
   if (!cfg.identity?.engagementId || !cfg.identity.operatorId) return
@@ -146,6 +212,7 @@ async function restartFileWatcher(): Promise<void> {
   if (run !== generation || !cfg.enabled) return
   if (!chok) {
     console.warn('[file-watcher] chokidar not installed; skipping')
+    markDown('unavailable', { code: 'MODULE_NOT_FOUND' })
     return
   }
   const ignored = globMatcher([...DEFAULT_IGNORES, ...(cfg.ignorePatterns ?? [])])
@@ -172,16 +239,29 @@ async function restartFileWatcher(): Promise<void> {
     watcher.on('unlink', (p) => record(p, 'file_deleted'))
     watcher.on('addDir', (p) => record(p, 'file_created', true))
     watcher.on('unlinkDir', (p) => record(p, 'file_deleted', true))
-    watcher.on('error', () => { /* watcher self-recovers; ignore */ })
-    await new Promise<void>((resolve, reject) => {
-      watcher?.on('ready', () => resolve())
-      watcher?.on('error', (error) => reject(error))
+    let ready = false
+    watcher.on('error', (error) => {
+      // Before 'ready' the catch below handles it.
+      if (!ready || run !== generation) return
+      console.error('[file-watcher] watcher error:', error)
+      markDown('failed', error)
+      scheduleRetry(run)
     })
+    await new Promise<void>((resolve, reject) => {
+      watcher?.on('ready', () => { ready = true; resolve() })
+      watcher?.on('error', (error) => { if (!ready) reject(error) })
+    })
+    if (run !== generation) return
+    retryDelay = RETRY_FIRST_MS
+    markUp('recovered')
   } catch (e) {
     console.error('[file-watcher] failed to start:', e)
     // Only this run's watcher: a newer one may have replaced it while this
     // one waited for 'ready'.
-    if (run === generation) watcher = null
+    if (run !== generation) return
+    watcher = null
+    markDown('failed', e)
+    scheduleRetry(run)
   }
 }
 
