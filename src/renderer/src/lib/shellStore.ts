@@ -31,6 +31,9 @@ export interface InspectorClaim {
 }
 
 export interface ShellState {
+  /** The open project is read-only (archived or an imported bundle). App
+   *  keeps it current; pages offering a write hide or disable it (§10.2). */
+  readOnly: boolean
   inspector: InspectorClaim | null
   /** The element the Inspector's content is portalled into. */
   inspectorSlot: HTMLElement | null
@@ -44,7 +47,7 @@ export interface ShellState {
   barSqueeze: 0 | 1 | 2 | 3
 }
 
-let state: ShellState = { inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
+let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
 const listeners = new Set<() => void>()
 
 function set(patch: Partial<ShellState>): void {
@@ -86,16 +89,16 @@ export function setInspectorSlot(slot: HTMLElement | null): void {
   if (state.inspectorSlot !== slot) set({ inspectorSlot: slot })
 }
 
-// Whether the open project is read-only (archived or an imported bundle): a
-// path that writes and is not inside a component that knows the project (a
-// paste handler, a module-level action) asks here. App keeps it current.
-let readOnlyProject = false
-export function setProjectReadOnly(value: boolean): void { readOnlyProject = value }
-export function isProjectReadOnly(): boolean { return readOnlyProject }
+// Whether the open project is read-only: a path that writes and is not inside
+// a component that knows the project (a paste handler, a module-level action)
+// asks here, and a page reads it with useProjectReadOnly().
+export function setProjectReadOnly(value: boolean): void { if (state.readOnly !== value) set({ readOnly: value }) }
+export function isProjectReadOnly(): boolean { return state.readOnly }
+export function useProjectReadOnly(): boolean { return useShell((s) => s.readOnly) }
 
 /** Read-only spawns no shell (spec §10.2): every way in ends here. */
 export function openTerminalDrawer(): void {
-  if (readOnlyProject) return
+  if (state.readOnly) return
   set({ drawerOpen: true, drawerFocus: state.drawerFocus + 1 })
 }
 export function closeTerminalDrawer(): void { if (state.drawerOpen) set({ drawerOpen: false }) }
@@ -105,8 +108,7 @@ export function toggleTerminalDrawer(): void { if (state.drawerOpen) closeTermin
 export function setBarSqueeze(level: ShellState['barSqueeze']): void { if (state.barSqueeze !== level) set({ barSqueeze: level }) }
 
 export function _resetShellState(): void {
-  readOnlyProject = false
-  state = { inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
+  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
   for (const listener of listeners) listener()
 }
 

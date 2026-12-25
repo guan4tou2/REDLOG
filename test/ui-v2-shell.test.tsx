@@ -244,6 +244,38 @@ describe('the recording status pill', () => {
     expect((await screen.findByTestId('recording-core-last-ok')).textContent).toMatch(/^Last read /)
   })
 
+  it('says read-only in words ahead of the issue count, at every width (spec §10.2)', async () => {
+    raiseIssue({ id: 'scope-unset', tier: 'attention', title: 'Scope not set' })
+    Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, bridge())
+    const { RecordingStatus } = await import('../src/renderer/src/components/shell/RecordingStatus')
+    for (const compact of [false, true]) {
+      const { unmount } = render(<I18nProvider><RecordingStatus recording={false} readOnly compact={compact} onNavigate={vi.fn()} /></I18nProvider>)
+      const word = screen.getByTestId('recording-status-readonly')
+      expect(word.textContent, `compact=${compact}`).toBe('Read-only')
+      expect(word.className).not.toMatch(/sr-only/)
+      const issues = screen.getByTestId('recording-status-issues')
+      expect(word.compareDocumentPosition(issues) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      unmount()
+    }
+  })
+
+  it('says the state by shape too, and compact names the issue tier by icon', async () => {
+    raiseIssue({ id: 'scope-unset', tier: 'attention', title: 'Scope not set' })
+    Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, bridge())
+    const { RecordingStatus } = await import('../src/renderer/src/components/shell/RecordingStatus')
+    const marks: (string | null)[] = []
+    for (const recording of [true, false]) {
+      const { unmount } = render(<I18nProvider><RecordingStatus recording={recording} readOnly={false} compact onNavigate={vi.fn()} /></I18nProvider>)
+      marks.push(screen.getByTestId('recording-status-mark').getAttribute('data-mark'))
+      const issues = screen.getByTestId('recording-status-issues')
+      expect(issues.getAttribute('data-tier')).toBe('attention')
+      expect(issues.querySelector('svg')).not.toBeNull()
+      expect(issues.textContent).toBe('1')
+      unmount()
+    }
+    expect(marks).toEqual(['dot', 'paused'])
+  })
+
   it('offers an archived project no pause, screenshot, terminal or capture browser, and says why', async () => {
     await draw(false, true)
     expect(screen.getByTestId('recording-status').getAttribute('data-recording')).toBe('readonly')

@@ -113,7 +113,10 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
     // scroll (a very small window) does not clip the panel that opens below it.
     <div className="relative shrink-0 border-b border-redlog-border bg-redlog-bg">
     <div data-testid="context-row" className="flex max-h-[40vh] min-h-[34px] flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
-      {(narrow || targets) && <div className="flex h-[34px] min-w-0 max-w-full shrink-0 items-end gap-5 overflow-x-auto">
+      {/* Grows rather than scrolls: a scroll box this short clipped the tabs'
+          tops and drew a scrollbar over them. Sideways it clips (not a scroll
+          container), and pr-3 holds the last tab's widened hit area. */}
+      {(narrow || targets) && <div data-testid="context-tabs" className="flex min-h-[34px] min-w-0 max-w-full shrink-0 flex-wrap items-end gap-x-5 overflow-x-clip pr-3">
         {narrow && <ViewTabs view={view} projectId={projectId} onNavigate={onNavigate} compact />}
         {targets && <TabBar<TargetsPage>
           label={t('shell.targets')}

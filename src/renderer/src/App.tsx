@@ -270,7 +270,8 @@ export default function App(): JSX.Element {
   // The project picker over the open project (§10.3); a project change ends it.
   const [switching, setSwitching] = useState(false)
   // Paths outside a component that knows the project ask the shell store.
-  useEffect(() => { setProjectReadOnly(!!project?.readOnly) }, [project?.readOnly])
+  // Before paint: a page's write controls never flash on for an archived project.
+  useLayoutEffect(() => { setProjectReadOnly(!!project?.readOnly) }, [project?.readOnly])
   // A marker asked for by the global shortcut or a page lands here; read-only
   // writes none and says why rather than opening a dialog that cannot save.
   useEffect(() => {

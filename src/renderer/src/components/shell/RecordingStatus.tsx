@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown, Play } from 'lucide-react'
+import { ChevronDown, Info, Pause, Play, TriangleAlert } from 'lucide-react'
 import type { CaptureHealthInfo, CaptureSourceInfo } from '../../../../preload/api-contract'
 import { useI18n } from '../../i18n'
 import { useCaptureHealthState } from '../../lib/useCaptureHealth'
@@ -171,15 +171,30 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
         aria-label={compact ? [label, issueCount > 0 ? t('shell.issuesLabel', { count: issueCount }) : null, ready !== null ? t('shell.coreReadyLabel', { ready, total: 3 }) : null].filter(Boolean).join(', ') : undefined}
         className={`inline-flex h-7 items-center gap-1.5 rounded border border-redlog-border px-2 text-xs text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}
       >
-        {/* Still, not pulsing: the state is the word beside it. */}
-        <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
-        {/* With conditions open, their count is the first word (spec §8.2:
+        {/* Still, not pulsing. The mark's shape says the state too, for when
+            the word gives way to the issue count: a filled dot records, a bar
+            pair is paused, a ring is unknown or read-only. */}
+        <span data-testid="recording-status-mark" data-mark={readOnly || recording === null ? 'ring' : recording ? 'dot' : 'paused'} aria-hidden className="inline-flex shrink-0">
+          {paused
+            ? <Pause size={12} strokeWidth={2} className="text-redlog-warn" />
+            : <span className={`h-2 w-2 rounded-full ${readOnly || recording === null ? 'border border-redlog-muted' : dot}`} />}
+        </span>
+        {/* Read-only is said in words at every width, ahead of any count
+            (§10.2): nothing else on the row says capture is off. Otherwise,
+            with conditions open, their count is the first word (spec §8.2:
             "需要注意 2"); the recording word stays for assistive technology.
             Paused, the resume button beside this says the state. */}
-        {!compact && <span className={issueCount > 0 || paused ? 'sr-only' : undefined}>{label}</span>}
+        {readOnly
+          ? <span data-testid="recording-status-readonly">{label}</span>
+          : !compact && <span className={issueCount > 0 || paused ? 'sr-only' : undefined}>{label}</span>}
         {issueCount > 0 && (
-          <span data-testid="recording-status-issues" className="tabular-nums text-redlog-warn"
+          <span data-testid="recording-status-issues" data-tier={attention > 0 ? 'attention' : 'pending'}
+            className="inline-flex items-center gap-1 tabular-nums text-redlog-warn"
             title={compact ? t('shell.issuesLabel', { count: issueCount }) : undefined}>
+            {/* Compact, the tier is the icon beside the number. */}
+            {compact && (attention > 0
+              ? <TriangleAlert size={12} strokeWidth={1.5} aria-hidden />
+              : <Info size={12} strokeWidth={1.5} aria-hidden />)}
             {compact ? issueCount : issueText}
           </span>
         )}

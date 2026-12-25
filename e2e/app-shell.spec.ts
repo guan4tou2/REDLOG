@@ -203,6 +203,37 @@ test.describe.serial('view-reachability', () => {
     await expect(viewRoot()).toHaveAttribute('data-view', 'settings')
   })
 
+  test('the context row draws Targets\' tabs whole, with no scrollbar over them, at 1440 × 900 and 800 × 500', async () => {
+    try {
+      for (const [w, h] of [[1440, 900], [800, 500]] as const) {
+        await resizeMainWindow(app, w, h)
+        await openView(page, 'targets')
+        const box = page.getByTestId('context-row').getByTestId('context-tabs')
+        await expect(box).toBeVisible()
+        const geo = await box.evaluate((el) => {
+          const row = el.closest('[data-testid="context-row"]') as HTMLElement
+          const r = row.getBoundingClientRect()
+          const tabs = [...el.querySelectorAll('[role="tab"]')].map((tab) => tab.getBoundingClientRect())
+          return {
+            sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth,
+            rowSh: row.scrollHeight, rowCh: row.clientHeight, rowSw: row.scrollWidth, rowCw: row.clientWidth,
+            tabs: tabs.length,
+            clipped: tabs.filter((t) => t.top < r.top - 0.5 || t.bottom > r.bottom + 0.5 || t.left < r.left - 0.5 || t.right > r.right + 0.5).length
+          }
+        })
+        const at = `${w}×${h}`
+        expect(geo.tabs, at).toBe(3)
+        expect(geo.sh, at).toBeLessThanOrEqual(geo.ch)
+        expect(geo.sw, at).toBeLessThanOrEqual(geo.cw)
+        expect(geo.rowSh, at).toBeLessThanOrEqual(geo.rowCh)
+        expect(geo.rowSw, at).toBeLessThanOrEqual(geo.rowCw)
+        expect(geo.clipped, at).toBe(0)
+      }
+    } finally {
+      await resizeMainWindow(app, ...initialSize)
+    }
+  })
+
   test('evidence shares a heading and counted tabs, and each page opens with its own controls', async () => {
     await openView(page, 'evidence')
     await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
