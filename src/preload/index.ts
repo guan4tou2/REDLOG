@@ -116,7 +116,9 @@ const api: RedLogAPI = {
   },
   agents: {
     sessions: () => ipcRenderer.invoke('agents:sessions') as Promise<Array<{ agentKind: string; sessionId: string; cwd?: string; recording: boolean }>>,
-    sources: (roots?: Record<string, string>) => ipcRenderer.invoke('agents:sources', roots) as Promise<Array<{ id: string; label: string; root: string; detected: boolean }>>
+    sources: (roots?: Record<string, string>) => ipcRenderer.invoke('agents:sources', roots) as Promise<Array<{ id: string; label: string; root: string; detected: boolean }>>,
+    causeBridge: () => ipcRenderer.invoke('agents:causeBridge') as Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>,
+    setCauseBridge: (on: boolean) => ipcRenderer.invoke('agents:setCauseBridge', on) as Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
   },
   hookConfig: {
     get: () => ipcRenderer.invoke('hookConfig:get') as Promise<{ excludedPaths: string[] }>,
@@ -165,6 +167,8 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('events:matchIds', req) as Promise<string[]>,
     toolCounterparts: (keys: import('../core/db/events').ToolPairKey[]) =>
       ipcRenderer.invoke('events:toolCounterparts', keys) as Promise<import('../core/db/events').RedLogEvent[]>,
+    toolCauseEvidence: (keys: import('../core/db/events').ToolCauseKey[]) =>
+      ipcRenderer.invoke('events:toolCauseEvidence', keys) as Promise<import('../core/db/events').ToolCauseEvidence[]>,
     distinctAgentTypes: () => ipcRenderer.invoke('events:distinctAgentTypes') as Promise<string[]>,
     aggregateTargets: () => ipcRenderer.invoke('events:aggregateTargets') as Promise<import('../core/db/events').TargetAggregate[]>,
     queryBackgroundHosts: () => ipcRenderer.invoke('http:backgroundHosts') as Promise<import('../core/http-browser-own').BackgroundHostsReply>,

@@ -846,10 +846,36 @@ _redlog_accept_exec_boundary() {
   _redlog_command_boundary "${pending#*:}" shell-exited
 }
 
+# #15: the AI agent tool call whose shell this is, as redlog-agent-cause-env.sh
+# set it, joins the event's extra fields as `agent_cause`. Identifiers only,
+# checked here, so the JSON needs no escaping and both payload builders write
+# the same thing. Anything else, or no cause, leaves the extra as it was.
+_redlog_with_cause() {
+  _redlog_extra=$1
+  local id="${REDLOG_CAUSE_ID:-}" sess="${REDLOG_CAUSE_SESSION:-}" agent="${REDLOG_CAUSE_AGENT:-}"
+  [[ -n "$id" && -n "$sess" && "$agent" == claude-code ]] || return 0
+  [[ "$id$sess" == *[!A-Za-z0-9_-]* ]] && return 0
+  (( ${#id} <= 128 && ${#sess} <= 128 )) || return 0
+  local cause="\"agent_cause\":{\"agent\":\"$agent\",\"session_id\":\"$sess\",\"tool_use_id\":\"$id\"}"
+  local lead="${_redlog_extra%%[! ]*}"
+  local body="${_redlog_extra#"$lead"}"
+  local rest="${body#\{}"
+  if [[ -z "$body" ]]; then
+    _redlog_extra="{$cause}"
+  elif [[ "$rest" != "$body" ]]; then
+    # `{}` and `{ }` have no field to put a comma before.
+    if [[ "${rest// /}" == "}" ]]; then _redlog_extra="{$cause}"
+    else _redlog_extra="{$cause,$rest"; fi
+  fi
+}
+
 _redlog_send_event() {
   _redlog_terminal_allowed || return 0
   [[ "${REDLOG_EXTERNAL_SESSION:-}" == "1" ]] && return 0
   local subtype="$1" command="$2" extra="${3:-}"
+  local _redlog_extra
+  _redlog_with_cause "$extra"
+  extra=$_redlog_extra
 
   # Reachable means RedLog left its port and token where this hook looks. It
   # does not mean RedLog is up: it leaves both behind when it quits, so a closed

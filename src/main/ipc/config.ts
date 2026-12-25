@@ -10,6 +10,7 @@ import { readProfileFile } from '../../core/profile-file'
 import type { ProfileImportResult } from '../../core/profile-import'
 import { describeAgentSources } from '../services/agent-tailer'
 import { listAgentSessions } from '../services/tailer-host'
+import { causeBridgeStatus, setCauseBridge } from '../../core/agent-cause-bridge'
 
 export interface ConfigIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -30,6 +31,13 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
   // AI source metadata and shared hook exclusions. The folder picker itself
   // does not grant capture permission.
   ipcMain.handle('agents:sessions', () => listAgentSessions())
+  // #15: the Claude Code cause bridge. Machine-wide (Claude Code's own
+  // settings), so it is not part of any project's config.
+  ipcMain.handle('agents:causeBridge', () => causeBridgeStatus())
+  ipcMain.handle('agents:setCauseBridge', (_event, on: unknown) => {
+    if (typeof on !== 'boolean') throw new Error('Invalid cause bridge state')
+    return setCauseBridge(on)
+  })
   ipcMain.handle('agents:sources', (_event, roots?: Record<string, string>) => {
     const dir = deps.openProjectDir()
     const config = dir ? loadConfig(dir) : {}

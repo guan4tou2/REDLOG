@@ -50,6 +50,16 @@
 11. **私人 shell 不留下存在的痕跡**：`redlog private` 在從未綁定的 shell 中什麼都不送；已綁定時只送一筆既有的 `capture_stopped`（理由 `private`），之後不逐指令計數（plan D11）。
 12. **AI 工作階段一次只屬於一個專案**：機器層有一份工作階段認領索引；「記錄到這個專案」是一個明確動作，會把認領從原專案移過來，並在兩邊各留一列紀錄（plan D12）。
 
+### 2026-12-25 決定：Claude Code 指令與工具呼叫的關聯（#15，T2.2）
+
+機器層級的選用來源，與本規格 US5 同一層：寫在 Claude Code 自己的 `settings.json`，不屬於任何專案。
+
+1. **只有 Claude Code，只有 macOS 與 Linux。** 只有它的 hook 能進到 Bash 工具指令自己的 shell：SessionStart hook 寫進 `CLAUDE_ENV_FILE` 的內容，Claude Code 會在每一道 Bash 工具指令之前、在同一個 shell 裡執行。Claude Code 的 PowerShell 工具不執行這個檔案；Windows 的 Git Bash 路徑未驗證（#163），所以 Windows 上不提供。Codex 與其他 agent 沒有對應的機制，不做。
+2. **只觀察，不介入。** 預設關閉，由操作員在 Claude Code 那一列勾選才寫入 hook。hook 永遠不輸出、永遠以 0 結束、從不回傳決定或 `updatedInput`：agent 不會被擋、輸入不會被改、上下文不增加任何字（0 token）。等待的只有 SessionStart 與 PreToolUse 兩個步驟，各為數毫秒的 POSIX sh；其餘以 `async` 執行。
+3. **關聯的依據是共同 ID，不是時間或字串。** PreToolUse 在該呼叫的 shell 啟動前，以呼叫的 `tool_use_id` 為名標記「進行中」。shell 在指令前找該 session 中「進行中、未被認領」的標記：恰好一個時，那就是它自己的呼叫，認領並匯出 `REDLOG_CAUSE_ID`（以及 `REDLOG_CAUSE_SESSION`、`REDLOG_CAUSE_AGENT`）；零個或多個時什麼都不設，並清掉從上層程序繼承來的值。同時進行的兩個 Bash 呼叫若在任一 shell 啟動前都已標記，兩個都不關聯：沒有關聯的指令顯示為「僅回報」，錯的關聯是錯的紀錄。實測 Claude Code 2.1.357 一則訊息中的三個平行 Bash 呼叫：它逐一解析、逐一啟動，三個都關聯到各自的 `tool_use_id`。指令文字從不被讀取、比對或寫入；標記檔是空檔，只有檔名。
+4. **記錄的是生產者看到的事實。** RedLog 自己的 shell 生產者（`shell-common.sh` 的每一筆事件、`redlog-session.py` 的 `session_start`、`redlog-send.sh`）在這三個變數都通過識別字檢查時，把 `agent_cause: { agent, session_id, tool_use_id }` 寫進該列。它只有識別字，沒有對話或 sidecar 內容；連結（「這筆 shell 證據屬於那個工具呼叫」）在讀取時由這三個欄位求得，不改寫任何既有列，也不新增 `_causes`。
+5. **能被關聯的只有 RedLog 有擷取到的指令。** Claude Code 的 Bash 工具 shell 不是互動式 shell，preexec／precmd 不會觸發（2026-12-25 在 Claude Code 2.1.357、macOS、zsh 實測：snapshot 帶進 `redlog`、`redlog-run` 與 PTY 包裝函式，但 hook 未註冊）。所以帶 `agent_cause` 的列來自 `redlog-run`、PTY 類別工具的包裝函式、`redlog-send.sh`，以及 agent 自己啟動的互動式 shell。一般指令仍只有 transcript 的回報。Claude Code 的 Bash 工具在沙箱中執行時，RedLog 的本機 API 與 `~/.redlog` 可能都不可達；這種情況尚未驗證。
+
 ### 前提更正與已確認的事實（2026-11-13 於 `origin/main@624b79c4` 開檔確認）
 
 - **`cli/` 沒有打包。** `electron-builder.yml:21-39` 的 `extraResources` 只有 `out/optional-ai`、`hooks`、`plugins`、`tools/redlog-verify.py`；`files:` 只有 `out/**`、`resources/**`。`redlog-cli` 只經 `package.json:15` 的 `bin` 在 npm 安裝時存在。安裝版的使用者手上沒有 `redlog-cli`。
