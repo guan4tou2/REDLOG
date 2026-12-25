@@ -2607,6 +2607,14 @@
   "transcript.emptyReason": "This is what you typed and what came back, in order. It fills from shell commands, agent turns and HTTP exchanges as they are captured.",
   "transcript.expand": "Show output",
   "transcript.filter": "Filter transcript…",
+  "transcript.filters.allTargets": "All targets",
+  "transcript.filters.applied": "Showing only the tool calls that match the target and Verified filters.",
+  "transcript.filters.label": "Filter tool calls",
+  "transcript.filters.loadedOnly": "The target and Verified filters apply to the rows loaded here. Load older rows to search further back.",
+  "transcript.filters.noTargets": "No targets in the loaded rows",
+  "transcript.filters.target": "Target",
+  "transcript.filters.targetOption": "{{target}} ({{n}})",
+  "transcript.filters.verifiedOnly": "Verified only",
   "transcript.kind.agent-tool": "tools",
   "transcript.kind.agent-turn": "agent",
   "transcript.kind.http": "http",
@@ -2653,6 +2661,7 @@
   "transcript.queryToolSessionOthers": "The same tool-use ID also occurs in {{count}} other session(s); add a session: condition to choose.",
   "transcript.queryUnparsable": "This query was not run",
   "transcript.recentSubset": "Recent subset",
+  "transcript.renderMore": "Show {{n}} earlier entries ({{total}} not drawn)",
   "transcript.sessionChunk": "Session {{terminal}} · #{{seq}}",
   "transcript.showAll": "Show all {{size}}",
   "transcript.spawnedBy": "started by {{tool}}",
@@ -2733,6 +2742,7 @@
   "workspace.noSessionMatch": "No session matches",
   "workspace.noSessions.agent": "No AI conversations recorded yet",
   "workspace.noSessions.shell": "No terminal sessions recorded yet",
+  "workspace.openSessions": "Open AI sessions",
   "workspace.openTimeline": "Open timeline",
   "workspace.provider": "AI source",
   "workspace.reading.activities": "Operations",
@@ -2742,5 +2752,6 @@
   "workspace.refreshSessions": "Refresh sessions",
   "workspace.searchCoverage": "Search coverage",
   "workspace.session": "Source session",
-  "workspace.sessionSearch": "Search by time, source or ID"
+  "workspace.sessionSearch": "Search by time, source or ID",
+  "workspace.sessionTab": "{{source}} {{time}} {{id}}"
 }

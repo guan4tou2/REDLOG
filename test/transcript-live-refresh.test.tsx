@@ -81,7 +81,7 @@ describe('the Transcript takes new rows without reloading', () => {
     expect(queryPage.mock.calls.filter((c) => c[0].cursor).length).toBe(1)
   })
 
-  it('folds batches that arrive during a refresh into one more refresh', async () => {
+  it('gathers batches that arrive together into one refresh (#15: a live session writes several a second)', async () => {
     const { queryPage, emit } = installBridge(() => ({ items: [row('a', 10)], hasMore: false, nextCursor: null }))
     const { default: TranscriptView } = await import('../src/renderer/src/components/TranscriptView')
     render(<TranscriptView />)
@@ -89,9 +89,11 @@ describe('the Transcript takes new rows without reloading', () => {
     const before = headCalls(queryPage)
 
     act(() => { for (let i = 0; i < 5; i++) emit() })
-    await waitFor(() => expect(headCalls(queryPage)).toBe(before + 2))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(headCalls(queryPage)).toBe(before + 2)
+    // Nothing is re-read at once; one re-read after the batching window.
+    expect(headCalls(queryPage)).toBe(before)
+    await waitFor(() => expect(headCalls(queryPage)).toBe(before + 1))
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(headCalls(queryPage)).toBe(before + 1)
   })
 
   it('reloads when more arrived than one page holds, rather than leaving a hole', async () => {
