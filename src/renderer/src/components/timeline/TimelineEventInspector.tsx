@@ -46,6 +46,9 @@ export interface TimelineEventInspectorProps {
   tierChip: boolean
   doNotExport: boolean
   exportRuleLocked?: boolean
+  /** An automatic screenshot: excluded until the operator includes it (owner
+   *  ruling 2026-12-25 §3); turning the switch off is that pick. */
+  exportAutomatic?: boolean
   onToggleDoNotExport: () => void
   /** Narrow the shared time filter to a window around this event. */
   onAround: () => void
@@ -88,7 +91,7 @@ export interface TimelineEventInspectorProps {
 
 export function TimelineEventInspector({
   headerRef,
-  event, pluginTypes, tierChip, doNotExport: dneFlag, exportRuleLocked, onToggleDoNotExport, onAround,
+  event, pluginTypes, tierChip, doNotExport: dneFlag, exportRuleLocked, exportAutomatic, onToggleDoNotExport, onAround,
   operatorLabel, titleOf, badges, effects, fold, paired, unfinished = false, allLoaded, focusChainOn,
   showJson, lookup, onJump, onSelect, onResolve, scrollToTs, onAmend, t,
   reader,
@@ -175,7 +178,7 @@ export function TimelineEventInspector({
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
             disabled={exportRuleLocked}
-            title={exportRuleLocked ? undefined : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
+            title={exportRuleLocked ? undefined : exportAutomatic && dneFlag ? t('timeline.automaticExcludedHint') : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
             onClick={onToggleDoNotExport}
           >
             {t(exportRuleLocked ? 'timeline.doNotExportRuleLocked' : dneFlag ? 'timeline.doNotExportActive' : 'timeline.doNotExport')}
@@ -543,6 +546,12 @@ export function TimelineEventInspector({
       {kindReader === 'artifact' && (
         <EvidenceFileDetail data={event.data as Record<string, unknown>} projectId={event.engagementId} eventId={event.id}
           onOpenEvent={(id) => { const related = lookup(id); if (related) onJump(related); else onResolve(id) }} />
+      )}
+      {/* Owner ruling on #319: an automatic capture keeps RedLog's own window
+          visible, so a frame can show the Timeline, withheld rows included.
+          Once picked for export, its preview says so. */}
+      {kindReader === 'image' && exportAutomatic && !dneFlag && (
+        <p data-testid="automatic-shot-window-warning" role="status" className="text-xs text-redlog-warn">{t('timeline.automaticShotWindowWarning')}</p>
       )}
       {kindReader === 'image' && (
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />

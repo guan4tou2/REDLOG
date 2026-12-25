@@ -50,6 +50,7 @@
 // Pure apart from the two reads it makes: no module state, no clock, no
 // `JSON.stringify`.
 
+import { getPinnedIds } from '../db/event-pins'
 import type { ActivityDeliveryState } from '../activity-contract'
 import { activityClassification } from '../activity-projection'
 import { compileSelector, parseSelector, type Selector } from './selectors'
@@ -63,7 +64,7 @@ import { deliveryClosure, type ClosureLookup, type OperationRefs } from './closu
 import { deliveryContext, type DeliverableRow, type DeliveryRequest, type ScopeBasis } from './deliver'
 import { judgingRow, type JudgingRow } from './judging-row'
 import { readDeliveryMarks } from './marks'
-import { deliveryOf, type DeliveryState } from './state'
+import { deliveryOf, isAutomaticScreenshot, type DeliveryState } from './state'
 import type { ChainHead } from './record'
 import { readScopeVersions, scopeVersionAt, type ScopeVersionRef } from '../scope-version'
 import { replayScopeVersions, scopeThenLabel, type ScopeHistory } from './scope-history'
@@ -87,6 +88,10 @@ export interface DeliveryLoadInput<R extends DeliverableRow> {
   /** FR-118: judge by the scope now (the default) or by the scope at the time
    *  of each row, replayed from the versions at `basis`. */
   scopeBasis?: ScopeBasis
+  /** The ids a `picked` export names (#322's evidence basket). Those pinned
+   *  now become `pinnedIds`, a pick of an automatic screenshot (lead decision
+   *  on #319); every other judgement stands. */
+  pickedIds?: readonly string[]
 }
 
 /** What FR-118 adds to a request: the basis, and for `at-event` the scope
@@ -135,6 +140,16 @@ function readSnapshot(basis: ExportSnapshot): { rows: JudgingRow[]; chainHead: C
   return { rows: out, chainHead: head }
 }
 
+/** The ids of `ids` that are in the evidence basket now. Only those count as
+ *  pins: a picked request naming rows nobody pinned is not a bulk pick
+ *  (security review of 0656674f). Asked whenever a request is loaded, at build
+ *  and again at execution, so a pin removed in between changes the delivered
+ *  set, and the plan's digest check refuses the export. */
+function pinnedAmong(ids: readonly string[]): ReadonlySet<string> {
+  const pinned = new Set(getPinnedIds())
+  return new Set(ids.filter((id) => pinned.has(id)))
+}
+
 /** `deliver`'s request for the rows asked for, as the project stood at `basis`,
  *  and the last chained row at that basis. */
 export function loadDeliveryRequest<R extends DeliverableRow>(
@@ -149,6 +164,7 @@ export function loadDeliveryRequest<R extends DeliverableRow>(
     scope: input.scope,
     rules: input.rules ?? readDeliveryPolicy(getProjectDir()).rules,
     includeOutOfScope: input.includeOutOfScope,
+    ...(input.pickedIds ? { pinnedIds: pinnedAmong(input.pickedIds) } : {}),
     // Nothing writes a cleared row yet: "clear content" is T083 (US10). Until it
     // does, no row is cleared, and this reads no `data` key to guess one.
     isCleared: () => false,
@@ -370,13 +386,16 @@ export function activitySelectionStatus(ids: readonly string[]): {
  *  rows withheld the command at export, and this said the command was not
  *  excluded (review of ruling 56, 2026-12-10). The closure is the set
  *  `closure.property.test.ts` holds equal to the whole project. */
-export function exclusionStatus(id: string): { excluded: boolean; ruleLocked: boolean } {
+export function exclusionStatus(id: string): { excluded: boolean; ruleLocked: boolean; automatic: boolean } {
   const { rules, scope } = readDeliveryPolicy(getProjectDir())
   const event = queryEventById(id)
-  if (!event) return { excluded: false, ruleLocked: false }
+  if (!event) return { excluded: false, ruleLocked: false, automatic: false }
+  // An automatic screenshot is excluded until picked; the switch's "off" is the
+  // pick (`delivery:setExcluded`).
+  const automatic = isAutomaticScreenshot(event)
   const basis = takeExportSnapshot()
   const context = deliveryContext(loadClosureRequest({ rows: [event], basis, rules, scope, includeOutOfScope: false }))
   const excluded = operatorExcluded(deliveryOf(event, context))
   const ruleLocked = excluded && !operatorExcluded(deliveryOf(event, { ...context, ruleOf: undefined }))
-  return { excluded, ruleLocked }
+  return { excluded, ruleLocked, automatic }
 }

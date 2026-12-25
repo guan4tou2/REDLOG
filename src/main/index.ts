@@ -546,6 +546,15 @@ function debouncedSaveWindowState(win: BrowserWindow): void {
 // first `openProjectHandler` call via `alertRuntime.configure(...)`.
 const alertRuntime = new AlertRuntime({ engagementId: '', operatorId: '' })
 const screenshotAgent = new ScreenshotAgent()
+// Periodic capture (owner ruling 2026-12-25 §3) writes into the screenshot
+// store between project opens, where `retention.screenshots.maxBytes` is
+// otherwise applied: so the cap is applied after each periodic frame too.
+// Unbounded (0, the default) costs one config read and returns.
+screenshotAgent.setAfterPeriodicCapture((cap) => {
+  const open = projectRuntime.current()
+  if (!open) return
+  sweepArtifactStore('screenshot', cap, { engagementId: open.engagementId, operatorId: open.operatorId })
+})
 // In-app captures must not photograph RedLog (UI/UX audit F2): take every
 // visible RedLog window — main and HUD — off screen for the grab, then put
 // them back without stealing focus from where it was.

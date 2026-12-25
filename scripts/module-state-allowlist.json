@@ -1541,6 +1541,10 @@
     "src/core/capture-tiers.ts#CAPTURE_TIER_SOURCES": {
       "class": "constant",
       "reason": "The C2.2 capture sources by tier, filled at declaration; never mutated."
+    },
+    "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
+      "class": "constant",
+      "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."
     }
   }
 }
