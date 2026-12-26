@@ -352,6 +352,14 @@ Bundle v5 接上遮蔽引擎時，對照 FR-053 的條文與 Phase 3 的格式�
 |---|---|---|
 | S58 | (1) **遮蔽後的 body 放在列裡，不另附 `http-bodies/<原 sha>.redacted`。** 以文字儲存的 body 有替代時，遮蔽後的文字寫進列的同名欄位，`*_ref` 移除，原 body 不隨 bundle 出去；這與四種檔案格式的做法相同（`file-mask.ts`）。`system:redacted` 對那個葉宣告雜湊，verifier 用同一條規則檢查，不需要新的附件種類。 (2) **`system:redacted` 是 `events.jsonl` 的倒數第二行，在 seal 之前。** 它和 seal 一樣寫在匯出邊界之後，所以不與前一列連結；seal 的 `events.sha256` 涵蓋它的那一行；`events.count`、`events.headHash` 與 `manifest.chainHead` 仍是邊界的；`tiers.chained` 計入它。 (3) **`replacements[]` 是 `{event, field, sha256}`。** `field` 是從 `data` 起算的 JSON Pointer（S46 第 4 點）；`sha256` 是交付的字串葉的 UTF-8 位元組的 SHA-256；被移除的成員（替代後移除的 `*_ref`、寫入時的 `redactions`）是 `null`。數字與布林不列：沒有東西能拿它們對鏈核對。手動替代（`sanitized_events`）與新引擎的替代都在同一張表。 (4) **兩層都列。** `manifest.redacted.rows` 是表上不同列的數目；兩個 verifier 都要求兩者相等，並要求每個宣告的葉存在且雜湊相符。seal 的 `delivery.result.redacted` 是同一個數字。 (5) **v4 也套用同一個遮蔽。** 縮小的選取仍寫成 v4（Phase 3 的待裁定）；被遮蔽的列列入 `evidence.transformedEventIds`。在此之前 v4 bundle 不套用新引擎，同一列從 json 出去被遮蔽、從 bundle 出去沒有。只有明確指定 `bundleVersion: 4` 的呼叫照舊只套用手動替代：那是釘住的 v4 向量用的，正式程式沒有這種呼叫。 (6) **`manifest.unredactable`**（FR-054）：隨 bundle 出去、遮蔽讀不到的檔案路徑：截圖、錄影、以位元組儲存的 body、artifact。 (7) **bundle 不提供操作者個資遮蔽。** 主機名稱是列雜湊涵蓋的欄，不在 `data` 裡；匯出面的遮蔽區段對 bundle 不顯示那個開關，計數照樣顯示。 | FR-051、FR-053、FR-054；tasks T052–T054 |
 
+### 修訂（2026-12-26，遮罩涵蓋的補強；不是裁定）
+
+黃金遮罩語料（`test/delivery/helpers/masking-corpus.ts`）補上的寫法，與刻意接受的界線。都是實作者的決定。
+
+| # | 修訂 | 落點 |
+|---|---|---|
+| S59 | (1) **值所在的 JSON 字串的跳脫層級。** 引擎從字串的開頭引號前的反斜線數讀出層級；開頭引號是前一個非空白字元為 `:` 或 `[` 的引號（十六進位規則另收 `,`，陣列元素）。在 JSON 字串裡，標頭值在那一層的跳脫換行結束（第 0 層是奇數個反斜線接 `n` 或 `r`），所有值在字串的結尾引號結束；不在 JSON 字串裡的文字，反斜線接 `n` 是值的兩個字元。 (2) **刻意接受的界線**：純文字裡冒號或 `[` 後面緊接引號的寫法（`key:"Cookie: a\nb; x=…"`）會被讀成 JSON 字串，`Cookie` 的值在 `\n` 結束，後面那一段不在標頭值裡；名稱本身是機密名稱的值仍由 `named` 規則換掉。`,"` 不算開頭引號，所以 `x,"Cookie: …"` 照純文字讀。 (3) **破解後的雜湊行**（`<雜湊>:<明文>`，冒號後沒有空白）連明文一起換掉：在行首（縮排、真正或跳脫的換行、跳脫的 tab 之後）、JSON 字串的開頭引號之後、`$NT$` 之後或冒號之後。`<雜湊>: /path` 與 `request <雜湊>: 200 OK` 不換。明文讀一次，掃描從明文之後繼續。 (4) **AWS**：三個憑證檔名稱（`aws_access_key_id`、`aws_secret_access_key`、`aws_session_token`）在 `= ` 之後仍取值；其他名稱的 `名稱= 下一個字` 仍是空值。`aws … --output table` 的 `SecretAccessKey`、`SessionToken` 欄，表頭下一個資料列同一欄的格子換掉；兩格的列以名稱開頭時換第二格。 (5) **URL 編碼的遮罩字**：每段含 `%XX` 的 URL 字元解碼一到兩次（百分比十六進位不分大小寫、`+` 是空白），解碼後找到的遮罩字換掉它來自的原字元。遮罩字本身仍區分大小寫。 (6) **仍不涵蓋**：遮罩字的大小寫變化、HTML entity、沒有名稱的 40 字元機密、base64 過的遮罩字、全形字元。 | FR-050、FR-052；tasks T050 |
+
 ### 本規格自行決定的（理由與被否決的替代方案見 plan.md）
 
 1. **交付狀態是投影，決定是註記**：操作者的每一個決定是一列上鏈的 `system:delivery_mark`，從不修改被指到的列；撤回是另一列（plan D1）。

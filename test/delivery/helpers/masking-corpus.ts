@@ -32,6 +32,20 @@ const ASK = nm('q8Vb2', 'Lr5Nw0', 'Xt3Kz7Pm1Hy9Dj4Fs6', 'Ga2Ce8Ru')
 const STS = nm('IQoJb3JpZ2luX2VjE', 'Aaexamplesessiontoken0123456789')
 const BEARER = nm('sv-bear', 'er-0123456789abcdef')
 const CLEAR = nm('Winter', '2026!')
+/** Percent hex in alternating case: `%E6%A9` as `%e6%A9`. */
+const mixedPercent = (s: string): string => { let k = 0; return s.replace(/%[0-9A-F]{2}/g, (h) => (k++ % 2 === 0 ? h.toLowerCase() : h)) }
+/** The table `aws iam create-access-key --output table` prints, with `secret` in its key column. */
+const awsTable = (secret: string): string => [
+  '----------------------------------------------------------------------',
+  '|                          CreateAccessKey                           |',
+  '+--------------------------------------------------------------------+',
+  '||                             AccessKey                            ||',
+  '|+-----------------+------------------------+-----------+-----------+|',
+  `||   AccessKeyId   | ${nm('Secret', 'AccessKey')}        |  Status   | UserName  ||`,
+  '|+-----------------+------------------------+-----------+-----------+|',
+  `||  AKIDEXAMPLE01  |  ${secret}  |  Active   |  svc-demo ||`,
+  '|+-----------------+------------------------+-----------+-----------+|'
+].join('\n')
 const BASIC = b64(nm('svc-demo:', 'Winter2026!'))
 const CURL_PW = nm('Winter', '2026!x')
 const SESS = nm('sv', 'sess0123456789')
@@ -156,8 +170,24 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'word-json-u-escape', input: '{"n":"\\u6a5f\\u5bc6\\u5c08\\u6848\\u7532"}', expected: '{"n":"[REDACTED:denylist]"}', secrets: ['\\u6a5f\\u5bc6\\u5c08\\u6848\\u7532'] },
   { id: 'word-json-u-escape-upper', input: '"\\u6A5F\\u5BC6\\u5C08\\u6848\\u7532"', expected: '"[REDACTED:denylist]"', secrets: ['\\u6A5F\\u5BC6'] },
   { id: 'word-url-encoded', input: 'GET /search?q=Project%20Falcon&x=1 and Project+Falcon', expected: 'GET /search?q=[REDACTED:denylist]&x=1 and [REDACTED:denylist]', secrets: ['Project%20Falcon', 'Project+Falcon'] },
+  // Percent hex in mixed case, as some encoders write it, once and twice.
+  { id: 'word-url-mixed-case', input: `q=${mixedPercent(encodeURIComponent('機密專案甲'))}&x=1`, expected: 'q=[REDACTED:denylist]&x=1', secrets: [mixedPercent(encodeURIComponent('機密專案甲'))] },
+  { id: 'word-url-twice-mixed-case', input: `r=${encodeURIComponent(mixedPercent(encodeURIComponent('機密專案甲')))}`, expected: 'r=[REDACTED:denylist]', secrets: [encodeURIComponent(mixedPercent(encodeURIComponent('機密專案甲')))] },
   { id: 'word-url-encoded-twice', input: `next=${encodeURIComponent(`/s?q=${encodeURIComponent('Project Falcon')}`)}`, expected: `next=${encodeURIComponent('/s?q=')}[REDACTED:denylist]`, secrets: [encodeURIComponent(encodeURIComponent('Project Falcon'))] },
   { id: 'word-url-encoded-cjk', input: `q=${encodeURIComponent('機密專案甲')}&lang=zh`, expected: 'q=[REDACTED:denylist]&lang=zh', secrets: [encodeURIComponent('機密專案甲')] },
+  // A cracked-hash line as a JSON string's whole content (an AI transcript's
+  // JSONL), as an object value and as an array element.
+  { id: 'nt-pot-json-value', input: `{"cracked":"${NT}:${CLEAR}"}`, expected: '{"cracked":"[REDACTED:hex-key]"}', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-json-array', input: `["a","${NT}:${CLEAR}"]`, expected: '["a","[REDACTED:hex-key]"]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-json-escaped', input: `"{\\"cracked\\":\\"${NT}:${CLEAR}\\"}"`, expected: '"{\\"cracked\\":\\"[REDACTED:hex-key]\\"}"', secrets: [NT, CLEAR] },
+  // After an escaped tab in raw text (a column of a copied table).
+  { id: 'nt-pot-escaped-tab', input: `x\\t${NT}:${CLEAR}`, expected: 'x\\t[REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  // `aws configure set`-style lines with a blank after `=` only.
+  { id: 'aws-ini-blank-after-eq', input: `aws_${nm('secret', '_access_key')}= ${ASK}\naws_${nm('session', '_token')}=\t${STS}\n`, expected: `aws_${nm('secret', '_access_key')}= [REDACTED:named]\naws_${nm('session', '_token')}=\t[REDACTED:named]\n`, secrets: [ASK, STS] },
+  // `aws iam create-access-key --output table`.
+  { id: 'aws-cli-table', input: awsTable(ASK), expected: awsTable('[REDACTED:named]'), secrets: [ASK] },
+  { id: 'aws-cli-table-escaped', input: JSON.stringify({ out: awsTable(ASK) }), expected: JSON.stringify({ out: awsTable('[REDACTED:named]') }), secrets: [ASK] },
+  { id: 'aws-cli-table-vertical', input: `|  ${nm('Secret', 'AccessKey')} |  ${ASK} |\n|  Status          |  Active |`, expected: `|  ${nm('Secret', 'AccessKey')} |  [REDACTED:named] |\n|  Status          |  Active |`, secrets: [ASK] },
   // In raw text a backslash and `n` are two characters of the value (a
   // DOMAIN\\user in a cookie), not a line end: the whole value goes.
   { id: 'cookie-raw-backslash-n', input: `Cookie: dom=CORP\\nancy; sid=${SESS}`, expected: 'Cookie: [REDACTED:cookie]', secrets: [SESS] },
@@ -201,6 +231,8 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   { id: 'hex-in-prose', input: 'object 0123456789abcdef0123456789abcdef was cached' },
   { id: 'hash-list', input: 'd41d8cd98f00b204e9800998ecf8427e: /etc/passwd\n0cc175b9c0f1b6a831c399e269772661: /etc/hosts' },
   { id: 'request-id-status', input: 'request 4f6c1b2e9a7d4c3b8e215d0f9a6b7c11: 200 OK' },
+  // A table with no secret column keeps every cell.
+  { id: 'aws-table-other-columns', input: awsTable('example-description').replace(nm('Secret', 'AccessKey'), 'Description    ') },
   { id: 'comparison', input: `if user == "${PW}-reset" then` },
   // A whole JWT is not joined to the word that starts the next line.
   { id: 'jwt-then-word', input: `${nm('eyJhbGciOiJub25lIn0', '.eyJzdWIiOiJ4In0.')}\nNext` }

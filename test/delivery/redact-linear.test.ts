@@ -74,6 +74,16 @@ const INPUTS: Array<[string, string]> = [
   ['a user, 32 hex, a colon and a word', `u:${HEX32}:a\\n`],
   ['an indent, 32 hex and a colon', `  ${HEX32}:a`],
   ['a quoted JWT line', 'eyJabc.\n> '],
+  // Follow-up scans: a cracked-hash line after a string's quote or an escaped
+  // tab, an AWS table, AWS `name= value`, and URL-encoded runs decoded twice.
+  ['an array string, 32 hex and a colon', `,"${HEX32}:a`],
+  ['an escaped tab, 32 hex and a colon', `\\t${HEX32}:a`],
+  ['an AWS table header cell', '| SecretAccessKey |'],
+  ['an AWS table header cell and an escaped break', '| SecretAccessKey |\\n'],
+  ['an AWS table name and a rule line', 'SessionToken |\n+-+\n'],
+  ['an AWS name, = and a blank', 'aws_session_token= '],
+  ['a percent run', '%25e6%a9'],
+  ['a broken percent run', '%e6%'],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
   ['a:$', 'a:$'],
@@ -115,6 +125,23 @@ describe('redactForDelivery is linear on 128 KiB of adversarial input', () => {
       expect(ms, `${name}: ${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
     }, 60_000)
   }
+})
+
+// A run of `<hash>:<hash>:…` on one line: every hash after the first follows a
+// colon and is followed by one, so each is a cracked-hash line whose cleartext
+// runs to the line's end. Read once, 1 MiB takes well under a second; read
+// again from each hash, it took about 0.8 s at 128 KiB and four times longer per
+// doubling, which the 128 KiB bound above did not catch.
+describe('a cracked-hash cleartext is read once', () => {
+  it(`1 MiB of 32 hex and a colon finishes within ${BOUND_MS / 1000} s`, () => {
+    const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
+    const unit = `${HEX32}:`
+    const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
+    const t0 = performance.now()
+    redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+    const ms = performance.now() - t0
+    expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+  }, 120_000)
 })
 
 // Round 2, item 1: the name rule is tested where a name is introduced, once.
