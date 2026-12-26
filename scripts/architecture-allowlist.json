@@ -14,7 +14,6 @@
   "src/core/kinds/registry.ts#TIER_CHANGES": "Spec 072 T040: the initial migration ledger is empty until the tier classifier folds into the registry.",
   "src/core/read-contract.ts#QueryKey": "Spec 074 T020 defines this boundary type before the renderer read store in T060.",
   "src/core/read-contract.ts#Topic": "Spec 074 T020 defines the change notification vocabulary before the producer and consumers are wired.",
-  "src/renderer/src/lib/pinBasket.ts#getPinBasket": "C3.3b: the basket read outside React, kept for the selection bar (UI v2 spec section 3, PR 2), which acts on a batch; remove this entry with that caller.",
   "src/core/bundle-import/import.ts#importBundleFolder": "C3.2(a) PR A (#315 rev 3): the bundle import core, with no production caller yet. PR B wires it into the main process (bundleView:pickAndImport, the startup sweep, the view's file reads). Remove each entry with its caller.",
   "src/core/bundle-import/import.ts#sweepUnfinishedViews": "C3.2(a) PR A (see importBundleFolder).",
   "src/core/bundle-import/resolver.ts#resolveViewFile": "C3.2(a) PR A (see importBundleFolder)."

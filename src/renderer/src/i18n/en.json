@@ -51,6 +51,8 @@
   "activity.kind.message": "Conversation message",
   "activity.kind.tool": "Tool operation",
   "activity.matchLabel": "Match",
+  "activity.menu.copyCommand": "Copy command",
+  "activity.menu.delivery": "Do not deliver",
   "activity.moreSources": "Load more sources",
   "activity.noMatches": "No matching activities",
   "activity.noMatchesFiltered": "No activities match the current filters.",

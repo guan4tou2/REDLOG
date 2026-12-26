@@ -51,6 +51,8 @@
   "activity.kind.message": "對話訊息",
   "activity.kind.tool": "工具活動",
   "activity.matchLabel": "命中",
+  "activity.menu.copyCommand": "複製指令",
+  "activity.menu.delivery": "不交付",
   "activity.moreSources": "載入更多來源",
   "activity.noMatches": "未找到符合條件的活動",
   "activity.noMatchesFiltered": "沒有活動符合目前的篩選。",

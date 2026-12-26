@@ -198,6 +198,10 @@
       "class": "app",
       "reason": "Provider wired once at startup."
     },
+    "src/core/capture-health.ts#periodicScreenshotStatus": {
+      "class": "app",
+      "reason": "Provider wired once at startup."
+    },
     "src/core/capture-health.ts#prerequisiteProvider": {
       "class": "app",
       "reason": "Provider wired once at startup."
