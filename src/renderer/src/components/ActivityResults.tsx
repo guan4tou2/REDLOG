@@ -32,6 +32,7 @@ import { activityCommand, activityMarkdown, activityRequestCopy } from '../lib/a
 import { writeClipboard } from '../lib/clipboard'
 import { toast } from './Toast'
 import { FeedBatchBar } from './FeedBatchBar'
+import { isMac } from '../lib/platform'
 
 const PAGE_SIZE = 50
 
@@ -82,6 +83,9 @@ function ActivityReadError({ error, retry }: { error: string; retry: () => void 
 
 const selectPinSet = (s: { set: ReadonlySet<string> }): ReadonlySet<string> => s.set
 const selectPinsReadOnly = (s: { readOnly: boolean }): boolean => s.readOnly
+/** UI v2 §3.3a: the add-a-row modifier is the platform's own. Cmd on macOS,
+ *  where Ctrl-click is the context menu; Ctrl on Windows and Linux. */
+const addsToSelection = (e: { metaKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
 
 export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, refreshKey = '', ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void
   /** Reads the list again when it changes, for what the request cannot carry:
@@ -575,7 +579,10 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
             onContextMenu={e => void showRowMenu(e, index)}
             onClick={e => {
-              if ((e.metaKey || e.ctrlKey) && index >= 0) { togglePicked(index); return }
+              // macOS: Ctrl-click is the context menu there, so it neither
+              // toggles nor acts as a plain click; the menu opens on its own.
+              if (isMac && e.ctrlKey) return
+              if (addsToSelection(e) && index >= 0) { togglePicked(index); return }
               if (e.shiftKey && stops[listNav.index]?.item) {
                 setPicked(new Set())
                 setSelectionStart(selectionStart ?? stops[listNav.index].id)

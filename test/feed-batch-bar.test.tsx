@@ -6,7 +6,7 @@
 // Clear. The writing actions are disabled in a read-only project. Esc clears
 // the selection at its layer of the Esc stack.
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ActivityResults } from '../src/renderer/src/components/ActivityResults'
 import { loadPins, resetPins } from '../src/renderer/src/lib/pinBasket'
@@ -15,6 +15,9 @@ import { _resetShellState, setProjectReadOnly } from '../src/renderer/src/lib/sh
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string, v?: Record<string, unknown>) => v ? `${k} ${JSON.stringify(v)}` : k }) }))
 vi.mock('../src/renderer/src/components/CopyButton', () => ({ CopyButton: ({ text }: { text: string }) => <button>{text}</button> }))
 const toasts = vi.hoisted(() => [] as unknown[][])
+// The platform is read once at import; the getter lets each test choose.
+const platform = vi.hoisted(() => ({ mac: true }))
+vi.mock('../src/renderer/src/lib/platform', async (real) => ({ ...(await real<object>()), get isMac() { return platform.mac } }))
 vi.mock('../src/renderer/src/components/Toast', () => ({ toast: (...args: unknown[]) => { toasts.push(args) } }))
 
 const row = (id: string) => ({
@@ -56,6 +59,7 @@ const selected = (): string[] => rows().filter((r) => r.dataset.selected === 'tr
 const bar = (): HTMLElement | null => screen.queryByTestId('feed-batch-bar')
 
 beforeEach(() => {
+  platform.mac = true
   localStorage.clear(); toasts.length = 0; onBatch.mockReset()
   setPinned.mockReset().mockImplementation(async (ids: string[], on: boolean) => ({ ok: true, ids: on ? ids : [] }))
   writeText.mockReset().mockResolvedValue(true)
@@ -80,7 +84,7 @@ it('adds and removes single rows with Cmd/Ctrl-click, keeping a range held so fa
   fireEvent.click(rows()[1], { shiftKey: true })
   fireEvent.click(rows()[3], { metaKey: true })
   expect(selected()).toEqual(['a', 'b', 'd'])
-  fireEvent.click(rows()[0], { ctrlKey: true })
+  fireEvent.click(rows()[0], { metaKey: true })
   expect(selected()).toEqual(['b', 'd'])
   expect(within(bar()!).getByTestId('feed-batch-count').textContent).toBe('activity.batch.count {"count":2}')
   fireEvent.click(within(bar()!).getByTestId('feed-batch-clear'))
@@ -149,4 +153,29 @@ it('portals into the context row when the host gives it a place', async () => {
   fireEvent.click(rows()[0])
   fireEvent.click(rows()[1], { shiftKey: true })
   expect(within(slot!).getByTestId('feed-batch-bar')).toBeTruthy()
+})
+
+describe('the add-a-row modifier', () => {
+  it('is Cmd on macOS, and Ctrl-click there neither toggles nor clears the selection', async () => {
+    platform.mac = true
+    await mount()
+    fireEvent.click(rows()[0])
+    fireEvent.click(rows()[2], { metaKey: true })
+    expect(selected()).toEqual(['a', 'c'])
+    fireEvent.click(rows()[3], { ctrlKey: true })
+    expect(selected()).toEqual(['a', 'c'])
+    expect(within(bar()!).getByTestId('feed-batch-count').textContent).toBe('activity.batch.count {"count":2}')
+  })
+
+  it('is Ctrl on Windows and Linux, where Cmd (the Windows key) does nothing extra', async () => {
+    platform.mac = false
+    await mount()
+    fireEvent.click(rows()[0])
+    fireEvent.click(rows()[2], { ctrlKey: true })
+    expect(selected()).toEqual(['a', 'c'])
+    fireEvent.click(rows()[3], { metaKey: true })
+    // A meta-click is a plain click there: the selection is cleared.
+    expect(selected()).toEqual([])
+    expect(bar()).toBeNull()
+  })
 })
