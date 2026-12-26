@@ -70,6 +70,7 @@
     "test/hooks-removal-and-profile-path.test.ts",
     "test/http-request-body-search.test.ts",
     "test/ingest-stamp-doors.test.ts",
+    "test/terminal-end-drain.test.ts",
     "test/installed-smoke-policy.test.ts",
     "test/late-output.pty.test.ts",
     "test/legacy-producer-decisions.test.ts",
