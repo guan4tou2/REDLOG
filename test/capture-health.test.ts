@@ -522,6 +522,39 @@ describeDB('capture-health', () => {
   })
 })
 
+// C3.4: the screenshot agent's periodic state rides on the screenshot row,
+// read on each snapshot; no new channel. A provider that throws says nothing.
+describeDB('capture-health: periodic screenshot status', () => {
+  let tmp: string
+  let configurePeriodic: typeof import('../src/core/capture-health').configurePeriodicScreenshotHealth
+  beforeEach(async () => {
+    configurePeriodic = (await import('../src/core/capture-health')).configurePeriodicScreenshotHealth
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cap-periodic-')); initDB(tmp); bindDBEngagement('eng-1')
+    vi.spyOn(pluginsIndex, 'listPlugins').mockReturnValue([])
+    mockHooks({ 'shell-zsh': true })
+  })
+  afterEach(() => { configurePeriodic(null); closeDB(); fs.rmSync(tmp, { recursive: true, force: true }); vi.restoreAllMocks() })
+
+  it('is on the screenshot row only, as the provider says it now', () => {
+    let status: import('../src/core/capture-health').PeriodicScreenshotStatus = { state: 'suspended', reason: 'locked', skippedUnchanged: 2, lastFrameAt: 1000 }
+    configurePeriodic(() => status)
+    const rows = getCaptureHealth().sources
+    expect(rows.find((s) => s.id === 'screenshot')?.periodic).toEqual(status)
+    expect(rows.filter((s) => s.periodic !== undefined).map((s) => s.id)).toEqual(['screenshot'])
+    status = { state: 'running', skippedUnchanged: 2, lastFrameAt: 1000 }
+    configurePeriodic(() => status) // a new provider drops the cached snapshot
+    expect(getCaptureHealth().sources.find((s) => s.id === 'screenshot')?.periodic?.state).toBe('running')
+  })
+
+  it('without a provider, or with one that throws, the row has no periodic field', () => {
+    expect(getCaptureHealth().sources.find((s) => s.id === 'screenshot')?.periodic).toBeUndefined()
+    configurePeriodic(() => { throw new Error('boom') })
+    const row = getCaptureHealth().sources.find((s) => s.id === 'screenshot')
+    expect(row).toBeDefined()
+    expect(row?.periodic).toBeUndefined()
+  })
+})
+
 // Three ways this panel told an operator something that was not true, all
 // found by walking a real Windows install end to end.
 describeDB('capture-health tells the truth about live sources', () => {

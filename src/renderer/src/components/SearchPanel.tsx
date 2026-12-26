@@ -142,9 +142,12 @@ interface SearchPanelProps {
   pinnedOnly?: boolean
   /** Turns `pinnedOnly` off, for "clear all" on an empty filtered list. */
   onClearPinned?: () => void
+  /** UI v2 §3.3a: the batch bar's place in the context row, and its count. */
+  batchSlot?: HTMLElement | null
+  onBatch?: (count: number) => void
 }
 
-export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery, statsSlot, locateEventId, onLocateEnd, onSelectEvent, pinnedOnly = false, onClearPinned }: SearchPanelProps = {}): JSX.Element {
+export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery, statsSlot, locateEventId, onLocateEnd, onSelectEvent, pinnedOnly = false, onClearPinned, batchSlot, onBatch }: SearchPanelProps = {}): JSX.Element {
   // Short (#360), the list keeps the height the padding took.
   const short = useShortViewport()
   const { filter: sharedFilter, clearAll: clearShared } = useSharedFilter()
@@ -443,7 +446,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
         )}
         {(browse || mode === 'activities') && (browse || submitted.trim()) && (() => {
           const parsed = parseQuery(submitted)
-          return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} statsSlot={statsSlot} onClearQuery={onClearQuery} onClearConditions={clearConditions} locateEventId={locateEventId} onLocateEnd={onLocateEnd} onSelectEvent={onSelectEvent} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} refreshKey={pinsKey} onOpen={onOpenInTimeline} /></div> : null
+          return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} statsSlot={statsSlot} onClearQuery={onClearQuery} onClearConditions={clearConditions} locateEventId={locateEventId} onLocateEnd={onLocateEnd} onSelectEvent={onSelectEvent} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} refreshKey={pinsKey} batchSlot={batchSlot} onBatch={onBatch} onOpen={onOpenInTimeline} /></div> : null
         })()}
         <SearchCoverage coverage={bodyCoverage} behind={behind} />
         {mode === 'events' && toolSession && (
