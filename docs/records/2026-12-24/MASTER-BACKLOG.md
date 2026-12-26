@@ -56,6 +56,8 @@
     - 含符號連結、硬連結、絕對路徑、`..`、超過檔案數上限或解壓後超過大小上限的壓縮檔，匯入時被拒絕，暫存區被刪除，並顯示被拒的原因。
     - 匯入一份 `.redlog` 與匯入解開的資料夾，得到相同的唯讀檢視與驗證結果。
   - **檢視多個 engagement 的紀錄包**（view PR B2b 之後）：目前一份紀錄包的列若含一個以上的 engagement，或列的 engagement 與 manifest 寫的不同，檢視會以 `mixed-engagements` 拒絕開啟。若要支援，極可能需要讓使用者逐一選 engagement 的選擇器，並讓每個依 engagement 過濾的讀取改用選定的那一個。
+  - **重新匯出時重新遮蔽文字 body**（B2d-3，發行前）：B2d-1 的重新匯出會再次遮蔽列，但附件（HTTP body、截圖、cast、artifact）照匯入時的原樣複製，列在 `unredactable`。匯入後才新增的遮蔽規則因此只套用到列，不套用到附件；在這項完成前，重新匯出的對話框會先寫明這點。文字 body 要重新遮蔽，就要改寫 body 檔與指向它的列（sha256 會變），並在 redaction row 宣告。
+  - **verifier：重新匯出的紀錄包要顯示來源的遮蔽政策**（B2d-1 之後）：重新匯出的 redaction row 只有一個 `policyVersion`，所以兩個 verifier 會把來源的替換也算在重新匯出的政策下。來源的政策與筆數記在 `system:bundle_reexported` 列裡；verifier 應讀出並分開顯示。
   - 補齊 4 項純核心設定：容量與大流量保護（單筆 HTTP Body 上限 5 MB / 略過大二進位 MIME / `logged` 保留天數）、自訂遮蔽詞與文字測試框、操作員代號與簽章公鑰指紋、進階本機 API Port / Token 輪換。
 - [ ] **C3.3 寫報告加速（零設定膨脹）**：
   - `TranscriptView` 支援單一 AI Session 一鍵匯出乾淨 Markdown（沿用目前閱讀模式）＋多 Session / 目標 IP / `Verified` 篩選。

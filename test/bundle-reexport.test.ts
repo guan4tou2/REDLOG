@@ -1,0 +1,150 @@
+// C3.2(a) PR B2d-1: re-exporting an imported bundle view (reexport.ts).
+// A real bundle is exported, imported as a view, and re-exported; both
+// verifiers read the result. Synthetic rows; a real exporter, importer and
+// verifiers.
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { importBundleFolder } from '../src/core/bundle-import/import'
+import { reexportView, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE } from '../src/core/bundle-import/reexport'
+import { verifyBundleDir } from '../src/core/bundle-verify'
+import { generateOperatorKeyPair, resetSigningCache } from '../src/core/signing'
+import { keyFingerprint } from '../src/core/signer-keys'
+import { readViewSummary } from '../src/core/bundle-import/view-summary'
+import { requires } from './helpers/requires'
+import { exportRealBundle, removeCorpusFolders } from './helpers/bundle-corpus'
+
+const sqlite = requires('better-sqlite3')
+const python = requires('python')
+const describeDB = sqlite.ok ? describe : describe.skip
+const PY = python.ok ? (['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0) ?? null) : null
+const VERIFIER = path.resolve(__dirname, '..', 'tools', 'redlog-verify.py')
+
+let root = '', views = '', projects = '', out = '', keysEnv: string | undefined
+let viewDir = '', bundle = ''
+const SIGNER = { operatorId: 'local-op', operatorName: 'Local' }
+
+/** Every file under `dir` with its content hash and mtime. */
+function snapshot(dir: string): Record<string, string> {
+  const s: Record<string, string> = {}
+  for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue
+    const full = path.join(e.parentPath, e.name)
+    s[path.relative(dir, full)] = `${crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex')}:${fs.statSync(full).mtimeMs}`
+  }
+  return s
+}
+const lines = (dir: string, file = 'events.jsonl') => fs.readFileSync(path.join(dir, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+const dataOf = (row: Record<string, unknown>) => JSON.parse(String(row.data)) as Record<string, unknown>
+const reexport = (over: Partial<Parameters<typeof reexportView>[0]> = {}) => reexportView({
+  viewDir, outRoot: out, forbidden: [views, projects], signer: SIGNER, denylist: [], verifierPath: VERIFIER, ...over,
+})
+function importView(src: string): string {
+  const v = importBundleFolder(src, views, { projectsRoot: projects })
+  return path.join(views, v.id)
+}
+
+beforeAll(() => {
+  if (!sqlite.ok) return
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-reexport-')))
+  keysEnv = process.env.REDLOG_KEYS_DIR
+  process.env.REDLOG_KEYS_DIR = path.join(root, 'keys')
+  views = path.join(root, 'views'); projects = path.join(root, 'projects'); out = path.join(root, 'out')
+  fs.mkdirSync(projects); fs.mkdirSync(out)
+  bundle = exportRealBundle(path.join(root, 'src')).bundle
+  viewDir = importView(bundle)
+  generateOperatorKeyPair(SIGNER.operatorId)
+})
+afterAll(() => {
+  if (keysEnv === undefined) delete process.env.REDLOG_KEYS_DIR; else process.env.REDLOG_KEYS_DIR = keysEnv
+  if (root) fs.rmSync(root, { recursive: true, force: true })
+  removeCorpusFolders()
+})
+
+describeDB('re-exporting a bundle view', () => {
+  it('both verifiers accept it; the source rows keep their keys and the new rows are the local key\'s', () => {
+    const before = snapshot(viewDir)
+    const done = reexport()
+    expect(done.signed).toBe(true)
+    expect(snapshot(viewDir)).toEqual(before) // the view is not written
+    const v = verifyBundleDir(done.outDir)
+    expect(v.problems).toEqual([])
+    expect(v.category).toBe('verified')
+    if (PY) {
+      const py = spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' })
+      expect(py.stdout + py.stderr).not.toMatch(/FAILED|MISMATCH|BROKEN/)
+      expect(py.status).toBe(0)
+    }
+    const rows = lines(done.outDir)
+    const src = lines(path.join(viewDir, 'bundle'))
+    // The source's tail (its redaction row and seal) is left out; its positions are all there.
+    const srcSeal = src[src.length - 1]
+    expect(rows.some((r) => r.id === srcSeal.id)).toBe(false)
+    const prov = rows.find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!
+    expect(prov.operator_id).toBe(SIGNER.operatorId)
+    expect(typeof prov.signature).toBe('string')
+    const p = dataOf(prov)
+    expect(p.description).toBe(REEXPORT_NOTE)
+    const summary = readViewSummary(viewDir, 'view-complete.json')!
+    expect(p.source).toMatchObject({ category: summary.category, verifiedAt: summary.completedAt, seal: { rowId: srcSeal.id, exportId: dataOf(srcSeal).exportId } })
+    expect((p.source as { signers: unknown[] }).signers).toEqual(summary.signers)
+    // The seal is the last line, signed by the local key.
+    const seal = rows[rows.length - 1]
+    expect(dataOf(seal).subtype).toBe('export_sealed')
+    expect(seal.operator_id).toBe(SIGNER.operatorId)
+    // Importing the re-export back lists both the source's key and the local one.
+    const back = readViewSummary(importView(done.outDir), 'view-complete.json')!
+    expect(back.category).toBe('verified')
+    const local = fs.readFileSync(path.join(process.env.REDLOG_KEYS_DIR!, `${SIGNER.operatorId}.pub`), 'utf8').trim()
+    expect(back.signers.map((s) => s.fingerprint)).toEqual(expect.arrayContaining([...summary.signers.map((s) => s.fingerprint), keyFingerprint(local)]))
+  })
+
+  it('a mask word added since the import re-masks the rows, and the redaction row declares it', () => {
+    const done = reexport({ denylist: ['nmap'] })
+    expect(done.remasked).toBeGreaterThan(0)
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    const text = fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')
+    expect(text).not.toMatch(/nmap -sV/)
+    const rows = lines(done.outDir)
+    const redaction = dataOf(rows[rows.length - 2])
+    expect(redaction.subtype).toBe('redacted')
+    expect((redaction.replacements as unknown[]).length).toBeGreaterThan(0)
+  })
+
+  it('stubs leave as the source wrote them, and the flagged values byte for byte', () => {
+    const done = reexport()
+    const srcText = fs.readFileSync(path.join(viewDir, 'bundle', 'events.jsonl'), 'utf8').split('\n')
+    const outText = new Set(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8').split('\n'))
+    const stubs = srcText.filter((l) => l.includes('"withheld"'))
+    expect(stubs.length).toBeGreaterThan(0)
+    for (const s of stubs) expect(outText.has(s)).toBe(true)
+    const odd = srcText.find((l) => l.includes('odd values'))!
+    expect(outText.has(odd)).toBe(true)
+  })
+
+  it('never reads better than the source: an unsigned source stays unsigned', () => {
+    // A bundle exported with no operator: no row is signed.
+    const keys = process.env.REDLOG_KEYS_DIR
+    process.env.REDLOG_KEYS_DIR = path.join(root, 'no-keys')
+    resetSigningCache()
+    let dir: string
+    try { dir = exportRealBundle(path.join(root, 'unsigned'), { unsigned: true }).bundle } finally { process.env.REDLOG_KEYS_DIR = keys; resetSigningCache() }
+    const unsigned = verifyBundleDir(dir)
+    expect(unsigned.problems).toEqual([])
+    expect(unsigned.category).toBe('notAuthenticated')
+    const view = importView(dir)
+    const done = reexport({ viewDir: view })
+    expect(done.signed).toBe(false)
+    expect(verifyBundleDir(done.outDir).category).toBe('notAuthenticated')
+  })
+
+  it('refuses an output in or under the views, the projects or the view', () => {
+    for (const bad of [views, projects, viewDir, path.join(viewDir, 'bundle')]) {
+      expect(() => reexport({ outRoot: bad }), bad).toThrow(ReexportRefused)
+    }
+    expect(() => reexport({ outRoot: path.join(root, 'missing') })).toThrow('output-not-a-folder')
+  })
+})

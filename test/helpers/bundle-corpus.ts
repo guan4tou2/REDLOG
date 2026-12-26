@@ -21,12 +21,13 @@ const ENG = 'eng-import'
  *  bearer value (a redaction row), the seal, a logged-tier DNS row, and two values accepted on
  *  purpose and flagged (an integer beyond 2^53, a lone surrogate). Closes the
  *  project's database before it returns. */
-export function exportRealBundle(root: string): { bundle: string; project: string; markerId: string } {
+/** `unsigned`: no operator is made, so no key signs a row (B2d-1). */
+export function exportRealBundle(root: string, opts: { unsigned?: boolean } = {}): { bundle: string; project: string; markerId: string } {
   const project = path.join(root, 'project')
   fs.mkdirSync(project, { recursive: true })
   fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
   initDB(project); bindDBEngagement(ENG)
-  ops.createOperator({ id: 'op-imp', name: 'op-imp', token: ops.generateToken(), isPrimary: true })
+  if (!opts.unsigned) ops.createOperator({ id: 'op-imp', name: 'op-imp', token: ops.generateToken(), isPrimary: true })
   const ins = (type: string, data: Record<string, unknown>, targetId = DELIVERED_TARGET) =>
     events.insertEvent(type, { _ingest: { target_via: 'explicit' }, ...data }, { operatorId: 'op-imp', targetId })!
   ins('shell', { subtype: 'command_start', command: 'nmap -sV 192.0.2.10', command_id: 'c1', cwd: '/home/op' })
