@@ -252,7 +252,8 @@ test('Search opens indexed Activity output and returns from original evidence wi
     // entries or query shortcuts masquerade as the removed primary pages.
     await expect(page.getByTestId('view-nav').first().locator('[data-view-btn]')).toHaveCount(3)
     await openView(page,'scope')
-    await expect(page.getByRole('tab',{name:/^Scope observations/})).toHaveAttribute('aria-selected','true')
+    // UI v2 PR 3a: scope is the Targets view's fixed observations row.
+    await expect(page.getByTestId('targets-row-observations')).toHaveAttribute('aria-current','true')
     await openView(page,'search')
     await expect(page.getByTestId('search-input')).toHaveValue('Exact saved output fragment')
     await page.getByRole('tab', { name: 'Standard', exact: true }).click()

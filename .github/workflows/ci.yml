@@ -5,8 +5,16 @@ on:
   push:
     branches: [main]
   # The whole matrix for a branch, on demand: a pull request whose Windows or
-  # macOS result is in doubt can run as main runs before it merges.
+  # macOS result is in doubt can run as main runs before it merges. `platform`
+  # runs the legs a pull request gets, to check a change to that scope: a
+  # pull request that edits this file always runs the full scope.
   workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Unit scope: full (as main) or platform (as a pull request)'
+        type: choice
+        options: [full, platform]
+        default: full
 
 # Cancel superseded runs on the same PR — a fresh push shouldn't queue
 # behind a stale one. Not on main: there each push is a merge, and cancelling
@@ -21,7 +29,8 @@ concurrency:
 jobs:
   changes:
     # What a pull request runs, from the files it changes. A push to main and
-    # a manual run select everything: the release gate
+    # a manual run select everything (a manual run can ask for the platform
+    # scope instead): the release gate
     # (scripts/verify-release-ci.mjs) reads main's push run, so that run stays
     # the whole matrix.
     #
@@ -61,10 +70,14 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          DISPATCH_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
           scope=full
           e2e=true
+          if [ "$EVENT" = workflow_dispatch ] && [ "$DISPATCH_SCOPE" = platform ]; then
+            scope=platform
+          fi
           if [ "$EVENT" = pull_request ]; then
             changed="$RUNNER_TEMP/changed.txt"
             git diff --name-only HEAD^1 HEAD > "$changed"
@@ -86,15 +99,17 @@ jobs:
           ubuntu='{ "os": "ubuntu-latest", "shard": 1, "shards": 2, "track": "" }, { "os": "ubuntu-latest", "shard": 2, "shards": 2, "track": "" }'
           others='{ "os": "windows-latest", "shard": 1, "shards": 2, "track": "" }, { "os": "windows-latest", "shard": 2, "shards": 2, "track": "" }, { "os": "macos-latest", "shard": 1, "shards": 3, "track": "" }, { "os": "macos-latest", "shard": 2, "shards": 3, "track": "" }, { "os": "macos-latest", "shard": 3, "shards": 3, "track": "" }'
           platform='{ "os": "windows-latest", "shard": 1, "shards": 1, "track": "platform" }, { "os": "macos-latest", "shard": 1, "shards": 2, "track": "platform" }, { "os": "macos-latest", "shard": 2, "shards": 2, "track": "platform" }'
-          ubuntuSkips='{ "os": "ubuntu-latest", "platform": "linux" }'
-          otherSkips='{ "os": "windows-latest", "platform": "win32" }, { "os": "macos-latest", "platform": "darwin" }'
+          # `shards` is how many unit reports unit-skips must find for the OS.
+          ubuntuSkips='{ "os": "ubuntu-latest", "platform": "linux", "shards": 2 }'
+          otherSkips='{ "os": "windows-latest", "platform": "win32", "shards": 2 }, { "os": "macos-latest", "platform": "darwin", "shards": 3 }'
+          platformSkips='{ "os": "windows-latest", "platform": "win32", "shards": 1 }, { "os": "macos-latest", "platform": "darwin", "shards": 2 }'
           case "$scope" in
             full)
               unit="{ \"include\": [ $ubuntu, $others ] }"
               skips="{ \"include\": [ $ubuntuSkips, $otherSkips ] }" ;;
             platform)
               unit="{ \"include\": [ $ubuntu, $platform ] }"
-              skips="{ \"include\": [ $ubuntuSkips, $otherSkips ] }" ;;
+              skips="{ \"include\": [ $ubuntuSkips, $platformSkips ] }" ;;
             prose)
               unit="{ \"include\": [ $ubuntu ] }"
               skips="{ \"include\": [ $ubuntuSkips ] }" ;;
@@ -333,8 +348,23 @@ jobs:
           pattern: unit-report-${{ matrix.os }}-*
           path: reports
       - name: Skip accounting
+        # download-artifact puts each artifact in reports/<name>/ when the
+        # pattern matches several, and straight in reports/ when it matches
+        # one (the windows platform-track leg), so the reports are found
+        # wherever they landed. Their number must equal the OS's shard count:
+        # a missing shard fails here by name.
         shell: bash
-        run: node scripts/verify-skip-baseline.mjs reports/*/unit-junit.xml --platform ${{ matrix.platform }}
+        env:
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          set -euo pipefail
+          mapfile -t junit < <(find reports -name unit-junit.xml | sort)
+          echo "${#junit[@]} of $SHARDS shard reports: ${junit[*]:-none}"
+          if [ "${#junit[@]}" -ne "$SHARDS" ]; then
+            echo "::error::found ${#junit[@]} unit reports for ${{ matrix.os }}, expected $SHARDS (one per shard)"
+            exit 1
+          fi
+          node scripts/verify-skip-baseline.mjs "${junit[@]}" --platform ${{ matrix.platform }}
 
   e2e:
     # No `needs: unit`. It used to wait for all three unit legs and was skipped,
