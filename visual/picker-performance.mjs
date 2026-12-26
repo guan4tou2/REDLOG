@@ -75,7 +75,7 @@ export function summarize(samples) {
   const times = [...samples].sort((a, b) => a - b)
   const at = q => times[Math.max(0, Math.ceil(times.length * q) - 1)]
   const mid = times.length / 2
-  const medianMs = times.length % 2 ? times[Math.floor(mid)] : (times[mid - 1] + times[mid]) / 2
+  const medianMs = times.length % 2 ? times[Math.floor(mid)] : Number(((times[mid - 1] + times[mid]) / 2).toFixed(2))
   return { medianMs, p90Ms: at(0.9), p95Ms: at(0.95), times }
 }
 
