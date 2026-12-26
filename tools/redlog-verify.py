@@ -993,9 +993,9 @@ def _key_change_shape_problem(data: Dict[str, Any]) -> Optional[str]:
 # src/core/gap-contract.ts gapShapeProblem.
 GAP_CONTRACT = 1
 GAP_SUBTYPES = ("capture_gap", "capture_source_down", "capture_source_up")
-GAP_SOURCES = ("api", "file-watcher", "hook-spool", "managed-http-proxy")
+GAP_SOURCES = ("api", "app", "file-watcher", "hook-spool", "managed-http-proxy")
 GAP_REASONS = (
-    "credential-revoked", "delivery-interrupted", "delivery-unconfirmed", "encode-failed", "ended-unclean", "failed",
+    "bundle-view", "credential-revoked", "delivery-interrupted", "delivery-unconfirmed", "encode-failed", "ended-unclean", "failed",
     "gap-unsaved", "handoff-full", "handoff-write-failed", "incomplete-write", "key-conflict", "kind-not-allowed",
     "legacy-bad", "malformed", "nested-too-deep", "no-project", "pause-end-unknown", "paused", "project-switched",
     "proxy-stopped", "queue-full", "sequence-gap", "source-disabled", "terminal-not-recording", "too-large",
