@@ -7,6 +7,7 @@ import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
+import { markRestoredTokenIssued, restoredTokenPending } from './project-backup'
 import { looksLikeSourceBearer, registerLegacyToken, revokeProjectLegacy, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessionEnd, queryCommandRowsOfRecording, queryPreviousBuiltinCommandEndAt, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
@@ -1645,9 +1646,14 @@ export function onApiProjectOpen(): void {
   // concurrent isolation. Falls back to the bootstrap token if the project dir
   // is unavailable.
   try {
-    const projTokenPath = path.join(getProjectDir(), 'api-token')
+    const projectDir = getProjectDir()
+    const projTokenPath = path.join(projectDir, 'api-token')
+    // A restored project never takes a token from its backup: the restore
+    // leaves token files out, and on the first open after it any file still
+    // found here (a spelling the filter missed) is replaced, not read.
+    const restoredFirstOpen = restoredTokenPending(projectDir)
     let token = ''
-    if (fs.existsSync(projTokenPath)) {
+    if (!restoredFirstOpen && fs.existsSync(projTokenPath)) {
       token = fs.readFileSync(projTokenPath, 'utf-8').trim()
     }
     if (token) {
@@ -1655,8 +1661,17 @@ export function onApiProjectOpen(): void {
     } else {
       // A new project has no token to demote; its first is of the new shape.
       token = newOperatorToken()
-      fs.writeFileSync(projTokenPath, token, { mode: 0o600 })
+      // Removed first: a backup's file may be read-only, and on APFS or NTFS
+      // `API-TOKEN` is this path. `wx` then refuses anything still in the way.
+      if (restoredFirstOpen) fs.rmSync(projTokenPath, { force: true })
+      fs.writeFileSync(projTokenPath, token, { mode: 0o600, flag: restoredFirstOpen ? 'wx' : 'w' })
       try { restrictToOwner(projTokenPath) } catch { /* best-effort on win32 */ }
+      if (restoredFirstOpen) {
+        try { markRestoredTokenIssued(projectDir) } catch (e) {
+          // The next open replaces the token once more; nothing is read from the backup.
+          console.error('[api] the restored project has a new token; marking restored-from.json failed:', e)
+        }
+      }
     }
     primaryToken = token
     mkdirPrivate(path.dirname(TOKEN_PATH))

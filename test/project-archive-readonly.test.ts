@@ -71,6 +71,52 @@ describe('archive and unarchive in the project index (FR-031)', () => {
     expect(log.map((l) => l.action)).toEqual(['archived', 'unarchived'])
   })
 
+  // Windows: another process holding the marker open makes its removal fail
+  // (EPERM). Seen on Windows 11: the project stayed archived, and the log, which
+  // is written first, said it had been unarchived
+  // (docs/records/2026-12-25/WINDOWS-NATIVE-CHECKS.md).
+  it('an unarchive that cannot remove the marker leaves the project archived, and the log says it failed', () => {
+    const p = pm.createProject('Held Marker')
+    pm.archiveProject(p.id, null, '9.9.9')
+    const marker = path.join(p.path, archive.ARCHIVE_MARKER)
+    const rm = fs.rmSync
+    const spy = vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+      if (String(target) === marker) throw Object.assign(new Error(`EPERM, Permission denied: '${marker}'`), { code: 'EPERM' })
+      rm(target, options)
+    })
+    try { expect(() => pm.unarchiveProject(p.id, null, '9.9.9')).toThrow(/EPERM/) } finally { spy.mockRestore() }
+
+    expect(archive.isProjectArchived(p.path)).toBe(true)
+    expect(pm.listProjectEntries().find((e) => e.id === p.id)?.archivedAt).toBeDefined()
+    const text = fs.readFileSync(path.join(p.path, archive.ARCHIVE_LOG), 'utf8')
+    const log = text.trim().split('\n').map((l) => JSON.parse(l) as { action: string; code?: string })
+    expect(log.map((l) => l.action)).toEqual(['archived', 'unarchived', 'unarchive-failed'])
+    expect(log[2].code).toBe('EPERM')
+    // A code, never the path the error names.
+    expect(text).not.toContain(p.path)
+    expect(text).not.toContain('Permission denied')
+
+    // Once the marker can be removed the unarchive goes through.
+    expect(pm.unarchiveProject(p.id, null, '9.9.9')?.archivedAt).toBeUndefined()
+    expect(archive.isProjectArchived(p.path)).toBe(false)
+  })
+
+  it('an archive that cannot write the marker leaves the project as it was, and the log says it failed', () => {
+    const p = pm.createProject('No Marker')
+    const write = fs.writeFileSync
+    const open = fs.openSync
+    const refuse = (target: unknown): boolean => path.dirname(String(target)) === p.path && path.basename(String(target)).includes(archive.ARCHIVE_MARKER)
+    const spies = [
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((target, ...rest) => { if (refuse(target)) throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' }); (write as (...a: unknown[]) => void)(target, ...rest) }),
+      vi.spyOn(fs, 'openSync').mockImplementation((target, ...rest) => { if (refuse(target)) throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' }); return (open as (...a: unknown[]) => number)(target, ...rest) })
+    ]
+    try { expect(() => pm.archiveProject(p.id, null, '9.9.9')).toThrow(/EACCES/) } finally { for (const s of spies) s.mockRestore() }
+    expect(archive.isProjectArchived(p.path)).toBe(false)
+    const log = fs.readFileSync(path.join(p.path, archive.ARCHIVE_LOG), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { action: string; code?: string })
+    expect(log.map((l) => l.action)).toEqual(['archived', 'archive-failed'])
+    expect(log[1].code).toBe('EACCES')
+  })
+
   it('the marker wins over the index when they disagree', () => {
     const a = pm.createProject('Marker Only')
     const b = pm.createProject('Index Only')

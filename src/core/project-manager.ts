@@ -7,6 +7,7 @@ export { PROJECT_NAME_MAX } from './project-name'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { readInheritableScope, readProjectScope, type InheritableScope, type ProjectScopeSummary } from './config'
 import { readArchiveMarker, removeArchiveMarker, writeArchiveMarker } from './project-archive'
+import { RESTORE_STAGING_PREFIX } from './project-restore-staging'
 
 export interface ProjectMeta {
   id: string
@@ -48,8 +49,10 @@ function projectFolderExists(dir: string): boolean {
 
 function projectFolders(): string[] {
   try {
+    // Not a restore's staging folder: one that a failed restore could not
+    // remove is no project, and must not read as a project the index lost.
     return fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && !entry.name.startsWith(RESTORE_STAGING_PREFIX))
       .map((entry) => entry.name)
   } catch (error) {
     if (isMissing(error)) return []
