@@ -127,3 +127,40 @@ describe.runIf(python)('redlog-verify.py does not follow links inside the bundle
     expect(escaped(r.touched)).toEqual([])
   })
 })
+
+// Which reparse points count as links, from faked stat results so it runs on
+// every OS: only those whose tag has the name-surrogate bit.
+const IS_LINK = String.raw`
+import importlib.util, json, stat, sys
+from types import SimpleNamespace as S
+spec = importlib.util.spec_from_file_location("redlog_verify", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+REG, LNK, RP = stat.S_IFREG | 0o644, stat.S_IFLNK | 0o777, 0x400
+cases = {
+  "regular file": S(st_mode=REG),
+  "POSIX symbolic link": S(st_mode=LNK),
+  "Windows symbolic link (0xA000000C)": S(st_mode=REG, st_file_attributes=RP, st_reparse_tag=0xA000000C),
+  "junction (0xA0000003)": S(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=RP, st_reparse_tag=0xA0000003),
+  "OneDrive cloud placeholder (0x9000601A)": S(st_mode=REG, st_file_attributes=RP, st_reparse_tag=0x9000601A),
+  "deduplicated file (0x80000013)": S(st_mode=REG, st_file_attributes=RP, st_reparse_tag=0x80000013),
+  "app execution alias (0x8000001B)": S(st_mode=REG, st_file_attributes=RP, st_reparse_tag=0x8000001B),
+}
+print(json.dumps({k: m._is_link(v) for k, v in cases.items()}))
+`
+
+describe.runIf(python)('redlog-verify.py: which reparse points are links', () => {
+  it('a symbolic link or junction is a link; a cloud placeholder, a deduplicated file or an app alias is not', () => {
+    const r = spawnSync(python!, ['-I', '-X', 'utf8', '-c', IS_LINK, VERIFIER], { encoding: 'utf8' })
+    expect(r.status, r.stderr).toBe(0)
+    expect(JSON.parse(r.stdout)).toEqual({
+      'regular file': false,
+      'POSIX symbolic link': true,
+      'Windows symbolic link (0xA000000C)': true,
+      'junction (0xA0000003)': true,
+      'OneDrive cloud placeholder (0x9000601A)': false,
+      'deduplicated file (0x80000013)': false,
+      'app execution alias (0x8000001B)': false
+    })
+  })
+})

@@ -1270,11 +1270,19 @@ def _iter_lines(path: Path, malformed, unreadable):
 
 
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+# The name-surrogate bit of a reparse tag: the point stands for another name
+# (a symbolic link 0xA000000C, a junction 0xA0000003, other redirects). Cloud
+# placeholders (OneDrive), deduplicated files and app execution aliases are
+# reparse points without it, and are ordinary files to read.
+IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
 
 
 def _is_link(st: os.stat_result) -> bool:
-    """A symbolic link, or on Windows any reparse point (a junction too)."""
-    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+    """A symbolic link, or on Windows a reparse point that names another path."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return (bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+            and bool(getattr(st, "st_reparse_tag", 0) & IO_REPARSE_TAG_NAME_SURROGATE))
 
 
 def _link_free(bundle_dir: Path, path: Path) -> bool:
