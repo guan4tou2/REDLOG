@@ -403,6 +403,10 @@ jobs:
         run: xvfb-run --auto-servernum npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload screenshots + report on failure
+        # test-results/ holds e2e-junit.xml and, under e2e-traces/, the
+        # Playwright trace and last window screenshots of every Electron launch
+        # in a failing spec file (e2e/helpers.ts traceElectronApp); open a trace
+        # with `npx playwright show-trace <zip>` or at trace.playwright.dev.
         if: failure()
         uses: actions/upload-artifact@v7
         with:

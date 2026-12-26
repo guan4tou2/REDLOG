@@ -2,7 +2,8 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
 // renderer source (src/renderer/src/env.d.ts) but that isn't imported here.
@@ -56,6 +57,52 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
   return home
 }
 
+let traceCount = 0
+
+/**
+ * Record a Playwright trace (DOM snapshots and screenshots) of one Electron
+ * launch, written when the app is closed, plus a screenshot of every window
+ * it still has open. e2e/trace-reporter.ts deletes them when the spec file
+ * passed. `REDLOG_E2E_TRACE=0` turns it off.
+ *
+ * Here and not in playwright.config.ts: `use.trace` and `use.screenshot`
+ * reach only the contexts Playwright's own fixtures open (see e2e/trace-paths.ts).
+ * A spec that never closes its app leaves no trace.
+ */
+export async function traceElectronApp(app: ElectronApplication): Promise<void> {
+  if (process.env.REDLOG_E2E_TRACE === '0') return
+  let dir: string
+  let title: string
+  try {
+    const info = test.info()
+    dir = traceDirFor(info.file)
+    title = info.titlePath.slice(1).join(' > ') || basename(info.file)
+  } catch {
+    return // launched outside a test or hook: nothing to name it after
+  }
+  const n = ++traceCount
+  const tracing = app.context().tracing
+  await tracing.start({ screenshots: true, snapshots: true, title })
+  const close = app.close.bind(app)
+  let stopped = false
+  app.close = async () => {
+    if (!stopped) {
+      stopped = true
+      mkdirSync(dir, { recursive: true })
+      const windows = app.windows()
+      await Promise.all(windows.map((w, i) =>
+        w.screenshot({ path: join(dir, `${n}-window-${i + 1}.png`), timeout: 5_000 }).catch(() => undefined)))
+      // Bounded: an app left broken by a failed assertion must not spend the
+      // teardown budget on its trace (CLAUDE.md, "A bare Test timeout").
+      await Promise.race([
+        tracing.stop({ path: join(dir, `${n}-trace.zip`) }).catch(() => undefined),
+        new Promise((r) => setTimeout(r, 10_000)),
+      ])
+    }
+    return close()
+  }
+}
+
 /**
  * Launch the built Electron app with HOME pointed at a fresh temp dir so the
  * test never touches the operator's real `~/.redlog/`. Also asserts the build
@@ -96,6 +143,7 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
     }
   })
   onLaunch?.(app)
+  await traceElectronApp(app)
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page, tmpHome }
