@@ -42,10 +42,9 @@ describeShell(`shell hook against an unresponsive RedLog (${target?.label ?? 'no
       // of it — degradation is silent to the operator, never destructive.
       expect(report.steps[0].output).toContain('still-alive')
 
-      // Bounded, not merely finite. The budget is the two probes (127.0.0.1
-      // and, under WSL, the gateway) plus a POST per event, each capped at
-      // --max-time 2; the host resolution happens once per shell because
-      // _REDLOG_HOST is exported. Generous on purpose: this asserts there is a
+      // Bounded, not merely finite. The budget is a POST per event, each
+      // capped at --max-time 2; the hooks no longer probe for a host, which
+      // is always 127.0.0.1 (#302). Generous on purpose: this asserts there is a
       // ceiling, and a tight one would measure the machine's load instead.
       //
       // `elapsedMs` and not a clock around the call: the harness serialises

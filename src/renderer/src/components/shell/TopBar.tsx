@@ -195,7 +195,12 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
     // resize and the step is clipped instead.
     const observer = new ResizeObserver(() => check.current())
     if (bar.current) observer.observe(bar.current)
-    if (right.current) observer.observe(right.current)
+    // The right group's border box: the OS window buttons' room is its end
+    // padding (pr-caption), published a frame or two after a resize. Its
+    // content box does not change when only that padding grows, so a
+    // content-box observation missed it and the row kept a step too few,
+    // with Settings under the buttons (caption-controls, Linux CI).
+    if (right.current) observer.observe(right.current, { box: 'border-box' })
     return () => observer.disconnect()
   }, [bar, right])
   return Math.max(base, extra) as Squeeze

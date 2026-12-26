@@ -50,6 +50,30 @@ export interface CastSlice {
   bytes: number                           // raw output byte count (pre-strip)
   truncated: boolean                      // window included events past MAX_CAST_BYTES
   castStartMs: number                     // wall-clock t=0 of the cast
+  /** Wall-clock time of the first and last frame read, each part's frames
+   *  placed by that part's own header. Null: no frame was read. Absent: the
+   *  times could not be placed (a part with no readable header). */
+  frameSpanMs?: { first: number; last: number } | null
+}
+
+function spanOf(times: number[]): { first: number; last: number } | null {
+  if (!times.length) return null
+  let first = Infinity, last = -Infinity
+  for (const t of times) { if (t < first) first = t; if (t > last) last = t }
+  return { first, last }
+}
+
+/** A cast part's t=0 from its header line, or null when it has none. */
+function readCastHeaderMs(castPath: string): number | null {
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(castPath, 'r')
+    const buf = Buffer.alloc(4096)
+    const n = fs.readSync(fd, buf, 0, buf.length, 0)
+    const line = buf.subarray(0, n).toString('utf8').split('\n')[0]
+    const header = JSON.parse(line) as { timestamp?: unknown }
+    return typeof header?.timestamp === 'number' && Number.isFinite(header.timestamp) ? header.timestamp * 1000 : null
+  } catch { return null } finally { if (fd !== null) fs.closeSync(fd) }
 }
 
 async function readSingleCastSlice(castPath: string, startMs: number, endMs: number, budget: number): Promise<CastSlice | null> {
@@ -68,6 +92,7 @@ async function readSingleCastSlice(castPath: string, startMs: number, endMs: num
 
   let header: { timestamp?: number } | null = null
   const events: Array<[number, 'o', string]> = []
+  const times: number[] = []
   let bytes = 0
   let castStartMs = 0
   let previewCut = false
@@ -106,6 +131,7 @@ async function readSingleCastSlice(castPath: string, startMs: number, endMs: num
       }
       if (bytes + Buffer.byteLength(data) > budget) { previewCut = true; break }
       events.push([relSec, 'o', data])
+      times.push(absMs)
       bytes += Buffer.byteLength(data)
     }
   } catch { /* readline aborted (stream.destroy above) — fall through */ }
@@ -114,7 +140,7 @@ async function readSingleCastSlice(castPath: string, startMs: number, endMs: num
   if (!header) return null
 
   const joined = events.map((e) => e[2]).join('')
-  return { events, text: stripAnsi(joined), bytes, truncated: previewCut, castStartMs }
+  return { events, text: stripAnsi(joined), bytes, truncated: previewCut, castStartMs, frameSpanMs: spanOf(times) }
 }
 
 /** v0.9.6 (T2): read a cast by BYTE RANGE instead of time window.
@@ -155,7 +181,11 @@ export async function readSingleCastRange(castPath: string, off: number, len: nu
   }
 
   const joined = events.map((e) => e[2]).join('')
-  return { events, text: stripAnsi(joined), bytes, truncated: off + len > stat.size, castStartMs: 0 }
+  const headerMs = events.length ? readCastHeaderMs(castPath) : null
+  const frameSpanMs = !events.length ? null
+    : headerMs === null ? undefined
+      : spanOf(events.map(e => headerMs + e[0] * 1000))
+  return { events, text: stripAnsi(joined), bytes, truncated: off + len > stat.size, castStartMs: 0, ...(frameSpanMs === undefined ? {} : { frameSpanMs }) }
 }
 
 /** The first part is the stable logical recording reference. Byte offsets count
@@ -176,7 +206,12 @@ export function castParts(castPath: string): string[] {
 function combineSlices(slices: CastSlice[]): CastSlice | null {
   if (!slices.length) return null
   return { events: slices.flatMap(s => s.events), text: stripAnsi(slices.flatMap(s => s.events.map(event => event[2])).join('')),
-    bytes: slices.reduce((n, s) => n + s.bytes, 0), truncated: slices.some(s => s.truncated), castStartMs: slices[0].castStartMs }
+    bytes: slices.reduce((n, s) => n + s.bytes, 0), truncated: slices.some(s => s.truncated), castStartMs: slices[0].castStartMs,
+    ...(slices.some(s => s.frameSpanMs === undefined) ? {} : { frameSpanMs: combineSpans(slices.map(s => s.frameSpanMs ?? null)) }) }
+}
+function combineSpans(spans: Array<{ first: number; last: number } | null>): { first: number; last: number } | null {
+  const known = spans.filter((s): s is { first: number; last: number } => s !== null)
+  return known.length ? { first: Math.min(...known.map(s => s.first)), last: Math.max(...known.map(s => s.last)) } : null
 }
 
 export async function readCastSlice(castPath: string, startMs: number, endMs: number, budget = MAX_CAST_BYTES): Promise<CastSlice | null> {
