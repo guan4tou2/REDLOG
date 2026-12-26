@@ -7,6 +7,7 @@ import { TabBar } from '../TabBar'
 import { FilterBar } from '../FilterBar'
 import { FIELD_FOCUS_RING } from '../Button'
 import { useCompactShell } from '../../hooks/useNarrowViewport'
+import { setFeedSlot } from '../../lib/shellStore'
 
 // The three views of UI v2 (docs/UIUX-STANDARD.md §28.2): Feed, Targets and
 // Timeline in the top bar's main row, ⌘1..3, and the context row under it.
@@ -131,6 +132,8 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
           className="[&>button]:py-1.5"
         />}
       </div>}
+      {/* The Feed's reading controls (UI v2 §9.2) are portalled in here. */}
+      {view === 'search' && <div ref={setFeedSlot} data-testid="context-row-feed" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" />}
       {filter ? <FilterBar inline /> : <div className="flex-1" />}
     </div>
     {status && <div data-testid="context-row-status" className="flex min-h-[34px] shrink-0 flex-wrap items-center justify-end gap-1.5 pr-pad">{status}</div>}

@@ -384,7 +384,7 @@ test.describe.serial('view-reachability', () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await page.locator('#reading-tab-io').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
-    await expect(page.locator('#reading-tab-io')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('#reading-tab-io')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#reading-panel-io')).toBeVisible()
   })
 

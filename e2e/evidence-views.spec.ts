@@ -749,7 +749,7 @@ test.describe('ai-transcript-journey', () => {
       await page.getByTestId('timeline-return').getByRole('button').click()
 
       await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')
-      await expect(page.locator('#reading-tab-ai')).toHaveAttribute('aria-selected', 'true')
+      await expect(page.locator('#reading-tab-ai')).toHaveAttribute('aria-pressed', 'true')
       // The picker is a listbox now: the kept pick is the option marked selected.
       await page.locator('button[aria-haspopup="listbox"]').first().click()
       await expect(page.getByRole('listbox').getByRole('option', { selected: true })).toContainText('alpha-session')
