@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { operatorIdProblem, operatorNameProblem, OPERATOR_NAME_MAX } from '../src/core/operator-identity'
+import { cleanOperatorName, newOperatorIdProblem, operatorIdProblem, operatorNameProblem, OPERATOR_NAME_MAX } from '../src/core/operator-identity'
 import { isSafeOperatorId } from '../src/core/signing'
 import { validateConfigPatch } from '../src/core/config-patch'
 
@@ -23,7 +23,7 @@ describe('operator name', () => {
   it('keeps any letters and refuses controls and text-direction marks', () => {
     for (const ok of ['Operator', '陳小明', 'Ana María', 'x'.repeat(OPERATOR_NAME_MAX), '😀'.repeat(OPERATOR_NAME_MAX), '']) expect(operatorNameProblem(ok), ok).toBeNull()
     expect(operatorNameProblem('x'.repeat(OPERATOR_NAME_MAX + 1))).toBe('long')
-    for (const bad of ['a\u0000b', 'a\nb', 'a\u0085b', 'admin‮', '⁦x⁩', 'a‏b']) expect(operatorNameProblem(bad), JSON.stringify(bad)).toBe('control')
+    for (const bad of ['a\u0000b', 'a\nb', 'a\u0085b', 'admin\u202e', '\u2066x\u2069', 'a\u200fb']) expect(operatorNameProblem(bad), JSON.stringify(bad)).toBe('control')
   })
 })
 
@@ -36,7 +36,45 @@ describe('a config save of the operator', () => {
   })
   it('takes a Chinese name and refuses a bidi override', () => {
     expect(save(['operator', 'name'], '陳小明').ok).toBe(true)
-    expect(save(['operator', 'name'], 'admin‮')).toEqual({ ok: false, error: 'operator.name: not a valid operator name (control)' })
+    expect(save(['operator', 'name'], 'admin\u202e')).toEqual({ ok: false, error: 'operator.name: not a valid operator name (control)' })
     expect(save(['operator'], { id: 'op-2', name: 'x'.repeat(129) })).toEqual({ ok: false, error: 'operator.name: not a valid operator name (long)' })
+  })
+})
+
+describe('a new operator id (review of #348)', () => {
+  it('refuses a Windows device name in any case, with or without an extension', () => {
+    for (const id of ['CON', 'con', 'Prn', 'aux', 'NUL', 'nul.txt', 'COM1', 'com9.key', 'LPT1', 'lpt9.pub']) {
+      expect(newOperatorIdProblem(id), id).toBe('device')
+    }
+    for (const id of ['console', 'com10', 'lpt0', 'nully', 'auxiliary', 'my-con']) expect(newOperatorIdProblem(id), id).toBeNull()
+  })
+
+  it('refuses control, text-direction and zero-width characters, so alice and alice+ZWSP cannot both be ids', () => {
+    for (const id of ['alice\u200b', 'a\u200cb', 'a\u200db', '\ufeffop', 'a\u202eb', 'a\u2066b', 'a\u061cb', 'a\u0085b']) {
+      expect(newOperatorIdProblem(id), JSON.stringify(id)).toBe('invisible')
+    }
+  })
+
+  it('leaves an id already in use valid, so its key file and signatures still resolve', () => {
+    for (const id of ['CON', 'alice\u200b', 'a\u202eb']) expect(isSafeOperatorId(id), JSON.stringify(id)).toBe(true)
+  })
+
+  it('is refused by a config save', () => {
+    expect(validateConfigPatch({ ops: [{ path: ['operator', 'id'], value: 'NUL' }] })).toEqual({ ok: false, error: 'operator.id: not a valid operator id (device)' })
+    expect(validateConfigPatch({ ops: [{ path: ['operator', 'id'], value: 'alice\u200b' }] })).toEqual({ ok: false, error: 'operator.id: not a valid operator id (invisible)' })
+  })
+})
+
+describe('an operator name (review of #348)', () => {
+  it('refuses the Arabic letter mark and the zero-width characters', () => {
+    for (const c of ['\u061c', '\u200b', '\u200c', '\u200d', '\ufeff']) {
+      expect(operatorNameProblem(`ali${c}ce`), JSON.stringify(c)).toBe('control')
+    }
+  })
+
+  it('read from a config the page did not write is cleaned, not refused', () => {
+    expect(cleanOperatorName('adm\u202ein\u200b\u0007')).toBe('admin')
+    expect(cleanOperatorName('陳小明')).toBe('陳小明')
+    expect([...cleanOperatorName('名'.repeat(OPERATOR_NAME_MAX + 5))]).toHaveLength(OPERATOR_NAME_MAX)
   })
 })

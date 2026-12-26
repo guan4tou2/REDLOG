@@ -5,16 +5,18 @@ import { toast } from '../Toast'
 import { Button } from '../Button'
 import { SaveStatus } from '../Feedback'
 import { FieldGroup, Field, type ConfigState } from './SettingsShared'
-import { OPERATOR_ID_MAX, OPERATOR_NAME_MAX, operatorIdProblem, operatorNameProblem, type OperatorIdProblem } from '../../../../core/operator-identity'
+import { OPERATOR_ID_MAX, OPERATOR_NAME_MAX, newOperatorIdProblem, operatorNameProblem, type NewOperatorIdProblem } from '../../../../core/operator-identity'
 
-const ID_PROBLEM_KEY: Record<OperatorIdProblem, string> = {
+const ID_PROBLEM_KEY: Record<NewOperatorIdProblem, string> = {
   empty: 'settings.operatorIdInvalid.empty',
   long: 'settings.operatorIdInvalid.long',
   dots: 'settings.operatorIdInvalid.dots',
   separator: 'settings.operatorIdInvalid.separator',
   control: 'settings.operatorIdInvalid.control',
   windows: 'settings.operatorIdInvalid.windows',
-  trailing: 'settings.operatorIdInvalid.trailing'
+  trailing: 'settings.operatorIdInvalid.trailing',
+  device: 'settings.operatorIdInvalid.device',
+  invisible: 'settings.operatorIdInvalid.invisible'
 }
 const NAME_PROBLEM_KEY: Record<'long' | 'control', string> = {
   long: 'settings.operatorNameInvalid.long',
@@ -112,7 +114,7 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
   useEffect(() => { setOperatorId(config.operator.id); setOperatorIdError(null) }, [config.operator.id])
   const commitOperatorId = (): void => {
     const id = operatorId.trim()
-    const problem = operatorIdProblem(id)
+    const problem = newOperatorIdProblem(id)
     if (problem) { setOperatorIdError(t(ID_PROBLEM_KEY[problem], { max: OPERATOR_ID_MAX })); return }
     setOperatorIdError(null)
     if (id === config.operator.id) { setOperatorId(id); return }

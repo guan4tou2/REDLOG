@@ -31,7 +31,7 @@
 //
 // Pure, no Node imports: the renderer computes patches with the same code.
 
-import { operatorIdProblem, operatorNameProblem } from './operator-identity'
+import { newOperatorIdProblem, operatorNameProblem } from './operator-identity'
 
 export type ConfigPath = readonly string[]
 
@@ -98,7 +98,7 @@ export const CONFIG_SCHEMA: Node = obj({
   // The page checks with the same rules; this refuses what it would not send.
   // Before, an unsafe id was dropped on save and the old one kept, unsaid.
   operator: obj({
-    id: { t: 'string', check: (v) => { const p = operatorIdProblem(v.trim()); return p ? `not a valid operator id (${p})` : null } },
+    id: { t: 'string', check: (v) => { const p = newOperatorIdProblem(v.trim()); return p ? `not a valid operator id (${p})` : null } },
     name: { t: 'string', check: (v) => { const p = operatorNameProblem(v); return p ? `not a valid operator name (${p})` : null } }
   }),
   network: obj({

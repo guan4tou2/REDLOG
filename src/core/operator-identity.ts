@@ -31,13 +31,44 @@ export function operatorIdProblem(id: string): OperatorIdProblem | null {
   return null
 }
 
-/** C0 and C1 controls, and the bidi marks, embeddings, overrides and isolates
- *  that make a name display in another order than it is stored. */
+/** C0 and C1 controls; the bidi marks (U+061C, U+200E/F), embeddings,
+ *  overrides and isolates that make text display in another order than it is
+ *  stored; and the zero-width characters (U+200B to U+200D, U+FEFF) that make
+ *  two different strings look the same. Written as escapes: the characters
+ *  themselves would be invisible in this file. */
 // eslint-disable-next-line no-control-regex
-const NAME_REFUSED = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/
+const LOOKS_LIKE_OTHER_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
+const LOOKS_LIKE_OTHER_TEXT_ALL = new RegExp(LOOKS_LIKE_OTHER_TEXT.source, 'g')
+
+/** Windows reserves these as device names, with or without an extension and
+ *  in any case: `nul.txt` cannot be a file either, so `keys/<id>.key` could
+ *  not be written. */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i
+
+export type NewOperatorIdProblem = OperatorIdProblem | 'device' | 'invisible'
+
+/** The stricter rule for an id being set now (the page and a config save).
+ *  `operatorIdProblem` stays the rule for an id already in use, so a project
+ *  whose id predates this keeps its key file and its signatures. */
+export function newOperatorIdProblem(id: string): NewOperatorIdProblem | null {
+  const base = operatorIdProblem(id)
+  if (base) return base
+  if (WINDOWS_DEVICE.test(id)) return 'device'
+  return LOOKS_LIKE_OTHER_TEXT.test(id) ? 'invisible' : null
+}
 
 export function operatorNameProblem(name: string): 'long' | 'control' | null {
   if (typeof name !== 'string') return 'control'
   if ([...name].length > OPERATOR_NAME_MAX) return 'long'
-  return NAME_REFUSED.test(name) ? 'control' : null
+  return LOOKS_LIKE_OTHER_TEXT.test(name) ? 'control' : null
+}
+
+/** A name read from a file this page did not write (a hand-edited or restored
+ *  config.yaml), made fit for the operators table and the bundle's signedBy:
+ *  the refused characters removed, and cut at the cap. Opening a project must
+ *  not fail on its display name, so this cleans rather than refuses. */
+export function cleanOperatorName(name: string): string {
+  const stripped = typeof name === 'string' ? name.replace(LOOKS_LIKE_OTHER_TEXT_ALL, '') : ''
+  const chars = [...stripped]
+  return chars.length > OPERATOR_NAME_MAX ? chars.slice(0, OPERATOR_NAME_MAX).join('') : stripped
 }

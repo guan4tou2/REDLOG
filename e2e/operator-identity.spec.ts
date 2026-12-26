@@ -36,7 +36,7 @@ test.describe('operator identity', () => {
     const name = page.getByLabel('Name', { exact: true }).nth(1)
     await name.fill('陳小明')
     await expect.poll(async () => (await operator()).name).toBe('陳小明')
-    await name.fill('admin‮')
+    await name.fill('admin\u202e')
     await expect(page.getByRole('alert').filter({ hasText: 'text-direction' })).toBeVisible()
     await page.waitForTimeout(800)
     expect((await operator()).name).toBe('陳小明')
