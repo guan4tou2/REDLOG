@@ -536,6 +536,23 @@ const vectors: Vector[] = [
     fs.writeFileSync(path.join(d, 'screenshots/shot.jpg'), crypto.randomBytes(48))
     return d
   } },
+  // The bytes behind the link are the listed ones, so only refusing the link
+  // tells this apart from the clean bundle. The app never follows it: the
+  // file reads as missing (its event's attachment check reports it), and the
+  // link itself is reported.
+  { name: 'a listed file replaced by a link to an identical copy outside the bundle', expect: 'failed', build: () => {
+    const d = copy(A.bundle, 'linked-screenshot')
+    const rel = 'screenshots/shot.jpg'
+    const outside = path.join(root, 'vectors', 'outside-shot.jpg')
+    fs.copyFileSync(path.join(d, rel), outside)
+    fs.rmSync(path.join(d, rel))
+    fs.symlinkSync(outside, path.join(d, rel))
+    return d
+  }, check: (ts, py) => {
+    expect(ts.problems).toContain('BUNDLE LINK: screenshots/shot.jpg is a symbolic link')
+    expect(ts.problems).toContain('ATTACHMENT MISSING: screenshots/shot.jpg is referenced by an event and absent although the manifest lists it')
+    expect(py).toContain('BUNDLE LINK: screenshots/shot.jpg is a symbolic link')
+  } },
   ...(['casts/rec.part000002.cast', 'artifacts/loot.txt', 'agent-transcripts/claude-11111111-2222-3333-4444-555555555555.jsonl', 'http-bodies'] as const).map((rel): Vector => ({
     name: `attachment replaced, manifest recomputed: ${rel}`, expect: 'attachmentMismatch', build: () => {
       const d = copy(A.bundle, `replaced-${rel.replace(/\W/g, '_')}`)
