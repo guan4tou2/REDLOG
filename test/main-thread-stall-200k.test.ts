@@ -84,10 +84,17 @@ it.skipIf(process.env.REDLOG_PERF !== '1')('main-thread stalls on a ~200k-row pr
     report.rows = (getDB().prepare('SELECT (SELECT COUNT(*) FROM events)+(SELECT COUNT(*) FROM events_logged) AS n').get() as { n: number }).n
     report.seedMs = Math.round(performance.now() - seedStart)
 
+    // Each slice timed where it runs: the default schedule (setImmediate),
+    // with a clock around the turn.
+    const slices: number[] = []
+    const timed = (run: () => void) => setImmediate(() => { const start = performance.now(); run(); slices.push(performance.now() - start) })
     report.bodyIndexCatchUp = await stall(() => new Promise<void>((resolve, reject) => {
-      startHttpBodyIndexCatchUp(dir, { isCurrent: () => true, onError: reject })
+      startHttpBodyIndexCatchUp(dir, { isCurrent: () => true, onError: reject, schedule: timed })
       const poll = setInterval(() => { if (httpBodyIndexProgress(dir).rows === 0) { clearInterval(poll); resolve() } }, 25)
-    })).then(({ totalMs, maxStallMs }) => ({ totalMs, maxStallMs }))
+    })).then(({ totalMs, maxStallMs }) => {
+      const sorted = [...slices].sort((a, b) => a - b), at = (q: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0)
+      return { totalMs, maxStallMs, slices: sorted.length, p50SliceMs: at(0.5), p99SliceMs: at(0.99), maxSliceMs: Math.round(sorted.at(-1) ?? 0), over50: sorted.filter(ms => ms > 50).length }
+    })
 
     // The Activity reads, first through the query worker as the app makes
     // them (Spec 074 T031), then called on this thread as main made them
