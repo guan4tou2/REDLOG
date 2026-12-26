@@ -1457,6 +1457,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'loot:countIsPartial': 'no-event-content:a boolean: whether the loot count was truncated',
   'loot:getCount': 'no-event-content:a count of loot matches (getLootCount), no rows',
   'loot:rules': 'no-event-content:the loot rule definitions — id, type, confidence, plugin id and description, no rows',
+  'operator:signingKey': 'no-event-content:the open project\'s operator id and the SHA-256 of this machine\'s public key for it, read from the key file; never creates a key',
   'operators:list': 'no-event-content:the operator table, not event rows',
   'overlay:beginMarker': 'no-event-content:starts a HUD marker; the response is its draft binding',
   'overlay:getPrefs': 'no-event-content:the overlay\'s display preferences, no rows',

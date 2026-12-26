@@ -31,6 +31,8 @@
 //
 // Pure, no Node imports: the renderer computes patches with the same code.
 
+import { operatorIdProblem, operatorNameProblem } from './operator-identity'
+
 export type ConfigPath = readonly string[]
 
 export interface ConfigPatchOp {
@@ -70,7 +72,8 @@ export const CONFIG_PATCH_LIMITS = { maxOps: 200, maxBytes: 1024 * 1024, maxDept
 // target has the audited targetContext:set).
 
 type Node =
-  | { t: 'string' }
+  /** `check`: a rule the value must also meet, as a message, or null. */
+  | { t: 'string'; check?: (v: string) => string | null }
   | { t: 'number' }
   | { t: 'boolean' }
   | { t: 'enum'; of: readonly string[] }
@@ -92,7 +95,12 @@ export const CONFIG_SCHEMA: Node = obj({
     id: { t: 'fixed', why: 'the project id cannot change' },
     activeTarget: { t: 'fixed', why: 'the current target is set through targetContext:set' }
   }),
-  operator: obj({ id: str, name: str }),
+  // The page checks with the same rules; this refuses what it would not send.
+  // Before, an unsafe id was dropped on save and the old one kept, unsaid.
+  operator: obj({
+    id: { t: 'string', check: (v) => { const p = operatorIdProblem(v.trim()); return p ? `not a valid operator id (${p})` : null } },
+    name: { t: 'string', check: (v) => { const p = operatorNameProblem(v); return p ? `not a valid operator name (${p})` : null } }
+  }),
   network: obj({
     whitelist: strs, blacklist: strs, checkInterval: num, providers: strs, confirmations: num,
     ipMode: { t: 'enum', of: ['dns', 'http', 'auto'] }, offline: bool, showWifiName: bool,
@@ -135,7 +143,11 @@ function checkValue(node: Node, v: unknown, where: string, depth: number): strin
   if (depth > CONFIG_PATCH_LIMITS.maxDepth + 4) return `${where}: too deep`
   switch (node.t) {
     case 'fixed': return `${where}: ${node.why}`
-    case 'string': return typeof v === 'string' && v.length <= CONFIG_PATCH_LIMITS.maxString ? null : `${where}: expected a string`
+    case 'string': {
+      if (typeof v !== 'string' || v.length > CONFIG_PATCH_LIMITS.maxString) return `${where}: expected a string`
+      const problem = node.check?.(v)
+      return problem ? `${where}: ${problem}` : null
+    }
     case 'number': return typeof v === 'number' && Number.isFinite(v) ? null : `${where}: expected a number`
     case 'boolean': return typeof v === 'boolean' ? null : `${where}: expected true or false`
     case 'enum': return typeof v === 'string' && node.of.includes(v) ? null : `${where}: expected one of ${node.of.join(', ')}`
