@@ -39,6 +39,20 @@ OS focus; `REDLOG_E2E_SHOW=inactive` shows them without focus. `showHud: true`
 implies `REDLOG_E2E_SHOW=1`. Specs that set it: `hud-overlay` (through
 `showHud`), `terminal-session-rotation`, `packaged-smoke`.
 
+## One app per worker
+
+A spec that only needs a project of its own imports `test`, `expect` and
+`resetProject` from `./fixtures` instead of `@playwright/test`. Its tests get
+`sharedApp`, one RedLog per Playwright worker, and start with
+`resetProject(sharedApp, name, { locale })`: the open project closed, the
+window's zoom and size and localStorage put back, a new project opened.
+`e2e/fixtures.ts` lists what that does not reset. A spec that depends on any
+of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
+IPC fault injection, patched main-process objects, global settings under
+`~/.redlog`, the managed HTTP proxy.
+
+Shared so far: `timeline-density`, `layout-leftovers`.
+
 ## What it covers
 
 A spec is a journey, and journeys that only need a seeded project share one

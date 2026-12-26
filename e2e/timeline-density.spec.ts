@@ -1,7 +1,8 @@
-import { test, expect, type Page } from '@playwright/test'
+import { type Page } from '@playwright/test'
+import { test, expect, resetProject } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, timelineMode } from './helpers'
+import { openView, resizeMainWindow, timelineMode } from './helpers'
 
 // The Timeline's control density (owner, 2026-11-14). At the smallest window
 // the app allows (800x500, windows.ts) ten strips used to stand above the
@@ -56,13 +57,11 @@ function eventSeeder(tmpHome: string): (agent_type: string, data: Record<string,
   }
 }
 
-test('timeline-density: the list keeps its rows at 800x500, the toolbar is one row, the attribution status shows', async () => {
+test('timeline-density: the list keeps its rows at 800x500, the toolbar is one row, the attribution status shows', async ({ sharedApp }) => {
   test.setTimeout(180_000)
-  const { app, page, tmpHome } = await launchWithTempHome()
+  const { app, page, tmpHome } = sharedApp
   try {
-    await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
-    await page.reload()
-    await openTestProject(page, 'timeline-density')
+    await resetProject(sharedApp, 'timeline-density', { locale: 'zh-TW' })
     await page.waitForTimeout(1200)
 
     const post = eventSeeder(tmpHome)
@@ -116,18 +115,14 @@ test('timeline-density: the list keeps its rows at 800x500, the toolbar is one r
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
-  } finally {
-    await app.close()
   }
 })
 
-test('timeline-density: bottom detail fits at 900x600 and 800x500 before and after a drag', async () => {
+test('timeline-density: bottom detail fits at 900x600 and 800x500 before and after a drag', async ({ sharedApp }) => {
   test.setTimeout(180_000)
-  const { app, page, tmpHome } = await launchWithTempHome()
+  const { app, page, tmpHome } = sharedApp
   try {
-    await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
-    await page.reload()
-    await openTestProject(page, 'timeline-detail-density')
+    await resetProject(sharedApp, 'timeline-detail-density', { locale: 'zh-TW' })
     const post = eventSeeder(tmpHome)
     const start = Date.now() - 30 * 60_000
     // Keep a short card above the command, whose selected preview grows.
@@ -193,7 +188,5 @@ test('timeline-density: bottom detail fits at 900x600 and 800x500 before and aft
   } catch (e) {
     console.log(`[DBG] timeline bottom detail: ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
-  } finally {
-    await app.close()
   }
 })
