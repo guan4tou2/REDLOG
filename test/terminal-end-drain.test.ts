@@ -230,14 +230,26 @@ describeApi('POST /api/events: a command_end is read against the cast once its p
     expect(drains).toBe(0)
   })
 
-  it('waits well under the shortest deadline a shell gives a POST of an end', () => {
-    // hooks/shell-common.sh: `_redlog_post <port> <token> <deadline s>`. A
-    // wait as long as the client's deadline makes it spool a row the server
-    // still commits, and the replay lands outside the dedup window.
-    const hook = fs.readFileSync(path.join(__dirname, '..', 'hooks', 'shell-common.sh'), 'utf8')
-    const deadlines = [...hook.matchAll(/_redlog_post "\$port" "\$token" (\d+)/g)].map((m) => Number(m[1]) * 1000)
-    expect(deadlines.length).toBeGreaterThan(0)
-    expect(TERMINAL_END_DRAIN_MAX_MS * 2).toBeLessThanOrEqual(Math.min(...deadlines))
+  it('waits well under the shortest deadline a sender gives a POST of an end', () => {
+    // A wait as long as the client's deadline makes it spool a row the server
+    // still commits, and the replay lands outside the dedup window. Every
+    // deadline a sender of a shell end gives its POST, read from the source,
+    // so lowering any of them fails here:
+    const hooks = path.join(__dirname, '..', 'hooks')
+    const common = fs.readFileSync(path.join(hooks, 'shell-common.sh'), 'utf8')
+    const relay = fs.readFileSync(path.join(hooks, 'redlog-relay.py'), 'utf8')
+    // - the deadline each caller of `_redlog_post <port> <token> <s>` passes;
+    const passed = [...common.matchAll(/_redlog_post "\$port" "\$token" (\d+)/g)].map((m) => Number(m[1]))
+    // - the one `_redlog_post` uses when a caller passes none (`${3:-2}`);
+    const fallback = [...common.matchAll(/--max-time "\$\{3:-(\d+)\}"/g)].map((m) => Number(m[1]))
+    // - the outbox sender's connection timeout (class OutboxSender).
+    const sender = relay.slice(relay.indexOf('class OutboxSender'))
+    const outbox = [...sender.matchAll(/HTTPConnection\(.*?timeout=(\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]))
+    expect(passed.length, 'no _redlog_post deadline found').toBeGreaterThan(0)
+    expect(fallback.length, 'no _redlog_post default found').toBeGreaterThan(0)
+    expect(outbox.length, 'no outbox sender timeout found').toBeGreaterThan(0)
+    const shortest = Math.min(...passed, ...fallback, ...outbox) * 1000
+    expect(TERMINAL_END_DRAIN_MAX_MS * 2).toBeLessThanOrEqual(shortest)
   })
 
   // Last: it moves the API to another project.
