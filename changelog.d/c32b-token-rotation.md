@@ -19,9 +19,9 @@
   `redlog-session` and background output read the token before every send
   and once more after a refusal.
 - **Bundles exported before a rotation still verify.** Neither verifier (the
-  app's and `redlog-verify.py`) reads the token: they check the hash chain, the
-  file digests and the Ed25519 signatures, and a rotation leaves the signing
-  key as it is. Only `manifest.hmac`, which no verifier reads and which
-  docs/audit-trail.md describes as checkable by hand with the operator's
-  token, is keyed by the token's hash; for a bundle exported before a
-  rotation that check needs the old token, which RedLog does not keep.
+  app's and `redlog-verify.py`) reads the token or `manifest.hmac`: they check
+  the hash chain, the file digests and the Ed25519 signatures, and a rotation
+  leaves the signing key as it is. Only the manual `manifest.hmac` check that
+  docs/audit-trail.md describes needs the token that was current at export,
+  and a rotation ends that check for older bundles unless the operator kept
+  the old token.
