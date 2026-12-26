@@ -339,6 +339,24 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     expect(found).toMatch(/1 'page-title-updated' listener\(s\) added as it was created, at most 0/)
   })
 
+  it('a webContents first sight has no record of is a finding (fail closed), not a fresh baseline', () => {
+    const a = audited('live', undefined, { firstSight: () => undefined })
+    const c = fakeContents()
+    a.ipc.watchContents(c.wc)
+    asCreated(c.raw)
+    a.endTask()
+    expect(a.breaches.flat().join('\n')).toMatch(/webContents 1: first sight has no record of it being created/)
+    // With a record, the same contents is clean.
+    const d = fakeContents(2)
+    const recorded = listenersByEvent(d.raw as never)
+    const b = audited('live', undefined, { firstSight: (wc) => (wc === d.wc ? recorded : undefined) })
+    b.ipc.watchContents(d.wc)
+    asCreated(d.raw)
+    b.endTask()
+    expect(b.breaches).toEqual([])
+    expect(b.ipc.audit([d.wc])).toEqual([])
+  })
+
   it('more listeners in the creating task than the window and the app add is a breach', () => {
     // One more than the window and the app add, on each of their events; one on any other.
     for (const event of ['will-navigate', 'context-menu', 'before-input-event', 'did-finish-load', 'page-title-updated']) {

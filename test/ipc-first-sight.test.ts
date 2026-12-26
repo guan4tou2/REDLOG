@@ -30,6 +30,29 @@ describe('first sight of a webContents', () => {
     expect(firstSight.of(new EventEmitter())).toBeUndefined()
   })
 
+  it('isFirst is true while its listener is first, and false once another is prepended ahead of it', () => {
+    expect(firstSight.isFirst()).toBe(true)
+    const before = firstSight.listenerCount()
+    const ahead = (): void => {}
+    app.prependListener('web-contents-created', ahead)
+    expect(firstSight.isFirst()).toBe(false)
+    expect(firstSight.listenerCount()).toBe(before + 1)
+    app.removeListener('web-contents-created', ahead)
+    expect(firstSight.isFirst()).toBe(true)
+  })
+
+  it('index.ts checks it when the app is ready, before it creates any window', () => {
+    const index = fs.readFileSync(path.join(__dirname, '../src/main/index.ts'), 'utf8')
+    const ready = index.indexOf('app.whenReady().then(() => {')
+    const guard = index.indexOf('const firstSightOk = enforceFirstSight(', ready)
+    expect(ready).toBeGreaterThan(0)
+    expect(guard).toBeGreaterThan(ready)
+    expect(index.indexOf('if (!firstSightOk) return', guard)).toBeGreaterThan(guard)
+    for (const create of ['createMainWindow(', 'gateMainIpc(']) {
+      expect(index.indexOf(create, ready), create).toBeGreaterThan(index.indexOf('if (!firstSightOk) return', guard))
+    }
+  })
+
   it('index.ts imports it before any other app module, right after sqlite-uri-env', () => {
     const index = fs.readFileSync(path.join(__dirname, '../src/main/index.ts'), 'utf8')
     const imports = index.split('\n').filter((l) => /^import /.test(l))
