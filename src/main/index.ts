@@ -44,7 +44,7 @@ import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
-import { configureRedaction, redactFields } from '../core/redaction'
+import { configureRedaction, pluginDeliveryLiterals, redactFields } from '../core/redaction'
 import { runScopeRecompute } from '../core/scope-recompute-run'
 import { observeEffectiveScope, scopeEffectiveChange, SCOPE_EFFECTIVE_KEY } from '../core/scope-version'
 import { invalidateObservationCount } from '../core/scope-observation-count'
@@ -56,6 +56,7 @@ import { resetBodiesDirCache } from '../core/http-body-store'
 import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
+import { createApiHarExporter } from '../core/har-export-stream'
 import { runExportTask } from './services/export-runner'
 import { ProjectQueryService } from './services/query-service'
 import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS, QUERY_LANE } from './services/query-protocol'
@@ -196,6 +197,7 @@ function writeRecordingMarker(context: NonNullable<ReturnType<typeof projectRunt
 }
 // One for the process, so concurrent API bundle requests queue across opens.
 const apiBundleExporter = createDirectBundleExporter(runExportTask, () => projectRuntime.project())
+const apiHarExporter = createApiHarExporter(runExportTask, () => projectRuntime.project(), pluginDeliveryLiterals)
 
 /** The open project's directory, or null when none is open. */
 function openProjectDir(): string | null {
@@ -1173,6 +1175,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     lootDetector: lootDetector,
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
+    harExporter: apiHarExporter,
     alertRuntime,
     // #220: capture checks go to the screen that asked for them, not to the
     // record.

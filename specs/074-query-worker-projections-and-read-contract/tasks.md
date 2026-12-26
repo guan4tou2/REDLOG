@@ -57,7 +57,8 @@
 - [ ] T032 [P] [US1] `distinctHosts`、`distinctAgentTypes`、`getLootCount`、`casts:search`（含 `backfillCastIndex`）。
 - [ ] T033 [P] [US1] `countEvents`、`spanEvents`、`queryEvents`（並夾限 `limit`）、`GET /api/events`、`/api/events/count`。
 - [ ] T034 [P] [US1] `matchEventIds`、`queryEventsPage`、`queryHttpFlowPage`、`queryScreenshotPage`、`commandOutput`／`commandEnds`／`queryByFlowId`／`streamCompletion`／`toolCounterparts`（`interactive`）；`causalChain`、`content:*`、`httpBody:read`、`/api/http-body/:sha`（`heavy`）。
-- [ ] T035 [P] `GET /api/export/har` 改走既有匯出 worker（`runExportTask` 的 `har`），主行程不再組字串。
+- [x] T035 [P] `GET /api/export/har` 改走既有匯出 worker（`runExportTask` 的 `har`），主行程不再組字串。
+  - 2026-12-25（#19）：新增 `api-har` 任務，worker 與無 exporter 的 API server 都執行同一個 `writeApiHar`（`har-export-stream.ts`，經 `fileDeliveryMask` 與 `deliver()`）；主行程只先寫範圍版本、事後封存並送出。等價：`test/api-har-worker.test.ts`；量測：`test/api-har-stall.test.ts`（`REDLOG_PERF=1`）。
 - [ ] T036 [US1] 主行程不再匯入 `getReadonlyDB`；刪除 `db/index.ts:516-529` 與 `event-queries.ts:353` 的錯誤前提註解，改寫為「主行程只有寫入連線；讀取在讀取服務」。T012 的基準到 0。
 - [ ] T037 [US1] 開啟探針的斷言：T018 的白名單只剩與讀取無關的項目（例如開專案的 spool 排空，屬 071 T013）。
 - [ ] T038 [Win] e2e：Windows 上專案切換時有查詢在途（記憶：Windows 只能手動或另有 runner）。

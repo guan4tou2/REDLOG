@@ -112,12 +112,6 @@ const BASELINE: Binding[] = [
   },
   {
     file: 'src/core/api-server.ts',
-    name: 'deliveryBasis',
-    from: 'src/core/delivery/record.ts',
-    reason: 'GET /api/export/har records the basis for the already-selected export.'
-  },
-  {
-    file: 'src/core/api-server.ts',
     name: 'requestForRows',
     from: 'src/core/delivery/read-answer.ts',
     reason: 'builds the delivery request for rows a read already fetched; used only by the five API reads.'

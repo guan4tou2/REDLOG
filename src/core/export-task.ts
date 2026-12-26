@@ -6,7 +6,8 @@ import { exportAttachmentDigest } from './export-attachments'
 import { approvedDeliverySelection, buildExportPlan, validateExportSources } from './export-planning'
 import { exportBundle, type ExportBundleOpts, type LoggedTierDigest, type SealWriter } from './bundle-export'
 import { loggedTierDigest } from './db/events'
-import { writeApprovedHar, type HarWriteOptions } from './har-export-stream'
+import { writeApiHar, writeApprovedHar, type ApiHarQuery, type ApiHarWritten, type HarWriteOptions } from './har-export-stream'
+import type { RedLogConfig } from './config'
 import { deliveryBasis } from './delivery/record'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
@@ -22,8 +23,11 @@ export type ExportTask = (
   /** POST /api/export/bundle, stage 1 and 3 (export-direct-bundle.ts). */
   | { kind: 'logged-digest'; project: ProjectMeta; loggedMaxRowId: number }
   | { kind: 'direct-bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts }
+  /** GET /api/export/har (har-export-stream.ts writeApiHar); main seals and sends it. */
+  | { kind: 'api-har'; project: ProjectMeta; query: ApiHarQuery; config: RedLogConfig; outDir: string }
 ) & { pluginLiterals?: readonly string[] }
 export type ExportTaskResult = { plan: ExportPlan } | { validation: ReturnType<typeof validateExportSources> } | { loggedDigest: LoggedTierDigest } | { artifactPath: string }
+  | { artifactPath: string; apiHar: Omit<ApiHarWritten, 'file'> }
 
 /** Core-only kernel: production runs this against a worker-owned read-only DB.
  * Tests may inject this same kernel at the IPC seam without changing policy.
@@ -40,6 +44,10 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
     // (read-only) side inserts nothing itself; the seal goes through main.
     if (!task.options.snapshot || !task.options.loggedDigest) throw new Error('Direct bundle task requires a snapshot and its logged-tier digest')
     return { artifactPath: exportBundle(task.engagementId, { ...task.options, pluginLiterals: task.pluginLiterals, sealWriter: env.sealWriter }).outDir }
+  }
+  if (task.kind === 'api-har') {
+    const { file, ...apiHar } = writeApiHar(task.query, task.config, path.join(task.outDir, 'redlog-export.har'), task.pluginLiterals)
+    return { artifactPath: file, apiHar }
   }
   if (task.kind === 'events') {
     if (task.file === undefined || task.fd === undefined) throw new Error('Export task requires a staged file')
