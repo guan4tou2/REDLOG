@@ -167,6 +167,7 @@
     "test/terminal-origin.test.ts",
     "test/timeline-db-full.test.tsx",
     "test/tmux-pane.pty.test.ts",
+    "test/token-rotation.test.ts",
     "test/tool-detection-shell.test.ts",
     "test/tool-detection.test.ts",
     "test/upstream-chain.test.tsx",
