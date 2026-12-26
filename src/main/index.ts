@@ -1796,7 +1796,7 @@ app.whenReady().then(() => {
   let viewsRootReal = false
   try {
     const rootState = prepareViewsRoot(viewsRoot)
-    if (rootState !== 'ok' && rootState !== 'absent') console.warn(`[bundle-view] the views folder was ${rootState}`)
+    if (rootState !== 'ok' && rootState !== 'absent') console.warn(`[bundle-view] views folder check: ${rootState}`) // once, the state only
     viewsRootReal = rootState === 'ok' || rootState === 'replaced-link'
   } catch (e) { console.warn(`[bundle-view] the views folder check failed (${(e as NodeJS.ErrnoException).code ?? 'error'})`) }
   if (viewsRootReal) {

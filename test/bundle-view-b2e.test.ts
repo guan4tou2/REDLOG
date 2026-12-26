@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DELETING_PREFIX, MAX_LISTED_VIEWS, QUARANTINE_PREFIX, deleteViewFolder, listViews, prepareViewsRoot, sweepDeletingViews } from '../src/core/bundle-import/views'
+import { DELETING_PREFIX, MAX_LISTED_VIEWS, QUARANTINE_PREFIX, REFUSED_SUFFIX, deleteViewFolder, listViews, prepareViewsRoot, sweepDeletingViews } from '../src/core/bundle-import/views'
 import { VIEW_COMPLETE } from '../src/core/bundle-import/import'
 import { BundleViewSession, type ViewSessionDeps } from '../src/main/services/bundle-view-session'
 import { registerBundleViewIpc } from '../src/main/ipc/bundle-view'
@@ -206,6 +206,31 @@ describe('the startup sweep of what a delete left', () => {
     expect(fs.readdirSync(root).sort()).toEqual([`${DELETING_PREFIX}${linkId}`, `${DELETING_PREFIX}not-a-uuid`, view].sort())
     expect(fs.readFileSync(path.join(outside, 'keep'), 'utf8')).toBe('x')
     expect(await sweepDeletingViews(path.join(root, 'missing'))).toEqual([])
+  })
+
+  it('a .deleting-<id> with a .refused marker beside it is left (the quarantine move failed)', async () => {
+    const root = tmp()
+    const id = crypto.randomUUID()
+    fs.mkdirSync(path.join(root, `${DELETING_PREFIX}${id}`))
+    fs.writeFileSync(path.join(root, `${DELETING_PREFIX}${id}${REFUSED_SUFFIX}`), '')
+    expect(await sweepDeletingViews(root)).toEqual([])
+    expect(fs.existsSync(path.join(root, `${DELETING_PREFIX}${id}`))).toBe(true)
+  })
+
+  it('a refused delete whose quarantine move fails leaves the marker, and the sweep then leaves the folder', async () => {
+    const root = tmp()
+    const id = addView(root)
+    const doomed = path.join(root, `${DELETING_PREFIX}${id}`)
+    const realRename = fs.renameSync
+    const result = await deleteViewFolder(root, id, { afterRename: () => {
+      realRename(doomed, path.join(root, 'moved'))
+      fs.mkdirSync(doomed)
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }) })
+    } })
+    vi.restoreAllMocks()
+    expect(result).toEqual({ ok: false, error: 'failed', code: 'ECHANGED', quarantined: false })
+    expect(await sweepDeletingViews(root)).toEqual([])
+    expect(fs.existsSync(doomed)).toBe(true)
   })
 
   it('works under the root\'s real path, and leaves .quarantine-* alone', async () => {

@@ -22,6 +22,9 @@ export const DELETING_PREFIX = '.deleting-'
 /** What a delete that found its renamed folder changed moves it to. Never
  *  removed by RedLog; listViews and the sweep both pass it over. */
 export const QUARANTINE_PREFIX = '.quarantine-'
+/** Beside a `.deleting-<id>` the delete refused (`.deleting-<id>.refused`):
+ *  the sweep leaves that folder. */
+export const REFUSED_SUFFIX = '.refused'
 /** The most views the picker lists. */
 export const MAX_LISTED_VIEWS = 200
 
@@ -92,9 +95,13 @@ export async function deleteViewFolder(viewsRoot: string, id: unknown, hooks: { 
   try {
     const after = fs.lstatSync(doomed)
     if (!after.isDirectory() || after.isSymbolicLink() || after.dev !== before.dev || after.ino !== before.ino) {
-      // Not the folder that was checked: out of the sweep's reach, kept.
+      // Not the folder that was checked: out of the sweep's reach, kept. The
+      // marker first, so that if the move fails the sweep still leaves it.
+      const marker = `${doomed}${REFUSED_SUFFIX}`
+      try { fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 }) } catch { /* the move below may still work */ }
       let quarantined = false
-      try { fs.renameSync(doomed, path.join(root, `${QUARANTINE_PREFIX}${id}-${Date.now()}`)); quarantined = true } catch { /* left as it is */ }
+      try { fs.renameSync(doomed, path.join(root, `${QUARANTINE_PREFIX}${id}-${Date.now()}`)); quarantined = true } catch { /* left as it is, under its marker */ }
+      if (quarantined) { try { fs.unlinkSync(marker) } catch { /* harmless */ } }
       return { ok: false, error: 'failed', code: 'ECHANGED', quarantined }
     }
   } catch (e) { return { ok: false, error: 'failed', code: errCode(e) } }
@@ -122,6 +129,7 @@ export async function sweepDeletingViews(viewsRoot: string): Promise<string[]> {
       const st = fs.lstatSync(dir, { throwIfNoEntry: false })
       if (!st?.isDirectory() || st.isSymbolicLink()) continue
       if (path.dirname(fs.realpathSync(dir)) !== root) continue
+      if (fs.lstatSync(`${dir}${REFUSED_SUFFIX}`, { throwIfNoEntry: false })) continue
       await fs.promises.rm(dir, { recursive: true })
       removed.push(id)
     } catch { /* left for the next start */ }
