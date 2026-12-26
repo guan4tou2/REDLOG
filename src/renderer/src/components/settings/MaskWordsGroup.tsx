@@ -25,7 +25,8 @@ export default function MaskWordsGroup({ config, setConfig, t }: {
   const [stopped, setStopped] = useState<string[]>([])
   useEffect(() => {
     let live = true
-    window.redlog.redaction.stopped()
+    // A window whose preload predates the bridge has no list to show.
+    void window.redlog.redaction?.stopped?.()
       .then((r) => { if (live) setStopped(r.denylist) })
       .catch(() => { if (live) setStopped([]) })
     return () => { live = false }
