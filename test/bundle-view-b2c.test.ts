@@ -33,14 +33,45 @@ describe('the gate\'s refusals reach the renderer as rejections (#315 item 9)', 
     expect(await refusingInvoke(async () => answer)('x')).toBe(answer)
   })
 
-  it('the preload routes every invoke through it, and the toast says a refusal plainly', () => {
-    const preload = fs.readFileSync(path.join(ROOT, 'src/preload/index.ts'), 'utf8')
-    expect(preload).toContain('invoke: refusingInvoke(')
-    // Electron's own ipcRenderer is reachable only under another name.
-    expect(preload).toContain("import { contextBridge, ipcRenderer as electronIpc, webUtils } from 'electron'")
-    expect(preload.match(/electronIpc\.invoke\(/g)).toHaveLength(1)
+  it('both preloads route every invoke through it, and the toast says a refusal plainly', () => {
+    const gated = fs.readFileSync(path.join(ROOT, 'src/preload/gated-ipc.ts'), 'utf8')
+    expect(gated).toContain('invoke: refusingInvoke(')
+    expect(gated.match(/electronIpc\.invoke\(/g)).toHaveLength(1)
+    // Electron's own ipcRenderer is reachable only under another name, and
+    // only gatedIpc() calls it (the main window's preload and the overlay's).
+    for (const [file, line] of [
+      ['src/preload/index.ts', "import { contextBridge, ipcRenderer as electronIpc, webUtils } from 'electron'"],
+      ['src/preload/overlay.ts', "import { contextBridge, ipcRenderer as electronIpc } from 'electron'"],
+    ]) {
+      const preload = fs.readFileSync(path.join(ROOT, file), 'utf8')
+      expect(preload, file).toContain(line)
+      expect(preload, file).toContain('const ipcRenderer = gatedIpc(electronIpc)')
+      expect(preload.match(/electronIpc\b/g), file).toHaveLength(2)
+    }
+    const preloads = fs.readdirSync(path.join(ROOT, 'src/preload')).filter((f) => /\.tsx?$/.test(f) && f !== 'gated-ipc.ts')
+    for (const f of preloads) expect(fs.readFileSync(path.join(ROOT, 'src/preload', f), 'utf8'), f).not.toMatch(/ipcRenderer\s*\}\s*from 'electron'|ipcRenderer,.*from 'electron'/)
     const app = fs.readFileSync(path.join(ROOT, 'src/renderer/src/App.tsx'), 'utf8')
     expect(app).toContain("installRejectionToast(() => t('common.unexpectedError'), () => t('bundleView.notInView'))")
+  })
+})
+
+describe('the preload announces a breach to the page', () => {
+  it('fires GATE_BREACHED_EVENT on ipc-gate-breached only, and still rejects', async () => {
+    const { GATE_BREACHED_EVENT } = await import('../src/core/gate-refusal')
+    const { gatedIpc } = await import('../src/preload/gated-ipc')
+    const target = new EventTarget()
+    vi.stubGlobal('window', target)
+    try {
+      const seen = vi.fn()
+      target.addEventListener(GATE_BREACHED_EVENT, seen)
+      let answer: unknown = { ok: false, error: 'view-read-only' }
+      const ipc = gatedIpc({ invoke: async () => answer } as never)
+      await expect(ipc.invoke('config:save')).rejects.toThrow('view-read-only')
+      expect(seen).not.toHaveBeenCalled()
+      answer = { ok: false, error: 'ipc-gate-breached' }
+      await expect(ipc.invoke('events:query')).rejects.toThrow('ipc-gate-breached')
+      expect(seen).toHaveBeenCalledOnce()
+    } finally { vi.unstubAllGlobals() }
   })
 })
 
@@ -51,7 +82,8 @@ describe('closing a view, from the banner or the top bar', () => {
     expect(close.indexOf('await closeView(); return')).toBeGreaterThan(0)
     expect(close.indexOf('await closeView(); return')).toBeLessThan(close.indexOf('confirmLeaveProject('))
     expect(app).toContain("const closed = await window.redlog.bundleView.close()")
-    expect(app).toContain('<BundleViewBanner onClose={() => { void closeView() }} />')
+    expect(app).toContain('<BundleViewBanner onClose={closeView} />')
+    expect(app).toContain('<GateBreachedBanner />')
   })
 })
 

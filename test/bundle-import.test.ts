@@ -494,7 +494,9 @@ describe('names and strings from a bundle (gap 1, gap 5)', () => {
     expect(bundleText('a\ud800b')).toBe('a\ufffdb')
     expect(bundleText('plain')).toBe('plain')
     // Invisible characters that hide or join text.
-    for (const c of ['\u061c', '\u200b', '\u200c', '\u200d', '\ufeff', '\u180e', '\u{e0000}', '\u{e0041}', '\u{e007f}']) {
+    for (const c of ['\u061c', '\u200b', '\u200c', '\u200d', '\ufeff', '\u180e', '\u{e0000}', '\u{e0041}', '\u{e007f}',
+      // Blank or invisible look-alikes (#463 review).
+      '\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\u00ad', '\u034f', '\u3164', '\uffa0', '\u115f', '\u1160', '\u2800', '\u17b4', '\u17b5', '\ufe0f']) {
       expect(bundleText(`a${c}b`), `U+${c.codePointAt(0)!.toString(16)}`).toBe('ab')
     }
     // Combining marks: four per character are kept, the rest dropped.

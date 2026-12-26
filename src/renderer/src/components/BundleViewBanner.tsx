@@ -4,16 +4,17 @@
 // then the operator id the bundle claims for each. Every bundle string is
 // plain text.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Button } from './Button'
 import { useI18n } from '../i18n'
 import { useBundleView, useInexact } from '../lib/bundleView'
 import { formatDateTime } from '../lib/time'
+import { GATE_BREACHED_EVENT } from '../../../core/gate-refusal'
 
 const fp = (hex: string): string => `sha256:${hex}`
 
-export function BundleViewBanner({ onClose }: { onClose: () => void }): JSX.Element | null {
+export function BundleViewBanner({ onClose }: { onClose: () => Promise<boolean> }): JSX.Element | null {
   const { t } = useI18n()
   const { info, withheldTotal } = useBundleView()
   const [open, setOpen] = useState(false)
@@ -30,7 +31,8 @@ export function BundleViewBanner({ onClose }: { onClose: () => void }): JSX.Elem
   const close = (): void => {
     if (closing) return
     setClosing(true)
-    onClose()
+    // On failure the view stays open, so Close view works again.
+    void onClose().then((closed) => { if (!closed) setClosing(false) }, () => setClosing(false))
   }
   return (
     <section data-testid="bundle-view-banner" data-category={category ?? 'unknown'} aria-label={t('bundleView.bannerLabel')}
@@ -79,6 +81,32 @@ export function BundleViewBanner({ onClose }: { onClose: () => void }): JSX.Elem
           {s.keyChangesMore > 0 && <li className="text-redlog-text-faint">{t('bundleView.more', { count: s.keyChangesMore })}</li>}
         </ul>
       )}
+    </section>
+  )
+}
+
+/** After the gate's audit found IPC registered around it while a view was
+ *  open (#315 item 9), every call but app:quit answers ipc-gate-breached, and
+ *  closing the view is refused too: the preload announces it with
+ *  GATE_BREACHED_EVENT, and this says so, with the one way out, Quit. */
+export function GateBreachedBanner(): JSX.Element | null {
+  const { t } = useI18n()
+  const [breached, setBreached] = useState(false)
+  useEffect(() => {
+    const on = (): void => setBreached(true)
+    window.addEventListener(GATE_BREACHED_EVENT, on)
+    return () => window.removeEventListener(GATE_BREACHED_EVENT, on)
+  }, [])
+  if (!breached) return null
+  return (
+    <section role="alert" data-testid="gate-breached-banner" className="shrink-0 border-b border-redlog-danger/40 bg-redlog-danger/10 px-pad py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-redlog-danger">{t('bundleView.breached.title')}</p>
+          <p className="text-xs text-redlog-text-dim">{t('bundleView.breached.body')}</p>
+        </div>
+        <Button size="compact" data-testid="gate-breached-quit" onClick={() => window.redlog.app.quit()}>{t('bundleView.breached.quit')}</Button>
+      </div>
     </section>
   )
 }

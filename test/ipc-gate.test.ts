@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ ipcMain: {}, app: { prependListener: () => {} } }))
 
 import { EventEmitter } from 'node:events'
-import { createGatedIpc, GATE_BREACHED, VIEW_READ_ONLY, type IpcMode } from '../src/main/ipc/gate'
+import { createGatedIpc, GATE_BREACHED, QUIT_AFTER_BREACH, VIEW_READ_ONLY, type IpcMode } from '../src/main/ipc/gate'
 import { listenersByEvent } from '../src/main/ipc/first-sight'
 import { IPC_VIEW_POLICY } from '../src/main/ipc/view-policy'
 
@@ -283,6 +283,25 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     a.setMode('view')
     expect(a.real._invokeHandlers.get(ALLOW_INVOKE)!({})).toBe(GATE_BREACHED)
     expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe(GATE_BREACHED)
+  })
+
+  it('after a breach in a view, app:quit still runs and every other message, bundleView:close included, is dropped (#463 review)', () => {
+    const a = audited()
+    const quit = vi.fn()
+    const close = vi.fn(() => ({ ok: true }))
+    a.ipc.on(QUIT_AFTER_BREACH, quit)
+    a.ipc.handle('bundleView:close', close)
+    const other = vi.fn()
+    a.ipc.on('overlay:moveToCorner', other)
+    a.real.on(ALLOW_MESSAGE, () => {})
+    expect(a.ipc.audit().length).toBeGreaterThan(0)
+    a.setMode('view')
+    a.real.emit(QUIT_AFTER_BREACH, {})
+    a.real.emit('overlay:moveToCorner', {})
+    expect(quit).toHaveBeenCalledOnce()
+    expect(other).not.toHaveBeenCalled()
+    expect(a.real._invokeHandlers.get('bundleView:close')!({})).toBe(GATE_BREACHED)
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('a listener on a channel nobody registered, and a foreign or replaced handler, are each a breach', () => {

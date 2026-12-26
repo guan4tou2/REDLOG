@@ -29,7 +29,7 @@ import { ConfirmDialogContainer } from './components/ConfirmDialog'
 import { toast } from './components/Toast'
 import { installRejectionToast } from './lib/unhandledRejection'
 import { BundleViewProvider, InBundleView } from './lib/bundleView'
-import { BundleViewBanner, TargetsNotInView } from './components/BundleViewBanner'
+import { BundleViewBanner, GateBreachedBanner, TargetsNotInView } from './components/BundleViewBanner'
 
 // Heavy views loaded lazily — keeps the initial bundle small.
 // These are lazy so the first paint does not carry xterm and the settings
@@ -243,10 +243,13 @@ export default function App(): JSX.Element {
   // C3.2(a): a bundle view closes through bundleView:close. It writes nothing
   // and stops no recording (the live project stopped when the view opened),
   // so the live project's leave question is not asked.
-  const closeView = async (): Promise<void> => {
+  /** Closes the view; false (with an error toast) when it stayed open, so
+   *  the banner can offer Close view again. */
+  const closeView = async (): Promise<boolean> => {
     const closed = await window.redlog.bundleView.close().catch(() => null)
-    if (closed?.ok || (await window.redlog.project.active().catch(() => undefined)) === null) flushSync(() => setProject(null))
-    else toast(t('app.closeFailed'), 'error')
+    if (closed?.ok || (await window.redlog.project.active().catch(() => undefined)) === null) { flushSync(() => setProject(null)); return true }
+    toast(t('app.closeFailed'), 'error')
+    return false
   }
 
   const closeProject = async (): Promise<void> => {
@@ -593,7 +596,8 @@ export default function App(): JSX.Element {
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenScopeSettings={() => jump(settingsTarget('scope'))}
       />
-      <BundleViewBanner onClose={() => { void closeView() }} />
+      <GateBreachedBanner />
+      <BundleViewBanner onClose={closeView} />
       <ShellBanner onOpenNetwork={() => jump(settingsTarget('network'))} onNavigate={link} />
       <ContextRow view={view} projectId={project.id} onNavigate={navigate}
         status={tinyShell ? <ShellStatus recording={recordingOn} readOnly={!!project.readOnly} compact onNavigate={link} /> : undefined} />

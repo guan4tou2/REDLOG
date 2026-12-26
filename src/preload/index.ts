@@ -6,18 +6,10 @@ import type { HudPrefs } from '../core/hud-prefs'
 import type { ExportRequest } from '../core/export-plan'
 import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
 import { liveBatchHub } from './live-batch'
-import { refusingInvoke } from '../core/gate-refusal'
+import { gatedIpc } from './gated-ipc'
 
-// #315 item 9: every invoke goes through here. In a bundle view a `deny`
-// channel answers `view-read-only`, and after a breach every channel answers
-// `ipc-gate-breached`, in place of its own shape; both reject, so each caller
-// meets them on its failure path. The listeners pass through unchanged.
-const ipcRenderer = {
-  invoke: refusingInvoke((channel: string, ...args: unknown[]) => electronIpc.invoke(channel, ...args)),
-  on: (channel: string, listener: (event: Electron.IpcRendererEvent, ...args: any[]) => void) => electronIpc.on(channel, listener), // eslint-disable-line @typescript-eslint/no-explicit-any
-  removeListener: (channel: string, listener: (event: Electron.IpcRendererEvent, ...args: any[]) => void) => electronIpc.removeListener(channel, listener), // eslint-disable-line @typescript-eslint/no-explicit-any
-  send: (channel: string, ...args: unknown[]) => electronIpc.send(channel, ...args),
-}
+// #315 item 9: every invoke goes through the gate's refusals (gated-ipc.ts).
+const ipcRenderer = gatedIpc(electronIpc)
 
 // One `events:new-batch` listener for every view, merged per 250 ms window.
 const liveEvents = liveBatchHub<RedLogEvent>(onBatch => {

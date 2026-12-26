@@ -9,7 +9,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ImportBundleModal } from '../src/renderer/src/components/ImportBundleModal'
-import { BundleViewBanner, InexactMarker, TargetsNotInView } from '../src/renderer/src/components/BundleViewBanner'
+import { BundleViewBanner, GateBreachedBanner, InexactMarker, TargetsNotInView } from '../src/renderer/src/components/BundleViewBanner'
+import { GATE_BREACHED_EVENT } from '../src/core/gate-refusal'
 import { BundleViewProvider, InBundleView } from '../src/renderer/src/lib/bundleView'
 import { TimelineEventLog } from '../src/renderer/src/components/timeline/TimelineEventLog'
 import { makeEvent } from './helpers/timeline-bridge'
@@ -160,11 +161,23 @@ describe('the banner', () => {
 
   it('Close view asks once', async () => {
     bridge()
-    const onClose = vi.fn()
+    const onClose = vi.fn(() => new Promise<boolean>(() => {}))
     draw(onClose)
     fireEvent.click(await screen.findByTestId('bundle-view-close'))
     fireEvent.click(screen.getByTestId('bundle-view-close'))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('a close that failed (or threw) leaves Close view usable again (#463 review)', async () => {
+    bridge()
+    const onClose = vi.fn(async () => false).mockImplementationOnce(async () => false).mockImplementationOnce(async () => { throw new Error('x') })
+    draw(onClose)
+    const button = await screen.findByTestId('bundle-view-close')
+    fireEvent.click(button)
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(button)
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('outside a view: no banner, and Targets renders as it always has', async () => {
@@ -216,5 +229,21 @@ describe('the marks', () => {
     await waitFor(() => expect(api.bundleView.info).toHaveBeenCalledTimes(2))
     expect(api.bundleView.inexact).not.toHaveBeenCalled()
     expect(screen.queryByTestId('bundle-view-inexact-marker')).toBeNull()
+  })
+})
+
+describe('a gate breach in a view (#463 review)', () => {
+  it('nothing until the preload announces it; then an alert that says to quit, and Quit calls app:quit', async () => {
+    const quit = vi.fn()
+    ;(window as unknown as { redlog: unknown }).redlog = { app: { quit } }
+    render(<I18nProvider><GateBreachedBanner /></I18nProvider>)
+    expect(screen.queryByTestId('gate-breached-banner')).toBeNull()
+    window.dispatchEvent(new Event(GATE_BREACHED_EVENT))
+    const banner = await screen.findByTestId('gate-breached-banner')
+    expect(banner.getAttribute('role')).toBe('alert')
+    expect(banner.textContent).toContain('Security check failed')
+    expect(banner.textContent).toContain('Quit RedLog and open it again.')
+    fireEvent.click(screen.getByTestId('gate-breached-quit'))
+    expect(quit).toHaveBeenCalledOnce()
   })
 })

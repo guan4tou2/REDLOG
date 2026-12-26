@@ -8,6 +8,10 @@
 export const GATE_REFUSALS = Object.freeze(['view-read-only', 'ipc-gate-breached'] as const)
 export type GateRefusal = typeof GATE_REFUSALS[number]
 
+/** The DOM event the preload fires on `window` when a call answered
+ *  `ipc-gate-breached`; the page shows the breach banner on it. */
+export const GATE_BREACHED_EVENT = 'redlog:ipc-gate-breached'
+
 /** The refusal an answer is, or null for any other answer. */
 export function gateRefusal(answer: unknown): GateRefusal | null {
   if (!answer || typeof answer !== 'object') return null
@@ -17,11 +21,11 @@ export function gateRefusal(answer: unknown): GateRefusal | null {
 
 /** An invoke whose gate refusals reject with an Error whose message is the
  *  refusal (an Error's class does not cross the context bridge; its message does). */
-export function refusingInvoke<A extends unknown[]>(invoke: (channel: string, ...args: A) => Promise<unknown>) {
+export function refusingInvoke<A extends unknown[]>(invoke: (channel: string, ...args: A) => Promise<unknown>, onRefused?: (refusal: GateRefusal) => void) {
   return async (channel: string, ...args: A): Promise<any> => { // eslint-disable-line @typescript-eslint/no-explicit-any
     const answer = await invoke(channel, ...args)
     const refused = gateRefusal(answer)
-    if (refused) throw new Error(refused)
+    if (refused) { onRefused?.(refused); throw new Error(refused) }
     return answer
   }
 }
