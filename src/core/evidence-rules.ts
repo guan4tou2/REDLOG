@@ -506,6 +506,21 @@ export function duplicateJsonKeys(text: string): string[] {
   return scanJsonText(text).duplicateKeys
 }
 
+/** A key from a bundle, fit to print in a problem message: control and bidi
+ *  characters removed, a lone surrogate replaced with U+FFFD, and at most 200
+ *  code points, then "…". Same rule as key_for_message in
+ *  tools/redlog-verify.py, so both verifiers print the same text. */
+export const MESSAGE_KEY_MAX = 200
+export function keyForMessage(key: string): string {
+  const out: string[] = []
+  for (const ch of key) {
+    const c = ch.codePointAt(0) as number
+    if (c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)) continue
+    out.push(c >= 0xd800 && c <= 0xdfff ? '\ufffd' : ch)
+  }
+  return out.length > MESSAGE_KEY_MAX ? out.slice(0, MESSAGE_KEY_MAX).join('') + '\u2026' : out.join('')
+}
+
 /** The record a `system:raw_transcripts_approved` row's data holds, or why it
  *  is not one. A field this reader does not know is "does not understand". */
 export function readRawTranscriptApproval(data: unknown): RawTranscriptApproval | string {
