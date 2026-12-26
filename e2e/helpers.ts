@@ -2,7 +2,8 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { TRACE_ACTIVE_ENV, traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
 // renderer source (src/renderer/src/env.d.ts) but that isn't imported here.
@@ -56,6 +57,64 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
   return home
 }
 
+let traceCount = 0
+
+/**
+ * Record a Playwright trace (DOM snapshots and screenshots) of one Electron
+ * launch, written when the app is closed, plus a screenshot of every window
+ * it still has open. e2e/trace-reporter.ts deletes them when the spec file
+ * passed. `REDLOG_E2E_TRACE=0` turns it off, and so does a run whose
+ * `--reporter` replaces the configured ones (the install smokes).
+ *
+ * Here and not in playwright.config.ts: `use.trace` and `use.screenshot`
+ * reach only the contexts Playwright's own fixtures open (see e2e/trace-paths.ts).
+ * A spec that never closes its app leaves no trace.
+ */
+export async function traceElectronApp(app: ElectronApplication): Promise<void> {
+  // Only with the trace reporter, which deletes the traces of passing files.
+  if (process.env.REDLOG_E2E_TRACE === '0' || process.env[TRACE_ACTIVE_ENV] !== '1') return
+  let dir: string
+  let title: string
+  let worker: number
+  try {
+    const info = test.info()
+    dir = traceDirFor(info.file)
+    title = info.titlePath.slice(1).join(' > ') || basename(info.file)
+    worker = info.workerIndex
+  } catch {
+    return // launched outside a test or hook: nothing to name it after
+  }
+  // The worker in the name: a retry runs on a new worker whose count starts
+  // again at 1, and must not overwrite the failed attempt's trace.
+  const n = `w${worker}-${++traceCount}`
+  const tracing = app.context().tracing
+  await tracing.start({ screenshots: true, snapshots: true, title })
+  const close = app.close.bind(app)
+  let stopped = false
+  app.close = async () => {
+    if (!stopped) {
+      stopped = true
+      mkdirSync(dir, { recursive: true })
+      // capturePage in the main process, not page.screenshot: under a zoom
+      // factor page.screenshot returns only the top-left part of the window.
+      const pngs = await Promise.race([
+        app.evaluate(async ({ BrowserWindow }) => Promise.all(BrowserWindow.getAllWindows()
+          .filter((w) => !w.isDestroyed())
+          .map(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64')))).catch(() => [] as string[]),
+        new Promise<string[]>((r) => setTimeout(() => r([]), 5_000)),
+      ])
+      pngs.forEach((png, i) => writeFileSync(join(dir, `${n}-window-${i + 1}.png`), Buffer.from(png, 'base64')))
+      // Bounded: an app left broken by a failed assertion must not spend the
+      // teardown budget on its trace (CLAUDE.md, "A bare Test timeout").
+      await Promise.race([
+        tracing.stop({ path: join(dir, `${n}-trace.zip`) }).catch(() => undefined),
+        new Promise((r) => setTimeout(r, 10_000)),
+      ])
+    }
+    return close()
+  }
+}
+
 /**
  * Launch the built Electron app with HOME pointed at a fresh temp dir so the
  * test never touches the operator's real `~/.redlog/`. Also asserts the build
@@ -96,6 +155,7 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
     }
   })
   onLaunch?.(app)
+  await traceElectronApp(app)
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page, tmpHome }
