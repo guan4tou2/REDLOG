@@ -117,6 +117,7 @@
     "test/redlog-verify-console.test.ts",
     "test/redlog-verify-ed25519.test.ts",
     "test/redlog-verify-longpath.test.ts",
+    "test/redlog-verify-manifest-paths.test.ts",
     "test/redlog-verify.test.ts",
     "test/relay-classify-line.test.ts",
     "test/relay-contract.test.ts",
