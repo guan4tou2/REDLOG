@@ -174,6 +174,14 @@ const SITES: Record<string, SiteEntry> = {
     exit: 3, internal: 1, notEvents: 5,
     why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content; two compare the approved AI transcripts\' file list (paths, digests, byte and replacement counts) with the approval row and drop the text (Spec 080).'
   },
+  'src/core/bundle-import/build.ts': {
+    internal: 3, notEvents: 2,
+    why: 'C3.2(a) bundle import: two re-serialize a line, and its `data`, the verifier just read, to compare with the text and drop it (the round-trip rule); one rewrites each row read back from the view database and hashes it for the recheck, then drops the text; the other two are the bundle version in a refusal and the list of a row\'s column names stored with its line.'
+  },
+  'src/core/bundle-import/import.ts': {
+    notEvents: 1,
+    why: 'C3.2(a): the view\'s completion file (a version, a time and the verdict category); no event content.'
+  },
   'src/core/bundle-verify.ts': {
     internal: 1, notEvents: 1,
     why: 'Re-serializes each logged-tier row of a bundle under test to compare its digest with the one the manifest declares; the text is hashed and dropped. The `notEvents` site quotes an unknown v5 `evidence.kind` value in the verdict line.'
