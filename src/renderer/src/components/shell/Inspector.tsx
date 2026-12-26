@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { claimInspector, closeInspector, setInspectorSlot, useShell, type InspectorStep } from '../../lib/shellStore'
-import { escapeBelongsAbove } from '../../lib/escapeLayer'
+import { useEscapeLayer } from '../../lib/escapeStack'
 import { useI18n } from '../../i18n'
 import { IconButton } from '../IconButton'
 
@@ -54,20 +54,12 @@ export function InspectorColumn(): JSX.Element {
     return () => setInspectorSlot(null)
   }, [])
   const step = claim?.step
+  // Escape closes the Inspector last of all (spec §12.3 step 6): a focused
+  // field gives up focus first (step 4), and a selection clears (step 5).
+  useEscapeLayer(6, !!claim, closeInspector)
   useEffect(() => {
     if (!claim) return
     const onKey = (e: KeyboardEvent): void => {
-      // Escape closes the Inspector, unless a layer above it (a dialog, a
-      // popover, the claimant's own handler) has already answered.
-      if (e.key === 'Escape') {
-        if (escapeBelongsAbove(e) || e.defaultPrevented) return
-        e.preventDefault()
-        // A focused field takes the first Escape (spec §12.3): it gives up
-        // focus, and the next Escape closes the Inspector.
-        if (typing(e.target)) { (e.target as HTMLElement).blur(); return }
-        closeInspector()
-        return
-      }
       const s = claim.step
       if (!s || e.defaultPrevented || typing(e.target)) return
       const dir = stepKey(e)

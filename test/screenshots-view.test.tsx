@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
+import { _resetShellState, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
 
 const shot = (id: string, trigger: string, extra: Record<string, unknown> = {}) => ({
   id, timestamp: 1_000_000 + Number(id.replace(/\D/g, '')), agentType: 'screenshot', targetId: null,
@@ -346,4 +347,37 @@ it('shows a recorded deletion on a fresh mount, before trying to load the image'
   await screen.findByText('s1.png')
   expect(within(rowOf(/s1\.png/)).getByText('File deleted, event record kept')).toBeTruthy()
   expect(rowOf(/s1\.png/).querySelector('img')).toBeNull()
+})
+
+// UI v2 §10.2: an archived project keeps delete and "capture now" in place,
+// disabled, with the reason; main refuses both as well.
+describe('in an archived project', () => {
+  afterEach(() => { _resetShellState() })
+
+  it('disables delete in the preview, with the reason, and sends nothing', async () => {
+    install()
+    setProjectReadOnly(true)
+    mount()
+    await screen.findByTestId('screenshot-list')
+    const preview = openRow(/s2\.png/)
+    const button = within(preview).getByTestId('screenshot-delete') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toBe('A read-only project cannot be changed')
+    fireEvent.click(button)
+    const bridge = (window as unknown as { redlog: { screenshot: { deleteFile: ReturnType<typeof vi.fn> } } }).redlog
+    expect(bridge.screenshot.deleteFile).not.toHaveBeenCalled()
+  })
+
+  it('disables "capture now" on the empty page, with the reason', async () => {
+    ;(window as unknown as { redlog: unknown }).redlog = {
+      events: { queryScreenshotPage: vi.fn(async () => ({ items: [], hasMore: false, nextCursor: null })), onNewBatch: () => () => {} },
+      screenshot: { deleteFile: vi.fn(), capture: vi.fn() },
+      artifacts: { reveal: vi.fn() }
+    }
+    setProjectReadOnly(true)
+    mount()
+    const capture = await screen.findByRole('button', { name: /Capture Now/ }) as HTMLButtonElement
+    expect(capture.disabled).toBe(true)
+    expect(capture.title).toBe('A read-only project cannot be changed')
+  })
 })

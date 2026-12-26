@@ -6,6 +6,7 @@ import { ToastContainer, UNDO_MS } from '../src/renderer/src/components/Toast'
 import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { installTimelineBridge } from './helpers/timeline-bridge'
+import { _resetShellState, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
 
 // "Add to scope" on the Targets page read the whole config when the button was
 // pressed and wrote the whole config back when the undo window closed, eight
@@ -44,7 +45,26 @@ const expandTarget = async (name: string): Promise<void> => {
 
 describe('adding a target to the scope from the Targets page', () => {
   beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }) })
-  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); _resetShellState() })
+
+  it('an archived project keeps add to scope and "work on this" in place, disabled, with the reason (UI v2 §10.2)', async () => {
+    const b = install(async () => true)
+    const r = (window as unknown as { redlog: Record<string, Record<string, unknown>> }).redlog
+    const set = vi.fn(async () => ({ ok: false, target: null, error: 'project-archived' }))
+    r.targetContext = { get: async () => null, onChange: () => () => {}, set }
+    setProjectReadOnly(true)
+    mountPage()
+    await expandTarget('a.example')
+    for (const id of ['target-add-to-scope', 'target-work-on']) {
+      const button = screen.getByTestId(id) as HTMLButtonElement
+      expect(button.disabled, id).toBe(true)
+      expect(button.title, id).toMatch(/^(唯讀專案不能修改|A read-only project cannot be changed)$/)
+      fireEvent.click(button)
+    }
+    await act(async () => { vi.advanceTimersByTime(UNDO_MS + 50) })
+    expect(b.addTarget).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+  })
 
   it('sends one target and the project it was pressed in, after the undo window', async () => {
     const b = install(async () => true)

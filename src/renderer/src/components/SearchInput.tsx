@@ -10,6 +10,9 @@ import { FIELD_FOCUS_RING } from './Button'
 // on two and the accent on one, an icon on three. One field: `elevated`, the
 // standard border, the accent ring outside it, the magnifier always.
 //
+// Escape clears a filled field first, then takes focus out of it
+// (data-escape-clears, lib/escapeStack.ts, spec §12.3 step 4).
+//
 // `compact` is the 28px toolbar height, beside compact buttons and chips;
 // `normal` is the 34px control height, for a page's main search.
 
@@ -34,6 +37,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
       <input
         ref={ref}
         type={type}
+        data-escape-clears=""
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={`w-full min-w-0 rounded border border-redlog-border bg-redlog-elevated text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING} ${

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { Button, FIELD_FOCUS_RING } from '../Button'
+import { useEscapeLayer } from '../../lib/escapeStack'
 
 // The project name on the top bar opens this menu; it does not close the
 // project (UI-V2-REDESIGN-SPEC §10.3, audit P0-7). It says whether the project
@@ -32,14 +33,9 @@ export function ProjectMenu({ name, recording, readOnly, onSwitch, onClose }: {
   }, [open])
   const state = readOnly ? t('statusBar.readOnly') : recording === null ? t('overlay.recUnknown') : recording ? t('shell.recording') : t('statusBar.paused')
   const run = (fn: () => void): void => { setOpen(false); fn() }
+  useEscapeLayer(1, open, () => { setOpen(false); button.current?.focus() })
   return (
-    <div ref={wrap} className="relative flex min-w-0" onKeyDown={(e) => {
-      if (e.key !== 'Escape' || !open) return
-      e.preventDefault()
-      e.stopPropagation()
-      setOpen(false)
-      button.current?.focus()
-    }}>
+    <div ref={wrap} className="relative flex min-w-0">
       <button
         ref={button}
         type="button"

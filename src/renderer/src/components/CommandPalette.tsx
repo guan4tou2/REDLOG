@@ -24,6 +24,7 @@ import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
+import { useEscapeLayer } from '../lib/escapeStack'
 import type { TimelineFilterRequest } from './Timeline'
 import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
 import type { RedLogEvent } from '../../../core/db/events'
@@ -404,13 +405,13 @@ export function CommandPalette({
     onClose()
     item.run()
   }, [onClose])
+  useEscapeLayer(2, open, onClose)
 
   if (!open) return null
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // An input method owns Enter, Escape and the arrows while it composes.
     if (isComposing(e)) return
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(items.length - 1, c + 1)); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); return }
     if (e.key === 'Enter') { e.preventDefault(); activate(items[cursor]) }

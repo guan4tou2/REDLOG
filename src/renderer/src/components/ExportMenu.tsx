@@ -10,6 +10,7 @@ import { toast } from './Toast'
 import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { pickedSubset, PINNED_EXPORT_SOURCE } from '../lib/pinBasket'
 import { formatDateTime } from '../lib/time'
+import { useEscapeLayer } from '../lib/escapeStack'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
 import { selectionConditions, subsetNarrows, subsetSummary } from '../lib/exportSubsetText'
@@ -661,17 +662,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     setOpen(false)
   }
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      // Ignored while busy, but still this dialog's: nothing behind it closes.
-      e.preventDefault(); e.stopPropagation()
-      if (!busy) closeAll()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, busy])
+  // Ignored while busy, but still this sheet's: nothing behind it closes.
+  useEscapeLayer(2, open, () => { if (!busy) closeAll() })
   useEffect(() => { live.current = true; return () => { live.current = false; ++previewSequence.current; ++recentSequence.current } }, [])
 
   const confirmExport = async (): Promise<void> => {

@@ -22,6 +22,7 @@ import { SearchInput } from './SearchInput'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
 import type { RedLogEvent } from '../../../core/db/events'
+import { useProjectReadOnly } from '../lib/shellStore'
 
 const PAGE_SIZE = 100
 const shotKey = (shot: RedLogEvent): string => shot.id
@@ -44,6 +45,8 @@ interface ShotActions {
   markUnreadable: (id: string) => void
   open: (id: string) => void
   remove: (shot: RedLogEvent) => void
+  /** An archived project (UI v2 §10.2): delete stays in place, disabled. */
+  readOnly: boolean
 }
 
 function Thumb({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Element {
@@ -91,7 +94,8 @@ function ShotActionButtons({ shot, a }: { shot: RedLogEvent; a: ShotActions }): 
       text={() => Promise.resolve(evidenceToMarkdown(screenshotSnippet(shot, a.t('timeline.screenshot'), a.t('snippet.file')), a.t))} />
     {/* No path, no file: there is nothing for "delete file" to remove. */}
     {!gone && filePath && (
-      <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-redlog-danger" aria-label={a.t('screenshots.deleteTitle')} onClick={() => a.remove(shot)}>
+      <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-redlog-danger" aria-label={a.t('screenshots.deleteTitle')}
+        disabled={a.readOnly} title={a.readOnly ? a.t('shell.readOnlyBlocked') : undefined} onClick={() => a.remove(shot)}>
         {a.t('screenshots.deleteFile')}
       </Button>
     )}
@@ -151,6 +155,7 @@ function ShotCard({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
 }
 
 export function ScreenshotsView(): JSX.Element {
+  const readOnly = useProjectReadOnly()
   // Re-render when the display zone changes; the status bar names the zone.
   useDisplayZone()
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
@@ -282,7 +287,7 @@ export function ScreenshotsView(): JSX.Element {
   }
 
   const actions: ShotActions = {
-    t, triggerLabel,
+    t, triggerLabel, readOnly,
     thumb: (id) => thumbs[id],
     deleted: (id) => deletedIds.has(id),
     unreadable: (id) => unreadableIds.has(id),
@@ -348,6 +353,8 @@ export function ScreenshotsView(): JSX.Element {
             label: t('screenshots.captureNow'),
             onClick: () => { void captureScreenshotWithFeedback(t) },
             accelerator: QUICK_SHOT_ACCELERATOR,
+            disabled: readOnly,
+            hint: readOnly ? t('shell.readOnlyBlocked') : undefined,
             // Verify, above the tabs, is the Evidence page's primary.
             level: 'secondary'
           }}

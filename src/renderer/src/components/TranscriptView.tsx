@@ -1026,6 +1026,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
           </span>
         )}
         {externalQuery === undefined && <input
+          data-escape-clears=""
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('transcript.filter')}

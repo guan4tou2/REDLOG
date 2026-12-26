@@ -202,3 +202,36 @@ describe('localApi IPC', () => {
     } finally { holder.close() }
   })
 })
+
+// What the start does to ~/.redlog before it writes the token (no database).
+describe('startApiServer and ~/.redlog', () => {
+  const RC = path.join(FAKE_HOME, '.redlog')
+
+  // A write of api-token goes through a temp file beside it; an app killed
+  // between the write and the rename leaves one, holding a token.
+  it('removes token temp files older than a minute, and only those', async () => {
+    const CREDS = path.join(RC, 'credentials')
+    fs.mkdirSync(CREDS, { recursive: true })
+    const old = [path.join(RC, '.api-token.123.abc.tmp'), path.join(CREDS, '.api-token.124.abd.tmp')]
+    const fresh = path.join(CREDS, '.api-token.456.def.tmp')
+    const others = [path.join(RC, '.api-port.789.ghi.tmp'), path.join(CREDS, '.api-token.x.tmp'), path.join(CREDS, '.api-token.1.a.tmp.keep')]
+    for (const f of [...old, fresh, ...others]) fs.writeFileSync(f, 'rlo1.stale')
+    const twoMinutesAgo = new Date(Date.now() - 120_000)
+    for (const f of [...old, ...others]) fs.utimesSync(f, twoMinutesAgo, twoMinutesAgo)
+    await started()
+    for (const f of old) expect(fs.existsSync(f), f).toBe(false)
+    for (const f of [fresh, ...others]) expect(fs.existsSync(f), f).toBe(true)
+    for (const f of [fresh, ...others]) fs.rmSync(f)
+  })
+
+  // A ~/.redlog made before mkdirPrivate set 0700, or widened since.
+  it('narrows an existing ~/.redlog to the owner', async () => {
+    fs.mkdirSync(RC, { recursive: true })
+    fs.chmodSync(RC, 0o755)
+    await started()
+    if (process.platform !== 'win32') expect(fs.statSync(RC).mode & 0o777).toBe(0o700)
+    expect(fs.statSync(path.join(RC, 'api-token')).isFile()).toBe(true)
+    // Written through credentials; nothing is left in either folder.
+    for (const d of [RC, path.join(RC, 'credentials')]) expect(fs.readdirSync(d).filter((n) => n.startsWith('.api-token.'))).toEqual([])
+  })
+})
