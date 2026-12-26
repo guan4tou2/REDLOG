@@ -190,14 +190,17 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
         </div>
         <section data-testid="targets-detail" hidden={!showDetail} aria-label={t('targetsView.detail', { name: row === 'target' && target ? target : t(row === 'all' ? 'targetsView.all' : 'scope.observationsTitle') })}
           className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Narrow, the back button shares the tabs' row (one row, not two,
+          {/* The tablist fills the row (its tabs stay at the start), so the
+              detail's header reaches the pane's right padding like every
+              page's body (e2e/page-width).
+              Narrow, the back button shares the tabs' row (one row, not two,
               at the 800 x 500 floor, spec §8.5); a target's summary sits
               between them, so there the back button keeps its own row. */}
           {narrow && row === 'target' && <div className="shrink-0 border-b border-redlog-border px-pad">{backButton}</div>}
           {row === 'target' && <div ref={setSummaryEl} className="shrink-0 px-pad pt-3" />}
           {(tab || (narrow && row !== 'target')) && <div className="flex shrink-0 flex-wrap items-end gap-x-4 border-b border-redlog-border px-pad pt-2">
             {narrow && row !== 'target' && backButton}
-            {tab && <TabBar<TargetsTab> label={t('shell.targets')} idPrefix="targets-detail-tab" className="min-w-0"
+            {tab && <TabBar<TargetsTab> label={t('shell.targets')} idPrefix="targets-detail-tab" className="min-w-0 flex-1"
               selected={tab} onSelect={chooseTab} tabs={tabs.map((id) => ({ id, label: t(TAB_LABEL[id]) }))} />}
           </div>}
           {/* Scrolls when a short window leaves the content less room than its
