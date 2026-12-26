@@ -32,22 +32,13 @@ describe('resolveTimelineKey', () => {
     }
   })
 
-  describe('Escape precedence — the modal wins, then focus, then detail', () => {
-    it('closes the help modal first when everything is open', () => {
-      expect(resolveTimelineKey(key('Escape'), CTX({ helpOpen: true, focusActive: true, hasDetail: true })))
-        .toBe('close-help')
-    })
-    it('exits focus mode when help is closed', () => {
-      expect(resolveTimelineKey(key('Escape'), CTX({ focusActive: true, hasDetail: true })))
-        .toBe('exit-focus')
-    })
-    it('closes the detail panel when nothing else is open', () => {
-      expect(resolveTimelineKey(key('Escape'), CTX({ hasDetail: true })))
-        .toBe('close-detail')
-    })
-    it('does nothing on Escape with no open surface', () => {
-      expect(resolveTimelineKey(key('Escape'), CTX())).toBe('none')
-    })
+  // UI v2 §12.3: the Timeline's layers (help, focus chain, detail, selection)
+  // are on the shell's Escape stack (test/timeline-escape.test.tsx), so
+  // Escape is no Timeline key at all.
+  it('leaves Escape to the Escape stack, whatever is open', () => {
+    for (const ctx of [CTX(), CTX({ helpOpen: true, focusActive: true, hasDetail: true, hasSelection: true }), CTX({ ownsKeys: true, hasDetail: true })]) {
+      expect(resolveTimelineKey(key('Escape'), ctx)).toBe('none')
+    }
   })
 
   describe('single-key affordances require no modifier', () => {
@@ -109,11 +100,10 @@ describe('resolveTimelineKey', () => {
         expect(resolveTimelineKey(key(k), CTX({ inField: true })), k).toBe('none')
       }
     })
-    it('leaves a focused select, tab, menu item, option, slider or radio its own keys, Escape aside', () => {
+    it('leaves a focused select, tab, menu item, option, slider or radio its own keys', () => {
       for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', '+', '=', '-', '0', 'Enter', 'f']) {
         expect(resolveTimelineKey(key(k), CTX({ ownsKeys: true, hasSelection: true })), k).toBe('none')
       }
-      expect(resolveTimelineKey(key('Escape'), CTX({ ownsKeys: true, hasDetail: true }))).toBe('close-detail')
     })
     it('names the controls that own their keys, by the focused element itself', () => {
       document.body.innerHTML = '<select id="s"></select><div role="tab" id="t"></div><div role="slider" id="r"></div>'
@@ -129,18 +119,6 @@ describe('resolveTimelineKey', () => {
         expect(resolveTimelineKey(key('ArrowRight', { [mod]: true }), CTX())).toBe(mod === 'altKey' ? 'nav-lane-next' : 'none')
         expect(resolveTimelineKey(key('0', { [mod]: true }), CTX())).toBe('none')
       }
-    })
-  })
-
-  describe('Escape peels one layer per press', () => {
-    it('drops the selection only after the panel is closed', () => {
-      // The ring outlives the Inspector, so the operator does not lose their
-      // place just by closing the panel.
-      expect(resolveTimelineKey(key('Escape'), CTX({ hasDetail: true, hasSelection: true })))
-        .toBe('close-detail')
-      expect(resolveTimelineKey(key('Escape'), CTX({ hasSelection: true })))
-        .toBe('clear-selection')
-      expect(resolveTimelineKey(key('Escape'), CTX())).toBe('none')
     })
   })
 

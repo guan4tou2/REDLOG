@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEscapeLayer } from '../../lib/escapeStack'
 import { Button } from '../Button'
 import { TimeRangeFields } from '../TimeRangeFields'
 import { HighlightInput } from './TimelineStatusStrips'
@@ -48,7 +49,7 @@ export function TimelineToolbar({
   zoom, onZoomOut, onZoomIn, onResetZoom,
   mode, onModeChange,
   filterQuery, onFilterQueryChange, searchInputRef,
-  onHelp, attributionBlind, pausedMs, lanes, moreItems, followBadge, active = true
+  onHelp, attributionBlind, pausedMs, lanes, moreItems, followBadge, active = true, inline = false, compact = false
 }: {
   t: Translate
   timeRange: TimeRange | null
@@ -84,11 +85,22 @@ export function TimelineToolbar({
   /** False while the Timeline is kept mounted behind another page: what is
    *  open (the menu and the two popovers) is closed, and comes back closed. */
   active?: boolean
+  /** Drawn in the shell's context row (UI v2 §2, P1-4): no border or padding
+   *  of its own, the row's. */
+  inline?: boolean
+  /** A narrow window (§8.5): the loaded count, the paused total and the
+   *  legend move into 更多, and the row keeps the range, zoom, the `/` field,
+   *  the attribution warning and live follow. */
+  compact?: boolean
 }): JSX.Element {
   const [customOpen, setCustomOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   useEffect(() => { if (!active) setMoreOpen(false) }, [active])
+  const moreButton = useRef<HTMLButtonElement>(null)
+  // A menu on the Escape stack (step 1): it closes first, and focus goes back
+  // to its button.
+  useEscapeLayer(1, moreOpen, () => { setMoreOpen(false); moreButton.current?.focus() })
   const since = timeRange?.since
   const isLastHour = since != null && timeRange?.before == null
     && Date.now() - since < HOUR * 1.1 && Date.now() - since > HOUR * 0.5
@@ -100,8 +112,41 @@ export function TimelineToolbar({
   const showSpan = isAll && spanMs != null && spanMs >= 60_000
   const showSearch = searchOpen || filterQuery !== ''
 
+  const pausedTotal = pausedMs > 0 && (
+    <span data-testid="timeline-paused-total" className="text-xs font-mono tabular-nums whitespace-nowrap text-redlog-warn">
+      {t('timeline.pausedTotal', { minutes: pausedMs < 60_000 ? '<1' : Math.round(pausedMs / 60_000) })}
+    </span>
+  )
+  // FR-003: the page's one count. While older admitted rows exist it
+  // says how many are drawn of how many there are: N counts the rows
+  // held, M the rows the same filter admits; a total that failed says
+  // so. With nothing older to load it says "loaded", not "total": the
+  // Timeline leaves out RedLog's own housekeeping rows, which the status
+  // bar's count of recorded events includes.
+  const rangeStatus = (
+    <span data-testid="timeline-range-status" className="text-xs text-redlog-text-faint font-mono tabular-nums whitespace-nowrap">
+      {!hasMore
+        ? t('list.loaded', { count: loadedCount })
+        : total.state === 'ok'
+          ? t('timeline.rangeOfTotal', { shown: loadedCount, total: total.value })
+          : total.state === 'pending'
+            ? t('timeline.rangeTotalPending', { shown: loadedCount })
+            : (
+              <>
+                {t('timeline.totalUnavailable', { shown: loadedCount })}{' '}
+                <button
+                  type="button"
+                  data-testid="timeline-total-retry"
+                  onClick={onRetryTotal}
+                  className="underline hover:text-redlog-text"
+                >{t('common.retry')}</button>
+              </>
+            )}
+    </span>
+  )
+
   return (
-    <div data-testid="timeline-toolbar" className="shrink-0 border-b border-redlog-border/80 px-4 py-1.5 flex flex-col gap-1.5">
+    <div data-testid="timeline-toolbar" data-inline={inline || undefined} className={inline ? 'flex min-w-0 flex-col gap-1' : 'shrink-0 border-b border-redlog-border/80 px-4 py-1.5 flex flex-col gap-1.5'}>
       <div data-testid="timeline-toolbar-row" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <div role="group" aria-label={t('timeline.range.label')} className="flex items-center rounded border border-redlog-border overflow-hidden">
           <button
@@ -147,31 +192,7 @@ export function TimelineToolbar({
             aria-label={t('timeline.zoomIn')}
           >+</button>
         </div>
-        {/* FR-003: the page's one count. While older admitted rows exist it
-            says how many are drawn of how many there are: N counts the rows
-            held, M the rows the same filter admits; a total that failed says
-            so. With nothing older to load it says "loaded", not "total": the
-            Timeline leaves out RedLog's own housekeeping rows, which the status
-            bar's count of recorded events includes. */}
-        <span data-testid="timeline-range-status" className="text-xs text-redlog-text-faint font-mono tabular-nums whitespace-nowrap">
-          {!hasMore
-            ? t('list.loaded', { count: loadedCount })
-            : total.state === 'ok'
-              ? t('timeline.rangeOfTotal', { shown: loadedCount, total: total.value })
-              : total.state === 'pending'
-                ? t('timeline.rangeTotalPending', { shown: loadedCount })
-                : (
-                  <>
-                    {t('timeline.totalUnavailable', { shown: loadedCount })}{' '}
-                    <button
-                      type="button"
-                      data-testid="timeline-total-retry"
-                      onClick={onRetryTotal}
-                      className="underline hover:text-redlog-text"
-                    >{t('common.retry')}</button>
-                  </>
-                )}
-        </span>
+        {!compact && rangeStatus}
         {hasMore && (
           <Button size="compact" level="quiet" onClick={onLoadMore}>
             {t('timeline.loadMore')}
@@ -191,25 +212,13 @@ export function TimelineToolbar({
           />
         </div>
         <div className="ml-auto shrink-0 flex items-center gap-2">
-          {pausedMs > 0 && (
-            <span data-testid="timeline-paused-total" className="text-xs font-mono tabular-nums whitespace-nowrap text-redlog-warn">
-              {t('timeline.pausedTotal', { minutes: pausedMs < 60_000 ? '<1' : Math.round(pausedMs / 60_000) })}
-            </span>
-          )}
+          {!compact && pausedTotal}
           <AttributionStatus key={`attribution:${active}`} blind={attributionBlind} t={t} />
-          <TypeLegend key={`legend:${active}`} lanes={lanes} t={t} buttonClassName={ghost} />
+          {!compact && <TypeLegend key={`legend:${active}`} lanes={lanes} t={t} buttonClassName={ghost} />}
           {followBadge}
-          <div
-            className="relative shrink-0"
-            onKeyDown={(e) => {
-              if (e.key !== 'Escape' || !moreOpen) return
-              e.preventDefault()
-              e.stopPropagation()
-              setMoreOpen(false)
-              ;(e.currentTarget.querySelector('[data-testid="timeline-more-menu"]') as HTMLElement | null)?.focus()
-            }}
-          >
+          <div className="relative shrink-0">
             <button
+              ref={moreButton}
               type="button"
               data-testid="timeline-more-menu"
               onClick={() => setMoreOpen((v) => !v)}
@@ -221,6 +230,17 @@ export function TimelineToolbar({
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
                 <div role="menu" data-testid="timeline-more-panel" className="absolute top-full right-0 mt-1 z-40 w-56 rounded border border-redlog-border bg-redlog-surface/95 shadow-xl py-1">
+                  {/* A narrow window: what the row gave up (§8.5). */}
+                  {compact && (
+                    <>
+                      <div data-testid="timeline-more-status" className="flex flex-col gap-1 px-3 py-1.5">
+                        {rangeStatus}
+                        {pausedTotal}
+                        <TypeLegend key={`legend:${active}`} lanes={lanes} t={t} buttonClassName={ghost} />
+                      </div>
+                      <div className="border-t border-redlog-border-subtle my-0.5" />
+                    </>
+                  )}
                   {/* The reading is chosen once and remembered per project;
                       the swim lanes' own header folds back to standard. */}
                   <div role="group" aria-label={t('timeline.mode.label')}>

@@ -56,9 +56,15 @@ export interface ShellState {
   /** The context row's place for the Feed's reading controls (UI v2 §9.2):
    *  the Feed portals them in, so they sit beside the filter. */
   feedSlot: HTMLElement | null
+  /** The context row's place for the Timeline's toolbar (UI v2 P1-4). */
+  timelineSlot: HTMLElement | null
+  /** The shell is in its compact layout (§8.5), as the context row measured
+   *  it: a view kept mounted behind another reads this instead of watching
+   *  the window itself. */
+  compact: boolean
 }
 
-let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, dockTab: 'terminal', terminalLive: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null }
+let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, dockTab: 'terminal', terminalLive: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null, timelineSlot: null, compact: false }
 const listeners = new Set<() => void>()
 
 function set(patch: Partial<ShellState>): void {
@@ -96,6 +102,10 @@ export function closeInspector(): void {
   claim.onClose()
 }
 
+export function setShellCompact(value: boolean): void { if (state.compact !== value) set({ compact: value }) }
+export function setTimelineSlot(slot: HTMLElement | null): void {
+  if (state.timelineSlot !== slot) set({ timelineSlot: slot })
+}
 export function setFeedSlot(slot: HTMLElement | null): void {
   if (state.feedSlot !== slot) set({ feedSlot: slot })
 }
@@ -149,7 +159,7 @@ export function replayTabClosed(): void {
 export function setBarSqueeze(level: ShellState['barSqueeze']): void { if (state.barSqueeze !== level) set({ barSqueeze: level }) }
 
 export function _resetShellState(): void {
-  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, dockTab: 'terminal', terminalLive: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null }
+  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, dockTab: 'terminal', terminalLive: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null, timelineSlot: null, compact: false }
   for (const listener of listeners) listener()
 }
 

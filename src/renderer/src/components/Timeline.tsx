@@ -73,7 +73,9 @@ import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { TimelineTunnelBands } from './timeline/TimelineTunnelBands'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
-import { useProjectReadOnly } from '../lib/shellStore'
+import { useProjectReadOnly, useShell } from '../lib/shellStore'
+import { createPortal } from 'react-dom'
+import { useEscapeLayer } from '../lib/escapeStack'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
@@ -510,6 +512,11 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   })
   const admitLiveRef = publishLive.admit
   const readOnly = useProjectReadOnly()
+  // The toolbar's place in the shell's context row (UI v2 §2, P1-4); a narrow
+  // window moves its low-frequency parts into 更多 (§8.5).
+  const timelineSlot = useShell((s) => s.timelineSlot)
+  const inRow = active && timelineSlot !== null
+  const compactShell = useShell((s) => s.compact)
   // When the rows on screen were last read (§14 "last known"): a later page or
   // live read that fails says how old what is shown is. A ref, set after each
   // publish, so it costs no render of its own.
@@ -847,11 +854,19 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
 
   // One keydown listener for the Timeline's global single-key surface. This
   // replaced four separate window listeners that each re-implemented the "am I
-  // typing?" guard and independently handled Escape — with the detail panel,
-  // help modal and focus mode all open, one Escape press fired all three.
-  // resolveTimelineKey (pure, unit-tested in test/timeline-keys.test.ts) makes
-  // the precedence explicit and unambiguous: a modal wins, then focus mode,
-  // then the detail panel; a second Escape peels the next layer.
+  // typing?" guard (resolveTimelineKey, test/timeline-keys.test.ts).
+  //
+  // Escape is not one of its keys: the Timeline's layers are on the Escape
+  // stack (lib/escapeStack.ts, UI v2 §12.3), one press per layer. A popover
+  // (the overlapping events) is a menu, step 1; the help is a dialog, step 2;
+  // the `/` field clears and then gives up focus, step 4; the focus chain is
+  // the Timeline's selection, step 5; the detail pane and then the selected
+  // event, step 6, beside the shared Inspector.
+  useEscapeLayer(1, active && cluster !== null, closeCluster)
+  useEscapeLayer(5, active && focusAnchorId !== null, () => focusStore.setAnchor(null))
+  useEscapeLayer(6, active && !!selectedEvent, () => {
+    if (detailOpen) { setDetailOpen(false); setShowJson(false) } else setSelectedEvent(null)
+  })
   // Anchor priority for `f`: the selected event, else the last-hovered dot.
   const hoveredEventRef = useRef<RedLogEvent | null>(null)
   useTimelineKeys(active, {
@@ -972,6 +987,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       pausedMs={pausedMs}
       lanes={populatedLanes}
       active={active}
+      inline={inRow}
+      compact={compactShell}
       followBadge={
         <FollowBadge
           latestTs={events.at(-1)?.timestamp ?? null}
@@ -1020,7 +1037,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           while focus mode is active. Anchored on the wrapper so it floats
           above the minimap without shifting layout. */}
       <FocusChainBadge size={focusChain?.size ?? 0} active={!!focusChain} meta={focusMeta} onExit={() => focusStore.setAnchor(null)} t={t} />
-      {toolbar}
+      {inRow && timelineSlot ? createPortal(toolbar, timelineSlot) : toolbar}
     </>
   )
   const framed = (body: JSX.Element, testId: string): JSX.Element => (
