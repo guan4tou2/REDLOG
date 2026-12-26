@@ -1,7 +1,8 @@
-import { test, expect, type Page } from '@playwright/test'
+import { type Page } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { openTestProject, openView, openSettingsPage, resizeMainWindow } from './helpers'
 
 // UIUX-STANDARD §27: every page fills the main pane and starts at the pane's
 // left padding. This is the one assertion that holds the pages to it together:
@@ -104,57 +105,52 @@ async function checkPage(page: Page, spec: PageSpec, lefts: Record<string, numbe
   expect(gap, `${spec.name}: body (${spec.body}) stops ${gap}px short of the pane edge (padding ${pad}px, scrollbar ${scrollbar}px)`).toBeLessThanOrEqual(pad + scrollbar + 1.5)
 }
 
-test('every page starts at one left edge and fills the pane to its right padding', async () => {
+test('every page starts at one left edge and fills the pane to its right padding', async ({ app, page, tmpHome }) => {
   test.setTimeout(180_000)
-  const { app, page, tmpHome } = await launchWithTempHome()
-  try {
-    await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
-    await page.reload()
-    await openTestProject(page, 'page-width')
-    await resizeMainWindow(app, 1800, 1000)
-    await expect.poll(() => page.evaluate(() => document.querySelector('[data-testid="view-root"]')!.getBoundingClientRect().width)).toBeGreaterThan(1300)
+  await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
+  await page.reload()
+  await openTestProject(page, 'page-width')
+  await resizeMainWindow(app, 1800, 1000)
+  await expect.poll(() => page.evaluate(() => document.querySelector('[data-testid="view-root"]')!.getBoundingClientRect().width)).toBeGreaterThan(1300)
 
-    const lefts: Record<string, number> = {}
-    // 1. A fresh project shows the setup view, not the working dashboard.
-    await checkPage(page, FIRST_RUN, lefts)
+  const lefts: Record<string, number> = {}
+  // 1. A fresh project shows the setup view, not the working dashboard.
+  await checkPage(page, FIRST_RUN, lefts)
 
-    // 2. Seed events and reopen: first run is latched from the signals read when
-    //    the project opens (visual-reference.spec.ts does the same).
-    const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf8').trim()}`
-    const token = readFileSync(join(tmpHome, '.redlog', 'api-token'), 'utf8').trim()
-    const post = async (agent_type: string, data: Record<string, unknown>): Promise<void> => {
-      const r = await fetch(`${base}/api/events/seed`, { method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ agent_type, data }) })
-      expect(r.ok, `seed ${agent_type}`).toBe(true)
-    }
-    const at = (minutesAgo: number): number => Date.now() - minutesAgo * 60_000
-    await post('shell', { subtype: 'command_start', command: 'nmap -sV 10.0.0.5', source_timestamp: at(10) })
-    await post('shell', { subtype: 'command_end', command: 'nmap -sV 10.0.0.5', exit_code: 0, duration_sec: 4, source_timestamp: at(9) })
-    await post('scanner', { subtype: 'http_request_start', flow_id: 'w1', method: 'GET', url: 'https://app.example/a', source_timestamp: at(8) })
-    await post('scanner', { subtype: 'http_response', flow_id: 'w1', method: 'GET', url: 'https://app.example/a', status: 200, content_length: 4, duration_ms: 9, response_preview: 'ok', source_timestamp: at(8) })
-    await post('marker', { title: 'width check', severity: 'important', source_timestamp: at(7) })
-    await page.reload()
-    await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', { timeout: 15_000 })
-    await expect(page.getByTestId('first-run-strip'), 'seeded project still shows first run; the seed did not count as capture').toHaveCount(0)
+  // 2. Seed events and reopen: first run is latched from the signals read when
+  //    the project opens (visual-reference.spec.ts does the same).
+  const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf8').trim()}`
+  const token = readFileSync(join(tmpHome, '.redlog', 'api-token'), 'utf8').trim()
+  const post = async (agent_type: string, data: Record<string, unknown>): Promise<void> => {
+    const r = await fetch(`${base}/api/events/seed`, { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ agent_type, data }) })
+    expect(r.ok, `seed ${agent_type}`).toBe(true)
+  }
+  const at = (minutesAgo: number): number => Date.now() - minutesAgo * 60_000
+  await post('shell', { subtype: 'command_start', command: 'nmap -sV 10.0.0.5', source_timestamp: at(10) })
+  await post('shell', { subtype: 'command_end', command: 'nmap -sV 10.0.0.5', exit_code: 0, duration_sec: 4, source_timestamp: at(9) })
+  await post('scanner', { subtype: 'http_request_start', flow_id: 'w1', method: 'GET', url: 'https://app.example/a', source_timestamp: at(8) })
+  await post('scanner', { subtype: 'http_response', flow_id: 'w1', method: 'GET', url: 'https://app.example/a', status: 200, content_length: 4, duration_ms: 9, response_preview: 'ok', source_timestamp: at(8) })
+  await post('marker', { title: 'width check', severity: 'important', source_timestamp: at(7) })
+  await page.reload()
+  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', { timeout: 15_000 })
+  await expect(page.getByTestId('first-run-strip'), 'seeded project still shows first run; the seed did not count as capture').toHaveCount(0)
 
-    for (const spec of PAGES) await checkPage(page, spec, lefts)
-    const all = Object.values(lefts)
-    expect(Math.max(...all) - Math.min(...all), `left edges differ: ${JSON.stringify(lefts)}`).toBeLessThanOrEqual(1.5)
+  for (const spec of PAGES) await checkPage(page, spec, lefts)
+  const all = Object.values(lefts)
+  expect(Math.max(...all) - Math.min(...all), `left edges differ: ${JSON.stringify(lefts)}`).toBeLessThanOrEqual(1.5)
 
-    for (const [name, view] of FULL_BLEED) {
-      await openView(page, view)
-      const m = await page.evaluate(() => {
-        const stage = document.querySelector('[data-testid="view-root"] > div.flex-1.min-h-0') as HTMLElement | null
-        if (!stage) return { stage: 0, widest: 0, kids: 0 }
-        const kids = Array.from(stage.children).filter(c => c.getClientRects().length > 0)
-        const roots = kids.map(c => (c.matches('[data-origin]') ? c.firstElementChild ?? c : c))
-        return { stage: stage.getBoundingClientRect().width, widest: Math.max(0, ...roots.map(c => c.getBoundingClientRect().width)), kids: kids.length }
-      })
-      expect(m.kids, `${name}: no visible child in view-root > div.flex-1.min-h-0 (stage found: ${m.stage > 0})`).toBeGreaterThanOrEqual(1)
-      expect(m.widest, `${name}: widest pane root ${m.widest}px of a ${m.stage}px stage`).toBeGreaterThanOrEqual(m.stage - 1.5)
-    }
-  } finally {
-    await app.close()
+  for (const [name, view] of FULL_BLEED) {
+    await openView(page, view)
+    const m = await page.evaluate(() => {
+      const stage = document.querySelector('[data-testid="view-root"] > div.flex-1.min-h-0') as HTMLElement | null
+      if (!stage) return { stage: 0, widest: 0, kids: 0 }
+      const kids = Array.from(stage.children).filter(c => c.getClientRects().length > 0)
+      const roots = kids.map(c => (c.matches('[data-origin]') ? c.firstElementChild ?? c : c))
+      return { stage: stage.getBoundingClientRect().width, widest: Math.max(0, ...roots.map(c => c.getBoundingClientRect().width)), kids: kids.length }
+    })
+    expect(m.kids, `${name}: no visible child in view-root > div.flex-1.min-h-0 (stage found: ${m.stage > 0})`).toBeGreaterThanOrEqual(1)
+    expect(m.widest, `${name}: widest pane root ${m.widest}px of a ${m.stage}px stage`).toBeGreaterThanOrEqual(m.stage - 1.5)
   }
 })

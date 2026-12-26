@@ -393,7 +393,7 @@ export interface RedLogAPI {
     getCount: (tier: import('../core/db/events').EventTierFilter) => Promise<number>
     runQuery: (
       req: import('../core/db/events').EventQueryRequest
-    ) => Promise<import('../core/db/events').EventQueryResult>
+    ) => Promise<import('../core/db/events').EventQueryResult | import('../core/ipc-outcome').ProjectChanged>
     sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>
     activityPage: (req: import('../core/activity-contract').ActivityRequest) => Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>
     excludeActivityMatches: (req: import('../core/activity-contract').ActivityRequest, matchKey: string) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>

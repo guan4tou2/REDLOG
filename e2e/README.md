@@ -47,8 +47,27 @@ in quiet mode; give such a spec `show: '1'` rather than loosening it.
 
 Specs shown for that reason (drag, real OS focus for a keyboard shortcut, or
 Playwright's stability check): `app-shell`, `capture-settings-interaction`
-(the settings journey), `timeline-track`, `timeline-density` (the drag test),
-`ui-closeout`. Each launch says why beside its `show: '1'`.
+(the settings journey), `timeline-track`, `ui-closeout`. Each launch says why beside its `show: '1'`.
+`timeline-density`'s drag passed on CI with a hidden window, so it stays on
+the shared app below.
+
+## One app per worker
+
+A spec that only needs a project of its own imports `test`, `expect` and
+`resetProject` from `./fixtures` instead of `@playwright/test`. Its tests get
+`sharedApp`, one RedLog per Playwright worker, and start with
+`resetProject(sharedApp, name, { locale })`: the open project closed, the
+window's zoom and size and localStorage put back, a new project opened.
+`e2e/fixtures.ts` lists what that does not reset. A spec that depends on any
+of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
+IPC fault injection, patched main-process objects, global settings under
+`~/.redlog`, the managed HTTP proxy.
+
+Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`.
+`caption-controls` keeps its own launch: on the shared app its title bar
+kept a button under the OS window buttons that a fresh window lays out clear
+of (CI run of #380 at 0beef8bd). That is a product bug, filed as #387; the
+spec goes back on the shared app once it is fixed.
 
 ## What it covers
 
