@@ -855,6 +855,10 @@ export interface BrowserLaunchResult {
   family?: 'chromium' | 'firefox'
   /** Firefox: whether the capture CA was imported into its profile. */
   caTrust?: 'imported' | 'no-certutil' | 'failed' | 'no-ca'
+  /** Why it did not start; the UI says it in the operator's language. */
+  code?: import('../main/services/browser-launcher').LaunchErrorCode
+  /** The browser `code` is about. */
+  name?: string
 }
 
 export interface ManagedProxyStatus {

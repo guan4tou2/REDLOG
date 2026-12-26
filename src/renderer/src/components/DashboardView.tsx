@@ -1,6 +1,6 @@
 import { PAGE_BODY } from '../lib/pageLayout'
 import { useState, useEffect, useCallback } from 'react'
-import { launchedToast } from '../lib/browserLaunchOutcome'
+import { launchedToast, launchErrorText } from '../lib/browserLaunchOutcome'
 import { Globe } from 'lucide-react'
 import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
@@ -109,7 +109,7 @@ export async function launchCaptureBrowser(t: Translate, onNavigate: (v: string)
   }
   try {
     const r = await window.redlog.browser.launch()
-    if (!r.ok) { failed(r.error); return false }
+    if (!r.ok) { failed(launchErrorText(r, t)); return false }
     const said = launchedToast(r)
     toast(t(said.key), said.level)
     return true
