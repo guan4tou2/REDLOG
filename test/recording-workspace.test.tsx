@@ -325,3 +325,42 @@ describe('recording workspace AI source menu (2026-12-10)', () => {
     expect(picker.props!.onSources).toBeUndefined()
   })
 })
+
+// #360: in a short window the Feed's header keeps to one line per row. The
+// title goes to assistive technology only (the Feed tab names the page), the
+// source chips and the reading row scroll sideways.
+describe('the Feed header in a short window (#360)', () => {
+  const sizeTo = (width: number, height: number): void => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+    act(() => { window.dispatchEvent(new Event('resize')) })
+  }
+  const wrapping = (root: Element): string[] => [...root.querySelectorAll<HTMLElement>('*')]
+    .filter((el) => /(^|\s)flex-wrap(\s|$)/.test(el.className?.toString() ?? ''))
+    .map((el) => el.getAttribute('data-testid') ?? el.getAttribute('role') ?? el.tagName)
+  afterEach(() => sizeTo(1024, 768))
+
+  it('keeps to one line per row at 800 x 500 and 200%', () => {
+    sizeTo(400, 250)
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} onOpenTimeline={vi.fn()} /></I18nProvider>)
+    const title = screen.getByTestId('activity-title-row')
+    const tabs = screen.getByTestId('activity-tab-row')
+    expect(title.getAttribute('data-one-line')).toBe('true')
+    expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(true)
+    expect(screen.getByTestId('activity-source').classList.contains('rl-row-scroll')).toBe(true)
+    expect(tabs.classList.contains('rl-row-scroll')).toBe(true)
+    expect([...wrapping(title), ...wrapping(tabs)]).toEqual([])
+    expect(title.classList.contains('flex-wrap') || tabs.classList.contains('flex-wrap')).toBe(false)
+    // Still named, still reachable.
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(screen.getByTestId('search-input')).toBeTruthy()
+  })
+
+  it('wraps and shows the title as before at 1440 x 900', () => {
+    sizeTo(1440, 900)
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTestId('activity-title-row').getAttribute('data-one-line')).toBeNull()
+    expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(false)
+    expect(screen.getByTestId('activity-tab-row').classList.contains('flex-wrap')).toBe(true)
+  })
+})

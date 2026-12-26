@@ -8,7 +8,7 @@ import type { SourceSession } from '../../../core/source-sessions'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShell } from '../lib/shellStore'
-import { useLayoutBelow } from '../hooks/useNarrowViewport'
+import { useShortViewport } from '../hooks/useNarrowViewport'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
 import { useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
@@ -56,8 +56,6 @@ const ALL_SESSIONS = 'all'
 const sessionKey = (session: SourceSession | null): string => session ? `s-${session.token.replace(/[^A-Za-z0-9_-]/g, '_')}` : ALL_SESSIONS
 type Reading = 'activities' | 'io' | 'ai' | 'events'
 const LIST_READINGS = ['activities', 'events'] as const
-/** Below this layout height the reading controls stay in the page. */
-const SHORT_BELOW_PX = 360
 
 /** Reading modes share a query; visited readers retain their own position. */
 export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading, requestedKind }: {
@@ -86,7 +84,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const feedSlot = useShell((s) => s.feedSlot)
   // A short window (800x500 at 200%) has no room for them in the context
   // row's capped height: it scrolled and cut them in half. They stay here.
-  const short = useLayoutBelow(SHORT_BELOW_PX, 'height')
+  const short = useShortViewport()
   const [query, setQuery] = useState('')
   const [provider,setProvider]=useState('')
   // The AI sources this project has a conversation from, as the Session
@@ -169,9 +167,9 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     return () => window.removeEventListener('redlog:find-in-page', focus)
   }, [active])
   const searching = reading === 'activities' || reading === 'events'
-  const readingControls = <div data-testid="feed-reading" className="flex flex-wrap items-center gap-x-3 gap-y-1">
+  const readingControls = <div data-testid="feed-reading" className={`flex items-center gap-x-3 gap-y-1 ${short ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}>
     {reading !== 'ai' && <>
-      <TabBar label={t('activity.view')} idPrefix="reading-tab" selected={reading === 'io' ? listReading : reading} onSelect={choose}
+      <TabBar label={t('activity.view')} idPrefix="reading-tab" wrap={!short} selected={reading === 'io' ? listReading : reading} onSelect={choose}
         tabs={LIST_READINGS.map((mode) => ({ id: mode, label: t(`workspace.reading.${mode}`), controls: 'reading-panel-search' }))} />
       {/* 呈現: the commands' input and output, each command with what it printed. */}
       <Button id="reading-tab-io" level="quiet" size="compact" aria-pressed={reading === 'io'} aria-controls="reading-panel-io"
@@ -190,15 +188,17 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     </div>}
   </div>
   return <div className="h-full min-h-0 min-w-0 flex flex-col" data-testid="recording-workspace">
-    <div className="flex px-pad pt-3 shrink-0">
-    <div className="min-w-0 flex-1 space-y-3">
+    <div className={`flex px-pad shrink-0 ${short ? 'pt-1' : 'pt-3'}`}>
+    <div className={`min-w-0 flex-1 ${short ? 'space-y-1' : 'space-y-3'}`}>
       {/* Title and the controls that act on the whole page share one row,
-          and wrap when the pane is narrow. */}
-      <div data-testid="activity-title-row" className="flex flex-wrap items-center gap-2">
-        <h1 data-testid="activity-title" className="text-lg font-semibold text-redlog-text">{t('activity.pageTitle')}</h1>
-        <SearchInput ref={field} size="normal" data-testid="search-input" className="flex-1 basis-60" label={t('search.placeholder')}
+          and wrap when the pane is narrow. Short (#360), they keep to one
+          line: the title is the Feed tab's own name, so it goes to assistive
+          technology only, and the source chips scroll sideways. */}
+      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${short ? 'flex-nowrap' : 'flex-wrap'}`}>
+        <h1 data-testid="activity-title" className={short ? 'sr-only' : 'text-lg font-semibold text-redlog-text'}>{t('activity.pageTitle')}</h1>
+        <SearchInput ref={field} size="normal" data-testid="search-input" className={short ? 'min-w-32 flex-1 basis-40' : 'flex-1 basis-60'} label={t('search.placeholder')}
           value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
-        <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className="flex flex-wrap items-center gap-1">
+        <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className={`flex items-center gap-1 ${short ? 'rl-row-scroll min-w-0 shrink flex-nowrap px-1' : 'flex-wrap'}`}>
           {/* UI v2 source chips: one at a time, "All" clears it. "Other" is
               every type the named chips leave out (core/event-source.ts).
               AI opens the AI conversations reading (§9.2), whose controls
@@ -212,16 +212,16 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         </div>
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>
-      <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
+      <div data-testid="activity-tab-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-x-2 border-b border-redlog-border ${short ? 'rl-row-scroll flex-nowrap whitespace-nowrap' : 'flex-wrap'}`}>
         {/* The reading controls live in the context row (UI v2 §9.2); without
             the shell (a test, a detached page) they stay here. */}
         {active && feedSlot && !short ? createPortal(readingControls, feedSlot) : readingControls}
         {/* The activity count lands here (ActivityResults portals it in),
             beside the way to the Timeline, rather than on a row of its own. */}
-        <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ml-auto self-center flex items-center" />
+        <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ms-auto self-center flex shrink-0 items-center" />
         {onOpenTimeline && (
           <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
-            className="pl-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
+            className="shrink-0 ps-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
           >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
         )}
       </div>

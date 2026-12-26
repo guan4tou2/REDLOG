@@ -346,6 +346,26 @@ select {
   background: var(--color-redlog-border);
 }
 
+/* A one-line row that scrolls sideways in a short window (#360). Its bar is
+   always drawn (overflow-x: scroll) so the row's height never moves, and it
+   is 6px: a cue that the row scrolls, under 36px of room for the controls
+   and their focus rings. */
+.rl-row-scroll {
+  height: 42px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  scroll-padding-inline: 0.75rem;
+}
+.rl-row-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.rl-row-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-redlog-border-subtle);
+}
+.rl-row-scroll:hover::-webkit-scrollbar-thumb {
+  background: var(--color-redlog-border);
+}
+
 .drag-over {
   border-top: 2px solid #d75f63 !important;
 }

@@ -1,0 +1,108 @@
+// #360: at 800 x 500 and 200% zoom the context row and the Feed's header
+// wrapped until they took the whole window. Short, each keeps to one line and
+// scrolls sideways; the page keeps its room, the recording popover opens whole,
+// and a control the keyboard reaches is never under anything. The shots go to
+// test-results/visual/short-window/, which CI keeps on every run.
+import type { Page } from '@playwright/test'
+import { test, expect, resetProject } from './fixtures'
+import { openView, resizeMainWindow } from './helpers'
+
+const SIZES = [[1440, 900, 1], [800, 500, 2]] as const
+
+/** The focused element's centre hits it (nothing is drawn over it), and it is
+ *  inside the visible part of every scroll box around it. */
+const focusUnobscured = (page: Page): Promise<{ id: string; covered: boolean; clipped: boolean } | null> => page.evaluate(() => {
+  const el = document.activeElement as HTMLElement | null
+  if (!el || el === document.body) return null
+  const r = el.getBoundingClientRect()
+  const cx = r.left + r.width / 2
+  const cy = r.top + r.height / 2
+  const hit = document.elementFromPoint(cx, cy)
+  let clipped = cx < 0 || cx > innerWidth || cy < 0 || cy > innerHeight
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const s = getComputedStyle(p)
+    if (!/(auto|scroll|hidden|clip)/.test(s.overflowX + s.overflowY)) continue
+    const b = p.getBoundingClientRect()
+    if (cx < b.left || cx > b.right || cy < b.top || cy > b.bottom) clipped = true
+  }
+  return {
+    id: el.getAttribute('data-testid') ?? el.id ?? `${el.tagName}:${(el.textContent ?? '').trim().slice(0, 20)}`,
+    covered: !(hit === el || (hit !== null && el.contains(hit))),
+    clipped
+  }
+})
+
+for (const locale of ['en', 'zh-TW'] as const) {
+  test(`short window: one-line rows, the page keeps its height, the popover opens whole, focus is never covered (${locale})`, async ({ sharedApp }) => {
+    test.setTimeout(180_000)
+    const { app, page } = sharedApp
+    await resetProject(sharedApp, `short-window-${locale}`, { locale })
+    const win = await app.browserWindow(page)
+    try {
+      for (const [w, h, zoom] of SIZES) {
+        await resizeMainWindow(app, w, h)
+        await win.evaluate((bw, z) => bw.webContents.setZoomFactor(z), zoom)
+        for (const view of ['search', 'targets', 'timeline'] as const) {
+          await openView(page, view)
+          const at = `${w}x${h} @${zoom * 100}% ${view}`
+          const geo = await page.evaluate(() => {
+            const row = document.querySelector<HTMLElement>('[data-testid="context-row"]')
+            const root = document.querySelector<HTMLElement>('[data-testid="view-root"]')!
+            const z = parseFloat(getComputedStyle(document.body).zoom) || 1
+            // offset* are CSS pixels, the units the rows are written in (CLAUDE.md).
+            return {
+              row: row?.offsetHeight ?? 0,
+              oneLine: row?.getAttribute('data-one-line') === 'true',
+              root: root.offsetHeight,
+              window: Math.round(innerHeight / z),
+              sideways: document.documentElement.scrollWidth > innerWidth + 1
+            }
+          })
+          if (zoom === 2) {
+            expect(geo.oneLine, at).toBe(true)
+            expect(geo.row, at).toBeLessThanOrEqual(43)
+            // The top bar, this row and the status bar take a fixed share; the
+            // page keeps the rest, at least half the window.
+            expect(geo.root, at).toBeGreaterThanOrEqual(geo.window / 2)
+          } else {
+            expect(geo.oneLine, at).toBe(false)
+          }
+          expect(geo.sideways, at).toBe(false)
+          await expect(page.getByTestId('recording-status').first(), at).toBeInViewport()
+          await page.screenshot({ path: `test-results/visual/short-window/${locale}-${w}x${h}-${zoom * 100}-${view}.png` })
+        }
+      }
+
+      // Still at 800 x 500 and 200%: the recording popover opens whole.
+      await openView(page, 'search')
+      await page.getByTestId('recording-status').first().click()
+      const popover = page.getByTestId('recording-popover')
+      await expect(popover).toBeVisible()
+      await expect(popover).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: `test-results/visual/short-window/${locale}-800x500-200-recording-popover.png` })
+      await page.keyboard.press('Escape')
+      await expect(popover).toHaveCount(0)
+
+      // Tab through the context row and the Feed's header: every control the
+      // keyboard reaches is drawn whole, under nothing, inside its scroll box.
+      // From the context row's first control, forward through the Feed's header.
+      await page.locator('[data-testid="context-row"] button').first().focus()
+      const seen: string[] = []
+      for (let i = 0; i < 24; i++) {
+        await page.keyboard.press('Tab')
+        const inHeader = await page.evaluate(() => {
+          const el = document.activeElement
+          return !!el?.closest('[data-testid="context-row"], [data-testid="activity-title-row"], [data-testid="activity-tab-row"]')
+        })
+        if (!inHeader) continue
+        const f = await focusUnobscured(page)
+        if (!f) continue
+        seen.push(f.id)
+        expect(f, `Tab ${i}: ${f.id}`).toMatchObject({ covered: false, clipped: false })
+      }
+      expect(seen.length, 'the keyboard reached the header controls').toBeGreaterThan(3)
+    } finally {
+      await win.evaluate((bw) => bw.webContents.setZoomFactor(1)).catch(() => {})
+    }
+  })
+}
