@@ -70,12 +70,16 @@ describe('the golden masking corpus: what must stay as it is', () => {
 // files and surfaces tests search with leakedSecrets). The seeded signature
 // carries `gzip` where a real one did, about once in 700 runs.
 describe('the secret search reads past the encoded fields', () => {
-  const sig = 'MQjWhCqavfxGvCEk7gwGLfSn33hpqmZqVc9d5gzipyE1RXNI0e6zgwmU20vLUPE+s0nBCY2yKQF+cDShH6ZFiAQ=='
+  // A real row signature and a real manifest key, with `gzip` in place of
+  // four of their characters: the lengths stay 88 and 44.
+  const sig = 'MQjWhCqavfxGvCEk7gwGLfSn33hpqmZqVc9d5gzipE1RXNI0e6zgwmU20vLUPE+s0nBCY2yKQF+cDShH6ZFiAQ=='
+  const key = 'I1HXQevr9dOpvgdb/aQN9arDJA63S4j5cqrHgzipuDE='
   const row = (field: string, value: string) => JSON.stringify({ id: 'e1', [field]: value, data: { stdout: 'ok' } }, null, 2)
 
   it('does not find gzip in a seeded signature, raw or JSON-escaped once or twice', () => {
     const once = JSON.stringify(row('signature', sig))
-    for (const text of [row('signature', sig), once, JSON.stringify(once), row('signerPubKey', sig)]) {
+    expect([sig.length, key.length]).toEqual([88, 44])
+    for (const text of [row('signature', sig), once, JSON.stringify(once), row('signerPubKey', key), row('endorsement', sig)]) {
       expect(text, 'the seed is there to be found').toContain('gzip')
       expect(leakedSecrets(text)).toEqual([])
     }
@@ -86,5 +90,10 @@ describe('the secret search reads past the encoded fields', () => {
     expect(leakedSecrets(`${row('signature', sig)}\n{"stdout":"x:gzip"}`)).toEqual(['pot-etag-key-word: "gzip"'])
     // A value that is not base64 is not emptied, even in a signature field.
     expect(withoutEncodedFields('{"signature": "gzip secret here"}')).toContain('gzip')
+    // Only the exact names, with base64 of the expected length.
+    for (const text of [
+      row('signature note', sig), row('signatures', sig), row('Signature', sig), row('note', sig),
+      row('signature', `${sig}A`), row('signature', sig.slice(4)), row('signerPubKey', sig), row('publicKey', `${key}AAAA`)
+    ]) expect(leakedSecrets(text), text).toEqual(['pot-etag-key-word: "gzip"'])
   })
 })

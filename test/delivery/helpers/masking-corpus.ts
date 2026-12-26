@@ -352,19 +352,29 @@ export function secretForms(secret: string): string[] {
   return [...new Set([secret, json, JSON.stringify(json).slice(1, -1)])]
 }
 
-/** The fields whose values are random encoded bytes RedLog writes itself: a
- *  row's Ed25519 signature, and the public keys of a bundle manifest and of a
- *  signing-key record. No recorded text goes into them. */
-export const ENCODED_FIELDS = ['signature', 'signerPubKey', 'publicKey', 'previousPublicKey', 'endorsement'] as const
+/** The fields whose values are random encoded bytes RedLog writes itself,
+ *  by exact name, with the length of their standard base64: a row's Ed25519
+ *  signature and a key record's endorsement (64 bytes, 88 characters), and
+ *  the public keys of a bundle manifest and of a signing-key record (32
+ *  bytes, 44 characters). No recorded text goes into them. */
+export const ENCODED_FIELDS: Readonly<Record<string, number>> = {
+  signature: 88, endorsement: 88, signerPubKey: 44, publicKey: 44, previousPublicKey: 44
+}
 
-const ENCODED_VALUE = new RegExp(String.raw`(\\*")(${ENCODED_FIELDS.join('|')})\1(\s*:\s*)\1[A-Za-z0-9+/=_-]*\1`, 'g')
+/** A `"name": "value"` pair, raw or JSON-escaped once or twice. */
+const PAIR = /(\\*")([A-Za-z]+)\1(\s*:\s*)\1([A-Za-z0-9+/=]*)\1/g
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
 /** The text with the value of each encoded field emptied, raw or JSON-escaped
- *  once or twice (events.jsonl holds a row's `data` as a JSON string). A
- *  short secret of the corpus, `gzip` among them, can turn up by chance
- *  inside random base64; it was never recorded text that the mask let out. */
+ *  once or twice (events.jsonl holds a row's `data` as a JSON string). Only
+ *  a field of one of those exact names, holding pure base64 of its expected
+ *  length, is emptied; any other field, `"signature note"` among them, is
+ *  searched as it is. A short secret of the corpus, `gzip` among them, can
+ *  turn up by chance inside random base64; it was never recorded text that
+ *  the mask let out. */
 export function withoutEncodedFields(text: string): string {
-  return text.replace(ENCODED_VALUE, '$1$2$1$3$1$1')
+  return text.replace(PAIR, (pair: string, q: string, name: string, colon: string, value: string) =>
+    Object.hasOwn(ENCODED_FIELDS, name) && value.length === ENCODED_FIELDS[name] && BASE64.test(value) ? `${q}${name}${q}${colon}${q}${q}` : pair)
 }
 
 /** The corpus secrets a surface's text still carries, outside the encoded
