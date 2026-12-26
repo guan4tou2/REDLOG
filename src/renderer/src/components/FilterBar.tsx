@@ -11,7 +11,7 @@ import { escapeBelongsAbove } from '../lib/escapeLayer'
 /** `inline`: drawn inside the shell's context row (UI v2 spec §9.1). The
  *  chips stay on the row and the panel opens below it, over the view, so the
  *  row keeps its height. */
-export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
+export function FilterBar({ inline = false, oneLine = false }: { inline?: boolean; oneLine?: boolean } = {}): JSX.Element | null {
   const { filter, setTargetId, setAgentType, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
     activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains,
     listsStatus, scopeStatus, retryLists } = useSharedFilter()
@@ -28,8 +28,8 @@ export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.El
   }, [expanded])
 
   return (
-    <div ref={barRef} data-testid="filter-bar" className={inline ? 'flex min-w-0 flex-[1_1_14rem] items-center' : 'shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50'}>
-      <div className={inline ? 'flex min-w-0 flex-1 flex-wrap items-center gap-2 py-1 pl-1.5 pr-4 text-xs' : 'flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs'}>
+    <div ref={barRef} data-testid="filter-bar" className={inline ? `flex ${oneLine ? 'shrink-0' : 'min-w-0 flex-[1_1_14rem]'} items-center` : 'shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50'}>
+      <div className={inline ? `flex min-w-0 flex-1 ${oneLine ? 'flex-nowrap whitespace-nowrap' : 'flex-wrap'} items-center gap-2 py-1 pl-1.5 pr-4 text-xs` : 'flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs'}>
         <button
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}

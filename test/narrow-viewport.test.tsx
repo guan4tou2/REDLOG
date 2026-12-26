@@ -116,6 +116,53 @@ describe('the view tabs in a narrow layout', () => {
   })
 })
 
+// #360: at 800 × 500 and 200% zoom (400 × 250 viewport, 444 × 278 layout
+// pixels) the wrapped context row took the whole window. Short, it keeps to
+// one line and scrolls sideways, and the IP and recording status stay pinned.
+describe('the context row in a short window (#360)', () => {
+  const sizeTo = (width: number, height: number): void => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+    act(() => { window.dispatchEvent(new Event('resize')) })
+  }
+  afterEach(() => sizeTo(WIDE, 768))
+  const draw = (view: string, status = false): HTMLElement => {
+    render(<I18nProvider><ContextRow view={view} projectId="p1" onNavigate={vi.fn()} status={status ? <span data-testid="probe-status">IP</span> : undefined} /></I18nProvider>)
+    return screen.getByTestId('context-row')
+  }
+
+  for (const view of ['search', 'http_history', 'timeline']) {
+    it(`keeps ${view}'s row to one scrolled line at 800 × 500 and 200%`, () => {
+      sizeTo(400, 250)
+      const row = draw(view, true)
+      expect(row.getAttribute('data-one-line')).toBe('true')
+      expect(row.className).toMatch(/\bflex-nowrap\b/)
+      expect(row.className).toMatch(/\bh-\[34px\]/)
+      expect(row.className).toMatch(/\boverflow-x-auto\b/)
+      expect(row.className).not.toMatch(/\bflex-wrap\b/)
+      // Nothing inside it wraps to a second line either.
+      // (TabBar wraps by default; `flex-nowrap!` overrides it here.)
+      const wrapping = [...row.querySelectorAll<HTMLElement>('*')].filter((el) => {
+        const c = el.className?.toString() ?? ''
+        return /(^|\s)flex-wrap(\s|$)/.test(c) && !/(^|\s)flex-nowrap!(\s|$)/.test(c)
+      })
+      expect(wrapping.map((el) => el.getAttribute('data-testid') ?? el.getAttribute('role') ?? el.tagName)).toEqual([])
+      // The status never scrolls away (spec §8.5: it never folds).
+      expect(screen.getByTestId('context-row-status').className).toMatch(/\bsticky\b/)
+    })
+  }
+
+  it('wraps as before at 1440 × 900 and at 800 × 500 with no zoom', () => {
+    for (const [w, h] of [[1440, 900], [800, 500]] as const) {
+      sizeTo(w, h)
+      const row = draw('http_history')
+      expect(row.getAttribute('data-one-line'), `${w}×${h}`).toBeNull()
+      expect(row.className, `${w}×${h}`).toMatch(/\bflex-wrap\b/)
+      cleanup()
+    }
+  })
+})
+
 // #590: Settings is one column at every width — a list of pages, and a page
 // opened from it with a way back. The 212px category column and the narrow-only
 // select it needed are gone, so there is nothing left to switch between.
