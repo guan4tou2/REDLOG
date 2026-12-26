@@ -81,6 +81,22 @@ requires('better-sqlite3').describe('the body index schema has one writer', () =
     expect(ids(remote)).toEqual(ids(executeEventQuery(request('RAREBODYWORD'))))
   })
 
+  // The worker's first read can come before main's first catch-up slice (the
+  // Activity page loads at open). Once main has written the file, the worker
+  // reads it: it does not stay on its empty index for the rest of the session.
+  it('a worker that read before main wrote the index reads the index once it is there', async () => {
+    const early = await viaWorker('RAREBODYWORD')
+    expect(fs.existsSync(indexFile())).toBe(false)
+    const direct = executeEventQuery(request('RAREBODYWORD'))
+    const later = await viaWorker('RAREBODYWORD')
+    expect(ids(early)).toEqual(ids(direct))
+    expect(ids(later)).toEqual(ids(direct))
+    // Coverage is the same from either index; only how much the worker reads
+    // from its source differs, which this does not see.
+    const untimed = (page: EventQueryResult) => JSON.parse(JSON.stringify(page.bodyCoverage, (k, v) => k === 'takenAt' ? undefined : v))
+    expect(untimed(later)).toEqual(untimed(direct))
+  })
+
   it('a worker search reads a current index main wrote', async () => {
     const direct = executeEventQuery(request('RAREBODYWORD'))
     const before = onDisk()

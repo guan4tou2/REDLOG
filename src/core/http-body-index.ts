@@ -101,10 +101,25 @@ let indexState: {
   dir: string | null
   behind: boolean
   catchUp: { projectDir: string; inlineBudget: () => () => boolean; wake: () => void } | null
-} = { db: null, dir: null, behind: false, catchUp: null }
+  /** The reader's index is the empty in-memory one (openIndexToRead). */
+  standIn: boolean
+} = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
 function getIndex(projectDir = getProjectDir()): Database.Database {
-  if (indexState.db && indexState.dir === projectDir)
+  if (indexState.db && indexState.dir === projectDir) {
+    // A reader that opened before the writer had written the file looks again,
+    // so it does not keep reading every row from its source for the session.
+    if (indexState.standIn) {
+      const file = openCurrentIndexToRead(projectDir)
+      if (file) {
+        try { indexState.db.close() } catch { }
+        // Statements are cached by their text alone; those of the closed one go with it.
+        statements = new Map()
+        indexState.standIn = false
+        indexState.db = file
+      }
+    }
     return indexState.db
+  }
   if (indexState.db || (indexState.catchUp && indexState.catchUp.projectDir !== projectDir)) closeHttpBodyIndex()
   const db = readOnlySource() ? openIndexToRead(projectDir) : openIndexToWrite(projectDir)
   indexState.dir = projectDir
@@ -126,6 +141,15 @@ function openIndexToWrite(projectDir: string): Database.Database {
  *  from its TEMP tables (readPlan) and the answer is the same, only slower,
  *  until the writer has brought the file up to date. */
 function openIndexToRead(projectDir: string): Database.Database {
+  const file = openCurrentIndexToRead(projectDir)
+  indexState.standIn = !file
+  if (file) return file
+  const empty = new Database(':memory:')
+  try { initializeIndex(empty) } catch (error) { empty.close(); throw error }
+  return empty
+}
+function openCurrentIndexToRead(projectDir: string): Database.Database | null {
+  if (!existsSync(path.join(projectDir, 'http-body-index.db'))) return null
   let db: Database.Database | null = null
   try {
     db = new Database(path.join(projectDir, 'http-body-index.db'), { readonly: true, fileMustExist: true, timeout: 1000 })
@@ -133,11 +157,9 @@ function openIndexToRead(projectDir: string): Database.Database {
       createSliceTables(db)
       return db
     }
-  } catch { /* Absent, or not readable yet (a WAL file with no -shm): the empty index below. */ }
-  db?.close()
-  const empty = new Database(':memory:')
-  try { initializeIndex(empty) } catch (error) { empty.close(); throw error }
-  return empty
+  } catch { /* Not readable yet (a WAL file with no -shm, a schema being written): not current. */ }
+  try { db?.close() } catch { }
+  return null
 }
 function initializeIndex(db: Database.Database): void {
   db.pragma('journal_mode = WAL')
@@ -177,7 +199,7 @@ function createSliceTables(db: Database.Database): void {
 }
 export function closeHttpBodyIndex(): void {
   try { indexState.db?.close() } catch { }
-  indexState = { db: null, dir: null, behind: false, catchUp: null }
+  indexState = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
   statements = new Map()
 }
 
