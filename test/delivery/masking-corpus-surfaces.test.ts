@@ -14,7 +14,7 @@ import { Readable } from 'node:stream'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { MASK_WORDS, MUST_MASK, MUST_STAY, nm, secretForms } from './helpers/masking-corpus'
+import { MASK_WORDS, MUST_MASK, MUST_STAY, leakedSecrets, nm, secretForms } from './helpers/masking-corpus'
 
 const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-mask-corpus-home-'))
 process.env.HOME = FAKE_HOME
@@ -141,10 +141,9 @@ describe('the golden masking corpus on every surface the mask feeds', () => {
   for (const surface of SURFACES) {
     it(`${surface}: no secret of the corpus survives, raw or JSON-escaped`, () => {
       const text = surfaces[surface]
-      for (const c of MUST_MASK) for (const s of c.secrets) for (const form of secretForms(s)) {
-        expect(text.includes(form), `${surface} carries a secret of ${c.id}`).toBe(false)
-      }
-      for (const s of HTTP_SECRETS) for (const form of secretForms(s)) expect(text.includes(form), `${surface} carries an HTTP secret`).toBe(false)
+      // Outside the random encoded fields (a row's signature, a manifest's
+      // public key), where a short secret can turn up by chance.
+      expect(leakedSecrets(text, HTTP_SECRETS), `${surface} carries a secret`).toEqual([])
     })
   }
 
