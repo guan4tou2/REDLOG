@@ -1654,11 +1654,11 @@ app.whenReady().then(() => {
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
-    readActivity: async (kind, params) => {
+    readQuery: async (kind, params) => {
       const open = projectRuntime.current()
       if (!open) throw new Error('project-changed')
       const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
-      if (!result.ok) throw new Error(result.error)
+      if (!result.ok) throw new Error(result.message ?? result.error)
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
