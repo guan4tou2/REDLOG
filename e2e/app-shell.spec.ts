@@ -124,6 +124,25 @@ test.describe.serial('project-flow: project flow', () => {
     await page.getByTestId('terminal-drawer-close').click()
   })
 
+  test('the `m` form writes a cleanup to-do as a chained marker with category cleanup (spec §13.7)', async () => {
+    await openView(page, 'search')
+    await page.locator('body').click({ position: { x: 5, y: 300 } })
+    await page.keyboard.press('m')
+    const form = page.getByTestId('mark-line')
+    await expect(form.getByRole('radio', { name: 'Mark', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await form.getByRole('radio', { name: 'Cleanup to-do', exact: true }).click()
+    await form.getByRole('textbox').first().fill('Delete /var/www/html/shell.php')
+    await form.getByRole('textbox').first().press('Enter')
+    await expect(form).toHaveCount(0)
+    const row = await page.evaluate(async () => (await window.redlog.events.query({ limit: 50 })).find((e) => e.agentType === 'marker' && e.data.title === 'Delete /var/www/html/shell.php'))
+    expect(row?.data).toMatchObject({ category: 'cleanup' })
+    expect(row?.data.subtype).toBeUndefined()
+    // The next opening starts on a plain mark again.
+    await page.keyboard.press('m')
+    await expect(form.getByRole('radio', { name: 'Mark', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Escape')
+  })
+
   test('chain.verify() is ok on a fresh project', async () => {
     // A freshly opened project has only system events (api_started,
     // session_start, …) appended by the main process. Those are hashed into

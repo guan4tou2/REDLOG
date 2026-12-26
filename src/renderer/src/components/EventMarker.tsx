@@ -67,6 +67,9 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
   const [notes, setNotes] = useState(draft?.notes ?? '')
   const [url, setUrl] = useState('')
   const [withScreenshot, setWithScreenshot] = useState(false)
+  // UI v2 §13.6/§13.7: a mark or a cleanup to-do (Spec 081 `category`).
+  // Every opening starts on a plain mark.
+  const [kind, setKind] = useState<'mark' | 'cleanup'>('mark')
   // Kept notes are shown, not held out of sight: what a save writes is on screen.
   const [moreOpen, setMoreOpen] = useState(() => (draft?.notes ?? '').trim() !== '')
   const [saving, setSaving] = useState(false)
@@ -133,6 +136,7 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
       markerEvent = await window.redlog.marker.create({
         title: text,
         notes,
+        ...(kind === 'cleanup' ? { category: 'cleanup' as const } : {}),
         ...(contentAnchor ? { contentAnchor } : {}),
         // Only an address that is on screen: the offered one is not the
         // operator's until they have seen it.
@@ -192,6 +196,16 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
     >
       <div className="flex items-center gap-2">
         <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
+        <div role="radiogroup" aria-label={t('marker.kind')} data-testid="mark-kind" className="flex shrink-0 items-center gap-1">
+          {(['mark', 'cleanup'] as const).map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={saving}
+              onClick={() => setKind(k)}
+              onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setKind(kind === 'mark' ? 'cleanup' : 'mark') } }}
+              tabIndex={kind === k ? 0 : -1}
+              className={`rounded px-2 py-0.5 ${kind === k ? 'bg-redlog-elevated text-redlog-text' : 'text-redlog-text-dim hover:text-redlog-text'} ${FIELD_FOCUS_RING}`}
+            >{t(k === 'mark' ? 'marker.kind.mark' : 'marker.kind.cleanup')}</button>
+          ))}
+        </div>
         <MarkAnchorLabel anchor={anchor} atTimestamp={atTimestamp} content={!!contentAnchor} />
         {cites === null && target && (
           <span data-testid="mark-target" title={t('marker.targetWhy')} className="max-w-[30%] shrink-0 truncate font-mono text-redlog-text-dim">{t('marker.target', { target })}</span>

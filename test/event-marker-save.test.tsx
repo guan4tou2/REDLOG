@@ -134,3 +134,32 @@ describe('saving a new marker', () => {
     expect(onDraftChange).toHaveBeenLastCalledWith(null)
   })
 })
+
+describe('the type (UI v2 §13.6, Spec 081)', () => {
+  it('writes a plain mark with no category unless Cleanup to-do is chosen', async () => {
+    create.mockResolvedValue({ id: 'm1' })
+    render(<EventMarker onClose={vi.fn()} />)
+    expect(screen.getByRole('radio', { name: 'marker.kind.mark' }).getAttribute('aria-checked')).toBe('true')
+    typeTitle('found admin panel')
+    save()
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0]).not.toHaveProperty('category')
+  })
+
+  it('writes category cleanup for a cleanup to-do', async () => {
+    create.mockResolvedValue({ id: 'm2' })
+    render(<EventMarker onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('radio', { name: 'marker.kind.cleanup' }))
+    expect(screen.getByRole('radio', { name: 'marker.kind.cleanup' }).getAttribute('aria-checked')).toBe('true')
+    typeTitle('Delete /var/www/html/shell.php')
+    save()
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create.mock.calls[0][0]).toMatchObject({ title: 'Delete /var/www/html/shell.php', category: 'cleanup' })
+  })
+
+  it('moves between the two types with the arrow keys', () => {
+    render(<EventMarker onClose={vi.fn()} />)
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'marker.kind.mark' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('radio', { name: 'marker.kind.cleanup' }).getAttribute('aria-checked')).toBe('true')
+  })
+})
