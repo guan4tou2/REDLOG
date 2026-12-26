@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Flag } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { formatTime, formatWhen } from '../lib/time'
 import type { MarkEventAnchor } from '../lib/markAnchor'
-import { FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
 import { IconButton } from './IconButton'
 import { toast } from './Toast'
 import { isComposing } from '../lib/ime'
@@ -198,12 +198,12 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
         <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
         <div role="radiogroup" aria-label={t('marker.kind')} data-testid="mark-kind" className="flex shrink-0 items-center gap-1">
           {(['mark', 'cleanup'] as const).map((k) => (
-            <button key={k} type="button" role="radio" aria-checked={kind === k} disabled={saving}
+            <Button key={k} type="button" size="compact" level="quiet" role="radio" aria-checked={kind === k} disabled={saving}
               onClick={() => setKind(k)}
               onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setKind(kind === 'mark' ? 'cleanup' : 'mark') } }}
               tabIndex={kind === k ? 0 : -1}
-              className={`rounded px-2 py-0.5 ${kind === k ? 'bg-redlog-elevated text-redlog-text' : 'text-redlog-text-dim hover:text-redlog-text'} ${FIELD_FOCUS_RING}`}
-            >{t(k === 'mark' ? 'marker.kind.mark' : 'marker.kind.cleanup')}</button>
+              className={kind === k ? SELECTED_CHIP : ''}
+            >{t(k === 'mark' ? 'marker.kind.mark' : 'marker.kind.cleanup')}</Button>
           ))}
         </div>
         <MarkAnchorLabel anchor={anchor} atTimestamp={atTimestamp} content={!!contentAnchor} />
