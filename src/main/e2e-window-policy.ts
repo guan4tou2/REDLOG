@@ -14,6 +14,13 @@
 // - 'inactive': on screen without activating the app, for a spec that needs
 //   a window the compositor draws.
 //
+// Linux keeps the operator's behaviour. There the harness runs only under
+// xvfb on CI, where a window takes no one's keyboard, and a hidden window is
+// not what CI should test: in run 51894019574 a never-shown window left
+// Playwright waiting for a button to be "stable" and dropped a drag on the
+// timeline, and a Ctrl+, shortcut never opened Settings. Those three specs
+// passed on main with shown windows.
+//
 // Pure: index.ts resolves the policy once from TestHooks and passes it on.
 
 import type { TestHooks } from './test-hooks'
@@ -30,7 +37,7 @@ export interface WindowPolicy {
 export const NORMAL_WINDOWS: Readonly<WindowPolicy> = Object.freeze({ quiet: false, hidden: false, hideDock: false })
 
 export function windowPolicy(hooks: Pick<TestHooks, 'e2e' | 'windows'>, platform: NodeJS.Platform): WindowPolicy {
-  if (!hooks.e2e || hooks.windows === 'normal') return { ...NORMAL_WINDOWS }
+  if (!hooks.e2e || hooks.windows === 'normal' || platform === 'linux') return { ...NORMAL_WINDOWS }
   return { quiet: true, hidden: hooks.windows === 'hidden', hideDock: platform === 'darwin' }
 }
 
