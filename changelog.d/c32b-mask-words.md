@@ -23,3 +23,14 @@
   capture. One that runs out of time is stopped and lets nothing through, so
   its tokens stay masked. One that backtracks without end by its shape is left
   out when the rules are loaded, with a log line that does not name it.
+- **`GET /api/config` leaves the redaction lists out.** A mask word is a
+  value the operator does not want read, so a read-token holder no longer
+  gets `redaction.denylist` or `allowlist`, as the exclusion rules were
+  already left out.
+- **Mask words says what it did not do.** A pattern live capture stopped this
+  session for taking too long is listed under the words. The test box runs
+  with a stopped set of its own, so a slow pattern tried there does not stop
+  it in live capture, and it says how many saved entries it left out (ones
+  the page would refuse now), which exports still apply. A list that is full
+  (200 entries) refuses another entry in the box instead of dropping it on
+  save.

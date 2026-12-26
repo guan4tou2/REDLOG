@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backtracksWithoutEnd, maskWordProblem, parseMaskWords, MASK_TEST_MAX_CHARS } from '../src/core/mask-word-rules'
 import { testMaskWords } from '../src/core/mask-words'
 import { DenyPatternTimeout, deliveryRedactionPolicy, redactForDelivery } from '../src/core/delivery/redact'
-import { configureRedaction, redact } from '../src/core/redaction'
+import { configureRedaction, redact, stoppedOperatorPatterns } from '../src/core/redaction'
 import { _shutdownBoundedRegex } from '../src/core/bounded-regex'
 
 // Synthetic values only.
@@ -140,5 +140,24 @@ describe('a pattern that backtracks without end', () => {
     configureRedaction({ denylist: ['CORP_'], allowlist: ['/^CORP_OK/'] })
     const text = 'CORP_OK_ABCDEFGHIJ xCORP_OK_ABCDEFGHIJ'
     expect(redact(text).redacted.map((r) => text.slice(r.start, r.end))).toEqual(['xCORP_OK_ABCDEFGHIJ'])
+  })
+
+  it('tried in the test box is stopped there only, not in live capture', () => {
+    const slow = '/^a*a*a*a*a*a*c$/'
+    const run = 'a'.repeat(3000) + 'b'
+    configureRedaction({ denylist: [slow] })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = testMaskWords(run, [slow])
+    expect(r.viewStopped).toEqual([slow])
+    expect(stoppedOperatorPatterns().denylist).toEqual([])
+    redact(run)
+    expect(stoppedOperatorPatterns().denylist).toEqual([slow])
+    configureRedaction({ denylist: [slow] })
+    expect(stoppedOperatorPatterns().denylist, 'a config change clears it').toEqual([])
+    warn.mockRestore()
+  }, 60_000)
+
+  it('counts the saved entries the test box leaves out', () => {
+    expect(testMaskWords('x', ['abc', '/(a+)+$/', 'acme']).skipped).toBe(2)
   })
 })

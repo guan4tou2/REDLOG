@@ -128,14 +128,14 @@ const stoppedPluginRegexes = new Set<string>()
  *  alone, as the inline path did); one that overruns is stopped, reports no
  *  match, and the rest run again. For the allowlist that is the safe side: a
  *  stopped allowlist pattern lets nothing through, so its tokens stay masked. */
-function boundedHits(compiled: CompiledPattern[], tokens: string[], list: 'denylist' | 'allowlist'): Set<number> {
+function boundedHits(compiled: CompiledPattern[], tokens: string[], list: 'denylist' | 'allowlist', stopped: Set<string>): Set<number> {
   const hits = new Set<number>()
   if (tokens.length === 0) return hits
   // One set for both lists; an allowlist entry is kept under its own key, as
   // the same text in both lists is two rules.
   const key = (raw: string): string => (list === 'denylist' ? raw : `allowlist:${raw}`)
   const live = compiled
-    .filter((c) => c.bounded && c.re && !stoppedPluginRegexes.has(key(c.raw)))
+    .filter((c) => c.bounded && c.re && !stopped.has(key(c.raw)))
     .map((c) => ({ c, stopped: undefined as 'time_limit' | undefined }))
   if (live.length === 0) return hits
   const results = runBoundedRules(
@@ -143,7 +143,7 @@ function boundedHits(compiled: CompiledPattern[], tokens: string[], list: 'denyl
     ({ c }) => ({ source: c.re!.source, flags: c.re!.flags, group: 0, each: true }),
     tokens.join('\n'),
     ({ c }) => {
-      stoppedPluginRegexes.add(key(c.raw))
+      stopped.add(key(c.raw))
       // Never the pattern itself: an entry can be the secret.
       console.warn(`[redaction] ${list === 'denylist' ? 'a denylist' : 'an allowlist'} pattern exceeded ${PLUGIN_RULES_BUDGET_MS} ms and was stopped`)
     }
@@ -198,6 +198,16 @@ export function configureRedaction(rules: Partial<RedactionRules>): void {
   invalidateCache()
 }
 
+/** The operator's own patterns that overran in live capture this session and
+ *  are no longer run there, for the Settings page (it shows the operator's
+ *  own entries back to them). Cleared when the redaction config changes. */
+export function stoppedOperatorPatterns(): { denylist: string[]; allowlist: string[] } {
+  return {
+    denylist: activeRules.denylist.filter((e) => stoppedPluginRegexes.has(e)),
+    allowlist: activeRules.allowlist.filter((e) => stoppedPluginRegexes.has(`allowlist:${e}`))
+  }
+}
+
 export function getRules(): RedactionRules {
   return effectiveRules()
 }
@@ -236,7 +246,10 @@ export interface RedactionResult {
 
 /** Capture-time spans for the operator's view. Export makes its own decisions
  * from raw values, so capture-only allowlists and entropy cannot affect it. */
-export function scanWrite(text: string, rules: RedactionRules = effectiveRules()): RedactionResult['redacted'] {
+/** `stopped`: where patterns that overran are kept. Live capture uses the
+ *  project's set; a dry run (the Settings test box) passes its own, so a slow
+ *  pattern tried there does not stop it in live capture. */
+export function scanWrite(text: string, rules: RedactionRules = effectiveRules(), stopped: Set<string> = stoppedPluginRegexes): RedactionResult['redacted'] {
   if (!text) return []
   const redacted: RedactionResult['redacted'] = []
   let m: RegExpExecArray | null
@@ -254,8 +267,8 @@ export function scanWrite(text: string, rules: RedactionRules = effectiveRules()
   const found: Array<{ token: string; offset: number }> = []
   while ((m = re.exec(text)) !== null) found.push({ token: m[0], offset: m.index })
   const tokens = found.map((f) => f.token)
-  const allowHits = boundedHits(allowCompiled, tokens, 'allowlist')
-  const pluginHits = boundedHits(denyCompiled, tokens, 'denylist')
+  const allowHits = boundedHits(allowCompiled, tokens, 'allowlist', stopped)
+  const pluginHits = boundedHits(denyCompiled, tokens, 'denylist', stopped)
   for (let i = 0; i < found.length; i++) {
     const { token, offset } = found[i]
     if (matchesCompiled(allowCompiled, token) || allowHits.has(i)) continue

@@ -1198,9 +1198,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // The project's exclusion rules hold their pattern text and its salt.
       // Neither is delivered content (Spec 077 FR-024, FR-098): with both, the
       // salted hash a delivered rule row carries says which host was withheld.
+      // The redaction lists are left out too: a mask word is, by definition,
+      // a value the operator does not want read, such as a client name.
       const config = configLoaderRef?.getConfig()
       if (config && typeof config === 'object') {
-        const { delivery: _deliveryRules, ...rest } = config as Record<string, unknown>
+        const { delivery: _deliveryRules, redaction: _maskWords, ...rest } = config as Record<string, unknown>
         json(res, 200, rest)
         return
       }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '../Button'
 import { ListField, type ConfigState } from './SettingsShared'
 import { MASK_WORD_MAX_CHARS, MASK_WORD_MIN_CHARS, MASK_WORDS_MAX, maskWordProblem, parseMaskWords } from '../../../../core/mask-word-rules'
@@ -21,14 +21,33 @@ export default function MaskWordsGroup({ config, setConfig, t }: {
   const [result, setResult] = useState<Result | null>(null)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Patterns live capture stopped this session: they no longer mask there.
+  const [stopped, setStopped] = useState<string[]>([])
+  useEffect(() => {
+    let live = true
+    window.redlog.redaction.stopped()
+      .then((r) => { if (live) setStopped(r.denylist) })
+      .catch(() => { if (live) setStopped([]) })
+    return () => { live = false }
+  }, [words.join('\n')])
 
   const setWords = (next: string[]): void => {
     setResult(null)
-    setConfig({ ...config, redaction: { ...config.redaction, denylist: next.slice(0, MASK_WORDS_MAX) } })
+    setConfig({ ...config, redaction: { ...config.redaction, denylist: next } })
+  }
+  // The list holds at most MASK_WORDS_MAX entries. An entry past that is
+  // refused in the box, where the operator typed it, not dropped on save; a
+  // longer list written in config.yaml is kept as it is.
+  const parse = (input: string): { valid: string[]; invalid: string[] } => {
+    const { valid, invalid } = parseMaskWords(input)
+    const fresh = valid.filter((e) => !words.includes(e))
+    const room = Math.max(0, MASK_WORDS_MAX - words.length)
+    return { valid: fresh.slice(0, room), invalid: [...invalid, ...fresh.slice(room)] }
   }
   const rejectedText = (entries: string[]): string => {
-    const reasons = new Set(entries.map((e) => maskWordProblem(e)))
+    const reasons = new Set(entries.map((e) => maskWordProblem(e) ?? 'full'))
     const parts = [t('settings.maskWordsRejected', { entries: entries.join(', ') })]
+    if (reasons.has('full')) parts.push(t('settings.maskWordsFull', { max: MASK_WORDS_MAX }))
     if (reasons.has('short')) parts.push(t('settings.maskWordsShort', { min: MASK_WORD_MIN_CHARS }))
     if (reasons.has('long')) parts.push(t('settings.maskWordsLong', { max: MASK_WORD_MAX_CHARS }))
     if (reasons.has('pattern')) parts.push(t('settings.maskWordsPattern'))
@@ -52,9 +71,14 @@ export default function MaskWordsGroup({ config, setConfig, t }: {
         items={words}
         onChange={setWords}
         placeholder={t('settings.maskWordsPlaceholder')}
-        parse={parseMaskWords}
+        parse={parse}
         rejectedText={rejectedText}
       />
+      {stopped.length > 0 && (
+        <p role="alert" data-testid="mask-words-stopped" className="text-xs text-redlog-danger mt-1 font-mono">
+          {t('settings.maskWordsStopped', { entries: stopped.join(', ') })}
+        </p>
+      )}
       <label htmlFor="mask-words-sample" className="text-xs text-redlog-text-dim block mt-2 mb-1">{t('settings.maskWordsTest')}</label>
       <textarea
         id="mask-words-sample"
@@ -72,6 +96,8 @@ export default function MaskWordsGroup({ config, setConfig, t }: {
       {result && (
         <div data-testid="mask-words-result" className="mt-2 text-xs space-y-1" aria-live="polite">
           {result.truncated && <p className="text-redlog-warn">{t('plugins.sample.truncated')}</p>}
+          {result.skipped > 0 && <p data-testid="mask-words-skipped" className="text-redlog-warn">{t('settings.maskWordsSkipped', { count: result.skipped })}</p>}
+          {result.viewStopped.length > 0 && <p role="status" className="text-redlog-warn font-mono">{t('settings.maskWordsTestStopped', { entries: result.viewStopped.join(', ') })}</p>}
           <p className="text-redlog-text-dim">{t('settings.maskWordsView', { count: result.viewSpans })}</p>
           <pre data-testid="mask-words-view" className="font-mono whitespace-pre-wrap [overflow-wrap:anywhere] bg-redlog-elevated rounded p-2">{result.view}</pre>
           <p className="text-redlog-text-dim">{t('settings.maskWordsDelivery')}</p>

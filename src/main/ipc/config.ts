@@ -19,6 +19,7 @@ import { listPlugins } from '../../core/plugins'
 import { DEFAULT_PORT_PROBE } from '../services/port-holder'
 import { isListening } from '../services/port-listening'
 import { testMaskWords } from '../../core/mask-words'
+import { stoppedOperatorPatterns } from '../../core/redaction'
 
 export interface ConfigIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -81,6 +82,8 @@ export function registerConfigIpc(ipcMain: IpcMain, deps: ConfigIpcDeps): void {
   // The mask-word test box: a dry run on the page's list, nothing stored.
   ipcMain.handle('redaction:testWords', (_e, text: unknown, words: unknown) =>
     testMaskWords(typeof text === 'string' ? text : '', Array.isArray(words) ? words : []))
+  // The operator's own patterns that live capture stopped this session.
+  ipcMain.handle('redaction:stopped', () => stoppedOperatorPatterns())
   ipcMain.handle('config:patch', (_e, patch: unknown) => deps.configStore.patch(patch))
   // The whole-object save. No renderer page uses it any more; the e2e suite
   // sets its fixtures through it. Same validation, write and apply as a patch.

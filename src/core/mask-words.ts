@@ -21,6 +21,12 @@ export interface MaskWordsTestResult {
   /** The sample as an export writes it, or null when a pattern ran out of
    *  time: an export would stop there too. */
   delivery: string | null
+  /** Entries of the list the box left out: ones the page refuses (a saved
+   *  short word, a pattern of an unsafe shape) and ones past the 200th.
+   *  Exports still apply what a saved list holds. */
+  skipped: number
+  /** Patterns that ran out of time on this sample in the capture view. */
+  viewStopped: string[]
   /** The delivery rules that replaced something, in rule order. */
   deliveryRules: RedactionRuleId[]
   truncated: boolean
@@ -35,12 +41,14 @@ export function testMaskWords(text: string, words: readonly unknown[]): MaskWord
   const strings = words.filter((w): w is string => typeof w === 'string').slice(0, MASK_WORDS_MAX)
   const denylist = strings.filter((w) => maskWordProblem(w) === null)
   const base = getRules()
+  // Its own stopped set: a slow pattern tried here must not stop live capture.
+  const stopped = new Set<string>()
   const spans = scanWrite(sample, {
     ...DEFAULT_RULES,
     entropyThreshold: base.entropyThreshold,
     minLength: base.minLength,
     denylist
-  })
+  }, stopped)
   const policy = deliveryRedactionPolicy({ denylist, lootValues: [] })
   let out: ReturnType<typeof redactForDelivery> | null = null
   try { out = redactForDelivery({ agentType: 'manual', data: { sample } }, policy) }
@@ -50,6 +58,8 @@ export function testMaskWords(text: string, words: readonly unknown[]): MaskWord
   return {
     view: maskText(sample, spans),
     viewSpans: spans.length,
+    skipped: words.length - denylist.length,
+    viewStopped: denylist.filter((w) => stopped.has(w)),
     delivery: out === null ? null : typeof delivered === 'string' ? delivered : sample,
     deliveryRules: [...rules],
     truncated

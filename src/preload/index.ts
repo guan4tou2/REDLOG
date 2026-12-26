@@ -106,7 +106,8 @@ const api: RedLogAPI = {
     importProfile: (opts?: { scopeOnly?: boolean }) => ipcRenderer.invoke('config:importProfile', opts)
   },
   redaction: {
-    testWords: (text: string, words: string[]) => ipcRenderer.invoke('redaction:testWords', text, words)
+    testWords: (text: string, words: string[]) => ipcRenderer.invoke('redaction:testWords', text, words),
+    stopped: () => ipcRenderer.invoke('redaction:stopped')
   },
   targetContext: {
     get: () => ipcRenderer.invoke('targetContext:get') as Promise<string | null>,

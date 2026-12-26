@@ -318,6 +318,9 @@ export interface RedLogAPI {
     /** A dry run of `words` on `text`: how the capture view and an export
      *  would mask it. Nothing is stored. */
     testWords: (text: string, words: string[]) => Promise<import('../core/mask-words').MaskWordsTestResult>
+    /** The operator's own patterns live capture stopped this session for
+     *  running out of time; they no longer mask in the capture view. */
+    stopped: () => Promise<{ denylist: string[]; allowlist: string[] }>
   }
   targetContext: {
     get: () => Promise<string | null>
