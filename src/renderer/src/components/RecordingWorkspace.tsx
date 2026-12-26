@@ -187,44 +187,56 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
             label:<span title={`${s.sessionId} ${s.captureSessionId}`}>{t('workspace.sessionTab',{source:agentSourceName(s.source),time:formatDateTime(s.lastAt),id:s.sessionId.slice(0,8)})}</span>}))]} />
     </div>}
   </div>
+  const sourceChips = <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className={`flex items-center gap-1 ${short ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}>
+    {/* UI v2 source chips: one at a time, "All" clears it. "Other" is
+        every type the named chips leave out (core/event-source.ts).
+        AI opens the AI conversations reading (§9.2), whose controls
+        then take the context row; any other chip leaves it. */}
+    <Button level="quiet" size="compact" aria-pressed={!filter.source && reading !== 'ai'} onClick={() => { setSource(null); if (reading === 'ai') choose(listReading) }}>{t('filter.source.all')}</Button>
+    {EVENT_SOURCES.map((source) => source === 'ai'
+      ? <Button key={source} id="reading-tab-ai" level="quiet" size="compact" aria-pressed={reading === 'ai'} aria-controls="reading-panel-ai"
+          onClick={() => { if (reading === 'ai') choose(listReading); else { setSource(null); choose('ai') } }}>{t(SOURCE_LABEL[source])}</Button>
+      : <Button key={source} level="quiet" size="compact" aria-pressed={filter.source === source && reading !== 'ai'}
+          onClick={() => { const on = filter.source === source && reading !== 'ai'; setSource(on ? null : source); if (reading === 'ai') choose(listReading) }}>{t(SOURCE_LABEL[source])}</Button>)}
+  </div>
+  // The activity count lands in the slot (ActivityResults portals it in),
+  // beside the way to the Timeline, rather than on a row of its own.
+  const statsAndTimeline = <>
+    <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ms-auto self-center flex shrink-0 items-center" />
+    {onOpenTimeline && (
+      <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
+        className="shrink-0 ps-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
+      >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
+    )}
+  </>
   return <div className="h-full min-h-0 min-w-0 flex flex-col" data-testid="recording-workspace">
-    <div className={`flex px-pad shrink-0 ${short ? 'pt-1' : 'pt-3'}`}>
+    <div className={`flex px-pad shrink-0 ${short ? 'pt-0.5' : 'pt-3'}`}>
     <div className={`min-w-0 flex-1 ${short ? 'space-y-1' : 'space-y-3'}`}>
       {/* Title and the controls that act on the whole page share one row,
-          and wrap when the pane is narrow. Short (#360), they keep to one
-          line: the title is the Feed tab's own name, so it goes to assistive
-          technology only, and the source chips scroll sideways. */}
-      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${short ? 'flex-nowrap' : 'flex-wrap'}`}>
+          and wrap when the pane is narrow. Short (#360), the whole header is
+          one line: the title goes to assistive technology only (the Feed tab
+          names the page), and the source chips, the reading controls, the
+          count and the way to the Timeline share one row that scrolls
+          sideways, so the list keeps the height. */}
+      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${short ? 'flex-nowrap border-b border-redlog-border' : 'flex-wrap'}`}>
         <h1 data-testid="activity-title" className={short ? 'sr-only' : 'text-lg font-semibold text-redlog-text'}>{t('activity.pageTitle')}</h1>
         <SearchInput ref={field} size="normal" data-testid="search-input" className={short ? 'min-w-32 flex-1 basis-40' : 'flex-1 basis-60'} label={t('search.placeholder')}
           value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
-        <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className={`flex items-center gap-1 ${short ? 'rl-row-scroll min-w-0 shrink flex-nowrap px-1' : 'flex-wrap'}`}>
-          {/* UI v2 source chips: one at a time, "All" clears it. "Other" is
-              every type the named chips leave out (core/event-source.ts).
-              AI opens the AI conversations reading (§9.2), whose controls
-              then take the context row; any other chip leaves it. */}
-          <Button level="quiet" size="compact" aria-pressed={!filter.source && reading !== 'ai'} onClick={() => { setSource(null); if (reading === 'ai') choose(listReading) }}>{t('filter.source.all')}</Button>
-          {EVENT_SOURCES.map((source) => source === 'ai'
-            ? <Button key={source} id="reading-tab-ai" level="quiet" size="compact" aria-pressed={reading === 'ai'} aria-controls="reading-panel-ai"
-                onClick={() => { if (reading === 'ai') choose(listReading); else { setSource(null); choose('ai') } }}>{t(SOURCE_LABEL[source])}</Button>
-            : <Button key={source} level="quiet" size="compact" aria-pressed={filter.source === source && reading !== 'ai'}
-                onClick={() => { const on = filter.source === source && reading !== 'ai'; setSource(on ? null : source); if (reading === 'ai') choose(listReading) }}>{t(SOURCE_LABEL[source])}</Button>)}
-        </div>
+        {short
+          ? <div data-testid="activity-header-scroll" className="rl-row-scroll flex min-w-0 flex-[1_1_0] flex-nowrap items-center gap-x-3 whitespace-nowrap px-1">
+              {sourceChips}
+              {readingControls}
+              {statsAndTimeline}
+            </div>
+          : sourceChips}
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>
-      <div data-testid="activity-tab-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-x-2 border-b border-redlog-border ${short ? 'rl-row-scroll flex-nowrap whitespace-nowrap' : 'flex-wrap'}`}>
+      {!short && <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
         {/* The reading controls live in the context row (UI v2 §9.2); without
             the shell (a test, a detached page) they stay here. */}
-        {active && feedSlot && !short ? createPortal(readingControls, feedSlot) : readingControls}
-        {/* The activity count lands here (ActivityResults portals it in),
-            beside the way to the Timeline, rather than on a row of its own. */}
-        <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ms-auto self-center flex shrink-0 items-center" />
-        {onOpenTimeline && (
-          <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
-            className="shrink-0 ps-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
-          >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
-        )}
-      </div>
+        {active && feedSlot ? createPortal(readingControls, feedSlot) : readingControls}
+        {statsAndTimeline}
+      </div>}
     </div>
     {/* The results below keep a scrollbar gutter; this keeps the same one. */}
     <span aria-hidden data-scroll-gutter className={HEADER_GUTTER} />

@@ -360,10 +360,11 @@ select {
   height: 6px;
 }
 .rl-row-scroll::-webkit-scrollbar-thumb {
-  background: var(--color-redlog-border-subtle);
+  background: var(--color-redlog-muted);
+  border-radius: 3px;
 }
 .rl-row-scroll:hover::-webkit-scrollbar-thumb {
-  background: var(--color-redlog-border);
+  background: var(--color-redlog-text-dim);
 }
 
 .drag-over {

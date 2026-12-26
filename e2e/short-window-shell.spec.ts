@@ -3,14 +3,25 @@
 // scrolls sideways; the page keeps its room, the recording popover opens whole,
 // and a control the keyboard reaches is never under anything. The shots go to
 // test-results/visual/short-window/, which CI keeps on every run.
-import type { Page } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { test, expect, resetProject } from './fixtures'
 import { openView, resizeMainWindow } from './helpers'
 
+/** The window as drawn, whole: page.screenshot at 200% zoom kept only the
+ *  top-left quarter (#375's artefacts). */
+async function capture(app: ElectronApplication, page: Page, path: string): Promise<void> {
+  const win = await app.browserWindow(page)
+  const png = await win.evaluate(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64'))
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, Buffer.from(png, 'base64'))
+}
+
 const SIZES = [[1440, 900, 1], [800, 500, 2]] as const
 
-/** The focused element's centre hits it (nothing is drawn over it), and it is
- *  inside the visible part of every scroll box around it. */
+/** The focused element's centre hits it (nothing is drawn over it), and its
+ *  whole box is inside the visible part of every scroll box around it. */
 const focusUnobscured = (page: Page): Promise<{ id: string; covered: boolean; clipped: boolean } | null> => page.evaluate(() => {
   const el = document.activeElement as HTMLElement | null
   if (!el || el === document.body) return null
@@ -18,12 +29,18 @@ const focusUnobscured = (page: Page): Promise<{ id: string; covered: boolean; cl
   const cx = r.left + r.width / 2
   const cy = r.top + r.height / 2
   const hit = document.elementFromPoint(cx, cy)
-  let clipped = cx < 0 || cx > innerWidth || cy < 0 || cy > innerHeight
+  const out = (b: { left: number; right: number; top: number; bottom: number }): boolean =>
+    r.left < b.left - 0.5 || r.right > b.right + 0.5 || r.top < b.top - 0.5 || r.bottom > b.bottom + 0.5
+  let clipped = out({ left: 0, right: innerWidth, top: 0, bottom: innerHeight })
   for (let p = el.parentElement; p; p = p.parentElement) {
     const s = getComputedStyle(p)
     if (!/(auto|scroll|hidden|clip)/.test(s.overflowX + s.overflowY)) continue
+    // The scroll box's visible part: its client area, inside its borders.
     const b = p.getBoundingClientRect()
-    if (cx < b.left || cx > b.right || cy < b.top || cy > b.bottom) clipped = true
+    const z = b.width / (p.offsetWidth || b.width || 1)
+    const left = b.left + p.clientLeft * z
+    const top = b.top + p.clientTop * z
+    if (out({ left, top, right: left + p.clientWidth * z, bottom: top + p.clientHeight * z })) clipped = true
   }
   return {
     id: el.getAttribute('data-testid') ?? el.id ?? `${el.tagName}:${(el.textContent ?? '').trim().slice(0, 20)}`,
@@ -37,6 +54,10 @@ for (const locale of ['en', 'zh-TW'] as const) {
     test.setTimeout(180_000)
     const { app, page } = sharedApp
     await resetProject(sharedApp, `short-window-${locale}`, { locale })
+    // Rows for the list: each marker is a row of its own.
+    await page.evaluate(async () => {
+      for (let i = 1; i <= 8; i++) await window.redlog.marker.create({ title: `short-window row ${i}` })
+    })
     const win = await app.browserWindow(page)
     try {
       for (const [w, h, zoom] of SIZES) {
@@ -69,7 +90,20 @@ for (const locale of ['en', 'zh-TW'] as const) {
           }
           expect(geo.sideways, at).toBe(false)
           await expect(page.getByTestId('recording-status').first(), at).toBeInViewport()
-          await page.screenshot({ path: `test-results/visual/short-window/${locale}-${w}x${h}-${zoom * 100}-${view}.png` })
+          if (zoom === 2 && view === 'search') {
+            // The list itself keeps room: at least three whole rows in view.
+            await expect(page.getByTestId('activity-row').first()).toBeVisible()
+            const whole = await page.evaluate(() => {
+              const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="activity-row"]')]
+              let box: HTMLElement | null = rows[0]?.parentElement ?? null
+              while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+              if (!box) return 0
+              const b = box.getBoundingClientRect()
+              return rows.filter((row) => { const r = row.getBoundingClientRect(); return r.height > 0 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5 }).length
+            })
+            expect(whole, `${at}: whole list rows in view`).toBeGreaterThanOrEqual(3)
+          }
+          await capture(app, page, `test-results/visual/short-window/${locale}-${w}x${h}-${zoom * 100}-${view}.png`)
         }
       }
 
@@ -79,7 +113,7 @@ for (const locale of ['en', 'zh-TW'] as const) {
       const popover = page.getByTestId('recording-popover')
       await expect(popover).toBeVisible()
       await expect(popover).toBeInViewport({ ratio: 1 })
-      await page.screenshot({ path: `test-results/visual/short-window/${locale}-800x500-200-recording-popover.png` })
+      await capture(app, page, `test-results/visual/short-window/${locale}-800x500-200-recording-popover.png`)
       await page.keyboard.press('Escape')
       await expect(popover).toHaveCount(0)
 
@@ -92,7 +126,7 @@ for (const locale of ['en', 'zh-TW'] as const) {
         await page.keyboard.press('Tab')
         const inHeader = await page.evaluate(() => {
           const el = document.activeElement
-          return !!el?.closest('[data-testid="context-row"], [data-testid="activity-title-row"], [data-testid="activity-tab-row"]')
+          return !!el?.closest('[data-testid="context-row"], [data-testid="activity-title-row"]')
         })
         if (!inHeader) continue
         const f = await focusUnobscured(page)
