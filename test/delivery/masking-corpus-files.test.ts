@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ARGV_CASES, MASK_WORDS, MUST_MASK, MUST_STAY, nm, secretForms } from './helpers/masking-corpus'
+import { ARGV_CASES, MASK_WORDS, MUST_MASK, MUST_STAY, leakedSecrets, nm, secretForms } from './helpers/masking-corpus'
 
 const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-mask-files-home-'))
 process.env.HOME = FAKE_HOME
@@ -120,10 +120,9 @@ describe('the golden masking corpus in every exported file', () => {
 
     it(`${format}: no secret of the corpus survives, raw or JSON-escaped`, () => {
       const text = written[format]!
-      for (const c of MUST_MASK) for (const s of c.secrets) for (const form of secretForms(s)) {
-        expect(text.includes(form), `${format} carries a secret of ${c.id}`).toBe(false)
-      }
-      for (const s of HTTP_SECRETS) for (const form of secretForms(s)) expect(text.includes(form), `${format} carries an HTTP secret`).toBe(false)
+      // Outside the random encoded fields (a row's signature, a manifest's
+      // public key), where a short secret can turn up by chance.
+      expect(leakedSecrets(text, HTTP_SECRETS), `${format} carries a secret`).toEqual([])
     })
   }
 
