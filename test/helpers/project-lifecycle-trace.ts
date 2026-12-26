@@ -98,6 +98,8 @@ export function makeHarness(opts: { platform: string; overrides?: Overrides; ini
   const overrides: Overrides = {
     // A project is open only when a test says so.
     'projectRuntime.current': () => null,
+    // No bundle view is open unless a test says so (C3.2(a)).
+    'bundleView.current': () => null,
     prepareOpenConfig: () => DEFAULT_CONFIG,
     // An ordinary project: the archived one opens through startReadOnlyProject.
     isProjectArchived: () => false,

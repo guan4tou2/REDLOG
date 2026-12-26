@@ -234,6 +234,18 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     expect(a.breaches).toEqual([])
   })
 
+  it('blocks Electron\'s shared-texture handler in a view and passes it through outside one', () => {
+    const electrons = vi.fn(() => 'released')
+    const a = audited('live', (r) => { r._invokeHandlers.set('IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN', electrons) })
+    const handler = a.real._invokeHandlers.get('IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN') as Fn
+    expect(handler({}, 'tex')).toBe('released')
+    a.setMode('view')
+    expect(handler({}, 'tex')).toBe(VIEW_READ_ONLY)
+    expect(electrons).toHaveBeenCalledTimes(1)
+    // The wrapper is what the audit accepts, in either mode.
+    expect(a.ipc.audit([a.created().wc])).toEqual([])
+  })
+
   it('accepts Electron\'s own by identity, not by name: the same name registered later is a finding', () => {
     const a = audited()
     a.real._invokeHandlers.set('IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN', () => {})

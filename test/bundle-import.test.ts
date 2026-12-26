@@ -264,6 +264,18 @@ describeDB('the verify and build stages refuse (B1)', () => {
     expect(r.detail).not.toContain('SECRET-FROM-BUNDLE')
   })
 
+  it('a malformed chained line: verify-failed, the line number named, none of the line quoted', () => {
+    const dir = copyBundle(bundle)
+    const abs = path.join(dir, 'events.jsonl')
+    const lines = fs.readFileSync(abs, 'utf8').split('\n')
+    lines.splice(1, 0, '{"id":"x","note":"SECRET-FROM-BUNDLE" oops}')
+    fs.writeFileSync(abs, lines.join('\n'))
+    const r = refusal(() => importOf(dir))
+    expect(r.reason).toBe('verify-failed')
+    expect(r.detail).toContain('malformed events.jsonl at line 2: not JSON')
+    expect(r.detail).not.toContain('SECRET-FROM-BUNDLE')
+  })
+
   it('a refusal from the build on a logged line keeps its own reason', () => {
     const dir = copyBundle(bundle)
     const abs = path.join(dir, 'events_logged.jsonl')

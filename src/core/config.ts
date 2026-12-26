@@ -512,6 +512,16 @@ export function prepareReadOnlyConfig(projectDir: string): RedLogConfig {
   return loadConfig(projectDir)
 }
 
+/** The config of a bundle view (#315 R5): RedLog's defaults, made here and
+ *  never read from a file, so nothing the bundle says configures anything.
+ *  The engagement id names the view; the view's database handle is read-only,
+ *  so the id is never written to a row. */
+export function viewConfig(viewId: string): RedLogConfig {
+  const config = defaults()
+  config.engagement = { ...config.engagement, id: `view-${viewId}` }
+  return config
+}
+
 /** Whose project a folder is and who writes in it, read the way an open reads
  *  them (Spec 073 FR-039: a restore refuses an engagement already on this
  *  machine, and checks the operator's signing key). Throws like loadConfig. */

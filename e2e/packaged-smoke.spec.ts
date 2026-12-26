@@ -426,6 +426,29 @@ test.describe('packaged app', () => {
         expect(existsSync(join(views, r.id!, 'view-complete.json'))).toBe(true)
       })
 
+      // C3.2(a) PR B2a: open the view, check what runs while it is open, and
+      // close it. The renderer has no path to these channels until the view
+      // screens land (PR B2c), so the step calls the gated handlers in main.
+      await test.step('the view opens read-only: the API serves no project, the hooks find no identity, writes are refused', async () => {
+        const id = readdirSync(join(await app.evaluate(({ app }) => app.getPath('userData')), 'views'))[0]
+        const call = (channel: string, ...args: unknown[]): Promise<unknown> => app.evaluate(async ({ ipcMain }, { channel, args }) => {
+          const handler = (ipcMain as unknown as { _invokeHandlers: Map<string, (e: unknown, ...a: unknown[]) => unknown> })._invokeHandlers.get(channel)
+          return handler ? await handler({ sender: null }, ...args) : 'no handler'
+        }, { channel, args })
+        expect(await call('bundleView:open', id)).toEqual({ ok: true, id })
+        const port = readFileSync(join(rl, 'api-port'), 'utf8').trim()
+        const token = readFileSync(join(rl, 'api-token'), 'utf8').trim()
+        const health = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Authorization: `Bearer ${token}` } })
+        expect(await health.json()).toMatchObject({ ok: true, projectOpen: false })
+        const read = await fetch(`http://127.0.0.1:${port}/api/events`, { headers: { Authorization: `Bearer ${token}` } })
+        expect(read.status).toBe(503)
+        expect(existsSync(join(rl, 'active-identity.json'))).toBe(false)
+        expect(await call('config:save', {})).toEqual({ ok: false, error: 'view-read-only' })
+        expect(await call('bundleView:open', id)).toEqual({ ok: false, error: 'view-read-only' })
+        expect(await call('bundleView:close')).toEqual({ ok: true })
+        expect(await call('bundleView:close')).toEqual({ ok: false })
+      })
+
       await app.close()
 
       await test.step('after a restart the project, events and recording are still there and searchable', async () => {
@@ -454,6 +477,12 @@ test.describe('packaged app', () => {
         // Daily capture repair opens terminal settings, not the first-run guide.
         await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'hooks')
         expect(shellEnd(await events(page), 'echo redlog-ok-builtin')).toBeTruthy()
+      })
+
+      await test.step('opening the view left a capture gap in the project that was open', async () => {
+        const gaps = (await events(page)).filter((e) => e.agentType === 'system' && e.data.subtype === 'capture_gap' && e.data.reason === 'bundle-view')
+        expect(gaps.length).toBe(1)
+        expect(gaps[0].data).toMatchObject({ gap_contract: 1, source: 'app', intentional: true })
       })
     } catch (error) {
       console.error('Packaged smoke failed:', error)
