@@ -44,7 +44,8 @@ test('startup: keyboard create, draft focus, search, narrow layout and restart p
     await expect(page.getByRole('button', { name: 'Filler 1', exact: true })).toHaveCount(0)
     // Enter opens the selected match (the only one here), in the box where the operator typed
     await search.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: Startup Lab is still empty, so every open lands on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     await page.evaluate(() => window.redlog.project.close())
     await page.reload()
     await expect(page.getByRole('searchbox', { name: 'Search projects' })).toHaveValue('')
@@ -59,14 +60,16 @@ test('startup: keyboard create, draft focus, search, narrow layout and restart p
     await page.keyboard.press('Escape')
     await row.focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: Startup Lab is still empty, so every open lands on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     await app.close()
     const restarted = await launchWithTempHome(undefined, { home: tmpHome })
     app = restarted.app
     page = restarted.page
     await expect(page.getByRole('button', { name: 'Startup Lab', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Startup Lab', exact: true }).press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: Startup Lab is still empty, so every open lands on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     const after = await page.evaluate(() => window.redlog.project.list())
     expect(after).toHaveLength(6)
     expect(after.find(p => p.name === 'Startup Lab')?.id).toBe(saved.find(p => p.name === 'Startup Lab')?.id)
