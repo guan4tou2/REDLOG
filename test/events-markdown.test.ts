@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { eventMarkdown, eventsMarkdownFooter, eventsMarkdownHeader, type EventsMarkdownRow } from '../src/core/events-markdown'
 import { rowToMarkdown } from '../src/core/session-markdown'
+import { fenced, utcTime } from '../src/core/markdown-text'
 
 // The events list's row writer (UI v2 C3.4). The end-to-end cases, masking and
 // withholding through `deliver()`, are test/events-markdown-export.test.ts.
@@ -96,5 +97,31 @@ describe('the file around the rows', () => {
     expect(footer).toContain('1 row was withheld and is not in this file (operatorExcluded 1).')
     expect(eventsMarkdownFooter(0, {})).toContain('No events.')
     expect(eventsMarkdownFooter(0, {})).toContain('Nothing was withheld.')
+  })
+})
+
+describe('fences and times (#449 review)', () => {
+  it('shows a bidi or zero-width character inside a fence as its code point, in every writer', () => {
+    const hidden = 'a\u202Eb\u200Bc\u2066d\uFEFFe\u061Cf'
+    const shown = 'a<U+202E>b<U+200B>c<U+2066>d<U+FEFF>e<U+061C>f'
+    expect(fenced(hidden, 'text')).toBe('```text\n' + shown + '\n```\n')
+    const texts = [
+      write(row('marker', '', { title: 't', notes: hidden })),
+      write(row('shell', 'command_end', { command: hidden, exit_code: 0, stdout: hidden })),
+      write(row('agent', 'user_message', { full: hidden }))
+    ]
+    for (const text of texts) {
+      expect(text).toContain(shown)
+      expect(text).not.toMatch(/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/)
+    }
+    // Tabs and line breaks are text, not hidden characters.
+    expect(fenced('a\tb\nc')).toBe('```\na\tb\nc\n```\n')
+  })
+
+  it('writes a time that is not one as `invalid time`', () => {
+    expect(utcTime(1000)).toBe('1970-01-01T00:00:01.000Z')
+    for (const bad of [Number.NaN, 9e15, Number.POSITIVE_INFINITY]) expect(utcTime(bad)).toBe('invalid time')
+    expect(write({ ...row('marker', '', { title: 't' }), timestamp: Number.NaN })).toContain('invalid time, event `e1`')
+    expect(write({ ...row('agent', 'user_message', { full: 'x' }), timestamp: Number.NaN })).toContain('invalid time, event `e1`')
   })
 })

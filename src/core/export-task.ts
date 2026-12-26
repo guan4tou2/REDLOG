@@ -9,7 +9,7 @@ import { loggedTierDigest } from './db/events'
 import { writeApiHar, writeApprovedHar, type ApiHarQuery, type ApiHarWritten, type HarWriteOptions } from './har-export-stream'
 import type { RedLogConfig } from './config'
 import { deliveryBasis } from './delivery/record'
-import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
+import { exportChainHead, writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
 export type ExportTask = (
   | { kind: 'plan'; project: ProjectMeta; request: ExportRequest; splitGroups?: readonly string[] }
@@ -70,6 +70,6 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
   const prepared = approvedDeliverySelection(task.project, task.approvedPlan, task.pluginLiterals)
   const validation = validateExportSources(task.project, task.approvedPlan, task.pluginLiterals, prepared)
   if (!validation.ok) throw new Error(validation.error)
-  writeApprovedHar(artifactPath, task.options, { ...delivery, basis: deliveryBasis({ chainHead, scopeVersion, includeOutOfScope: request.includeOutOfScope }) }, prepared.redact, task.approvedPlan.redactionPreview?.fields)
+  writeApprovedHar(artifactPath, task.options, { ...delivery, basis: deliveryBasis({ chainHead: exportChainHead({ chainHead, request }), scopeVersion, includeOutOfScope: request.includeOutOfScope }) }, prepared.redact, task.approvedPlan.redactionPreview?.fields)
   return { artifactPath }
 }

@@ -1,9 +1,10 @@
 // The #317 rules for writing recorded text into a Markdown export, shared by
-// the session file (session-markdown.ts) and the cleanup list
-// (cleanup-markdown.ts, Spec 081). A single-line field loses its line breaks,
-// control, bidi and invisible characters and goes into inline code no
-// backtick run inside it can end; recorded text is fenced by a fence longer
-// than any run of backticks in it.
+// the session file (session-markdown.ts), the cleanup list
+// (cleanup-markdown.ts, Spec 081) and the events list (events-markdown.ts). A
+// single-line field loses its line breaks, control, bidi and invisible
+// characters and goes into inline code no backtick run inside it can end;
+// recorded text is fenced by a fence longer than any run of backticks in it,
+// with each bidi or invisible character in it shown as its code point.
 
 import { fenceFor } from './transcript-reading'
 
@@ -27,8 +28,23 @@ export function code(value: unknown): string {
   return `${tick}${pad}${text}${pad}${tick}`
 }
 
+/** Bidi controls and zero-width or invisible characters. Inside a fence a
+ *  reader still sees what they do (reorder or hide text) and not that they
+ *  are there, so a fence shows each as its code point. */
+const HIDDEN = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g
+
+/** Recorded text as a fenced block. A bidi or zero-width character in it is
+ *  written as `<U+202E>` and the like, so it can be seen and not obeyed. */
 export function fenced(text: string, info = ''): string {
-  const f = fenceFor(text)
-  return `${f}${info}\n${text}${text.endsWith('\n') ? '' : '\n'}${f}\n`
+  const shown = text.replace(HIDDEN, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
+  const f = fenceFor(shown)
+  return `${f}${info}\n${shown}${shown.endsWith('\n') ? '' : '\n'}${f}\n`
+}
+
+/** A row's time in UTC, or `invalid time` when the row's timestamp is not a
+ *  time: one bad row must not end the export. */
+export function utcTime(ms: number): string {
+  const d = new Date(ms)
+  return Number.isNaN(d.getTime()) ? 'invalid time' : d.toISOString()
 }
 

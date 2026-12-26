@@ -149,3 +149,39 @@ it('refuses a reading with the picked events or a selection, and Markdown of any
     expect(resolved.ok, JSON.stringify(request)).toBe(false)
   }
 })
+
+describe('the security review follow-ups (#449)', () => {
+  it('masks a denylisted word in the project name the heading names', async () => {
+    const named = new Map<string, (_event: unknown, ...input: any[]) => any>()
+    const project = { id: 'eng-1', name: `Acme ${CANARY}`, path: dir, createdAt: 1, lastOpened: 1 }
+    registerDataExportIpc({ handle: (name: string, fn: any) => named.set(name, fn) } as never,
+      { getActiveProject: () => project, getMainWindow: () => null, getCurrentEngagementId: () => project.id, getCurrentOperatorId: () => 'op-1' } as IpcContext)
+    const resolved = await named.get('data:resolveExportPlan')!({}, { format: 'markdown', subset: picked(['m1']) })
+    const executed = await named.get('data:executeExportPlan')!({}, { planId: resolved.plan.id })
+    const text = fs.readFileSync(executed.artifactPath, 'utf8')
+    expect(text).toContain('# Events: `Acme [REDACTED:denylist]`')
+    expect(text).not.toContain(CANARY)
+  })
+
+  it('names no chain head in the delivery record of a subset, in Markdown, JSON and NDJSON alike; the whole project keeps it', async () => {
+    for (const subset of [picked(['c1', 'm1']), selection]) {
+      for (const format of ['markdown', 'json', 'ndjson'] as const) {
+        const { text } = await exportAs(format as 'markdown', subset)
+        const record = format === 'markdown' ? mdRecord(text) : format === 'json' ? jsonRecord(text) : JSON.parse(text.trim().split('\n').at(-1)!)._delivery
+        expect(record.basis, `${format} ${(subset as { kind: string }).kind}`).toBeDefined()
+        expect(record.basis.chainHead, `${format} ${(subset as { kind: string }).kind}`).toBeNull()
+      }
+    }
+    const whole = jsonRecord((await exportAs('json', { kind: 'all' })).text)
+    expect(whole.basis.chainHead).toEqual({ id: expect.any(String), hash: expect.any(String) })
+  })
+
+  it('writes a row whose time is not a time as `invalid time`, and the export goes on', async () => {
+    getDB().transaction(() => {
+      addExportEvent('events', 'bad-time', 9e15, { agentType: 'marker', subtype: '', targetId: 'in.test', data: { _ingest: { target_via: 'explicit' }, title: 'Odd clock' } })
+    })()
+    const { text } = await exportAs('markdown', picked(['bad-time', 'm1']))
+    expect(text).toContain('invalid time, event `bad-time`')
+    expect(eventIds(text).sort()).toEqual(['bad-time', 'm1'])
+  })
+})
