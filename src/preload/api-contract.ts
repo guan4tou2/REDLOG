@@ -787,8 +787,9 @@ export interface CaptureSourceInfo {
    *  write failure. There is no `idle`: how long ago it last recorded is
    *  `lastEventAt`, which is data, not a verdict. */
   state: 'ready' | 'unset' | 'off' | 'error'
-  /** Why the capture failed, while the failure is still live. */
-  lastError?: { at: number; message: string }
+  /** Why the capture failed, while the failure is still live. `kind:
+   *  'paste'`: a pasted screenshot was not saved after its Undo window. */
+  lastError?: { at: number; message: string; kind?: 'paste'; ref?: string; cause?: 'read-only' | 'disk-full' }
   /** `terminal` only (spec 052): terminals that have enrolled and how many of
    *  them are recording. Absent when none have. */
   enrolled?: { total: number; recording: number }
