@@ -108,4 +108,46 @@ describeDB('per-project token isolation', () => {
     expect(api.getApiToken()).toBe(token)
     expect(ops.resolveOperatorByToken(token)).toMatchObject({ id: 'op-2', name: 'Op Two', isPrimary: true })
   })
+  // A restored project's first open (review of #311). The restore leaves token
+  // files out by name; a backup that spells the name another way (`API-TOKEN`
+  // on APFS or NTFS) would still put a file where this reads `api-token`. The
+  // first open after a restore replaces whatever is there, read-only or not,
+  // and later opens keep the token it issued.
+  it('the first open of a restored project replaces a token file the backup brought', () => {
+    const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tokC-'))
+    try {
+      const planted = `rlo1.${'c4'.repeat(24)}`
+      const note = path.join(dirC, 'restored-from.json')
+      fs.writeFileSync(note, JSON.stringify({ restoredAt: 1, apiToken: 'pending' }))
+      fs.writeFileSync(path.join(dirC, 'api-token'), planted, { mode: 0o400 })
+      initDB(dirC); api.onApiProjectOpen()
+      const token = api.getApiToken()
+      expect(token).not.toBe(planted)
+      expect(fs.readFileSync(path.join(dirC, 'api-token'), 'utf8')).toBe(token)
+      expect(readIf(TOKEN_PATH)).toBe(token)
+      expect(ops.resolveOperatorByToken(planted)).toBeNull()
+      expect(JSON.parse(fs.readFileSync(note, 'utf8'))).toEqual({ restoredAt: 1, apiToken: 'issued' })
+
+      initDB(dirC); api.onApiProjectOpen()
+      expect(api.getApiToken()).toBe(token)
+    } finally {
+      try { closeDB() } catch { /* */ }
+      fs.rmSync(dirC, { recursive: true, force: true })
+    }
+  })
+
+  it('a project restored before the note said so, or never restored, keeps its token file', () => {
+    const dirD = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tokD-'))
+    try {
+      fs.writeFileSync(path.join(dirD, 'restored-from.json'), JSON.stringify({ restoredAt: 1 }))
+      initDB(dirD); api.onApiProjectOpen()
+      const token = api.getApiToken()
+      initDB(dirD); api.onApiProjectOpen()
+      expect(api.getApiToken()).toBe(token)
+      expect(JSON.parse(fs.readFileSync(path.join(dirD, 'restored-from.json'), 'utf8'))).toEqual({ restoredAt: 1 })
+    } finally {
+      try { closeDB() } catch { /* */ }
+      fs.rmSync(dirD, { recursive: true, force: true })
+    }
+  })
 })

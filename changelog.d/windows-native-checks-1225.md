@@ -4,7 +4,10 @@
   listed as left out, and so is a copy made by "Recover into a copy…". A
   backup made before this still holds that file; restoring one no longer puts
   the token into the restored project, which gets a new one on its first open.
-  (Spec 073)
+  The name is matched as macOS and Windows match it, without case and without
+  trailing dots or spaces, so `API-TOKEN` is left out too; and the first open
+  after a restore replaces any token file the folder holds instead of reading
+  it. (Spec 073)
 - **A restore on Windows waits for a scanner to let go.** When antivirus or
   the indexer held a file in the restored folder, the restore failed, left a
   `.restore-` folder behind, and with no other project the picker then could

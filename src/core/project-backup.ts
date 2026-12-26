@@ -42,7 +42,31 @@ const EXCLUDED: Record<string, string> = {
  *  backup made before this was so, restored out of one. The first open of a
  *  restored project makes a new token. Only ever at the top of the folder. */
 function isTokenFile(relPath: string): boolean {
-  return relPath === 'api-token' || (relPath.startsWith('.api-token.') && relPath.endsWith('.tmp') && !relPath.includes('/'))
+  if (relPath.includes('/')) return false
+  // APFS and NTFS match names without case, and Windows drops trailing dots
+  // and spaces: `API-TOKEN` or `api-token.` restored there is the file
+  // onApiProjectOpen reads as `api-token`.
+  const name = relPath.toLowerCase().replace(/[. ]+$/, '')
+  return name === 'api-token' || (name.startsWith('.api-token.') && name.endsWith('.tmp'))
+}
+
+/** True when the project was restored and has not been opened since: the
+ *  restore writes `apiToken: 'pending'` into the note it makes (it replaces any
+ *  note the backup carried), and the first open issues a token and marks it
+ *  `issued`. Whatever token file the folder holds then came from the backup,
+ *  under some spelling isTokenFile missed, and is not used. */
+export function restoredTokenPending(projectDir: string): boolean {
+  try {
+    const note = JSON.parse(fs.readFileSync(path.join(projectDir, RESTORED_FROM), 'utf8')) as { apiToken?: unknown }
+    return note.apiToken === 'pending'
+  } catch { return false }
+}
+
+/** The first open of a restored project issued its own token. */
+export function markRestoredTokenIssued(projectDir: string): void {
+  const file = path.join(projectDir, RESTORED_FROM)
+  const note = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+  writePrivateFileAtomic(file, JSON.stringify({ ...note, apiToken: 'issued' }, null, 2) + '\n')
 }
 
 export interface BackupFile { path: string; bytes: number; sha256: string }
@@ -381,7 +405,7 @@ export async function restoreBackup(
       }
     }
     writePrivateFileAtomic(path.join(partial, RESTORED_FROM), JSON.stringify({
-      restoredAt: now, from: path.resolve(backupDir), manifest, signingKey, ...(notRestored.length > 0 ? { notRestored } : {})
+      restoredAt: now, from: path.resolve(backupDir), manifest, signingKey, apiToken: 'pending', ...(notRestored.length > 0 ? { notRestored } : {})
     }, null, 2) + '\n')
     // Every file is still there at its size: nothing removed one under this
     // restore while it copied the rest. Not the note just written above, which

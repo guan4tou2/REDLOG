@@ -194,6 +194,40 @@ sqlite.describe('project backup and restore (FR-038, FR-039)', () => {
     expect(fs.readFileSync(path.join(dir, 'api-token'), 'utf8')).toBe(token)
   })
 
+  // Review of #311: the name check was exact, while APFS and NTFS match names
+  // without case and Windows drops trailing dots and spaces. A backup listing
+  // `API-TOKEN` restored a file onApiProjectOpen read as `api-token`.
+  const isTokenName = (n: string): boolean => n.toLowerCase().replace(/[. ]+$/, '') === 'api-token'
+  for (const name of ['API-TOKEN', 'Api-Token', 'api-token.', 'api-token ']) {
+    sqlite.it(`a restore leaves behind a token the backup lists as ${JSON.stringify(name)}`, async () => {
+      const dir = await made()
+      const token = `rlo1.${crypto.randomBytes(24).toString('hex')}`
+      fs.writeFileSync(path.join(dir, name), token)
+      const manifestPath = path.join(dir, backup.BACKUP_MANIFEST)
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as import('../src/core/project-backup').BackupManifest
+      manifest.files.push({ path: name, bytes: token.length, sha256: sha(path.join(dir, name)) })
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
+
+      pm.deleteProject(project.id)
+      expect(await backup.restoreBackup(dir, restoreDeps())).toMatchObject({ ok: true, files: 3 })
+      expect(fs.readdirSync(project.path).filter(isTokenName)).toEqual([])
+      const note = JSON.parse(fs.readFileSync(path.join(project.path, backup.RESTORED_FROM), 'utf8'))
+      expect(note.notRestored).toEqual([name])
+      expect(note.apiToken).toBe('pending')
+    })
+  }
+
+  sqlite.it('a token file under another case is left out of a backup', async () => {
+    const token = `rlo1.${crypto.randomBytes(24).toString('hex')}`
+    fs.writeFileSync(path.join(project.path, 'Api-Token'), token, { mode: 0o600 })
+    const dir = await made()
+    expect(fs.readdirSync(dir).filter(isTokenName)).toEqual([])
+    const manifest = (backup.readBackupManifest(dir) as { manifest: import('../src/core/project-backup').BackupManifest }).manifest
+    expect(manifest.files.map((f) => f.path).filter(isTokenName)).toEqual([])
+    expect(manifest.excluded.filter((e) => isTokenName(e.path)).map((e) => e.reason)).toEqual(['secret'])
+    expect(manifest.secrets.apiToken).toBe('not-included')
+  })
+
   sqlite.it('refuses before writing when the space is short or unknown, and leaves no partial folder', async () => {
     const short = await backup.backupProject(project.path, project, dest, { appVersion: 't', availableBytes: async () => 1024 })
     expect(short).toMatchObject({ ok: false, reason: 'no-space' })
