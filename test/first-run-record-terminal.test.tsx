@@ -316,7 +316,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     localStorage.removeItem('redlog-day0:p-test')
     const { onNavigate } = draw()
     const footer = await screen.findByTestId('first-run-core-footer')
-    expect(footer.textContent).toContain('尚未驗證的核心擷取會一直標示在儀表板上')
+    expect(footer.textContent).toContain('每張卡片驗證或稍後處理之前，紀錄頁都會顯示這些卡片')
     fireEvent.click(screen.getByTestId('first-run-later'))
     expect(localStorage.getItem('redlog-day0:p-test')).toBe('commands,browser,ai|0|0')
     expect(onNavigate).not.toHaveBeenCalled()

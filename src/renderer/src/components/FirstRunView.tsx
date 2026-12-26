@@ -363,12 +363,6 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
 
       <ScreenRecordingNotice preflight={preflight} />
 
-      {/* C2.1: what this machine already has, each with the flow below or in
-          Settings that sets it up. Read-only, scanned once on open. */}
-      <section data-testid="first-run-environment" aria-labelledby="first-run-environment-title" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad space-y-2 shadow-card">
-        <h2 id="first-run-environment-title" className="text-xs font-semibold text-redlog-text">{t('environmentScan.title')}</h2>
-        <EnvironmentScanList t={t} onOpen={onNavigate} />
-      </section>
 
       <div className="space-y-3">
         <div
@@ -527,6 +521,15 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
           )}
         </div>
       </div>
+
+      {/* C2.1: what this machine already has, each with the flow below or in
+          Settings that sets it up. Read-only, scanned once on open. After the
+          cards: at 800 x 500 and 200% it came first and no card was on the
+          first screen (#397 review). */}
+      <section data-testid="first-run-environment" aria-labelledby="first-run-environment-title" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad space-y-2 shadow-card">
+        <h2 id="first-run-environment-title" className="text-xs font-semibold text-redlog-text">{t('environmentScan.title')}</h2>
+        <EnvironmentScanList t={t} onOpen={onNavigate} />
+      </section>
 
       <div>
         <button

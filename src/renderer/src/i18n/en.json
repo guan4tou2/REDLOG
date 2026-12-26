@@ -856,7 +856,7 @@
   "firstRun.copy": "Copy",
   "firstRun.core.capturedTrustUnproven": "◐ Captured · CA unverified",
   "firstRun.core.later": "Finish later",
-  "firstRun.core.laterWhy": "Core capture that is not verified stays flagged on the Dashboard until it is.",
+  "firstRun.core.laterWhy": "Until each card is verified or put off, the Feed shows these cards.",
   "firstRun.core.pending": "○ Not verified",
   "firstRun.core.ready": "✓ Core capture is ready",
   "firstRun.core.verified": "✓ Verified",

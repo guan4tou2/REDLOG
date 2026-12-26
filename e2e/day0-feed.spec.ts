@@ -97,6 +97,8 @@ for (const locale of ['en', 'zh-TW'] as const) {
         // page's vertical room at this size is the shell's (#360), not the cards'.
         expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        // The cards come before the inventory: the first one is on the first screen.
+        await expect(page.getByTestId('day0-commands')).toBeInViewport()
         await shot(`${locale}-800x500-200.png`)
       } finally {
         await win.evaluate((w) => w.webContents.setZoomFactor(1))

@@ -141,8 +141,8 @@ describe('UI copy: no redundant descriptions', () => {
           // Exact equality after trailing punctuation, not a prefix match.
           //
           // A prefix rule was tried first and flagged
-          // `firstRun.core.laterWhy` ("Core capture that is not verified stays
-          // flagged…") because it opens with the heading's words. That sentence
+          // `firstRun.core.laterWhy` (then "Core capture that is not verified
+          // stays flagged…") because it opened with the heading's words. That sentence
           // says something the heading cannot, and a gate that fails on it is a
           // gate someone turns off. Only a hint that carries no information
           // beyond its label is caught here; judging whether prose is *worth*
