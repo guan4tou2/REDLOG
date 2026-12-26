@@ -931,6 +931,42 @@ export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEve
   return row ? rowToEvent({ ...row, tier: 'chained' }) : null
 }
 
+/** The command rows (start, end, output) of one recording, in both tiers, up
+ *  to `untilMs`: those that name `recordingId`, and those of its pane
+ *  (`terminalId`) inside the recording's time (`fromMs` to `toMs`) whatever
+ *  recording they name, or none. Whatever wrote them: replay asks deliver()
+ *  about each, and a forged row can only make it refuse more (#328). */
+export function queryCommandRowsOfRecording(
+  recording: { recordingId: string; terminalId: string; fromMs: number; toMs: number }, untilMs: number
+): RedLogEvent[] {
+  const ids: string[] = []
+  for (const k of ['shell:command_start', 'shell:command_end', 'shell:command_output'] as const) { const id = exactKind(k)?.id; if (id) ids.push(id) }
+  if (ids.length !== 3) throw new Error('command kinds missing from the registry')
+  const agent = ids[0].slice(0, ids[0].indexOf(':'))
+  const [start, end, output] = ids.map(id => id.slice(id.indexOf(':') + 1))
+  const where = `WHERE agent_type = ? AND (subtype = ? OR subtype = ? OR subtype = ?) AND timestamp <= ?
+      AND (json_extract(data, '$.recordingId') = ?
+        OR (json_extract(data, '$.terminalId') = ? AND timestamp >= ? AND timestamp <= ?))`
+  const args = [agent, start, end, output, untilMs, recording.recordingId, recording.terminalId, recording.fromMs, recording.toMs]
+  const db = getReadonlyDB()
+  const chained = db.prepare(`SELECT *, rowid AS _row FROM events ${where}`).all(...args) as Array<Record<string, unknown>>
+  const logged = db.prepare(`SELECT *, rowid AS _row FROM events_logged ${where}`).all(...args) as Array<Record<string, unknown>>
+  return [...chained.map(row => rowToEvent({ ...row, tier: 'chained' })), ...logged.map(row => rowToEvent({ ...row, tier: 'logged' }))]
+}
+
+/** The in-process session_end of a recording, or null while it is live. */
+export function queryBuiltinTerminalSessionEnd(recordingId: string): RedLogEvent | null {
+  const id = exactKind('shell:session_end')?.id
+  if (!id) return null
+  const cut = id.indexOf(':')
+  const row = getReadonlyDB().prepare(`SELECT * FROM events
+    WHERE agent_type = ? AND subtype = ?
+      AND ${builtinTerminalRecordingSql()}
+      AND json_extract(data, '$.recordingId') = ?
+    ORDER BY rowid DESC LIMIT 1`).get(id.slice(0, cut), id.slice(cut + 1), recordingId) as Record<string, unknown> | undefined
+  return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
 /** The time of the command end stored last before `beforeRow` in one
  *  built-in terminal recording, after its start at `afterRow` (#328): where a
  *  replay read by time must begin, so it never takes in the command before. */

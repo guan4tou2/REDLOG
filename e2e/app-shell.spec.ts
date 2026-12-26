@@ -133,6 +133,39 @@ test.describe.serial('view-reachability', () => {
   // So this spec never touches the palette. It asserts, per view, that a visible
   // control exists and that pressing it lands there. A view that can only be
   // reached by typing its name is not reachable.
+  test('the top row gives way when the OS buttons\' room grows without a resize (caption-controls on Linux CI)', async () => {
+    // CI's caption-controls failed intermittently at 800x600 and zoom 0.9:
+    // Settings drawn under the window buttons with the inset already right.
+    // The inset (--wco-inset-right) is published a frame or two after a
+    // resize. It changes only the right group's padding, which a content-box
+    // ResizeObserver does not see, so the row kept its step. Emulated here
+    // with the inset alone, on any OS.
+    try {
+      await resizeMainWindow(app, 800, 600)
+      await page.evaluate(() => document.body.style.setProperty('--app-zoom', '0.9'))
+      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
+      const clear = () => page.getByTestId('titlebar').evaluate((bar) => {
+        const group = bar.lastElementChild as HTMLElement
+        const r = group.getBoundingClientRect()
+        const scale = group.offsetWidth > 0 ? r.width / group.offsetWidth : 1
+        const contentRight = r.right - (parseFloat(getComputedStyle(group).paddingRight) || 0) * scale
+        const last = group.lastElementChild!.getBoundingClientRect().right
+        return last <= contentRight + 1 && bar.scrollWidth <= bar.clientWidth + 1
+      })
+      await expect.poll(clear).toBe(true)
+      await page.evaluate(() => {
+        const style = document.createElement('style')
+        style.id = 'wco-late'
+        style.textContent = ':root { --wco-inset-right: 180px !important }'
+        document.head.appendChild(style)
+      })
+      await expect.poll(clear, { timeout: 2_000 }).toBe(true)
+    } finally {
+      await page.evaluate(() => { document.getElementById('wco-late')?.remove(); document.body.style.removeProperty('--app-zoom') })
+      await resizeMainWindow(app, ...initialSize)
+    }
+  })
+
   test('the three views, Targets\' pages, the overview and the terminal each have a visible control', async () => {
     for (const view of ['search', 'timeline', 'targets', 'http_history', 'evidence']) {
       const button = page.locator(`[data-view-btn="${view}"]:visible`).first()
