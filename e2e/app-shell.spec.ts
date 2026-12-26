@@ -219,8 +219,13 @@ test.describe.serial('view-reachability', () => {
   })
 
   test('the three views, Targets\' pages, the overview and the terminal each have a visible control', async () => {
+    // UI v2 PR 3a: HTTP and Evidence are All targets' two tabs in the Targets view.
+    const control = (view: string): ReturnType<Page['locator']> => view === 'http_history'
+      ? page.locator('#targets-detail-tab-http:visible')
+      : view === 'evidence' ? page.locator('#targets-detail-tab-facts:visible')
+        : page.locator(`[data-view-btn="${view}"]:visible`).first()
     for (const view of ['search', 'timeline', 'targets', 'http_history', 'evidence']) {
-      const button = page.locator(`[data-view-btn="${view}"]:visible`).first()
+      const button = control(view)
       await expect(button, `${view} has no control on screen`).toBeVisible()
       await button.click()
       await expect(viewRoot()).toHaveAttribute('data-view', view)

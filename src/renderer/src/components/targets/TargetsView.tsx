@@ -184,7 +184,10 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
             <TabBar<TargetsTab> label={t('shell.targets')} idPrefix="targets-detail-tab" className="border-b border-redlog-border"
               selected={tab} onSelect={chooseTab} tabs={tabs.map((id) => ({ id, label: t(TAB_LABEL[id]) }))} />
           </div>}
-          <div className="min-h-0 flex-1">
+          {/* Scrolls when a short window leaves the content less room than its
+              headers need (800x500 with the terminal drawer open; 200% zoom):
+              the evidence tabs and the HTTP empty state stay reachable. */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
             {row === 'observations' && <ScopeStatus onOpenInTimeline={onOpenInTimeline} onOpenSettings={onOpenScopeSettings} />}
             {row === 'target' && <div ref={setActivityEl} hidden={tab !== 'activity'} className={`h-full overflow-auto p-pad ${SCROLL_GUTTER}`} />}
             {tab === 'http' && renderHttp(detailActive)}

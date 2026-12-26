@@ -120,20 +120,23 @@ test('layout leftovers: activity rows at 800x500, ruler end labels, targets rule
     await expect(page.getByTestId('targets-search')).toBeVisible()
     await page.waitForTimeout(800)
     const edges = await page.evaluate(() => {
+      // The strip's content and the list's content end at one right edge: the
+      // list keeps a scrollbar gutter, the strip an empty one (HEADER_GUTTER).
       const strip = document.querySelector('[data-testid="scope-context"]') as HTMLElement
       const master = document.querySelector('[data-testid="targets-master"]') as HTMLElement
+      const rows = document.querySelector('[data-testid="targets-fixed-rows"]') as HTMLElement
       const before = strip.getBoundingClientRect().top
       master.scrollTop = master.scrollHeight
       return {
         strip: strip.getBoundingClientRect().right,
-        master: master.getBoundingClientRect().right,
+        list: rows.getBoundingClientRect().right,
         stripMoved: strip.getBoundingClientRect().top - before,
         overflows: master.scrollHeight > master.clientHeight
       }
     })
     expect(edges.overflows, 'the targets list must overflow for this check to mean anything').toBe(true)
     expect(edges.stripMoved, 'the rules strip stays put while the list scrolls').toBe(0)
-    expect(Math.abs(edges.strip - edges.master), `strip right ${edges.strip} vs list right ${edges.master}`).toBeLessThanOrEqual(1)
+    expect(Math.abs(edges.strip - edges.list), `strip right ${edges.strip} vs list right ${edges.list}`).toBeLessThanOrEqual(1)
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
