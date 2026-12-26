@@ -1127,7 +1127,9 @@ function rowEnd(text: string, from: number, level: number): number {
       const run = j - i
       if (text[j] === '"' && closingQuoteRun(run, level)) return i
       if ((text[j] === 'n' || text[j] === 'r') && escapedBreakRun(run, level)) return i
-      i = j
+      // The character after the run is escaped (`\"` in a cell): it is cell
+      // text, not a quote with no backslash before it.
+      i = text[j] === '"' ? j + 1 : j
       continue
     }
     i++
@@ -1180,9 +1182,10 @@ function tableCells(text: string, start: number, end: number): Array<{ start: nu
  *  columns, and the next row that is not a rule holds the values: the cell
  *  under `SecretAccessKey` or `SessionToken` goes. Cells are matched by their
  *  place among the bars, empty cells included; a value row with other borders
- *  is matched by column. A blank row, or one with no bar, ends the table. A
- *  row of two cells that starts with the name and whose other cell is one
- *  token of 16 or more characters is a key and its value: that cell goes.
+ *  is matched by column. Blank and rule rows are stepped over; a row with no
+ *  bar ends the table. A row of two cells keyed `SecretAccessKey`,
+ *  `SessionToken` or `AccessKeyId` is a key and its value: the value goes,
+ *  whatever its length, unless it is a column name.
  *  Rows end at real and escaped line breaks, CRLF counted once. Each row is
  *  read as a header once, and as the value row of at most the four rows
  *  before it. */
@@ -1244,10 +1247,13 @@ function awsTableSpans(text: string, out: Span[]): void {
         for (const k of named) take(values[k])
       } else {
         // A row with other borders: the value cell is the one under the
-        // header cell's first column.
+        // header cell's first column. Both lists run left to right, so one
+        // pointer walks the value cells once for all the named columns.
+        let p = 0
         for (const k of named) {
           const column = cells[k].start - start
-          take(values.find((c) => c.start - next <= column && column < c.end - next + 1))
+          while (p < values.length && values[p].end - next + 1 <= column) p++
+          if (p < values.length && values[p].start - next <= column) take(values[p])
         }
       }
       break
@@ -1461,7 +1467,7 @@ function builtInRulesDescription(): string {
     detector: credentialRulesDescription(),
     // Behaviour that lives in code rather than in a pattern above: each tag
     // changes the policy version when it is added.
-    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1', 'escape-level-pop-1', 'hex-pot-json-label-1', 'hex-pot-real-tab-1', 'escape-parity-1', 'aws-ini-quoted-2', 'aws-table-rows-4', 'hex-pot-listing-labels-3']
+    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1', 'escape-level-pop-1', 'hex-pot-json-label-1', 'hex-pot-real-tab-1', 'escape-parity-1', 'aws-ini-quoted-2', 'aws-table-rows-5', 'hex-pot-listing-labels-3']
   })
 }
 

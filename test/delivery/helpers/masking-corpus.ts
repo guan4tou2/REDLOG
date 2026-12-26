@@ -256,6 +256,8 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'aws-table-short-value', input: `| ${nm('Secret', 'AccessKey')} | Zq7shortval0001 |`, expected: `| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |`, secrets: ['Zq7shortval0001'] },
   { id: 'aws-table-value-with-blanks', input: `| ${nm('Secret', 'AccessKey')} | Zq7 short val |`, expected: `| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |`, secrets: ['Zq7 short val'] },
   { id: 'aws-table-json-session-short', input: `{"o":"| ${nm('Session', 'Token')} | TKshortval |"}`, expected: `{"o":"| ${nm('Session', 'Token')} | [REDACTED:named] |"}`, secrets: ['TKshortval'] },
+  // An escaped quote in an earlier cell of a table in a JSON string.
+  { id: 'aws-table-json-escaped-quote-cell', input: `{"o":"| AccessKeyId | Note | ${nm('Secret', 'AccessKey')} |\\n| AKIDEXAMPLE01 | say \\"hi\\" | ${ASK} |"}`, expected: `{"o":"| AccessKeyId | Note | ${nm('Secret', 'AccessKey')} |\\n| AKIDEXAMPLE01 | say \\"hi\\" | [REDACTED:named] |"}`, secrets: [ASK] },
   // A blank row between the header and the values.
   { id: 'aws-table-blank-row', input: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\n| AKIDEXAMPLE01 | ${ASK} |`, expected: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\n| AKIDEXAMPLE01 | [REDACTED:named] |`, secrets: [ASK] },
   // A doc table: the description of a secret column goes (when unsure, mask),

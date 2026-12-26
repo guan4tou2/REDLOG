@@ -835,7 +835,9 @@ describe('redactForDelivery: policyVersion', () => {
     // File-hash labels as listings only before a path of two or more segments
     // (or a known root), key-and-value rows for any value of a known key, blank
     // rows stepped over, column names not taken as values: 2a8fe1e94d92 -> d274e979a67e.
-    expect(policyOf().policyVersion).toBe('d274e979a67e')
+    // An escaped quote in a JSON-string table cell is cell text, and value
+    // cells under named columns are walked once: d274e979a67e -> 7af122d0e3f5.
+    expect(policyOf().policyVersion).toBe('7af122d0e3f5')
   })
 })
 
@@ -1585,7 +1587,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('d274e979a67e')
+    expect(big.policyVersion).toBe('7af122d0e3f5')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 

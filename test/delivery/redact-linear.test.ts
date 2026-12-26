@@ -169,7 +169,33 @@ describe('an AWS CLI table is read once per row', () => {
     ['header rows with value rows', '| AccessKeyId | SecretAccessKey |\n| a | b |\n'],
     ['header and value rows with quoted cells', '| "Note" | SecretAccessKey |\n| say "hi" | b |\n'],
     ['header rows in a JSON string with escaped quotes', '| \\"Note\\" | SecretAccessKey |\\n'],
-    ['double rule rows', '║ SecretAccessKey ║ x ║\n╠══╬══╣\n']
+    ['double rule rows', '║ SecretAccessKey ║ x ║\n╠══╬══╣\n'],
+    ['header rows with blank rows', '| SessionToken | a |\n\n\n'],
+    ['key-and-value rows', '| SecretAccessKey | v |\n| AccessKeyId | w |\n'],
+    ['JSON-string rows with escaped quotes in value cells', '| SecretAccessKey |\\n| \\"x\\" |\\n'],
+    ['JSON strings closed before a column name', '{"a":"| SecretAccessKey"} SecretAccessKey" ']
+  ] as const) {
+    it(`1 MiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
+      const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
+      const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
+      const t0 = performance.now()
+      redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+      const ms = performance.now() - t0
+      expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+    }, 120_000)
+  }
+})
+
+// The other scans of the masking series (string levels, quoted AWS values,
+// cracked-hash columns and listings, percent-decoded URL runs), 1 MiB each.
+describe('each masking scan is linear at 1 MiB', () => {
+  for (const [name, unit] of [
+    ['nested JSON strings', '{"a":"{\\"b\\":\\"{\\\\\\"c\\\\\\":'],
+    ['quoted AWS values after = ', 'aws_secret_access_key= \\"v\\" '],
+    ['cracked-hash lines after blanks and tabs', `md5 \t \t${HEX32}:a\n`],
+    ['hash listings with path segments', `{"md5":"${HEX32}:./a/b"} `],
+    ['hash keys with one-segment paths', `{"id":"${HEX32}:/x"} `],
+    ['percent-encoded URL runs', 'https://example.com/?q=%25%34%31%25 ']
   ] as const) {
     it(`1 MiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
       const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
@@ -195,6 +221,8 @@ describe('one huge cell is read once', () => {
     ['a column name, a backslash run and a quote', `| SecretAccessKey ${'\\'.repeat(N)}x`],
     ['a header and a rule row of blanks and bars', `| SecretAccessKey | x |\n${' ─'.repeat(N / 2)}x`],
     ['a JSON key with a backslash run before 32 hex', `{"md5${'\\'.repeat(N)}":"${HEX32}:a`],
+    ['many named columns over a row with other borders', `${'| SecretAccessKey '.repeat(N / 18)}|\n${'| x '.repeat(N / 18 + 5)}`],
+    ['many escaped quotes in a JSON-string value row', `{"o":"| SecretAccessKey | x |\\n| ${'\\"'.repeat(N / 2)} |"}`],
     ['tabs and escaped tabs before 32 hex', `md5${'\t\\t'.repeat(N / 3)}${HEX32}:a`]
   ] as const) {
     it(`1 MiB: ${name} finishes within ${BOUND_MS / 1000} s`, () => {
