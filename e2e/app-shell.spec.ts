@@ -22,7 +22,8 @@ const resetShared = (): Promise<void> => resetSharedApp(app, page, initialSize)
 
 test.beforeAll(async () => {
   test.setTimeout(60_000)
-  const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's keyboard shortcuts, which need OS focus (CI run 51894019574). e2e/README.md lists the specs that do this.
+  const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP, { show: '1' })
   app = launched.app
   page = launched.page
   tmpHome = launched.tmpHome
