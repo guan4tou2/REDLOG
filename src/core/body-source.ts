@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { getProjectDir } from './db/index'
+import { getProjectDir, viewFiles } from './db/index'
+import type { ViewFiles } from './bundle-import/resolver'
 import type { BodyRef } from './http-body-store'
 import type { ContentUnavailable } from './content-contract'
 export class ContentAccessError extends Error {
@@ -46,14 +47,22 @@ export function withInlineBase64<T>(encoded:string,use:(source:ByteSource)=>T):T
 }
 /** Fixed, content-addressed sidecars only. Never follow an Event-supplied link
 * outside its body store, and never let cached text stand in for changed bytes. */
-export function withVerifiedBody<T>(ref: BodyRef, use: (source: ByteSource) => T, projectDir = getProjectDir()): T {
+export function withVerifiedBody<T>(ref: BodyRef, use: (source: ByteSource) => T, dir?: string): T {
+  const files = viewFiles()
+  if (files) return withViewFile(files, ref?.sha256, null, use)
+  const projectDir = dir ?? getProjectDir()
   if (!ref || !/^[a-f0-9]{64}$/.test(ref.sha256) || ref.file !== ref.sha256 + '.body' || !Number.isSafeInteger(ref.size) || ref.size < 0)
     throw new ContentAccessError('denied', 'Invalid stored body reference')
   return withVerifiedFile(path.join(projectDir, 'http-bodies', ref.file), ref, false, use)
 }
 
-export function withVerifiedSavedFile<T>(ref: SavedFileRef, use: (source: ByteSource) => T, projectDir = getProjectDir()): T {
+export function withVerifiedSavedFile<T>(ref: SavedFileRef, use: (source: ByteSource) => T, dir?: string): T {
   if(ref.pending)throw new ContentAccessError('not-captured','A confirmed saved prefix is not available yet')
+  const files = viewFiles()
+  // A transcript's row names the hash of a confirmed prefix: in a view only a
+  // listed file of exactly that hash and size is read, never a prefix of another.
+  if (files) return withViewFile(files, ref.sha256, ref.size, use)
+  const projectDir = dir ?? getProjectDir()
   const folder = ref.field === 'artifact' ? 'artifacts' : 'agent-transcripts'
   const file = path.resolve(projectDir, ref.file), directory = path.resolve(projectDir, folder)
   if (typeof ref.file !== 'string' || path.dirname(file) !== directory || !/^[a-f0-9]{64}$/.test(ref.sha256)
@@ -61,6 +70,17 @@ export function withVerifiedSavedFile<T>(ref: SavedFileRef, use: (source: ByteSo
     throw new ContentAccessError('denied', 'Invalid saved evidence reference')
   return withVerifiedFile(file, ref, ref.field === 'ai_raw', use)
 }
+
+/** In a bundle view (#315 B3): the listed file with this SHA-256 (and, when
+ *  given, this size), read and checked as a live sidecar is; the row's own
+ *  file name or path is never used. */
+function withViewFile<T>(files: ViewFiles, sha256: unknown, size: number | null, use: (source: ByteSource) => T): T {
+  const entry = files.entry(sha256)
+  if (!entry || (size !== null && entry.bytes !== size)) throw new ContentAccessError('missing', NOT_IN_BUNDLE)
+  return withVerifiedFile(entry.abs, { sha256: entry.sha256, size: entry.bytes }, false, use)
+}
+/** What a view answers for a ref its manifest does not list. */
+export const NOT_IN_BUNDLE = 'Not in this bundle'
 
 function withVerifiedFile<T>(file: string, ref: {sha256:string;size:number}, prefix: boolean, use: (source: ByteSource) => T): T {
   let fd: number | undefined

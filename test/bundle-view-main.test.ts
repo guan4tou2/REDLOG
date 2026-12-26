@@ -50,7 +50,7 @@ describe('a bundle view in main', () => {
   it('redlog-screenshot:// asks the view\'s resolver before any project folder', () => {
     const at = index.indexOf("protocol.handle('redlog-screenshot'")
     const handler = index.slice(at, index.indexOf('screenshotRequestFile(req.url', at))
-    expect(handler).toContain('viewScreenshotResponse(req.url, (sha) => resolveViewFile(view.dir, sha')
+    expect(handler).toContain('await viewScreenshotResponse(req.url, (sha) => files ? files.read(sha, VIEW_SCREENSHOT_MAX_BYTES)')
   })
 
   it('startReadOnlyProject starts nothing that captures, serves the API, spools or loads plugins', () => {
@@ -65,7 +65,9 @@ describe('a bundle view in main', () => {
   })
 
   it('a view opens with the config RedLog makes, not one read from its folder', () => {
-    expect(index).toMatch(/startView: \(meta, dir, id\) => \{ startReadOnlyProject\(meta, dir, \{\}, viewConfig\(id\)\) \}/)
+    expect(index).toMatch(/startView: \(meta, dir, _id, opened\) => \{ startReadOnlyProject\(meta, dir, \{\}, viewConfig\(opened\.engagementId\), opened\.files\) \}/)
+    // The view's files reach the database session, which every content reader asks.
+    expect(body('startReadOnlyProject')).toContain('openArchivedProjectDB(projectDir, config.engagement.id, { ...options, viewFiles: files })')
     expect(body('startReadOnlyProject')).toMatch(/const config = made \?\? prepareReadOnlyConfig\(projectDir\)/)
   })
 

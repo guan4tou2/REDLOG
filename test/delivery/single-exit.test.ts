@@ -262,10 +262,10 @@ const BARREL = 'src/core/db/events.ts'
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
     reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB', 'openArchivedProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'ensureOperatorKeys', 'initDB', 'closeDB', 'getProjectDir']
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'ensureOperatorKeys', 'initDB', 'closeDB', 'getProjectDir', 'viewFiles']
   },
   'src/core/http-body-store.ts': {
-    reads: ['readBody', 'readBodyForDelivery'],
+    reads: ['readBody', 'readBodyForDelivery', 'readViewBody'],
     notReads: ['BODY_REF_FIELDS', 'resetBodiesDirCache', 'storeBody', 'shouldExternalize', 'extractTextToSidecar', 'extractBodyToSidecar']
   },
   'src/core/db/event-write.ts': {
@@ -524,6 +524,14 @@ const READERS: Record<string, ReaderEntry> = {
   'src/core/bundle-import/build.ts': {
     role: 'integrity',
     why: 'C3.2(a): reads back the rows it just built into a bundle view\'s own database, to prove they reproduce the verified bundle files byte for byte; never a project\'s database, and hands nothing out'
+  },
+  'src/main/ipc/bundle-view.ts': {
+    role: 'operator',
+    why: 'C3.2(a) B2b: reads the open bundle view\'s own stub and flagged-value tables for its Feed and Timeline marks; read-only, and no row content'
+  },
+  'src/core/bundle-import/view-engagement.ts': {
+    role: 'integrity',
+    why: 'C3.2(a) B2b: reads the distinct engagement ids of a bundle view\'s own read-only database, to open the view as the one engagement its rows carry; no row content, and hands out only that id'
   },
   'src/core/signing-key-change.ts': {
     role: 'integrity',
@@ -1416,6 +1424,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'config:get': 'no-event-content:the loaded config, not the record',
   'bundleView:cancel': 'no-event-content:stops the running bundle import; the response is whether one was running',
   'bundleView:close': 'no-event-content:closes the open bundle view; the response is whether one was open, or a fixed error and an errno-style code',
+  'bundleView:inexact': 'no-event-content:the ids of the given rows that hold an integer beyond 2^53 or a lone surrogate, with those two fixed reasons; read from the open view\'s own tables',
+  'bundleView:withheld': 'no-event-content:the open view\'s stubs: line, sanitized id, the row before and the exporter\'s sanitized reason; no row content',
   'bundleView:open': 'no-event-content:opens a finished bundle view by its id; the response is the id, or a fixed error, an errno-style code and the gate audit\'s sanitized problem lines',
   'bundleView:pickAndImport': 'no-event-content:a folder chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
   'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
@@ -1548,6 +1558,9 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  stale when its block names no primitive, when the channel is `operator` or
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
+  // C3.2(a) B2b: a bundle view's own tables, which the import wrote.
+  'bundleView:inexact': 'reads the open view\'s bundle_inexact and bundle_lines tables through getReadonlyDB (inexactRows); the response is, for the given row ids, one of two fixed reason names each, no rows',
+  'bundleView:withheld': 'reads the open view\'s bundle_lines and bundle_stubs tables through getReadonlyDB (withheldStubs); the response is each stub\'s line, id, the id before it and the exporter\'s sanitized reason, no row content',
   // A count, a boolean, an id list or a span taken from the stores.
   'events:cleanupTodoIds': 'reads the event tables (cleanupTodoIds); the response is the ids, among those named, of cleanup to-dos, no rows',
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',

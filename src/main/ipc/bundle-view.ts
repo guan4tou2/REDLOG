@@ -14,19 +14,25 @@
 //                             a view (close it first).
 //   bundleView:close          closes the open view; the one write-free way
 //                             out of a view, so allowed in one.
+//   bundleView:withheld       (B2b) the view's stubs: what the exporter
+//                             withheld, at its position. [] outside a view.
+//   bundleView:inexact        (B2b) which of the given rows hold a value
+//                             accepted on purpose (B1). {} outside a view.
 
 import { dialog, type BrowserWindow } from 'electron'
 import type { GatedIpc } from './gate'
 import type { BundleImporter, BundleImportOutcome } from '../services/bundle-import-service'
 import type { ImportProgress } from '../../core/bundle-import/import'
 import type { BundleViewSession, ViewCloseResult, ViewOpenResult } from '../services/bundle-view-session'
+import { getReadonlyDB, viewFiles } from '../../core/db/index'
+import { inexactRows, withheldStubs } from '../../core/bundle-import/view-marks'
 
 export type BundleImportResult = BundleImportOutcome | { ok: false; error: 'busy' | 'not-picked' }
 
 export interface BundleViewIpcDeps {
   getMainWindow: () => BrowserWindow | null
   importer: BundleImporter
-  session: BundleViewSession
+  session: Pick<BundleViewSession<unknown>, 'open' | 'close'>
   /** Test seam: the folder dialog. */
   pickFolder?: (win: BrowserWindow | null) => Promise<string | null>
 }
@@ -58,4 +64,6 @@ export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): v
   ipc.handle('bundleView:cancel', async () => ({ ok: await deps.importer.cancel() }))
   ipc.handle('bundleView:open', (_event, id: unknown): ViewOpenResult => deps.session.open(id))
   ipc.handle('bundleView:close', (): ViewCloseResult => deps.session.close())
+  ipc.handle('bundleView:withheld', () => viewFiles() ? withheldStubs(getReadonlyDB()) : { stubs: [], total: 0 })
+  ipc.handle('bundleView:inexact', (_event, ids: unknown) => viewFiles() ? inexactRows(getReadonlyDB(), ids) : {})
 }

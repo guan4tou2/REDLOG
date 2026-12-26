@@ -30,14 +30,20 @@ import { isViewId, VIEW_COMPLETE } from '../../core/bundle-import/import'
 import { bundleText } from '../../core/bundle-import/sanitize'
 import { gapErrorCode } from '../../core/gap-contract'
 
-export type ViewOpenError = 'not-found' | 'busy' | 'gate' | 'gap-failed' | 'open-failed'
+export type ViewOpenError = 'not-found' | 'busy' | 'gate' | 'gap-failed' | 'open-failed' | 'mixed-engagements'
 export type ViewOpenResult = { ok: true; id: string } | { ok: false; error: ViewOpenError; code?: string; problems?: string[] }
 export type ViewCloseResult = { ok: true } | { ok: false; error?: 'close-failed'; code?: string }
 
 export interface OpenViewState { id: string; dir: string; projectDir: string }
 
-export interface ViewSessionDeps {
+/** What a view opens with, read from its verified copy before anything stops. */
+export type ViewInspection<F> = { ok: true; files: F; engagementId: string } | { ok: false; error: 'not-found' | 'mixed-engagements'; problems?: string[] }
+
+export interface ViewSessionDeps<F = unknown> {
   viewsRoot: string
+  /** The view's files and the engagement it opens as (B2b): ViewFiles.open
+   *  and viewEngagement. Runs before the audit, so a refusal stops nothing. */
+  inspect: (view: OpenViewState) => ViewInspection<F>
   /** The gate's audit of every webContents (gate.canEnterView(allContents())). */
   canEnterView: () => { ok: true } | { ok: false; problems: string[] }
   /** An import is running: a view does not open under it. */
@@ -49,8 +55,9 @@ export interface ViewSessionDeps {
   /** Write the live project's chained capture gap; throws when it is not written. */
   writeLiveGap: () => void
   stopProject: () => void
-  /** startReadOnlyProject with the meta and config made here. */
-  startView: (meta: ProjectMeta, projectDir: string, viewId: string) => void
+  /** startReadOnlyProject with the meta made here, the config made for the
+   *  engagement `inspect` found, and the view's files. */
+  startView: (meta: ProjectMeta, projectDir: string, viewId: string, opened: { files: F; engagementId: string }) => void
   /** After every switch (the tray menu reads the mode). */
   afterSwitch?: () => void
   log?: (line: string) => void
@@ -59,10 +66,10 @@ export interface ViewSessionDeps {
 /** Problem lines shown to the operator: sanitized and capped (gap 5). */
 const MAX_PROBLEMS = 200
 
-export class BundleViewSession {
+export class BundleViewSession<F = unknown> {
   private open_: OpenViewState | null = null
 
-  constructor(private readonly deps: ViewSessionDeps) {}
+  constructor(private readonly deps: ViewSessionDeps<F>) {}
 
   /** The gate's mode: 'view' from the moment a view starts opening until it is closed. */
   mode(): IpcMode { return this.open_ ? 'view' : 'live' }
@@ -90,6 +97,11 @@ export class BundleViewSession {
     if (this.deps.importBusy()) return { ok: false, error: 'busy' }
     const view = this.find(id)
     if (!view) return { ok: false, error: 'not-found' }
+    let inspected: ViewInspection<F>
+    try { inspected = this.deps.inspect(view) } catch (e) { return this.failed(e) }
+    if (!inspected.ok) {
+      return { ok: false, error: inspected.error, ...(inspected.problems ? { problems: inspected.problems.slice(0, MAX_PROBLEMS).map((p) => bundleText(p)) } : {}) }
+    }
     const entry = this.deps.canEnterView()
     if (!entry.ok) return { ok: false, error: 'gate', problems: entry.problems.slice(0, MAX_PROBLEMS).map((p) => bundleText(p)) }
     const live = this.deps.liveProject()
@@ -105,7 +117,7 @@ export class BundleViewSession {
     }
     this.open_ = view
     try {
-      this.deps.startView(viewMeta(view), view.projectDir, view.id)
+      this.deps.startView(viewMeta(view), view.projectDir, view.id, { files: inspected.files, engagementId: inspected.engagementId })
     } catch (e) {
       try { this.deps.stopProject() } catch { /* startReadOnlyProject has rolled back */ }
       this.open_ = null

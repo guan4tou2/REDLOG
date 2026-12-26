@@ -31,8 +31,8 @@ export const VIEW_SCREENSHOT_MAX_BYTES = 64 * 1024 ** 2
  *  image the view's resolver finds by that SHA-256 among the verified
  *  manifest's files, and nothing else. No name from the request or from a row
  *  is joined to a directory. Only PNG and JPEG bytes are served. */
-export function viewScreenshotResponse(requestUrl: string, resolve: (sha256: string) => Buffer | null):
-  { body: Buffer; type: 'image/png' | 'image/jpeg' } | { status: 400 | 404 } {
+export async function viewScreenshotResponse(requestUrl: string, resolve: (sha256: string) => Promise<Buffer | null>):
+  Promise<{ body: Buffer; type: 'image/png' | 'image/jpeg' } | { status: 400 | 404 }> {
   let name: string
   try {
     const url = new URL(requestUrl)
@@ -40,7 +40,7 @@ export function viewScreenshotResponse(requestUrl: string, resolve: (sha256: str
     name = (segments[segments.length - 1] || decodeURIComponent(url.hostname || '')).toLowerCase()
   } catch { return { status: 400 } }
   if (!SHA256.test(name)) return { status: 404 }
-  const body = resolve(name)
+  const body = await resolve(name)
   if (!body) return { status: 404 }
   if (body.length >= 8 && body.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { body, type: 'image/png' }
   if (body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff) return { body, type: 'image/jpeg' }

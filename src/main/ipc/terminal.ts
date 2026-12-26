@@ -3,7 +3,7 @@ import type { IpcContext } from './types'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { queryEventById } from '../../core/db/events'
 import { queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessions } from '../../core/db/events'
-import { getProjectDir } from '../../core/db/index'
+import { getProjectDir, viewFiles } from '../../core/db/index'
 import { readCastRange, readCastSlice } from '../../core/cast-slice'
 import { castIndexStatus, searchCasts, backfillCastIndex, readIndexedCastRange } from '../../core/cast-index'
 import {
@@ -15,9 +15,14 @@ import { isBuiltinTerminalRecording } from '../../core/ingest/builtin-terminal'
 import type { GatedIpc } from './gate'
 
 /** A recording named by event data or a search hit, as a real file inside the
- *  open project's casts/ — never a link out of it (contained-file.ts). */
-const projectCast = (castPath: string | undefined): string | null =>
-  castPath ? resolveContainedFile(path.join(getProjectDir(), 'casts'), castPath) : null
+ *  open project's casts/ — never a link out of it (contained-file.ts). In a
+ *  bundle view, the one `casts/<basename>` entry the verified manifest lists,
+ *  with every part's bytes checked against the manifest (#315 B3). */
+const projectCast = async (castPath: string | undefined): Promise<string | null> => {
+  const files = viewFiles()
+  if (files) return (await files.castFiles(castPath))?.[0].abs ?? null
+  return castPath ? resolveContainedFile(path.join(getProjectDir(), 'casts'), castPath) : null
+}
 
 export function registerTerminalIpc(ipc: GatedIpc, ctx: IpcContext): void {
   ipc.handle('terminal:spawn', (_e, id: string, cols: number, rows: number, shellId?: string) =>
@@ -48,7 +53,7 @@ export function registerTerminalIpc(ipc: GatedIpc, ctx: IpcContext): void {
       }
       const sess = typeof td.recordingId === 'string' ? queryBuiltinTerminalSessionStart(td.recordingId) : null
       const castPath = sess?.data?.castPath as string | undefined
-      const castFile = projectCast(castPath)
+      const castFile = await projectCast(castPath)
       if (!castFile) return { ok: false, error: 'no cast file for this recording' }
       const duration = Number(td.duration_sec ?? 0) * 1000
       const startMs = target.timestamp - Math.max(duration, 100)
@@ -75,7 +80,7 @@ export function registerTerminalIpc(ipc: GatedIpc, ctx: IpcContext): void {
         return { ok: false, error: 'not a builtin-terminal session event' }
       }
       const castPath = typeof td.castPath === 'string' ? td.castPath : undefined
-      const castFile = projectCast(castPath)
+      const castFile = await projectCast(castPath)
       if (!castFile) return { ok: false, error: 'no cast file for this recording' }
       // Slice from 0 to a far future — readCastSlice bounds against the file
       // itself. text captures the whole session, ANSI-stripped.
@@ -111,7 +116,7 @@ export function registerTerminalIpc(ipc: GatedIpc, ctx: IpcContext): void {
         castPath = (s.data?.castPath ?? end?.data?.castPath) as string | undefined
         if (castPath) break
       }
-      const castFile = projectCast(castPath)
+      const castFile = await projectCast(castPath)
       if (!castFile) return { ok: false, error: 'no active session at this time' }
       const slice = await readCastSlice(castFile, 0, Number.MAX_SAFE_INTEGER)
       if (!slice) return { ok: false, error: 'failed to read cast file' }

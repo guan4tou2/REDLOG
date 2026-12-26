@@ -1,8 +1,8 @@
-import { getProjectDir } from './db/index'
+import { getProjectDir, viewFiles } from './db/index'
 import { prepareCastProjection, withCastProjection } from './cast-content-source'
 import { createHash } from 'node:crypto'
 import { getReadonlyDB } from './db/index'
-import { withVerifiedBody, withVerifiedSavedFile, savedFileRefs, withInlineBase64, ContentAccessError, type ByteSource } from './body-source'
+import { withVerifiedBody, withVerifiedSavedFile, savedFileRefs, withInlineBase64, ContentAccessError, NOT_IN_BUNDLE, type ByteSource } from './body-source'
 import type { BodyRef } from './http-body-store'
 import { findInSavedText, MAX_RESUME_BACK } from './content-find'
 import { kindTagOf } from './kinds/tag'
@@ -76,7 +76,17 @@ function withSource<T>(o: Owner, field: typeof FIELDS[number], use: (source: Byt
   }
   const p = probe(o, field)
   const range = castRange(o, field.field)
-  if (!p.kind && !p.ref && range) return withCastProjection(getProjectDir(), range, source => use(source, range.truncated))
+  if (!p.kind && !p.ref && range) {
+    // In a bundle view the recording is the one `casts/<basename>` entry the
+    // verified manifest lists (prepareEventContent checked its bytes).
+    const files = viewFiles()
+    if (files) {
+      const entry = files.cast(range.ref)
+      if (!entry) throw new ContentAccessError('missing', NOT_IN_BUNDLE)
+      return withCastProjection(files.bundleDir, { ...range, ref: entry.path }, source => use(source, range.truncated))
+    }
+    return withCastProjection(getProjectDir(), range, source => use(source, range.truncated))
+  }
   if (p.ref) {
     const ref = JSON.parse(p.ref) as BodyRef
     return withVerifiedBody(ref, source => use(source, ref.truncated === true || p.truncated === 1))
@@ -195,7 +205,15 @@ export async function prepareEventContent(projectId: string, eventId: string): P
     const o = owner(projectId, eventId)
     const range = castRange(o, 'stdout')
     const inline = probe(o, FIELDS.find(field => field.field === 'stdout')!)
-    if (range && Number.isSafeInteger(range.off) && Number.isSafeInteger(range.len) && !inline.kind && !inline.ref) await prepareCastProjection(getProjectDir(), range)
+    if (range && Number.isSafeInteger(range.off) && Number.isSafeInteger(range.len) && !inline.kind && !inline.ref) {
+      const files = viewFiles()
+      if (files) {
+        // The cast and each of its parts: listed entries whose bytes match.
+        const parts = await files.castFiles(range.ref)
+        if (!parts) throw new ContentAccessError('missing', NOT_IN_BUNDLE)
+        await prepareCastProjection(files.bundleDir, { ...range, ref: parts[0].path })
+      } else await prepareCastProjection(getProjectDir(), range)
+    }
     return { ok: true, value: undefined }
   } catch (error) {
     return { ok: false, status: error instanceof ContentAccessError ? error.status : 'failed', message: error instanceof Error ? error.message : String(error) }

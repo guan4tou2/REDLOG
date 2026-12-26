@@ -14,7 +14,7 @@ import Database from 'better-sqlite3'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { importBundleFolder, sweepUnfinishedViews, VIEW_COMPLETE, ImportRefused } from '../src/core/bundle-import/import'
 import { IMPORT_LIMITS, type ImportLimits } from '../src/core/bundle-import/limits'
-import { resolveViewFile } from '../src/core/bundle-import/resolver'
+import { ViewFiles } from '../src/core/bundle-import/resolver'
 import { bundleText } from '../src/core/bundle-import/sanitize'
 import { componentProblem, relativePathProblem, collisionKey } from '../src/core/bundle-import/names'
 import { jsonDepth } from '../src/core/bundle-import/build'
@@ -416,20 +416,22 @@ describeDB('the view and its files (R1, B3, gap 6)', () => {
     expect(() => importBundleFolder(bundle, projects, { projectsRoot: projects })).toThrow(/inside the projects root/)
   })
 
-  it('resolves a file by a SHA-256 the verified manifest lists, and nothing else', () => {
+  it('resolves a file by a SHA-256 the verified manifest lists, and nothing else', async () => {
     const view = importOf(bundle)
-    const manifest = JSON.parse(fs.readFileSync(path.join(view.dir, 'bundle', 'manifest.json'), 'utf8')) as { files: Array<{ path: string; sha256: string }> }
+    const manifest = JSON.parse(fs.readFileSync(path.join(view.dir, 'bundle', 'manifest.json'), 'utf8')) as { files: Array<{ path: string; sha256: string }>; engagementId: string }
     const kinds = manifest.files.find((f) => f.path === 'kinds.json')!
-    expect(resolveViewFile(view.dir, kinds.sha256)?.equals(fs.readFileSync(path.join(bundle, 'kinds.json')))).toBe(true)
+    const files = ViewFiles.open(view.dir)!
+    expect(files.manifestEngagement).toBe(manifest.engagementId)
+    expect((await files.read(kinds.sha256))?.equals(fs.readFileSync(path.join(bundle, 'kinds.json')))).toBe(true)
     // Refs a row could carry: never joined, never opened.
-    for (const ref of ['/etc/passwd', '../../x', 'C:\\Windows\\win.ini', 'kinds.json', '0'.repeat(64), null, 42]) expect(resolveViewFile(view.dir, ref)).toBeNull()
+    for (const ref of ['/etc/passwd', '../../x', 'C:\\Windows\\win.ini', 'kinds.json', '0'.repeat(64), null, 42]) expect(await files.read(ref)).toBeNull()
     // A file under the view that the manifest does not list.
     const extra = Buffer.from('not in the manifest')
     fs.writeFileSync(path.join(view.dir, 'bundle', 'extra.txt'), extra)
-    expect(resolveViewFile(view.dir, crypto.createHash('sha256').update(extra).digest('hex'))).toBeNull()
+    expect(await files.read(crypto.createHash('sha256').update(extra).digest('hex'))).toBeNull()
     // A listed file changed after the import: checked again as it is read.
     fs.appendFileSync(path.join(view.dir, 'bundle', 'kinds.json'), ' ')
-    expect(resolveViewFile(view.dir, kinds.sha256)).toBeNull()
+    expect(await files.read(kinds.sha256)).toBeNull()
   })
 
   it('a startup sweep deletes unfinished views, keeps finished ones, and touches nothing not named as a view', () => {

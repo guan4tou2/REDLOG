@@ -10,6 +10,7 @@ import { resetSession, assertEventsAppendOnly } from './events'
 import { migrateManualReplacements } from './retired-manual-replacements'
 import { isProjectArchived } from '../project-archive'
 import { ProjectArchivedError } from '../project-archive-marker'
+import type { ViewFiles } from '../bundle-import/resolver'
 import { checkOnOpen } from './integrity'
 import { registerCleanupTodoFunction } from '../marker-category'
 import { archivedOpenTarget } from './sqlite-uri'
@@ -26,10 +27,16 @@ let currentProjectDir: string | null = null
 // switch (which always goes through closeDB before reopening) never serves a
 // stale handle from the previous project.
 let roDb: Database.Database | null = null
-// The engagement the open database belongs to, as the main process opened it.
-// In memory, not in the file: it changes no schema, and closeDB forgets it, so
-// a switch can never carry one project's binding onto the next database.
-let boundEngagement: string | null = null
+// What the open database is bound to, as the main process opened it: its
+// engagement, and for a bundle view (C3.2(a)) the view's files, through which
+// alone its bodies, attachments, screenshots and casts are read (#315 B3),
+// never by a path a row names. In memory, not in the file: it changes no
+// schema, and closeDB forgets it, so a switch can never carry one project's
+// binding onto the next database.
+let bound: { engagement: string | null; viewFiles: ViewFiles | null } = { engagement: null, viewFiles: null }
+
+/** The open bundle view's files, or null when the open project is not a view. */
+export function viewFiles(): ViewFiles | null { return bound.viewFiles }
 
 /** Say which engagement the open database belongs to. From then until it
  *  closes, a row that names another engagement is refused at insertEvent —
@@ -37,10 +44,10 @@ let boundEngagement: string | null = null
  *  checks nothing. docs/design/DESIGN-project-runtime.md. */
 export function bindDBEngagement(engagementId: string): void {
   if (!db) throw new Error('Database not initialized')
-  boundEngagement = engagementId
+  bound = { engagement: engagementId, viewFiles: null }
 }
 
-export function dbEngagement(): string | null { return boundEngagement }
+export function dbEngagement(): string | null { return bound.engagement }
 
 // Moves on every open and close. Core code that reads, awaits, then writes and
 // cannot see the main process's ProjectRuntime takes this before the await and
@@ -632,7 +639,7 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string, 
   roDb = db
   currentDbPath = dbPath
   currentProjectDir = projectDir
-  boundEngagement = engagementId
+  bound = { engagement: engagementId, viewFiles: null }
   generation++
 }
 
@@ -645,7 +652,7 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string, 
  *  normal way so its rows are read, and SQLite then creates -shm (sqlite-uri.ts).
  *  A database older than this build's columns is refused rather than migrated,
  *  since migrating is a write. */
-export function openArchivedProjectDB(projectDir: string, engagementId: string, options: OpenOptions = {}): void {
+export function openArchivedProjectDB(projectDir: string, engagementId: string, options: OpenOptions & { viewFiles?: ViewFiles } = {}): void {
   closeDB()
   resetSession()
   const dbPath = path.join(projectDir, 'timeline.db')
@@ -661,7 +668,7 @@ export function openArchivedProjectDB(projectDir: string, engagementId: string, 
   roDb = handle
   currentDbPath = dbPath
   currentProjectDir = projectDir
-  boundEngagement = engagementId
+  bound = { engagement: engagementId, viewFiles: options.viewFiles ?? null }
   openedAt = Date.now()
   generation++
 }
@@ -724,7 +731,7 @@ export function closeDB(): void {
   // Revoke access first, even if closing a partially initialized handle fails.
   db = null
   roDb = null
-  boundEngagement = null
+  bound = { engagement: null, viewFiles: null }
   generation++
   openedAt = 0
   currentProjectDir = null

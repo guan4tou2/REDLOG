@@ -352,7 +352,7 @@ sqlite.describe('the engagement of a new row is the open database\'s (FR-007, T0
     expect(start.indexOf('bindDBEngagement(config.engagement.id)')).toBeGreaterThan(start.indexOf('initDB(projectDir, options)'))
     const db = fs.readFileSync(path.join(__dirname, '../src/core/db/index.ts'), 'utf8')
     const ro = db.slice(db.indexOf('export function openReadonlyProjectDB('))
-    expect(ro.slice(0, ro.indexOf('\n}\n'))).toMatch(/boundEngagement = engagementId/)
+    expect(ro.slice(0, ro.indexOf('\n}\n'))).toMatch(/bound = \{ engagement: engagementId, viewFiles: null \}/)
   })
 
   it('with nothing bound and no engagement named, nothing is written: it throws `no-project`', () => {

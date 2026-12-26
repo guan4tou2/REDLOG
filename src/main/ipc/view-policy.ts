@@ -21,10 +21,13 @@
  * file, storage paths) is `deny` too: in a view the config is the bundle's, so
  * the path is a claim of the bundle's, not a file of this machine to read.
  *
- * Cast replay (`terminal:replay*`, `casts:*`) and the content readers
- * (`content:*`, `httpBody:read`) are `deny` here because they read sidecar
- * files off disk, not rows of the database; view PR 1 opens them through the
- * bundle's SHA-256 resolver.
+ * Cast replay (`terminal:replay*`) and the content readers (`content:*`,
+ * `httpBody:read`) read sidecar files, not rows of the database. They are
+ * `allow`: in a view each reads only through the view's files
+ * (bundle-import/resolver.ts), by a SHA-256 the verified manifest lists, and
+ * never by a path a row names. Saving or copying content out (`content:save`,
+ * `content:copySaved`) and the cast index (`casts:*`, built at capture time)
+ * stay `deny`.
  *
  * The gate (gate.ts) reads this table on every call. Outside a view both kinds
  * run unchanged. A channel missing from it cannot be registered, and is refused
@@ -68,9 +71,12 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'bundleView:cancel': deny,
   // The one way out of a view; it stops the view and writes nothing.
   'bundleView:close': allow,
+  // The view's own tables, read-only: its stubs and flagged values.
+  'bundleView:inexact': allow,
   // Opening another view from a view: close this one first.
   'bundleView:open': deny,
   'bundleView:pickAndImport': deny,
+  'bundleView:withheld': allow,
 
   // --- capture browser and proxy ---
   'browser:detect': allow,
@@ -123,16 +129,15 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'redaction:stopped': allow,
   'redaction:testWords': allow,
 
-  // --- event content readers: they read sidecar files, not database rows, so
-  //     like cast replay they wait for view PR 1's resolver ---
-  'content:anchor': deny,
-  'content:find': deny,
-  'content:list': deny,
-  'content:read': deny,
-  'content:resolveAnchor': deny,
+  // --- event content readers: in a view, through the view's files only ---
+  'content:anchor': allow,
+  'content:find': allow,
+  'content:list': allow,
+  'content:read': allow,
+  'content:resolveAnchor': allow,
   'content:save': deny, // writes a file
-  'content:scanPreview': deny,
-  'httpBody:read': deny,
+  'content:scanPreview': allow,
+  'httpBody:read': allow,
 
   // --- export and delivery ---
   'data:approveRawTranscripts': deny,
@@ -318,9 +323,9 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'terminal:ack': deny,
   'terminal:kill': deny,
   'terminal:list': deny,
-  'terminal:replay': deny,
-  'terminal:replayAtTime': deny,
-  'terminal:replaySession': deny,
+  'terminal:replay': allow,
+  'terminal:replayAtTime': allow,
+  'terminal:replaySession': allow,
   'terminal:resize': deny,
   'terminal:shells': deny,
   'terminal:spawn': deny,

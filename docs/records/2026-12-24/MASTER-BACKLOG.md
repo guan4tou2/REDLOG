@@ -55,6 +55,7 @@
     - 壓縮檔內每個項目的時間欄位都是同一個固定值，項目名稱只是 bundle 內的相對路徑，沒有 bundle 以外的檔案或欄位。
     - 含符號連結、硬連結、絕對路徑、`..`、超過檔案數上限或解壓後超過大小上限的壓縮檔，匯入時被拒絕，暫存區被刪除，並顯示被拒的原因。
     - 匯入一份 `.redlog` 與匯入解開的資料夾，得到相同的唯讀檢視與驗證結果。
+  - **檢視多個 engagement 的紀錄包**（view PR B2b 之後）：目前一份紀錄包的列若含一個以上的 engagement，或列的 engagement 與 manifest 寫的不同，檢視會以 `mixed-engagements` 拒絕開啟。若要支援，極可能需要讓使用者逐一選 engagement 的選擇器，並讓每個依 engagement 過濾的讀取改用選定的那一個。
   - 補齊 4 項純核心設定：容量與大流量保護（單筆 HTTP Body 上限 5 MB / 略過大二進位 MIME / `logged` 保留天數）、自訂遮蔽詞與文字測試框、操作員代號與簽章公鑰指紋、進階本機 API Port / Token 輪換。
 - [ ] **C3.3 寫報告加速（零設定膨脹）**：
   - `TranscriptView` 支援單一 AI Session 一鍵匯出乾淨 Markdown（沿用目前閱讀模式）＋多 Session / 目標 IP / `Verified` 篩選。
