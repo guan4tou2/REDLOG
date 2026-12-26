@@ -287,7 +287,9 @@ const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/operators.ts': 'the operator table, not the event log',
   'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
   'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row',
-  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row'
+  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row',
+  'src/core/db/sqlite-uri-env.ts': 'turns on SQLite URI filenames before better-sqlite3 loads (Spec 073 FR-032); opens nothing',
+  'src/core/db/sqlite-uri.ts': 'the immutable `file:` URI of an archived project\'s read-only open (Spec 073 FR-032); reads no row'
 }
 
 /** Every read primitive, by the module that defines it. */

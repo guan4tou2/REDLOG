@@ -1,3 +1,5 @@
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../core/db/sqlite-uri-env'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
@@ -884,7 +886,7 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string, options:
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
     openArchivedProjectDB(projectDir, config.engagement.id, options)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: true }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
     try { stopProject() } catch (cleanupError) {
@@ -927,7 +929,7 @@ function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
     // unverifiable from there.
     const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
     if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: false }, opening.signal)
     // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
     // ruling 31). A failure keeps the table and the next open tries again; it
     // does not fail the open.

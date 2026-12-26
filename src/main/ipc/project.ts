@@ -64,6 +64,13 @@ export function registerProjectIpc(ipc: GatedIpc, deps: ProjectIpcDeps): void {
   // Spec 073 FR-039a: the check of the open that is waiting for it. A second
   // open, or Cancel, ends it; the open it belonged to is then not made.
   let pendingCheck: AbortController | null = null
+  // Every check still running, per project id, until its worker has answered.
+  // pendingCheck is only the newest: Cancel or a second open drops it, but a
+  // worker already told to REINDEX runs to its end and writes the database
+  // meanwhile. Archiving it then would let the next open read it immutable
+  // under that writer (Spec 073 FR-032), so archive and unarchive wait.
+  const checking = new Map<string, number>()
+  const checkRunning = (id: string): boolean => (checking.get(id) ?? 0) > 0
   ipc.handle('project:list', () => listProjects())
   ipc.handle('project:scopeSummaries', () => summarizeProjectScopes(listProjectEntries()))
   ipc.handle('project:inheritableScope', () => inheritableFromLatest(listProjectEntries()))
@@ -104,6 +111,7 @@ export function registerProjectIpc(ipc: GatedIpc, deps: ProjectIpcDeps): void {
         const win = getMainWindow()
         if (win && !win.isDestroyed()) win.webContents.send('project:openCheck', { id, phase, bytes } satisfies OpenCheckProgress)
       }
+      checking.set(id, (checking.get(id) ?? 0) + 1)
       try {
         outcome = await checkProjectDatabase(
           { projectDir: entry.path, readOnly: isProjectArchived(entry.path), holdMs: deps.integrityHoldMs ?? 0 },
@@ -111,6 +119,9 @@ export function registerProjectIpc(ipc: GatedIpc, deps: ProjectIpcDeps): void {
         )
       } finally {
         if (pendingCheck === controller) pendingCheck = null
+        const left = (checking.get(id) ?? 1) - 1
+        if (left > 0) checking.set(id, left)
+        else checking.delete(id)
       }
     }
     if (outcome.kind === 'cancelled') return { cancelled: true as const, repaired: outcome.repaired }
@@ -131,9 +142,10 @@ export function registerProjectIpc(ipc: GatedIpc, deps: ProjectIpcDeps): void {
   // closed state; `false` is the refusal it already reports.
   ipc.handle('project:delete', (_e, id: string) => deleteProject(id, runtime.project()?.id))
   // Spec 073 FR-031: only a project that is not open, and only from the picker,
-  // which is on screen only while none is. Null is the refusal.
-  ipc.handle('project:archive', (_e, id: string) => runtime.current() ? null : archiveProject(id, runtime.project()?.id, appVersion()))
-  ipc.handle('project:unarchive', (_e, id: string) => runtime.current() ? null : unarchiveProject(id, runtime.project()?.id, appVersion()))
+  // which is on screen only while none is; and not while its open-time check
+  // or repair is still running (above). Null is the refusal.
+  ipc.handle('project:archive', (_e, id: string) => runtime.current() || checkRunning(id) ? null : archiveProject(id, runtime.project()?.id, appVersion()))
+  ipc.handle('project:unarchive', (_e, id: string) => runtime.current() || checkRunning(id) ? null : unarchiveProject(id, runtime.project()?.id, appVersion()))
   // Spec 073 FR-038, FR-039 (owner, 2026-12-25). A backup only of a project
   // that is not open; a restore only into a new folder. Both pick their folder
   // here, so the renderer never names a path.

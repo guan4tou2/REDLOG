@@ -43,6 +43,15 @@ const dropLegacyWoff = {
   }
 }
 
+/** src/core/db/sqlite-uri-env.ts must run before better-sqlite3 loads. The
+ *  bundle hoists every external require above the code it inlines, so the
+ *  module is kept in a chunk of its own, which the entry requires first
+ *  (test/sqlite-uri-entries.test.ts runs the built entries to check). The
+ *  workers' build has the same rule (electron.worker.config.ts). */
+function sqliteUriEnvChunk(id: string): string | undefined {
+  return /[\\/]src[\\/]core[\\/]db[\\/]sqlite-uri-env\.ts$/.test(id) ? 'sqlite-uri-env' : undefined
+}
+
 export default defineConfig(({ command }) => ({
   main: {
     plugins: [externalizeDepsPlugin(), writeBuildVariant],
@@ -52,7 +61,7 @@ export default defineConfig(({ command }) => ({
     build: {
       // The dev command builds the worker entries before electron-vite starts.
       emptyOutDir: command !== 'serve',
-      rollupOptions: { output: { strict: true } }
+      rollupOptions: { output: { strict: true, manualChunks: sqliteUriEnvChunk } }
     }
   },
   preload: {
