@@ -267,7 +267,7 @@ export interface RedLogAPI {
   }
   ui: {
     contextMenu: (
-      items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>
+      items: import('../main/context-menu').RendererMenuItem[]
     ) => Promise<string | null>
   }
   clipboard: {
@@ -790,6 +790,15 @@ export interface CaptureSourceInfo {
   /** Why the capture failed, while the failure is still live. `kind:
    *  'paste'`: a pasted screenshot was not saved after its Undo window. */
   lastError?: { at: number; message: string; kind?: 'paste'; ref?: string; cause?: 'read-only' | 'disk-full' }
+  /** `screenshot` only: periodic capture's state (C3.4). See
+   *  PeriodicScreenshotStatus in core/capture-health. */
+  periodic?: {
+    state: 'off' | 'running' | 'paused' | 'suspended' | 'unavailable' | 'error'
+    reason?: 'no-project' | 'read-only' | 'no-permission' | 'locked' | 'asleep'
+    lastFrameAt?: number
+    skippedUnchanged: number
+    lastError?: { at: number; message: string }
+  }
   /** `terminal` only (spec 052): terminals that have enrolled and how many of
    *  them are recording. Absent when none have. */
   enrolled?: { total: number; recording: number }
