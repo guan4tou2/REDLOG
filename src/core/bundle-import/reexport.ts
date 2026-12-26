@@ -40,7 +40,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { verifyBundleDir, type VerifiedLine } from '../bundle-verify'
 import { writeVerifierFiles, redactionEntries, type ManifestFile } from '../bundle-export'
-import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, chainedRowCanonical, sealedManifestDigest, sha256Hex, type RedactionEntry } from '../evidence-rules'
+import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from '../evidence-rules'
 import { canonicalStringify } from '../db/event-write'
 import { deliveryRedactionPolicy, redactForDelivery } from '../delivery/redact'
 import { isKeyChangeRow } from '../signer-keys'
@@ -59,13 +59,13 @@ export const REEXPORT_SUBTYPE = 'bundle_reexported'
 export const REEXPORT_VERSION = 1
 const UNATTRIBUTED = 'unattributed-export'
 /** What a re-export says about itself, in its provenance row. */
-export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
+export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest; the manifest declares them withheld by the operator. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
 
 /** The files a re-export writes itself, never copied from the source. */
 const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
   'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac'])
 
-export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted' | 'source-inexact'
+export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted' | 'source-inexact' | 'source-malformed'
 export class ReexportRefused extends Error {
   constructor(readonly code: ReexportRefusal) { super(code) }
 }
@@ -138,11 +138,10 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     sourceOperators = JSON.parse(fs.readFileSync(path.join(source, 'operators.json'), 'utf8')) as Row[]
     if (!Array.isArray(sourceOperators)) throw new Error('operators')
   } catch { throw new ReexportRefused('view-unreadable') }
-  const sourceTiers = isObj(sourceManifest.tiers) ? sourceManifest.tiers : {}
-  const sourceLogged = {
-    count: lines.filter((l) => l.file === 'events_logged.jsonl').length,
-    digest: isObj(sourceTiers.loggedDigest) ? sourceTiers.loggedDigest : null,
-  }
+  // Every source field this re-export embeds, in the shape the writer
+  // writes it, or refused: a view is the source's bytes.
+  const shaped = shapeSource(sourceManifest, summary)
+  const sourceLogged = { count: lines.filter((l) => l.file === 'events_logged.jsonl').length, digest: shaped.loggedDigest }
 
   // Who signs. Only a source signed throughout is signed again.
   const signedSource = summary.category === 'verified' || summary.category === 'keyChangeUnendorsed'
@@ -160,7 +159,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   }
 
   // The source's own export rows, and its declared replacements.
-  let sourceSeal: { exportId: unknown; rowId: unknown; rowHash: unknown; lineSha256: string; manifestSha256: unknown } | null = null
+  let sourceSeal: { exportId: string; rowId: string; rowHash: string; lineSha256: string; manifestSha256: string } | null = null
   /** The source seal's delivery record (FR-113): what it withheld, which the
    *  stubs carried over still are. */
   let sourceDelivery: Row | null = null
@@ -169,8 +168,8 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     const data = typeof l.row.data === 'string' ? JSON.parse(l.row.data) as Row : null
     if (l.kind === 'redacted') throw new ReexportRefused('source-redacted')
     if (l.kind === 'seal' && data) {
-      sourceSeal = { exportId: data.exportId ?? null, rowId: l.row.id ?? null, rowHash: l.row.hash ?? null, lineSha256: sha256Hex(l.text), manifestSha256: data.manifestSha256 ?? null }
-      sourceDelivery = data.delivery && typeof data.delivery === 'object' && !Array.isArray(data.delivery) ? data.delivery as Row : null
+      sourceSeal = { exportId: str(data.exportId), rowId: str(l.row.id), rowHash: hex64(l.row.hash), lineSha256: sha256Hex(l.text), manifestSha256: hex64(data.manifestSha256) }
+      sourceDelivery = isObj(data.delivery) ? data.delivery : null
     }
     if (l.kind === 'approval') sourceApproval = true
   }
@@ -230,18 +229,45 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       eventsBytes += b.length
     }
     let count = 0
+    /** path + sha256 of every attachment a carried row references. */
+    const referenced = new Set<string>()
     let lastHash: string | null = null
     let firstChained: Row | null = null
     for (const l of lines) {
       if (l.file !== 'events.jsonl') continue
       cancelled()
       if (l.kind === 'redacted' || l.kind === 'seal' || l.kind === 'approval') continue
-      writeLine(l.kind === 'stub' ? l.text : deliver(l))
+      const text = l.kind === 'stub' ? l.text : deliver(l)
+      writeLine(text)
+      if (l.kind !== 'stub') {
+        const row = JSON.parse(text) as Row
+        const data = typeof row.data === 'string' ? JSON.parse(row.data) as unknown : null
+        if (isObj(data)) for (const ref of attachmentRefs(String(row.agent_type ?? ''), data)) if (!ref.prefix) referenced.add(`${ref.path}\n${ref.sha256}`)
+      }
       firstChained ??= l.row
       lastHash = (l.row.hash as string | null) ?? null
       count++
     }
-    const engagementId = String(sourceManifest.engagementId ?? firstChained?.engagement_id ?? '')
+    const engagementId = str(sourceManifest.engagementId ?? firstChained?.engagement_id ?? '')
+
+    // The files carried: the chain's companions, and each attachment a carried
+    // row references by path and sha256. The rest (an attachment only a
+    // logged row referenced, a file no row names) are counted, not carried.
+    const transcripts = new Set(((sourceManifest.rawAgentTranscripts as { files?: Array<{ path?: unknown }> } | undefined)?.files ?? []).map((f) => String(f.path)))
+    const carried: ManifestFile[] = []
+    let uncarriedFiles = 0
+    for (const f of arr(sourceManifest.files, obj)) {
+      if (typeof f.path !== 'string') throw new ReexportRefused('view-unreadable')
+      const named = rewrittenNameProblem(f.path)
+      if (named === 'rewritten') continue // the source's own copy of a file written here
+      if (named === 'case') throw new ReexportRefused('view-unreadable')
+      if (transcripts.has(f.path)) continue
+      // The import checked every name; checked again before a path is made of it.
+      if (relativePathProblem(f.path, IMPORT_LIMITS.depth)) throw new ReexportRefused('view-unreadable')
+      const entry = { path: f.path, bytes: cnt(f.bytes), sha256: hex64(f.sha256) }
+      if (COMPANIONS.includes(f.path) || referenced.has(`${f.path}\n${entry.sha256}`)) carried.push(entry)
+      else uncarriedFiles++
+    }
     const now = Date.now()
     /** A new chained row of this re-export's, linked to `prev` and signed. */
     const newRow = (data: Row, prev: string | null): Row => {
@@ -263,16 +289,17 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       exportId,
       source: {
         category: summary.category,
-        verifiedAt: summary.completedAt,
-        signers: summary.signers.map((s) => ({ fingerprint: s.fingerprint, operatorId: s.operatorId })),
-        keyChanges: summary.keyChanges.map((c) => ({ operatorId: c.operatorId, previous: c.previous, next: c.next, endorsed: c.endorsed })),
+        verifiedAt: shaped.verifiedAt,
+        signers: shaped.signers,
+        keyChanges: shaped.keyChanges,
         manifestSha256: sha256Hex(manifestBytes),
-        chainHead: sourceManifest.chainHead ?? null,
+        chainHead: shaped.chainHead,
         seal: sourceSeal,
         transcriptsLeftOut: sourceApproval,
-        stubs: summary.stubs,
-        inexact: summary.inexact,
+        stubs: shaped.stubs,
+        inexact: shaped.inexact,
         logged: { count: sourceLogged.count, loggedDigest: sourceLogged.digest, carried: false },
+        uncarriedFiles,
       },
       policyVersion: policy.policyVersion,
       description: REEXPORT_NOTE,
@@ -287,24 +314,15 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     // counted in the provenance row (B2d-4 carries them in the source's segment).
     fs.writeFileSync(path.join(work, 'events_logged.jsonl'), '', { mode: 0o600, flag: 'wx' })
 
-    // Every other file the source listed, as the import verified it, except
-    // its transcripts, its verifier and its wrappers, and the files rewritten here.
+    // The files chosen above, as the import verified them.
     const files: ManifestFile[] = []
-    const transcripts = new Set(((sourceManifest.rawAgentTranscripts as { files?: Array<{ path?: unknown }> } | undefined)?.files ?? []).map((f) => String(f.path)))
-    for (const f of (sourceManifest.files as ManifestFile[] | undefined) ?? []) {
-      if (typeof f.path !== 'string') throw new ReexportRefused('view-unreadable')
-      const named = rewrittenNameProblem(f.path)
-      if (named === 'rewritten') continue // the source's own copy of a file written here
-      if (named === 'case') throw new ReexportRefused('view-unreadable')
-      if (transcripts.has(f.path)) continue
+    for (const f of carried) {
       cancelled()
-      // The import checked every name; checked again before a path is made of it.
-      if (typeof f.path !== 'string' || relativePathProblem(f.path, IMPORT_LIMITS.depth)) throw new ReexportRefused('view-unreadable')
       const from = path.join(source, f.path)
       const to = path.join(work, f.path)
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 })
       fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL)
-      files.push({ path: f.path, bytes: f.bytes, sha256: f.sha256 })
+      files.push(f)
     }
     const operators = signer && !known ? [...sourceOperators, { id: signer.operatorId, name: signer.operatorName, isPrimary: false, createdAt: now, revokedAt: null, signerPubKey: signerKey }] : sourceOperators
     fs.writeFileSync(path.join(work, 'operators.json'), JSON.stringify(operators, null, 2), { mode: 0o600 })
@@ -322,34 +340,40 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
         description: `re-export redacted: ${redactedRows} delivered row(s), ${redactions.length} field(s)`,
       }, headHash)))
     }
+    // The logged rows left out are declared withheld by the re-exporter, so
+    // both verifiers print them, and the delivery says filtered.
+    const withheld = {
+      chained: shaped.withheld.chained,
+      logged: { ...shaped.withheld.logged, operatorExcluded: shaped.withheld.logged.operatorExcluded + sourceLogged.count },
+    }
     const unredactable = files.map((f) => f.path).filter((p) => /^(screenshots|casts|artifacts|http-bodies)\//.test(p)).sort()
     const manifest: Row = {
-      evidence: { kind: 'complete-chain', selection: (sourceManifest.evidence as Row | undefined)?.selection ?? 'all', sourceChain: (sourceManifest.evidence as Row | undefined)?.sourceChain ?? null },
+      evidence: { kind: 'complete-chain', selection: sourceLogged.count > 0 ? 'filtered' : shaped.selection, sourceChain: shaped.sourceChain },
       bundleVersion: 5,
       createdAt: new Date(now).toISOString(),
       hostname: os.hostname(),
       engagementId,
       signedBy: null,
       chainHead: { hash: sha256Hex(headHash + String(count)), eventCount: count },
-      lastAnchor: sourceManifest.lastAnchor ?? null,
-      withheld: sourceManifest.withheld,
-      includedOutOfScope: sourceManifest.includedOutOfScope ?? 0,
+      lastAnchor: shaped.lastAnchor,
+      withheld,
+      includedOutOfScope: shaped.includedOutOfScope,
       redacted: { rows: redactedRows },
       unredactable,
       tiers: {
         chained: count + 1 + (redactions.length ? 1 : 0),
         logged: 0,
       },
-      ...(sourceManifest.attachments ? { attachments: sourceManifest.attachments } : {}),
-      ...(sourceManifest.attachmentScopePolicy ? { attachmentScopePolicy: sourceManifest.attachmentScopePolicy } : {}),
+      ...(shaped.attachments ? { attachments: shaped.attachments } : {}),
+      ...(shaped.attachmentScopePolicy ? { attachmentScopePolicy: shaped.attachmentScopePolicy } : {}),
       files,
       seal: { exportId },
-      omittedAttachments: sourceManifest.omittedAttachments ?? [],
+      omittedAttachments: shaped.omittedAttachments,
     }
     // The source's delivery record, as this export's: the same stubs and
     // counts, named for this export and this time. Its basis stays the
     // source's (the provenance row says whose).
-    const delivery = sourceDelivery ? { ...JSON.parse(JSON.stringify(sourceDelivery)) as Row, exportId, at: new Date(now).toISOString(), destination: 'folder' } : null
+    const delivery = sourceDelivery ? deliveryFor(sourceDelivery, { exportId, at: new Date(now).toISOString(), withheld }) : null
     const seal = newRow({
       subtype: SEAL_SUBTYPE, sealVersion: SEAL_VERSION, exportId, ...(delivery ? { delivery } : {}), bundleVersion: 5,
       manifestSha256: sealedManifestDigest(manifest),
@@ -401,7 +425,9 @@ const README = [
   'not to attachments.',
   '',
   'The source\'s logged rows (events_logged.jsonl) are not carried: the file is empty,',
-  'and the provenance row records the source\'s logged count and digest.',
+  'and the provenance row records the source\'s logged count and digest. The manifest',
+  'counts them as withheld by the operator. An attachment is carried only when a carried',
+  'row references it by path and sha256; the provenance row counts the files left out.',
   '',
   'Run `bash verify.sh` (or `verify.cmd` on Windows) to check it.',
   '',
@@ -424,4 +450,80 @@ const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.i
  *  database must be the one open (openReadonlyProjectDB). */
 export function viewLootValues(): string[] {
   return lootValuesAt(takeExportSnapshot()).values
+}
+
+/** The source's own files a re-export copies whatever row references them. */
+const COMPANIONS: readonly string[] = Object.freeze(['kinds.json', 'intervals.jsonl', 'chain_anchors.json'])
+
+// Shape checks for the source fields a re-export embeds: anything else is
+// refused (`source-malformed`), never carried as found.
+const MAX_STRING = 256
+const MAX_LIST = 10_000
+const malformed = (): never => { throw new ReexportRefused('source-malformed') }
+const hex64 = (v: unknown): string => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : malformed())
+const cnt = (v: unknown): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? v as number : malformed())
+const str = (v: unknown): string => (typeof v === 'string' && v.length <= MAX_STRING ? v : malformed())
+const obj = (v: unknown): Row => (isObj(v) ? v : malformed())
+const arr = <T>(v: unknown, each: (x: unknown) => T): T[] => (Array.isArray(v) && v.length <= MAX_LIST ? v.map(each) : malformed())
+const opt = <T>(v: unknown, f: (x: unknown) => T): T | null => (v === null || v === undefined ? null : f(v))
+const tally = (v: unknown): WithheldTally => {
+  const o = obj(v)
+  return { operatorExcluded: cnt(o.operatorExcluded), outOfScope: cnt(o.outOfScope), unanswered: cnt(o.unanswered), cleared: cnt(o.cleared) }
+}
+const chainRef = (v: unknown) => { const o = obj(v); return { hash: hex64(o.hash), eventCount: cnt(o.eventCount) } }
+
+function shapeSource(m: Row, summary: NonNullable<ReturnType<typeof readViewSummary>>) {
+  const evidence = obj(m.evidence)
+  const selection = evidence.selection === 'all' || evidence.selection === 'filtered' ? evidence.selection : malformed()
+  const w = obj(m.withheld)
+  const tiers = obj(m.tiers)
+  const att = opt(m.attachments, (v) => {
+    const a = obj(v)
+    return {
+      excludedByOperator: arr(a.excludedByOperator, str),
+      casts: arr(a.casts, (c) => { const o = obj(c); return { path: str(o.path), targets: arr(o.targets, str), attribution: str(o.attribution) } }),
+      artifacts: cnt(a.artifacts),
+    }
+  })
+  const policy = opt(m.attachmentScopePolicy, (v) => {
+    const p = obj(v), sh = obj(p.screenshots), ca = obj(p.casts), hb = obj(p.httpBodies)
+    return {
+      screenshots: { included: cnt(sh.included), excludedOutOfScope: cnt(sh.excludedOutOfScope), unattributed: cnt(sh.unattributed) },
+      casts: { included: cnt(ca.included), scopeFiltered: ca.scopeFiltered === false ? false as const : malformed(), reason: str(ca.reason) },
+      httpBodies: { included: cnt(hb.included), excludedOutOfScope: cnt(hb.excludedOutOfScope) },
+    }
+  })
+  return {
+    selection,
+    sourceChain: opt(evidence.sourceChain, chainRef),
+    chainHead: opt(m.chainHead, chainRef),
+    lastAnchor: opt(m.lastAnchor, (v) => {
+      const a = obj(v)
+      return { id: str(a.id), headHash: hex64(a.headHash), eventCount: cnt(a.eventCount), status: str(a.status), createdAt: cnt(a.createdAt) }
+    }),
+    withheld: { chained: tally(w.chained), logged: tally(w.logged) },
+    includedOutOfScope: m.includedOutOfScope === undefined ? 0 : cnt(m.includedOutOfScope),
+    attachments: att,
+    attachmentScopePolicy: policy,
+    omittedAttachments: m.omittedAttachments === undefined ? [] : arr(m.omittedAttachments, (v) => { const o = obj(v); return { path: str(o.path), reason: str(o.reason) } }),
+    loggedDigest: opt(tiers.loggedDigest, (v) => { const d = obj(v); return { count: cnt(d.count), sha256: hex64(d.sha256) } }),
+    verifiedAt: cnt(summary.completedAt),
+    signers: arr(summary.signers, (v) => { const o = obj(v); return { fingerprint: hex64(o.fingerprint), operatorId: str(o.operatorId) } }),
+    keyChanges: arr(summary.keyChanges, (v) => {
+      const o = obj(v)
+      return { operatorId: str(o.operatorId), previous: opt(o.previous, hex64), next: hex64(o.next), endorsed: o.endorsed === true }
+    }),
+    stubs: cnt(summary.stubs),
+    inexact: cnt(summary.inexact),
+  }
+}
+
+/** The source seal's delivery record as this export's: renamed for it, the
+ *  logged rows left out counted as withheld and none delivered. */
+function deliveryFor(source: Row, at: { exportId: string; at: string; withheld: { chained: WithheldTally; logged: WithheldTally } }): Row {
+  const d = JSON.parse(JSON.stringify(source)) as Row
+  const result = obj(d.result)
+  result.withheld = at.withheld
+  if (isObj(result.delivered)) result.delivered = { ...result.delivered, logged: 0 }
+  return { ...d, exportId: at.exportId, at: at.at, destination: 'folder' }
 }

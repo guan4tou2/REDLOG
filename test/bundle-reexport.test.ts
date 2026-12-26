@@ -21,6 +21,8 @@ import { reexportView, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE, rewritt
 import { ViewFiles } from '../src/core/bundle-import/resolver'
 import { openReadonlyProjectDB, closeDB } from '../src/core/db/index'
 import { verifyBundleDir } from '../src/core/bundle-verify'
+import { chainedRowCanonical, sealedManifestDigest } from '../src/core/evidence-rules'
+import { signEvent } from '../src/core/signing'
 import { generateOperatorKeyPair, resetSigningCache } from '../src/core/signing'
 import { keyFingerprint } from '../src/core/signer-keys'
 import { readViewSummary } from '../src/core/bundle-import/view-summary'
@@ -52,6 +54,28 @@ const dataOf = (row: Record<string, unknown>) => JSON.parse(String(row.data)) as
 const reexport = (over: Partial<Parameters<typeof reexportView>[0]> = {}) => reexportView({
   viewDir, outRoot: out, forbidden: [views, projects], signer: SIGNER, denylist: [], lootValues: [], verifierPath: VERIFIER, ...over,
 })
+/** Change a bundle's manifest and seal it again with the source key, as a
+ *  writer would have written it: the import still verifies it. */
+function reseal(dir: string, change: (m: Record<string, any>) => void): void {
+  const sha = (b: Buffer | string) => crypto.createHash('sha256').update(b).digest('hex')
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as Record<string, any>
+  change(m)
+  const list = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, any>)
+  const seal = list[list.length - 1]
+  const data = JSON.parse(seal.data)
+  data.manifestSha256 = sealedManifestDigest(m as never)
+  seal.data = JSON.stringify(data)
+  const canonical = chainedRowCanonical(seal as never, data)
+  seal.hash = sha(canonical)
+  seal.signature = signEvent(canonical, String(seal.operator_id))
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), list.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  const ev = fs.readFileSync(path.join(dir, 'events.jsonl'))
+  const entry = m.files.find((f: { path: string }) => f.path === 'events.jsonl')
+  entry.sha256 = sha(ev); entry.bytes = ev.length
+  const bytes = JSON.stringify(m, null, 2)
+  fs.writeFileSync(path.join(dir, 'manifest.json'), bytes)
+  fs.writeFileSync(path.join(dir, 'manifest.sha256'), sha(bytes) + '\n')
+}
 function importView(src: string): string {
   const v = importBundleFolder(src, views, { projectsRoot: projects })
   return path.join(views, v.id)
@@ -142,6 +166,61 @@ describeDB('re-exporting a bundle view', () => {
     expect(String(prov.description)).toContain('logged rows are not carried')
     expect(verifyBundleDir(done.outDir).category).toBe('verified')
     if (PY) expect(spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' }).status).toBe(0)
+  })
+
+  it('the logged rows left out are declared withheld by the operator, and both verifiers print it (#465 review)', () => {
+    const srcLogged = lines(path.join(viewDir, 'bundle'), 'events_logged.jsonl').length
+    expect(srcLogged).toBeGreaterThan(0)
+    const done = reexport()
+    const manifest = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as Record<string, any>
+    expect(manifest.evidence.selection).toBe('filtered')
+    expect(manifest.withheld.logged.operatorExcluded).toBe(srcLogged)
+    const seal = dataOf(lines(done.outDir).at(-1)!) as Record<string, any>
+    expect(seal.delivery.result.withheld).toEqual(manifest.withheld)
+    const w = manifest.withheld
+    const total = (k: string) => w.chained[k] + w.logged[k]
+    const expected = `${['operatorExcluded', 'outOfScope', 'unanswered', 'cleared'].reduce((n, k) => n + total(k), 0)} rows withheld by the operator (operator-excluded ${total('operatorExcluded')}, out-of-scope ${total('outOfScope')}, unanswered ${total('unanswered')}, content cleared ${total('cleared')})`
+    const v = verifyBundleDir(done.outDir)
+    expect(v.category).toBe('verified')
+    expect(v.withheld?.lines).toContain(expected)
+    if (PY) {
+      const py = spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' })
+      expect(py.status).toBe(0)
+      expect(py.stdout).toContain(expected)
+    }
+  })
+
+  it('copies only the files a carried row references: a body only a logged row named is counted, not carried (#465 review)', () => {
+    const src = exportRealBundle(path.join(root, 'logged-body'), { noSecret: true, loggedBody: 'HTTP/1.1 200 OK\n\nplain body' }).bundle
+    const srcFiles = (JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8')) as { files: Array<{ path: string }> }).files.map((f) => f.path)
+    const body = srcFiles.find((f) => f.startsWith('http-bodies/'))!
+    expect(body).toBeDefined()
+    const done = reexport({ viewDir: importView(src) })
+    expect(fs.existsSync(path.join(done.outDir, body))).toBe(false)
+    const outFiles = (JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as { files: Array<{ path: string }> }).files.map((f) => f.path)
+    expect(outFiles).not.toContain(body)
+    expect(outFiles).toEqual(expect.arrayContaining(['kinds.json', 'intervals.jsonl']))
+    const prov = dataOf(lines(done.outDir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
+    expect((prov.source as Record<string, unknown>).uncarriedFiles).toBe(1)
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    if (PY) expect(spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' }).status).toBe(0)
+  })
+
+  it('a source field out of shape is refused as source-malformed, not embedded (#465 review)', () => {
+    const cases: Array<[string, (m: Record<string, any>) => void]> = [
+      ['a string over 256 characters', (m) => { m.omittedAttachments = [{ path: 'screenshots/gone.png', reason: 'x'.repeat(257) }] }],
+      ['a digest that is not 64 hex', (m) => { m.evidence.sourceChain = { hash: 'abc', eventCount: 1 } }],
+      ['a count that is not a safe integer', (m) => { m.includedOutOfScope = 2 ** 60 }],
+    ]
+    for (const [what, change] of cases) {
+      const src = exportRealBundle(path.join(root, `malformed-${cases.findIndex((c) => c[0] === what)}`), { noSecret: true }).bundle
+      reseal(src, change)
+      const view = importView(src)
+      let thrown: unknown
+      try { reexport({ viewDir: view }) } catch (e) { thrown = e }
+      expect((thrown as ReexportRefused | undefined)?.code, what).toBe('source-malformed')
+    }
+    expect(fs.readdirSync(out).filter((n) => n.includes('.partial-'))).toEqual([])
   })
 
   it('the provenance row names the source seal by its line\'s sha256, and says the stubs are the source\'s claims', () => {
