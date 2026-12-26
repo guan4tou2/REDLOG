@@ -586,7 +586,11 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const [events, setEvents] = useState<Ev[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
   const [query, setQuery] = useState('')
-  const [activeQuery, setActiveQuery] = useState('')
+  // The query handed in is the one to load from the start. Waiting out the
+  // typing debounce below first loaded the page without it: an AI session's
+  // tab showed every session's rows for 300 ms, then cleared and reloaded,
+  // and a place the reader had taken in between was lost.
+  const [activeQuery, setActiveQuery] = useState(externalQuery ?? '')
   const [kinds, setKinds] = useState<Set<Kind>>(new Set())
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
