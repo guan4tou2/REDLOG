@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { build, preview } from 'vite'
 import config from './vite.config.mjs'
-import { checkPicker, measurePicker } from './picker-performance.mjs'
+import { checkPicker, judgePicker, measurePicker } from './picker-performance.mjs'
 
 const base = execFileSync('git', ['rev-parse', '--verify', '--end-of-options',
   (process.argv[2] || 'origin/main') + '^{commit}'], { encoding: 'utf8' }).trim()
@@ -22,7 +22,7 @@ const scenes = [
   ['about', 'view=about&lang=en', 800]
 ]
 
-async function render(browser, dir, side) {
+async function render(browser, dir, side, baseline) {
   const options = {
     ...config, configFile: false, logLevel: 'error',
     resolve: { alias: { '@ui': resolve(dir, 'src/renderer/src') } },
@@ -33,9 +33,23 @@ async function render(browser, dir, side) {
   const server = await preview(options)
   try {
     const measurements = []
-    for (const [width, scale] of [[800, 1], [800, 1.4], [390, 1.4]]) {
-      const result = await measurePicker(browser, server.resolvedUrls.local[0], width, scale)
-      console.log(side, width, scale, 'rows', result.rows, 'p95 ms', result.p95Ms, 'heap bytes', result.heapBytes)
+    for (const [index, [width, scale]] of [[800, 1], [800, 1.4], [390, 1.4]].entries()) {
+      let result = await measurePicker(browser, server.resolvedUrls.local[0], width, scale)
+      const log = r => console.log(side, width, scale, 'rows', r.rows, 'median ms', r.medianMs, 'p90 ms', r.p90Ms,
+        'p95 ms', r.p95Ms, 'heap bytes', r.heapBytes, r.judgement ? r.judgement.verdict : '')
+      if (baseline) {
+        result.judgement = judgePicker(baseline[index], result)
+        // Only the tail over: measure once more and judge that attempt. The
+        // first one stays in the artefact under `attempts`.
+        if (result.judgement.verdict === 'tail') {
+          log(result)
+          const first = result
+          result = await measurePicker(browser, server.resolvedUrls.local[0], width, scale)
+          result.judgement = judgePicker(baseline[index], result)
+          result.attempts = [first]
+        }
+      }
+      log(result)
       measurements.push(result)
     }
     for (const [name, query, width] of scenes) {
@@ -68,7 +82,7 @@ try {
   // drive path passed to -C.
   execFileSync('tar', ['-xf', '-'], { input: archive, cwd: temp })
   const before = await render(browser, temp, 'before')
-  const after = await render(browser, '.', 'after')
+  const after = await render(browser, '.', 'after', before)
   writeFileSync(resolve(output, 'picker-performance.json'), JSON.stringify({ base, before, after }, null, 2))
   const page = await browser.newPage()
   const sections = []
