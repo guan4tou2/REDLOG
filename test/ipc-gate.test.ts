@@ -357,6 +357,24 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     expect(b.ipc.audit([d.wc])).toEqual([])
   })
 
+  it('watchContents reports first sight displaced, at once and on each load, and not while it is first', () => {
+    let first = true
+    const a = audited('live', undefined, { firstSightIsFirst: () => first })
+    const c = a.created()
+    expect(a.breaches).toEqual([])
+    first = false // code loaded later prepended ahead of it
+    const d = fakeContents(2)
+    a.ipc.watchContents(d.wc)
+    expect(a.breaches.flat().join('\n')).toMatch(/first sight's listener is no longer the first on web-contents-created/)
+    const n = a.breaches.length
+    c.raw.emit('did-finish-load')
+    expect(a.breaches.length).toBe(n + 1)
+    expect(a.breaches.at(-1)!.join('\n')).toMatch(/no longer the first/)
+    // A full audit, and so canEnterView, says it too.
+    expect(a.ipc.audit([c.wc]).join('\n')).toMatch(/no longer the first/)
+    expect(a.ipc.canEnterView([c.wc])).toMatchObject({ ok: false })
+  })
+
   it('more listeners in the creating task than the window and the app add is a breach', () => {
     // One more than the window and the app add, on each of their events; one on any other.
     for (const event of ['will-navigate', 'context-menu', 'before-input-event', 'did-finish-load', 'page-title-updated']) {
