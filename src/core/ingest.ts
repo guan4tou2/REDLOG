@@ -73,14 +73,14 @@ export type CastProbe = (terminalId: string, at?: { ms: number; edge: 'start' | 
  *  finished — the hook spooled it — and the cast has grown since (#94). */
 const LATE_END_MS = 1500
 /** Output the PTY delivers after the shell's own end time: a ConPTY hop. */
-const END_SETTLE_MS = 250
+export const END_SETTLE_MS = 250
 /** How far before its own time a command's start is placed in the cast. The
  *  shell reads its clock in the hook and the app reads its own as each frame
  *  arrives; a start that arrives after its output (the shell outbox, #25)
  *  has no arrival bound to fall back on, and a frame stamped a millisecond
  *  early would leave the first output out. One coalescing window of the cast
  *  index: what it takes in is at most the end of the typed line. */
-const START_SKEW_MS = 10
+export const START_SKEW_MS = 10
 
 let lootDetectorRef: LootDetectorLike | null = null
 let alertRuntimeRef: AlertRuntimeLike | null = null
