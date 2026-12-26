@@ -19,8 +19,9 @@ const command = {
   id: 'cmd', kind: 'command', toolAction: 'unknown', provider: null, firstAt: 1000, matchedCount: 1, sourceCount: 1, contextCount: 0,
   anchor: { id: 'cmd', timestamp: 1000, agentType: 'shell', sessionId: 's', targetId: null, hash: 'h1', prevHash: 'p1', data: { command: 'nmap -sV 10.0.0.5', subtype: 'command_start' } }
 }
+// As the proxy records it: HTTP rows are agent_type scanner (kinds registry).
 const requestRow = {
-  id: 'req', timestamp: 2000, agentType: 'http', sessionId: 's', targetId: null, hash: 'h2', prevHash: 'p2',
+  id: 'req', timestamp: 2000, agentType: 'scanner', sessionId: 's', targetId: null, hash: 'h2', prevHash: 'p2',
   data: { subtype: 'http_request_start', flow_id: 'f1', method: 'GET', url: 'http://10.0.0.5/login', http_version: 'HTTP/1.1', request_headers: [['Host', '10.0.0.5']] }
 }
 const responseRow = { ...requestRow, id: 'res', data: { subtype: 'http_response', flow_id: 'f1', status: 200, http_version: 'HTTP/1.1' } }
