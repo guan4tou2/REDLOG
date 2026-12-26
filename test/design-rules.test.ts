@@ -191,6 +191,8 @@ const LUCIDE_REMAINING = new Set([
   'components/TargetView.tsx',
   'components/TerminalView.tsx',
   'components/TranscriptView.tsx',
+  // Arrived from main (#433) after this list was counted; part 2 moves it.
+  'components/targets/TargetsView.tsx',
 ])
 describe('icon library', () => {
   it('imports Lucide only in the files not yet moved to Phosphor', () => {
