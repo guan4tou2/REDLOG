@@ -231,6 +231,45 @@ describe('the recording status pill', () => {
     expect(sections.slice(0, 2)).toEqual(['recording-popover-issues', 'recording-popover-ip'])
   })
 
+  it('Escape closes the popover opened from the keyboard even when focus never reached it (app-shell ⌘1)', async () => {
+    const { OPEN_RECORDING_STATUS } = await import('../src/renderer/src/lib/shellStore')
+    const outside = document.createElement('input')
+    document.body.appendChild(outside)
+    try {
+      await draw(true)
+      outside.focus()
+      // ⌘1's path: the window event, from wherever focus is.
+      act(() => { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)) })
+      const popover = screen.getByTestId('recording-popover')
+      // Focus moved in the same commit that opened it.
+      expect(document.activeElement).toBe(popover)
+      // An Escape that landed before focus moved, on the element that had it.
+      outside.focus()
+      act(() => { fireEvent.keyDown(outside, { key: 'Escape' }) })
+      expect(screen.queryByTestId('recording-popover')).toBeNull()
+      expect(document.activeElement).toBe(screen.getByTestId('recording-status'))
+    } finally {
+      outside.remove()
+    }
+  })
+
+  it('an Escape another layer already took does not also close the popover', async () => {
+    await draw(true)
+    fireEvent.click(screen.getByTestId('recording-status'))
+    const outside = document.createElement('input')
+    document.body.appendChild(outside)
+    try {
+      outside.addEventListener('keydown', (e) => { e.preventDefault() })
+      act(() => { fireEvent.keyDown(outside, { key: 'Escape' }) })
+      expect(screen.getByTestId('recording-popover')).not.toBeNull()
+      // Inside the wrapper, its own handler still closes it.
+      act(() => { fireEvent.keyDown(screen.getByTestId('recording-popover'), { key: 'Escape' }) })
+      expect(screen.queryByTestId('recording-popover')).toBeNull()
+    } finally {
+      outside.remove()
+    }
+  })
+
   it('says when the last read succeeded once a read fails (spec §14)', async () => {
     Object.assign((window as unknown as { redlog: Record<string, unknown> }).redlog, bridge())
     const store = await import('../src/renderer/src/lib/captureHealthStore')

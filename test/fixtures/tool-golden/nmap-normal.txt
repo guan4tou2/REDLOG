@@ -1,0 +1,24 @@
+# Nmap 7.95 scan initiated Thu Dec 24 09:00:00 2026 as: nmap -sV -sC -oA scans/dmz 198.51.100.20
+Nmap scan report for files.example.test (198.51.100.20)
+Host is up (0.0021s latency).
+Not shown: 995 closed tcp ports (reset)
+PORT     STATE    SERVICE       VERSION
+21/tcp   open     ftp           vsftpd 3.0.5
+| ftp-anon: Anonymous FTP login allowed (FTP code 230)
+|_drwxr-xr-x    2 0        0            4096 Dec 01 08:00 pub
+22/tcp   open     ssh           OpenSSH 9.6p1 Ubuntu 3ubuntu13.5 (Ubuntu Linux; protocol 2.0)
+| ssh-hostkey:
+|   256 aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99 (ECDSA)
+|_  256 99:88:77:66:55:44:33:22:11:00:ff:ee:dd:cc:bb:aa (ED25519)
+139/tcp  open     netbios-ssn   Samba smbd 4.6.2
+445/tcp  open     netbios-ssn   Samba smbd 4.6.2
+3306/tcp filtered mysql
+Service Info: OSs: Unix, Linux; CPE: cpe:/o:linux:linux_kernel
+
+Host script results:
+| smb2-security-mode:
+|   3:1:1:
+|_    Message signing enabled but not required
+
+Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+# Nmap done at Thu Dec 24 09:00:31 2026 -- 1 IP address (1 host up) scanned in 31.20 seconds

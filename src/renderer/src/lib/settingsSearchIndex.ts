@@ -529,6 +529,11 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.overlayShowInDockHint'
   ],
   about: [
+    'settings.signingKey',
+    'settings.signingKeyFailed',
+    'settings.signingKeyNoProject',
+    'settings.signingKeyFor',
+    'settings.signingKeyNone',
     'update.state.checking',
     'update.state.unfinished',
     'update.state.available',

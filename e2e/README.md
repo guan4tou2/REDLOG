@@ -158,7 +158,22 @@ CDP clicks and jsdom cannot establish native hit testing or visual quality.
 `.github/workflows/ci.yml` has an `e2e` job on `ubuntu-latest`, sharded three
 ways by spec file (`e2e (1/3)` … `e2e (3/3)`). Each shard runs
 `xvfb-run --auto-servernum npm run e2e -- --shard=<n>/3` against a fresh build
-and uploads `e2e/screenshots/` and the report as `e2e-artifacts-<n>` on failure.
+and uploads `e2e/screenshots/` and `test-results/` as `e2e-artifacts-<n>` on failure.
+
+`test-results/` then holds `e2e-junit.xml` and, under `e2e-traces/<spec>/`, a
+Playwright trace (DOM snapshots and screenshots) of every Electron launch in a
+failing spec file, plus a PNG of each window it had open at close
+(`traceElectronApp` in `helpers.ts`, kept or deleted by `trace-reporter.ts`).
+Open one with `npx playwright show-trace <zip>`. Playwright's own `use.trace`
+does not reach `_electron.launch()`, so the helper starts the trace; a launch
+that is never closed leaves none. `REDLOG_E2E_TRACE=0` turns it off, and a
+run whose `--reporter` replaces the configured ones (the install smokes) records
+no trace, because nothing would delete the passing files' traces. There are
+one retry in CI and none locally (`retries: process.env.CI ? 1 : 0`). A test
+that passes only on the retry is green but is listed by `flaky-reporter.ts`:
+a warning annotation, a table in the job summary, and
+`test-results/e2e-flaky.json`, uploaded on every run as `e2e-flaky-<n>`. A
+test that fails its first attempt in two runs is a regression, not a flake.
 
 It does not wait for the `unit` job. It used to (`needs: unit`), and a red unit
 leg then skipped it — a spec could be red on `main` with nobody seeing it. Now
