@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-26，`main@23a463e7`。這次核對了開放 issue 數、規格統計，以及 #277–#336 之間合併的 PR；表中提到的模組逐一確認在 `main` 上。表的內容取自各 PR 標題與說明，沒有在 app 裡重做。`main@23a463e7` 的 CI 在核對時還在排隊。2026-12-25 核對過 #139–#274。版本與 tag 沿用 2026-12-23 的核對；rc.3 以前的幾張表沒有重新核對。
+> **最後核對**：2026-12-26，`main@3ba31e41`。這次核對了開放 issue 數、規格統計、`main` 的 CI，以及 #277–#344 之間合併的 PR；表中提到的模組逐一確認在 `main` 上。表的內容取自各 PR 標題與說明，沒有在 app 裡重做。2026-12-25 核對過 #139–#274。版本與 tag 沿用 2026-12-23 的核對；rc.3 以前的幾張表沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -17,10 +17,10 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
 | 候選版 | `v0.20.0-rc.3`，2026-12-11 發行，標為 pre-release。tag 指向 `main@69ed4e59`。與 rc.2 只差更新檢查。安裝包沒有簽章也沒有公證。**rc.3 本身沒有人安裝過**；rc.2 的 Windows 實測見下一列，macOS 與 Kali 還沒有。步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。下一個候選版 `v0.20.0-rc.4` 還沒有建置也沒有 tag；三平台的人工驗收清單已寫好，還沒有結果（[rc.4 清單](records/2026-12-26/RC4-SMOKE.md)）。[發布說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
 | 之前的候選版 | `v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；見[實測紀錄](records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md)。修正在 12 月 22 日才合併，三個候選版都沒有。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。兩版都不會自己檢查更新，也不會被提示下一個候選版；驗收改對 rc.3 做。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
-| 開發主線 | `23a463e7`，2026-12-26 合併 [#327](https://github.com/guan4tou2/REDLOG/pull/327)。這個 commit 的 CI 在核對時還在排隊；前面已完成的 push CI 中，`39e7c104`（[#333](https://github.com/guan4tou2/REDLOG/pull/333)）通過。rc.3 之後的工作還沒有候選版。 |
+| 開發主線 | `3ba31e41`，2026-12-26 合併 [#341](https://github.com/guan4tou2/REDLOG/pull/341)。這個 commit 的 CI 在核對時還在排隊。`23a463e7` 之後已跑完的 push CI 中，`568d0011`、`88889b6d`、`090f6828` 通過；`1c2a5247`、`b099972f`、`7d2a9457`、`d261d821`、`713696ab`、`58928d78` 沒有通過。其中三次是同一個 e2e：`e2e/caption-controls.spec.ts`「nothing the app draws sits under the OS window buttons」。rc.3 之後的工作還沒有候選版。 |
 | 規格 | 共 81 份。44 份 Verified、7 份 Implemented、28 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
-12 月 26 日有 43 張開放 issue。12 月 25 日關閉了 [#4](https://github.com/guan4tou2/REDLOG/issues/4)（[#298](https://github.com/guan4tou2/REDLOG/pull/298)）；12 月 25–26 日新開的是 #293、#294、#297、#302、#306、#315、#328。12 月 25 日有 37 張開放 issue。12 月 22–24 日關閉了 #94–#96、#98–#100、#108、#109、#128–#132、#134–#138、#153、#154、#175、#196；12 月 24–25 日新開的是 #176、#177、#179、#265、#275。12 月 23 日有 41 張開放 issue。12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+12 月 26 日有 44 張開放 issue。12 月 25 日關閉了 [#4](https://github.com/guan4tou2/REDLOG/issues/4)（[#298](https://github.com/guan4tou2/REDLOG/pull/298)）；12 月 25–26 日新開的是 #293、#294、#297、#302、#306、#315、#328、#350。12 月 25 日有 37 張開放 issue。12 月 22–24 日關閉了 #94–#96、#98–#100、#108、#109、#128–#132、#134–#138、#153、#154、#175、#196；12 月 24–25 日新開的是 #176、#177、#179、#265、#275。12 月 23 日有 41 張開放 issue。12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
 
 ## rc.3 之後合併的工作
 
@@ -56,6 +56,11 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 效能（[#19](https://github.com/guan4tou2/REDLOG/issues/19)） | Activity 的讀取改由 query worker 回答。即時事件以 250 ms 為一批送到畫面。 | [#312](https://github.com/guan4tou2/REDLOG/pull/312)、[#313](https://github.com/guan4tou2/REDLOG/pull/313) |
 | 本機 API | loopback API 拒絕來自網頁的請求：Host 必須是 loopback 名稱，帶 `Origin` 的請求一律 403。 | [#284](https://github.com/guan4tou2/REDLOG/pull/284) |
 | UI v2 外殼（C3.4，四個 PR 的第一個） | 不再有側欄。主列放專案選單、紀錄（Feed）、目標（Targets）、時間軸（Timeline）三個主視圖、omnibar、對外 IP 狀態與錄製狀態；IP 狀態一直看得到。暫停錄製移到狀態彈出框。右側 Inspector 共用，預設隱藏。終端機改成抽屜。舊頁面原樣掛在新外殼下，底部狀態列暫時保留。[規格](records/2026-12-25/UI-V2-REDESIGN-SPEC.md) | [#320](https://github.com/guan4tou2/REDLOG/pull/320) |
+| 內建終端機的錄影範圍與回放（[#328](https://github.com/guan4tou2/REDLOG/issues/328)） | 只有內建終端機自己在程序內寫的 session 列會重設 pane 的錄影區間；沒有區間的回放時間窗從上一道指令結束後開始。匯出不帶的錄影，只依程序內的 session 列對應 cast 檔。`POST /api/terminal/replay` 回的片段裡若有不交付的指令，整段拒絕。 | [#334](https://github.com/guan4tou2/REDLOG/pull/334)、[#340](https://github.com/guan4tou2/REDLOG/pull/340)、[#341](https://github.com/guan4tou2/REDLOG/pull/341) |
+| shell hook 後續（[#25](https://github.com/guan4tou2/REDLOG/issues/25)） | bash 只在指令分類檔可能變過時才重讀。內建終端機的 `command_end` 等 pane 讀完輸出再對應錄影，不再丟掉最後一段輸出。PowerShell 載入後設定的慢失敗門檻會傳到 sender，shell 結束時只有 sender 處理 outbox。bash 5 在 DEBUG trap 中偶爾丟掉 Ctrl-C，測試改為容許。 | [#329](https://github.com/guan4tou2/REDLOG/pull/329)、[#339](https://github.com/guan4tou2/REDLOG/pull/339)、[#337](https://github.com/guan4tou2/REDLOG/pull/337)、[#338](https://github.com/guan4tou2/REDLOG/pull/338)、[#344](https://github.com/guan4tou2/REDLOG/pull/344) |
+| 證據包驗證器 | App 內與 Python 兩個驗證器拒絕同一個物件寫了兩次同一個 key 的列，訊息寫出檔案、行號與 key。RedLog 自己寫的證據包結果不變。這是唯讀匯入（[#315](https://github.com/guan4tou2/REDLOG/issues/315)）之前要先合併的加固。 | [#316](https://github.com/guan4tou2/REDLOG/pull/316) |
+| 清理待辦（規格 081） | 清理待辦是 `category: "cleanup"` 的標記，只認程序內寫入的列；外部 API 帶 `category` 的標記一律 400。Markdown 匯出列出清理待辦。`m` 表單的類型選擇隨 UI v2 PR 2 一起出。規格 081 仍是 Draft。 | [#331](https://github.com/guan4tou2/REDLOG/pull/331) |
+| 遮蔽字詞 | 設定 ▸ 範圍與證據 ▸ 戰利品偵測可編輯遮蔽字詞（`redaction.denylist`），附測試框。拒絕少於 4 個字元、超過 200 個字元、無法編譯或會無限回溯的規則。操作者的規則改在有時間上限的 worker 執行；匯出時逾時就停止匯出，不寫出未遮蔽的欄位。 | [#343](https://github.com/guan4tou2/REDLOG/pull/343) |
 
 ## rc.2 之後合併的工作
 
