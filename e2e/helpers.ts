@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { traceDirFor } from './trace-paths'
@@ -93,9 +93,15 @@ export async function traceElectronApp(app: ElectronApplication): Promise<void> 
     if (!stopped) {
       stopped = true
       mkdirSync(dir, { recursive: true })
-      const windows = app.windows()
-      await Promise.all(windows.map((w, i) =>
-        w.screenshot({ path: join(dir, `${n}-window-${i + 1}.png`), timeout: 5_000 }).catch(() => undefined)))
+      // capturePage in the main process, not page.screenshot: under a zoom
+      // factor page.screenshot returns only the top-left part of the window.
+      const pngs = await Promise.race([
+        app.evaluate(async ({ BrowserWindow }) => Promise.all(BrowserWindow.getAllWindows()
+          .filter((w) => !w.isDestroyed())
+          .map(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64')))).catch(() => [] as string[]),
+        new Promise<string[]>((r) => setTimeout(() => r([]), 5_000)),
+      ])
+      pngs.forEach((png, i) => writeFileSync(join(dir, `${n}-window-${i + 1}.png`), Buffer.from(png, 'base64')))
       // Bounded: an app left broken by a failed assertion must not spend the
       // teardown budget on its trace (CLAUDE.md, "A bare Test timeout").
       await Promise.race([
