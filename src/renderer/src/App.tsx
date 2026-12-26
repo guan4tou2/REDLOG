@@ -240,8 +240,18 @@ export default function App(): JSX.Element {
   useLayoutEffect(() => { openInTimelineRef.current = openInTimeline })
   const openInTimelineNow = useCallback((id: string, ts: number): void => openInTimelineRef.current(id, ts), [])
   // The title bar's project button and the scope question's "switch project".
+  // C3.2(a): a bundle view closes through bundleView:close. It writes nothing
+  // and stops no recording (the live project stopped when the view opened),
+  // so the live project's leave question is not asked.
+  const closeView = async (): Promise<void> => {
+    const closed = await window.redlog.bundleView.close().catch(() => null)
+    if (closed?.ok || (await window.redlog.project.active().catch(() => undefined)) === null) flushSync(() => setProject(null))
+    else toast(t('app.closeFailed'), 'error')
+  }
+
   const closeProject = async (): Promise<void> => {
     if (!project) return
+    if (project.readOnly && await window.redlog.bundleView?.info?.().catch(() => null)) { await closeView(); return }
     // Asked before anything is written or stopped: the dialog has to
     // be cancellable without having already flushed settings to a
     // project the operator is staying in. See lib/leaveProject.ts
@@ -583,9 +593,7 @@ export default function App(): JSX.Element {
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenScopeSettings={() => jump(settingsTarget('scope'))}
       />
-      {/* Closing a view writes nothing and stops no recording, so it does not
-          ask first; pending saves still go through leaveProject. */}
-      <BundleViewBanner onClose={() => { void leaveProject(t, () => flushSync(() => setProject(null))) }} />
+      <BundleViewBanner onClose={() => { void closeView() }} />
       <ShellBanner onOpenNetwork={() => jump(settingsTarget('network'))} onNavigate={link} />
       <ContextRow view={view} projectId={project.id} onNavigate={navigate}
         status={tinyShell ? <ShellStatus recording={recordingOn} readOnly={!!project.readOnly} compact onNavigate={link} /> : undefined} />

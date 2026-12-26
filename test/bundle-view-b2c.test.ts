@@ -44,6 +44,17 @@ describe('the gate\'s refusals reach the renderer as rejections (#315 item 9)', 
   })
 })
 
+describe('closing a view, from the banner or the top bar', () => {
+  it('goes through bundleView:close, before and without the live project\'s leave question', () => {
+    const app = fs.readFileSync(path.join(ROOT, 'src/renderer/src/App.tsx'), 'utf8')
+    const close = app.slice(app.indexOf('const closeProject = async'), app.indexOf('await leaveProject(t, () => flushSync(() => setProject(null)))'))
+    expect(close.indexOf('await closeView(); return')).toBeGreaterThan(0)
+    expect(close.indexOf('await closeView(); return')).toBeLessThan(close.indexOf('confirmLeaveProject('))
+    expect(app).toContain("const closed = await window.redlog.bundleView.close()")
+    expect(app).toContain('<BundleViewBanner onClose={() => { void closeView() }} />')
+  })
+})
+
 describe('the banner facts as read back from view-complete.json', () => {
   const write = (content: unknown): string => {
     const dir = tmp()
