@@ -43,7 +43,9 @@ const ROOT = path.join(__dirname, '..')
 // project button, omnibar, three view tabs and the recording status pill are raw buttons because each is a
 // tab or a composite control with its own count or chord (§4.1, §28.1). Measured: 171 -> 172.
 // 2026-12-25, C3.4 spec §8.1: the top bar's IP status, a composite of state word and address (§4.1). 172 -> 173.
-const RAW_BUTTON_BASELINE = 173
+// 2026-12-26, C3.4 UI v2 PR 3a: the Targets view's two fixed rows are one whole-row surface (§4.1, +1); the
+// targets list's two retry links became Buttons (-2). Measured: 172 on main (recorded 173) -> 171.
+const RAW_BUTTON_BASELINE = 171
 const IMPLEMENTATIONS = new Set([
   'src/renderer/src/components/Button.tsx',
   'src/renderer/src/components/IconButton.tsx',
