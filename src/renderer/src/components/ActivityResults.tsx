@@ -13,6 +13,7 @@ import { foldSystemRuns } from '../lib/activityFolds'
 import { ACTIVITY_DELIVERY_SHORTCUT } from '../lib/shortcuts'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { formatDate, formatTime } from '../lib/time'
+import { useEscapeLayer } from '../lib/escapeStack'
 import { fromLocalInputValue, toLocalInputValue } from '../lib/timeRangeInput'
 import { Button } from './Button'
 import { ActivityReader } from './ActivityReader'
@@ -256,6 +257,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   const cleanupIds = useCleanupTodoIds(active ? request.projectId : undefined, markerAnchors)
   const [deliveryRange, setDeliveryRange] = useState<{ ids: string[]; from: number; minimum: number; end: string } | null>(null)
   const [selectionStart, setSelectionStart] = useState<string | null>(null)
+  useEscapeLayer(5, selectionStart !== null && !reading, () => setSelectionStart(null))
   const [deliveryNotice, setDeliveryNotice] = useState<string | null>(null)
   const startAt = selectionStart === null ? undefined : stopAt.get(selectionStart)
   const inRange = (at: number): boolean => startAt !== undefined
@@ -455,12 +457,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         aria-label={t('activity.count', { groups: page.totalGroups })} aria-multiselectable="true"
         onKeyDown={(e) => {
           if (e.defaultPrevented || reading) return
-          if (e.key === 'Escape' && selectionStart !== null) {
-            e.preventDefault()
-            setSelectionStart(null)
-            return
-          }
-          if (e.key === 'Escape' && expanded !== null) {
+          if (e.key === 'Escape' && expanded !== null && selectionStart === null) {
             e.preventDefault()
             const at = stopAt.get(expanded) ?? -1
             setExpanded(null)

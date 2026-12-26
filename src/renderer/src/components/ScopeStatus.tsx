@@ -13,6 +13,7 @@ import { ListFooter } from './ListFooter'
 import { useReadState } from '../lib/readState'
 import { targetInScope } from '../lib/scope'
 import { ChevronDown, ChevronRight } from 'lucide-react'
+import { useProjectReadOnly } from '../lib/shellStore'
 
 const SCOPE_SUBTYPES = new Set([SCOPE_VIOLATION_SUBTYPE, 'scope_cleared', 'scope_recomputed'])
 
@@ -135,6 +136,8 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
   // taken from them alone could contradict it (TESTING.md G-S3).
 
   const { t } = useI18n()
+  // UI v2 §10.2: an archived project's scope is not edited from here.
+  const readOnly = useProjectReadOnly()
 
   // The row is a verdict written after the fact; the thing the operator wants
   // on the Timeline is the event that caused it, at the time it happened.
@@ -321,7 +324,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
               {detail.state.phase === 'loaded' && detail.state.value?.id === v.id && <pre className="font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto">{detail.state.value.command ?? v.command}</pre>}
               <div className="flex flex-wrap gap-2">
                 {onOpenInTimeline && <Button size="compact" onClick={() => void openCause(v)}>{t('scope.openInTimeline')}</Button>}
-                {onOpenSettings && <Button size="compact" onClick={() => onOpenSettings(v.target)}>{t('scope.editRule')}</Button>}
+                {onOpenSettings && <Button size="compact" data-testid="scope-edit-rule" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined} onClick={() => onOpenSettings(v.target)}>{t('scope.editRule')}</Button>}
               </div>
             </div>}
             </div>

@@ -2,6 +2,7 @@ import type { IpcContext } from './types'
 import { getProjectDir } from '../../core/project-manager'
 import { loadConfig, type RedLogConfig } from '../../core/config'
 import { ingestEvent } from '../../core/ingest'
+import { isProjectArchived } from '../../core/project-archive'
 import type { GatedIpc } from './gate'
 
 function cleanTarget(value: unknown): string | null {
@@ -54,6 +55,10 @@ export function registerTargetContextIpc(ipc: GatedIpc, ctx: IpcContext, deps: T
     if (!project || !engagementId || !operatorId) return { ok: false, target: null }
 
     const projectDir = getProjectDir(project)
+    // Spec 073 FR-032: an archived project's current target does not change.
+    // Refused by name before anything is read, not by the config write
+    // throwing halfway (that reached the page as an internal error).
+    if (isProjectArchived(projectDir)) return { ok: false, target: null, error: 'project-archived' as const }
     const prev = loadConfig(projectDir)
     const previous = cleanTarget(prev.engagement.activeTarget)
     const target = cleanTarget(requested)

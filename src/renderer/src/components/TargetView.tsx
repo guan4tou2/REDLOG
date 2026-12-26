@@ -19,6 +19,7 @@ import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { DeliveryExcludedIcon } from './DeliveryExcludedIcon'
 import type { RedLogEvent } from '../../../core/db/events'
+import { useProjectReadOnly } from '../lib/shellStore'
 
 interface TargetEntry {
   target: string
@@ -139,6 +140,10 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
   const selectedRef = useRef(selected)
   selectedRef.current = selected
   const { t } = useI18n()
+  // UI v2 §10.2: an archived project keeps these controls in place, disabled,
+  // with the reason; main refuses the writes as well.
+  const readOnly = useProjectReadOnly()
+  const blocked = readOnly ? t('shell.readOnlyBlocked') : undefined
   const moreFailed = evidenceRead.moreFailed
   useEffect(() => {
     if (moreFailed) toast(t('targets.evidenceFailed'), { type: 'error', detail: moreFailed.error })
@@ -262,9 +267,10 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
         }
         window.redlog.scope.addTarget(tgt.target, { expectProjectId: projectId })
           .then((ok) => {
-            // `{ ok: false, error: 'project-changed' }` is a refusal too.
+            // `{ ok: false, error: 'project-changed' }` is a refusal too; an
+            // archived project's says why in the read-only words.
             if (ok === true) window.dispatchEvent(new CustomEvent('redlog:config-saved'))
-            else failed(t('targets.addToScopeFailedWhy'))
+            else failed(typeof ok === 'object' && ok.error === 'project-archived' ? t('shell.readOnlyBlocked') : t('targets.addToScopeFailedWhy'))
           })
           .catch((err) => failed(err instanceof Error ? err.message : String(err)))
       },
@@ -330,7 +336,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
     <div className={`p-pad h-full overflow-auto ${SCROLL_GUTTER}`}><div className={`${PAGE_BODY} space-y-4`}>
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 py-3 border-b border-redlog-border">
-          <input type="search" data-testid="targets-search" value={query} onChange={(e) => setQuery(e.target.value)}
+          <input type="search" data-escape-clears="" data-testid="targets-search" value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder={t('targets.searchPlaceholder')} aria-label={t('targets.searchLabel')}
             className={`min-w-[12rem] flex-1 max-w-md rounded border border-redlog-border bg-redlog-elevated px-3 h-[var(--control-h)] text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
           <div className="flex gap-1 rounded border border-redlog-border p-0.5" role="group" aria-label={t('targets.scopeFilter')}>
@@ -431,12 +437,12 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
                       <Button size="compact" data-testid="target-locate" onClick={() => jumpToTimeline(tgt)}>{t('targets.openInTimeline')}</Button>
                     )}
                     {activeTarget === tgt.target ? (
-                      <Button size="compact" data-testid="target-stop-work" onClick={stopWork}>{t('activeTarget.stop')}</Button>
+                      <Button size="compact" data-testid="target-stop-work" disabled={readOnly} title={blocked} onClick={stopWork}>{t('activeTarget.stop')}</Button>
                     ) : (
-                      <Button size="compact" data-testid="target-work-on" onClick={() => workOn(tgt.target)}>{t('activeTarget.workOn')}</Button>
+                      <Button size="compact" data-testid="target-work-on" disabled={readOnly} title={blocked} onClick={() => workOn(tgt.target)}>{t('activeTarget.workOn')}</Button>
                     )}
                     {tgt.inScope === false && (
-                      <Button size="compact" data-testid="target-add-to-scope" onClick={() => { void addToScope(tgt) }}>{t('targets.addToScope')}</Button>
+                      <Button size="compact" data-testid="target-add-to-scope" disabled={readOnly} title={blocked} onClick={() => { void addToScope(tgt) }}>{t('targets.addToScope')}</Button>
                     )}
                     <MatchedRule target={tgt.target} rules={scopeKnown ? { targets: scopeTargets, excludeTargets } : null} />
                   </div>

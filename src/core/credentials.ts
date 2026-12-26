@@ -172,6 +172,14 @@ function ensureDir(acl: 'always' | 'once' = 'always'): string {
   return dir
 }
 
+/** ~/.redlog/credentials, made and narrowed as ensureDir('once') does: on
+ *  Windows owner-only and inheritable, once per process. Throws when it could
+ *  not be. The API writes ~/.redlog/api-token through a temp file made here,
+ *  which inherits that ACL and keeps it across the rename. */
+export function ensureCredentialsDir(): string {
+  return ensureDir('once')
+}
+
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }

@@ -6,6 +6,7 @@ import { useCaptureHealthState } from '../../lib/useCaptureHealth'
 import { toggleRecordingWithFeedback } from '../../lib/recordingToggle'
 import { captureScreenshotWithFeedback } from '../../lib/captureScreenshot'
 import { formatSeen } from '../../lib/seenTime'
+import { useEscapeLayer } from '../../lib/escapeStack'
 import { OPEN_RECORDING_STATUS, openTerminalDrawer } from '../../lib/shellStore'
 import { settingsTarget } from '../../lib/navigation'
 import { Button, FIELD_FOCUS_RING } from '../Button'
@@ -114,27 +115,17 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
   const close = (): void => { setOpen(false); button.current?.focus() }
 
   // Focus moves into the panel in the commit that opens it, before the next
-  // key can arrive. And Escape closes it wherever focus is: ⌘1 opens it from
-  // the keyboard, and an Escape that lands before focus has moved (a busy
-  // renderer) is outside the wrapper's onKeyDown and was lost (app-shell e2e,
-  // "the number shortcuts keep their meaning").
+  // key can arrive. And Escape closes it wherever focus is (the Escape stack
+  // listens on the window): ⌘1 opens it from the keyboard, and an Escape that
+  // lands before focus has moved (a busy renderer) was once lost (app-shell
+  // e2e, "the number shortcuts keep their meaning").
+  useEscapeLayer(3, open, close)
   useLayoutEffect(() => {
     if (!open) return
     panel.current?.focus()
     const onDown = (e: MouseEvent): void => { if (!wrap.current?.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent): void => {
-      // Inside the wrapper, its own onKeyDown has it; a layer that already
-      // took this Escape (a dialog above) keeps it.
-      if (e.key !== 'Escape' || e.defaultPrevented || wrap.current?.contains(e.target as Node)) return
-      e.preventDefault()
-      close()
-    }
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
+    return () => document.removeEventListener('mousedown', onDown)
   }, [open])
   const paused = !readOnly && recording === false
   const act = (fn: () => void): void => { setOpen(false); fn() }
@@ -147,12 +138,6 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
     <div
       ref={wrap}
       className="relative flex shrink-0 items-center gap-1"
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || !open) return
-        e.preventDefault()
-        e.stopPropagation()
-        close()
-      }}
     >
       {/* Pausing takes two steps: the popover, then its pause button. A
           first-time operator who only wanted to see the state once stopped
@@ -254,7 +239,10 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             )}
             {!readOnly && <Button size="compact" data-testid="recording-popover-screenshot" onClick={() => act(() => { void captureScreenshotWithFeedback(t) })}>{t('shell.screenshot')}</Button>}
             <HudToggle t={t} />
-            {!readOnly && <Button size="compact" data-testid="recording-popover-terminal" onClick={() => act(openTerminalDrawer)}>{t('sidebar.terminal')}</Button>}
+            {/* UI v2 §10.2: read-only, the terminal is disabled in place, not
+                hidden; it never tries to start a shell. */}
+            <Button size="compact" data-testid="recording-popover-terminal" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined}
+              onClick={() => act(openTerminalDrawer)}>{t('sidebar.terminal')}</Button>
             {!readOnly && <LaunchBrowserButton onNavigate={(target) => act(() => onNavigate(target))} />}
           </div>
           <div className="flex flex-wrap gap-2 border-t border-redlog-border-subtle p-3">
