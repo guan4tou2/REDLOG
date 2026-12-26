@@ -9,7 +9,7 @@ import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
-import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
+import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryPreviousBuiltinCommandEndAt, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
 import { decodeCursor, toQueryPage } from './query-page'
@@ -1297,7 +1297,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const duration = Number(td.duration_sec ?? 0) * 1000
       // Guard against zero-duration events (instantaneous commands still get
       // a small window so echoed prompt/output isn't lost to rounding).
-      const startMs = target.timestamp - Math.max(duration, 100)
+      // #328: never before the previous command's end in this recording. A
+      // window wider than its own command reads the one before, which may be
+      // withheld; one with nothing left between the two ends reads nothing.
+      const floorMs = typeof fd.recordingId === 'string' && typeof sess?.rowId === 'number' && typeof found.rowId === 'number'
+        ? queryPreviousBuiltinCommandEndAt(fd.recordingId, sess.rowId, found.rowId) : null
+      const startMs = Math.max(target.timestamp - Math.max(duration, 100), floorMs ?? -Infinity)
       // v0.9.6 (T2): prefer the byte range stamped at capture time — O(len)
       // instead of streaming the file from 0. Unbracketed pairs use the time window.
       const io = td.io as { off?: number; len?: number } | undefined
@@ -1316,7 +1321,9 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // silently returning nothing is the worst available answer.
       const slice = bracketed && bracketed.bytes > 0
         ? bracketed
-        : await readCastSlice(resolvedCast, startMs, target.timestamp)
+        : startMs >= target.timestamp
+          ? { events: [], text: '', bytes: 0, truncated: false, castStartMs: 0 }
+          : await readCastSlice(resolvedCast, startMs, target.timestamp)
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; replay refused' }); return }
       if (!slice) { json(res, 500, { error: 'failed to read cast file' }); return }
       const replay = { ...target, data: { subtype: td.subtype as string, output: slice.text, castPath } }

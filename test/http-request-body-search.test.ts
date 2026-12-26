@@ -307,7 +307,7 @@ describeDB('searching a JSON body without params.body_json', () => {
     expect(bodySearchCoverage().sources!.find(s => s.kind === 'body')).toEqual(expect.objectContaining({ status: 'unavailable', missing: 2 }))
   })
 
-  it('KNOWN: words past the capture cap (REDLOG_MAX_BODY, 10 MiB by default) are not saved, so neither index has them; the parsed copy used to hold the whole body', () => {
+  it('KNOWN: words past the capture cap (REDLOG_MAX_BODY, 5 MiB by default) are not saved, so neither index has them; the parsed copy used to hold the whole body', () => {
     const text = JSON.stringify({ pad: 'z'.repeat(9000), capword: 'CAPWORDX' })
     const { results, python } = runAddonRequests([{ contentType: 'application/json', body: Buffer.from(text) }], { env: { REDLOG_MAX_BODY: '8192' } })
     const sent = results[0]

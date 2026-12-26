@@ -556,12 +556,15 @@ function _RedLogOutboxStart {
             Current  = ''
             # How long the exit waits past the sender's last answer.
             ExitIdleMs = 2500
+            # `_RedLogSlowFailureMs` for the sender, read on every send: the
+            # sender is started when this file is loaded, so a value set after
+            # that (a profile, a test) reaches it only here.
+            SlowFailureMs = $script:_RedLogSlowFailureMs
         })
         $vars = @{
             _RedLogDir = $script:_RedLogDir; _RedLogPortFile = $script:_RedLogPortFile
             _RedLogTokenFile = $script:_RedLogTokenFile; _RedLogSpoolDir = $script:_RedLogSpoolDir
             _RedLogSpoolCap = $script:_RedLogSpoolCap; _RedLogRetryAfterSec = $script:_RedLogRetryAfterSec
-            _RedLogSlowFailureMs = $script:_RedLogSlowFailureMs
         }
         $runspace = [runspacefactory]::CreateRunspace()
         $runspace.Open()
@@ -585,6 +588,7 @@ function _RedLogOutboxStart {
                 try {
                     $body = [System.IO.File]::ReadAllText($file)
                     $script:_RedLogUnsaved = ''
+                    $script:_RedLogSlowFailureMs = $State.SlowFailureMs
                     _RedLogDeliver -Body $body
                     $outcome = $script:_RedLogUnsaved
                 } catch { }

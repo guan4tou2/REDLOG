@@ -57,6 +57,12 @@ export interface IngestEntrance {
 
 /** RedLog's own code writing a row. */
 export const IN_PROCESS: IngestEntrance = { door: 'in-process', producer: 'in-process', auth: 'in-process', credential: null }
+/** Whether a row entered as RedLog's own code, not derived and not through the
+ *  API, a handoff or a plugin: the entrance a stamp that passes
+ *  signer-keys.ts `isInProcessStamp` was written from. */
+export function isInProcessEntrance(e: IngestEntrance): boolean {
+  return e.door === IN_PROCESS.door && e.producer === IN_PROCESS.producer && e.auth === IN_PROCESS.auth && e.credential === null
+}
 /** A row the pipeline derives from another (a companion: pivot, cleanup,
  *  credential use…). Written in-process; FR-071 names `derived` as its own
  *  producer class. */

@@ -150,20 +150,70 @@ _redlog_is_recording() {
 # bash 3.2 has no associative arrays: two arrays, searched in order, emptied
 # when they reach 128 lines. Only an answer is kept — an empty one is python3
 # failing, and remembering it would make one bad moment permanent.
+#
+# Reading the files is not free either (#25). bash 3.2 reads `read -d ''` one
+# byte per system call, so the shipped policy alone (~6 KB) was ~6000 calls
+# and 2–7 ms at every command. The contents are read again only when one of
+# the files may have changed since the last read: a file newer than this
+# shell's stamp (`_redlog_class_unchanged`), a file that appeared or went, a
+# different home or SHELL, or 30 seconds gone by. The last is for a file
+# replaced by one with an older modification time (`cp -p`, `mv` of an old
+# copy), which no builtin can tell apart; the files RedLog and its installer
+# write all get a new one. Without a stamp (no RedLog directory, Git Bash),
+# the files are read at every command, as before.
 _REDLOG_CLASS_SIG=""
 _REDLOG_CLASS_LINES=()
 _REDLOG_CLASS_VALUES=()
+_REDLOG_CLASS_STAMP=${_REDLOG_CLASS_STAMP:-}
+_REDLOG_CLASS_KEY="" _REDLOG_CLASS_AT=0
+
+# Whether the signature already held is still the files' contents: 0 when no
+# file can have changed since the stamp was touched, just before they were
+# last read. `-nt` compares whole seconds on bash 3.2, so a file written in
+# the same second as the stamp counts as changed.
+_redlog_class_unchanged() {
+  local key=$1 stamp=$_REDLOG_CLASS_STAMP f
+  shift
+  [[ -n "$stamp" && -n "$_REDLOG_CLASS_SIG" && "$key" == "$_REDLOG_CLASS_KEY" ]] || return 1
+  (( SECONDS - _REDLOG_CLASS_AT < 30 && SECONDS >= _REDLOG_CLASS_AT )) || return 1
+  [[ -f "$stamp" && ! -L "$stamp" ]] || return 1
+  for f in "$@"; do
+    [[ ! -e "$f" ]] || [[ "$stamp" -nt "$f" ]] || return 1
+  done
+  return 0
+}
 
 _redlog_class_of() {
-  local line=$1 home=$2 sig="" f i
-  for f in "${_REDLOG_RELAY%/*}/command-class.json" "$home/.redlog/command-class.json" "$home/.redlog/terminal-profiles.json"; do
-    if [[ ! -e "$f" ]]; then sig+="absent|"
-    elif _redlog_read_text "$f"; then sig+="${#_redlog_text}:$_redlog_text|"
-    else sig+="unreadable|"
-    fi
+  local line=$1 home=$2 sig="" f i key=""
+  local -a files
+  files=("${_REDLOG_RELAY%/*}/command-class.json" "$home/.redlog/command-class.json" "$home/.redlog/terminal-profiles.json")
+  # Which files exist is part of the key: one that appears is not newer than
+  # anything it can be compared with.
+  for f in "${files[@]}"; do
+    if [[ -e "$f" ]]; then key+="1"; else key+="0"; fi
   done
-  _redlog_text=""
-  sig+="$home|${SHELL:-}"
+  key+="|$home|${SHELL:-}"
+  if _redlog_class_unchanged "$key" "${files[@]}"; then
+    sig=$_REDLOG_CLASS_SIG
+  else
+    # Touched before the read: a write after this moment is newer than it.
+    # Only by the shell itself: a subshell that touched it would make the
+    # shell trust a read it never made.
+    if (( BASH_SUBSHELL == 0 )) && [[ -n "$_REDLOG_CLASS_STAMP" && -f "$_REDLOG_CLASS_STAMP" && ! -L "$_REDLOG_CLASS_STAMP" ]] \
+       && { : >|"$_REDLOG_CLASS_STAMP"; } 2>/dev/null; then
+      _REDLOG_CLASS_KEY=$key _REDLOG_CLASS_AT=$SECONDS
+    else
+      _REDLOG_CLASS_KEY=""
+    fi
+    for f in "${files[@]}"; do
+      if [[ ! -e "$f" ]]; then sig+="absent|"
+      elif _redlog_read_text "$f"; then sig+="${#_redlog_text}:$_redlog_text|"
+      else sig+="unreadable|"
+      fi
+    done
+    _redlog_text=""
+    sig+="$home|${SHELL:-}"
+  fi
   if [[ "$sig" != "$_REDLOG_CLASS_SIG" ]]; then
     _REDLOG_CLASS_SIG=$sig
     _REDLOG_CLASS_LINES=()
@@ -1046,9 +1096,60 @@ _redlog_record_untraced_line() {
 # Called only on bash 3.2. bash 4.2 and 4.3 lose the trap the same way and
 # this line clears it there too; 4.4 does not lose it (measured 2026-12-03).
 # The owner ruled to leave the condition at 3.2: docs/records/2026-12-03 §6.
+#
+# The sourced file is `~/.redlog/.bash-return`, one line, made as the hook
+# loads (`_redlog_bash_files_init`) and read back before each use: a
+# here-string on bash 3.2 is a temporary file made, written and removed at
+# every prompt (#25). Checked first because a file that is missing ends a
+# `set -e` shell from inside `source` (above); without it, the here-string.
+_REDLOG_BASH_RETURN=${_REDLOG_BASH_RETURN:-}
 _redlog_revive_debug_trap() {
+  local f=$_REDLOG_BASH_RETURN l=""
+  if [[ -n "$f" && -f "$f" && ! -L "$f" ]] && { IFS= read -r l <"$f"; } 2>/dev/null \
+     && [[ "$l" == 'return 0' ]]; then
+    builtin source "$f" 2>/dev/null || :
+    return 0
+  fi
   builtin source /dev/stdin 2>/dev/null <<<'return 0' || :
   return 0
+}
+
+# The two files above, as the hook loads: the class stamp, this shell's own
+# (`.class.<pid>.<random>`, made new with noclobber, removed at exit and by the
+# sweep), and the one-line file every bash shares. Owner-only. Not under Git
+# Bash, where neither is used (`_redlog_class_of` reads as before there).
+_redlog_bash_files_init() {
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f try
+  case "${OSTYPE:-}" in cygwin*|msys*|win32*) return 0 ;; esac
+  [[ -d "$dir" && ! -L "$dir" ]] || return 0
+  f="$dir/.bash-return"
+  if [[ ! -e "$f" && ! -L "$f" ]]; then
+    ( set -C; umask 077; printf 'return 0\n' >"$f" ) 2>/dev/null
+  fi
+  [[ -f "$f" && ! -L "$f" ]] && _REDLOG_BASH_RETURN=$f
+  # Sourced again: the stamp this shell made is still its own.
+  f=${_REDLOG_CLASS_STAMP:-}
+  if [[ "$f" == "$dir/.class.$$."* && -f "$f" && ! -L "$f" ]]; then return 0; fi
+  _REDLOG_CLASS_STAMP=""
+  for try in 1 2 3; do
+    f="$dir/.class.$$.${RANDOM}${RANDOM}"
+    if ( set -C; umask 077; : >"$f" ) 2>/dev/null; then _REDLOG_CLASS_STAMP=$f; return 0; fi
+  done
+  return 0
+}
+
+# Stamps that shells killed before their exit trap ran left behind: empty
+# files, one per shell. Removed from the background sweep as a bash loads.
+_redlog_sweep_class_stamps() {
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" f pid
+  for f in "$dir"/.class.*; do
+    [[ -f "$f" && ! -L "$f" && "$f" != "${_REDLOG_CLASS_STAMP:-}" ]] || continue
+    pid=${f##*/.class.}
+    pid=${pid%%.*}
+    [[ "$pid" == [0-9]* && "$pid" != *[!0-9]* && "$pid" != "$$" ]] || continue
+    kill -0 "$pid" 2>/dev/null && continue
+    rm -f "$f" 2>/dev/null
+  done
 }
 
 # The `command_end` of the line in flight: `$1` is its status, `$2` the body
@@ -1320,7 +1421,10 @@ _redlog_exit_cleanup() {
     cygwin*|msys*|win32*) ;;
     *) [[ -e "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" ]] && rm -f "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" 2>/dev/null ;;
   esac
-  # Not in a subshell: the file is the shell's, and the shell goes on.
+  # Not in a subshell: the files are the shell's, and the shell goes on.
+  if [[ -n "${_REDLOG_CLASS_STAMP:-}" ]] && (( BASH_SUBSHELL == 0 )); then
+    rm -f "$_REDLOG_CLASS_STAMP" 2>/dev/null
+  fi
   if [[ -n "${_REDLOG_HIST_FILE:-}" ]] && (( BASH_SUBSHELL == 0 )); then
     rm -f "$_REDLOG_HIST_FILE" 2>/dev/null
   fi
@@ -1364,4 +1468,5 @@ _redlog_state --action begin >/dev/null 2>&1
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
 _redlog_outbox_await
 # Behind the prompt: with thousands left over it is not something to wait for.
-( { _redlog_sweep_relay_dirs; _redlog_sweep_history_files; _redlog_sweep_outboxes; } </dev/null >/dev/null 2>&1 & )
+_redlog_bash_files_init
+( { _redlog_sweep_relay_dirs; _redlog_sweep_history_files; _redlog_sweep_outboxes; _redlog_sweep_class_stamps; } </dev/null >/dev/null 2>&1 & )

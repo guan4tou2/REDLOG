@@ -137,6 +137,8 @@ describe('config apply plan: the dependency map', () => {
     ['agent thinking blocks', (c) => { c.agentTailer = { emitThinking: true } }, ['agentTailer']],
     ['the proxy port', (c) => { c.httpCapture.port = 7000 }, ['managedProxy']],
     ['the proxy listen address', (c) => { c.httpCapture.listenHost = '0.0.0.0' }, ['managedProxy']],
+    ['the HTTP body cap', (c) => { c.httpCapture.maxBodyBytes = 2 * 1024 * 1024 }, ['managedProxy']],
+    ['the binary skip threshold', (c) => { c.httpCapture.skipBinaryMinBytes = 0 }, ['managedProxy']],
     ['screenshot quality', (c) => { c.screenshot.quality = 70 }, ['screenshot']],
     // The screenshot step reads the scope its store cap pins by (ruling of 2026-12-25 §3).
     ['scope targets', (c) => { c.scope.targets = ['t.test'] }, ['alertRuntime', 'screenshot', 'scopeRecompute']],
@@ -273,6 +275,15 @@ describe('config apply: one path for every entry point', () => {
     const prev = cfg((c) => { c.connectionMonitor = { pollMs: 4000 } })
     save(prev, cfg((c) => { c.connectionMonitor = { pollMs: 4000 }; c.httpCapture.port = 7002 }))
     expect(h.log.filter((c) => CAPTURE_CALLS.has(c))).toEqual(['stopManagedHttpCapture', 'startManagedHttpCapture'])
+
+    // C3.2: mitmdump reads the capture limits once, at start.
+    h.log.length = 0
+    save(prev, cfg((c) => { c.connectionMonitor = { pollMs: 4000 }; c.httpCapture.maxBodyBytes = 2 * 1024 * 1024 }))
+    expect(h.log.filter((c) => CAPTURE_CALLS.has(c))).toEqual(['stopManagedHttpCapture', 'startManagedHttpCapture'])
+    // A value out of range is the default the proxy already runs with: nothing restarts.
+    h.log.length = 0
+    save(prev, cfg((c) => { c.connectionMonitor = { pollMs: 4000 }; c.httpCapture.maxBodyBytes = 1 }))
+    expect(h.log.filter((c) => CAPTURE_CALLS.has(c))).toEqual([])
   })
 
   // test/airgap-live.test.ts shows the same against the real loops and updater.

@@ -160,8 +160,9 @@ export const CONFIG_DEPENDENCIES: Readonly<Record<ConfigApplyStep, readonly stri
   // Snapshot capture-health reads every on/off switch from; invalidates a
   // cache, starts and stops nothing.
   captureHealth: ['*'],
-  // Restarts the proxy only when the endpoint moved and it is running.
-  managedProxy: ['httpCapture.port', 'httpCapture.listenHost'],
+  // Restarts the proxy only when the endpoint or the capture limits changed
+  // and it is running: mitmdump reads the limits once, at start.
+  managedProxy: ['httpCapture.port', 'httpCapture.listenHost', 'httpCapture.maxBodyBytes', 'httpCapture.skipBinaryMinBytes'],
   scopeRecompute: ['scope.targets', 'scope.excludeTargets', 'scope.warnOnViolation', 'scope.scopeFile'],
   terminal: ['terminal'],
   lootDetector: ['loot'],
