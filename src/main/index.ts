@@ -1,3 +1,6 @@
+// First, before every other import: what each webContents holds when
+// Electron creates it (#315 gap 3, ipc/first-sight.ts).
+import { firstSight } from './ipc/first-sight'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
@@ -1657,6 +1660,7 @@ app.whenReady().then(() => {
     // ones may be (gate.ts PROTOCOL_ALLOWLIST).
     protocol,
     schemes: [...PRIVILEGED_SCHEMES.map((s) => s.scheme), 'redlog', 'app'],
+    firstSight: (contents) => firstSight.of(contents),
     onBreach: (problems) => {
       if (!ipcStrict) return
       console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)

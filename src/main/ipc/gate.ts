@@ -33,13 +33,21 @@ import { viewPolicyOf } from './view-policy'
  * - every listener on the real ipcMain and every invoke handler is a wrapper
  *   this gate made, in the number it made, or one Electron had registered when
  *   the gate was created (by function identity);
- * - no webContents has gained a listener, since it was first watched, on an
- *   event that sees renderer traffic (`-ipc-*`, `ipc-message*`,
- *   `console-message`; by identity), nor more listeners on any other event
- *   than it had then, beyond the app's own (`APP_CONTENTS_EVENTS`);
+ * - no webContents has any listener on an event that sees renderer traffic
+ *   (`-ipc-*`, `ipc-message*`, `console-message`), and on every other event
+ *   only the listeners it had when Electron created it, the ones the window
+ *   and the app add as it is created (`CREATION_EVENTS`, capped), and the
+ *   lifecycle ones the app adds later (`LATER_EVENTS`, capped), all by
+ *   function identity;
+ * - every listener and handler the gate registered is still on ipcMain;
  * - no per-contents or per-frame `.ipc` holds anything but Electron's one
  *   `error` listener;
- * - no custom scheme but the allowlisted ones is handled.
+ * - none of the schemes it is given (and http, https, file) is handled or
+ *   intercepted, on the default session or on a session any webContents
+ *   uses, except the allowlisted ones. Electron lists neither every
+ *   registered scheme nor `session.webRequest` listeners, so a scheme the
+ *   audit is not told about, and a replaced webRequest listener, are not
+ *   seen here.
  * index.ts runs it after registration, on every new webContents and each
  * frame load, and while a view is open on a timer and on window focus;
  * `canEnterView()` runs it again over the contents it is given.
@@ -79,13 +87,20 @@ export interface GateOptions {
   log?: (line: string) => void
   /** Called once per audit that finds something, with what it found. */
   onBreach?: (problems: string[]) => void
-  /** The protocol module, so the audit can ask which schemes are served. */
-  protocol?: { isProtocolHandled(scheme: string): boolean }
+  /** The protocol module (the default session's), so the audit can ask
+   *  which schemes are served. Each audited webContents' own session is asked
+   *  too. */
+  protocol?: ProtocolLike
   /** The custom schemes to ask about: every scheme the app registers as
    *  privileged, and any other name worth checking. */
   schemes?: readonly string[]
-  /** Runs a function after the current task: when watchContents takes the
-   *  listener-count baseline. Defaults to setImmediate. */
+  /** What a webContents held when Electron created it, recorded by
+   *  ipc/first-sight.ts from web-contents-created before any other code's
+   *  listener. Without it, watchContents records that itself. */
+  firstSight?: (contents: object) => ReadonlyMap<string, ReadonlySet<unknown>> | undefined
+  /** Runs a function after the current task: when watchContents records what
+   *  the window and the app added as the contents was created. Defaults to
+   *  setImmediate. */
   defer?: (fn: () => void) => void
   /** Whether overrideForTest works: index.ts passes the e2e test hook. */
   testOverrides?: boolean
@@ -93,14 +108,20 @@ export interface GateOptions {
 
 /** The custom schemes main may serve. Any other one handled is a finding. */
 export const PROTOCOL_ALLOWLIST: readonly string[] = Object.freeze(['redlog-screenshot'])
+/** Electron's built-in schemes: isProtocolHandled answers whether one is
+ *  intercepted (Electron 45 lib/browser/api/protocol.ts). None may be. */
+const BUILTIN_SCHEMES: readonly string[] = Object.freeze(['http', 'https', 'file'])
+
+interface ProtocolLike { isProtocolHandled(scheme: string): boolean }
 
 /** What the audit reads off a webContents: Electron's own shape, narrowed. */
 export interface AuditableContents {
   id: number
   isDestroyed(): boolean
   listenerCount(event: string): number
-  eventNames?(): Array<string | symbol>
-  listeners?(event: string): Function[]
+  eventNames(): Array<string | symbol>
+  listeners(event: string): Function[]
+  session?: { protocol?: ProtocolLike } | null
   ipc?: unknown
   mainFrame?: { framesInSubtree?: ReadonlyArray<{ ipc?: unknown; url?: string }> } | null
   on?(event: string, listener: (...args: unknown[]) => void): unknown
@@ -155,11 +176,11 @@ function classified(channel: string): void {
  *   function identity, recorded when the gate is created, and only under
  *   those names. The same name registered later is a finding, and so is
  *   anything under another name that was there at creation.
- * - On a webContents: the listeners on the events that see renderer traffic
- *   (`RENDERER_EVENTS`), by identity, recorded the first time watchContents
- *   sees it (index.ts calls it from web-contents-created, as Electron creates
- *   it). Every other event's listener count is recorded then too, and an
- *   increase is a finding, except on `APP_CONTENTS_EVENTS`.
+ * - On a webContents: the listeners it holds when web-contents-created
+ *   fires (Electron's `_init`: `-will-add-new-contents`, `-add-new-contents`,
+ *   `-run-dialog`, `-cancel-dialogs`, `newListener`, `removeListener`),
+ *   recorded by identity at first sight. Nothing on `RENDERER_EVENTS` is
+ *   accepted, at first sight or later.
  * - On a per-contents or per-frame `ipc` (created by Electron after the gate,
  *   so not seen at its creation): the first time the audit sees one it may
  *   hold exactly one `error` listener and nothing else; that listener's
@@ -168,43 +189,67 @@ function classified(channel: string): void {
 const ELECTRON_OWN_LISTENER_EVENTS: readonly string[] = Object.freeze(['error'])
 const ELECTRON_OWN_HANDLERS: readonly string[] = Object.freeze(['IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN'])
 
+/**
+ * The webContents events that carry renderer traffic into main. They must
+ * hold no listener at all, ever: Electron 45 dispatches IPC natively
+ * (lib/browser/ipc-dispatch.ts) and puts none of its own here, and the app
+ * registers none. A listener that a hook attached before the gate's first
+ * sight is a finding like any other.
+ */
 const RENDERER_EVENTS: readonly string[] = Object.freeze([
   '-ipc-message', '-ipc-message-sync', '-ipc-invoke', '-ipc-ports',
   'ipc-message', 'ipc-message-sync', 'console-message'
 ])
 
 /**
- * webContents events the app itself listens on after a contents is created,
- * so a count above the first one is expected. Each carries nothing from the
- * page but a lifecycle signal, or is one of the app's own known listeners:
- *   did-finish-load, did-frame-finish-load  this gate (watchContents), window-show.ts
- *   did-start-loading, destroyed, render-process-gone  ipc/runtime.ts (an install's owner)
+ * Listeners the window and the app add in the task that creates a
+ * webContents, beyond what it held at first sight. The value is the most
+ * that may appear on each event in that task; any other event gaining one
+ * then is a finding.
+ *   unresponsive, responsive, destroyed  BrowserWindow's own (Electron 45
+ *                      lib/browser/api/browser-window.ts)
  *   will-navigate      windows.ts (navigation lock)
  *   context-menu       context-menu.ts
- *   before-input-event index.ts (quit chord), ipc/overlay.ts (HUD release)
- *   did-fail-load, did-stop-loading, did-start-navigation,
- *   did-redirect-navigation  Electron's own loadURL, which adds them for each
- *                      load and removes them when it settles
- * The value is the most listeners the event may hold; Infinity for the
- * lifecycle ones, which an install adds per request and removes.
+ *   before-input-event index.ts (quit chord) and ipc/overlay.ts (HUD release),
+ *                      both on the main window
+ *   did-finish-load    window-show.ts (one once, on the main window)
  */
-const APP_CONTENTS_EVENTS: Readonly<Record<string, number>> = Object.freeze({
-  'did-finish-load': Infinity,
-  'did-frame-finish-load': Infinity,
-  'did-start-loading': Infinity,
-  destroyed: Infinity,
-  'render-process-gone': Infinity,
-  'did-fail-load': Infinity,
-  'did-stop-loading': Infinity,
-  'did-start-navigation': Infinity,
-  'did-redirect-navigation': Infinity,
+const CREATION_EVENTS: Readonly<Record<string, number>> = Object.freeze({
+  unresponsive: 1,
+  responsive: 1,
+  destroyed: 1,
   'will-navigate': 1,
   'context-menu': 1,
-  'before-input-event': 1
+  'before-input-event': 2,
+  'did-finish-load': 1
 })
 
-function appContentsLimit(name: string): number | undefined {
-  return Object.prototype.hasOwnProperty.call(APP_CONTENTS_EVENTS, name) ? APP_CONTENTS_EVENTS[name] : undefined
+/**
+ * Listeners that may come and go after the contents was created, at most
+ * this many at once. Only ipc/runtime.ts adds any: one `once` on each of the
+ * three for every dependency install in flight, and there is at most one
+ * install per PreflightCommand (src/core/runtime-preflight.ts, 7 names).
+ * Every other event, including Electron 45's navigation events
+ * (`did-start-navigation`, `did-redirect-navigation`, `did-fail-load`,
+ * `did-navigate-in-page`, `did-stop-loading`), gets no listener after
+ * creation: Electron 45's loadURL is native and adds none, and the app adds
+ * none. This gate's own two load listeners are known by identity.
+ */
+const LATER_EVENTS: Readonly<Record<string, number>> = Object.freeze({
+  'did-start-loading': 7,
+  destroyed: 7,
+  'render-process-gone': 7
+})
+
+function capOf(table: Readonly<Record<string, number>>, name: string): number {
+  return Object.prototype.hasOwnProperty.call(table, name) ? table[name] : 0
+}
+
+/** Every listener on every event of an emitter, by event name. */
+export function listenersByEvent(wc: { eventNames(): Array<string | symbol>; listeners(event: string): Function[] }): Map<string, Set<unknown>> {
+  const out = new Map<string, Set<unknown>>()
+  for (const name of wc.eventNames()) out.set(String(name), new Set(wc.listeners(String(name))))
+  return out
 }
 
 /** Electron keeps invoke handlers in a private map on every IpcMain-shaped
@@ -227,9 +272,9 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   for (const [channel, handler] of invokeHandlers(real) ?? []) {
     if (ELECTRON_OWN_HANDLERS.includes(channel)) electronOwn.add(handler as object)
   }
-  // Per webContents: the renderer-event listeners and the event counts seen
-  // the first time it was watched.
-  const firstSeen = new WeakMap<object, { renderer: Map<string, Set<unknown>>; counts: Map<string, number> | null }>()
+  // Per webContents: the listeners it held at first sight, and those the
+  // window and the app added in the task that created it (null until then).
+  const sight = new WeakMap<object, { first: ReadonlyMap<string, ReadonlySet<unknown>>; creation: Map<string, Set<unknown>> | null }>()
   const defer = opts.defer ?? ((fn: () => void) => { setImmediate(fn) })
   // Per contents or frame `ipc`: Electron's own listeners, from first sight.
   const ipcOwn = new WeakMap<object, Set<unknown>>()
@@ -259,6 +304,9 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   // Channels the app registered an invoke handler on, through handle or
   // handleOnce: the only ones overrideForTest may replace.
   const invokeChannels = new Set<string>()
+  // The gate's live handler on each invoke channel, so the audit can see one
+  // removed or replaced on ipcMain behind the gate's back.
+  const liveHandlers = new Map<string, InvokeListener>()
   const wrappedCount = (channel: string): number =>
     [...(wrapped.get(channel)?.values() ?? [])].reduce((n, list) => n + list.length, 0)
 
@@ -301,9 +349,23 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
       if (foreign > 0) problems.push(`ipcMain: ${foreign} listener(s) on "${channel}" not registered through the gate`)
       if (listeners.length !== wrappedCount(channel) + own) problems.push(`ipcMain: "${channel}" has ${listeners.length} listener(s), the gate registered ${wrappedCount(channel)}`)
     }
-    for (const [channel, handler] of invokeHandlers(real) ?? []) {
+    const handlers = invokeHandlers(real)
+    for (const [channel, handler] of handlers ?? []) {
       if (electronOwn.has(handler as object)) continue
       if (!ours.has(handler as object)) problems.push(`ipcMain: the handler for "${channel}" was not registered through the gate`)
+    }
+    // Every registration the gate made is still there.
+    if (handlers) {
+      for (const [channel, handler] of liveHandlers) {
+        if (handlers.get(channel) !== handler) problems.push(`ipcMain: the gate's handler for "${channel}" was removed or replaced outside the gate`)
+      }
+    }
+    if (real.listeners) {
+      for (const [channel, forChannel] of wrapped) {
+        const present = real.listeners(channel)
+        const missing = [...forChannel.values()].flat().filter((w) => !present.includes(w)).length
+        if (missing) problems.push(`ipcMain: ${missing} of the gate's listener(s) on "${channel}" removed outside the gate`)
+      }
     }
     return problems
   }
@@ -327,46 +389,52 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     return problems
   }
 
-  const countsOf = (wc: AuditableContents): Map<string, number> => {
-    const counts = new Map<string, number>()
-    for (const name of wc.eventNames?.() ?? []) counts.set(String(name), wc.listenerCount(String(name)))
-    return counts
-  }
-  /** The renderer-event listeners are recorded at once (Electron adds its own
-   *  before web-contents-created). The counts wait for `takeCounts`: a
-   *  BrowserWindow and the app add their own listeners in the same task. */
-  const baseline = (wc: AuditableContents, takeCounts: boolean): { renderer: Map<string, Set<unknown>>; counts: Map<string, number> | null } => {
-    let seen = firstSeen.get(wc)
+  /** First sight: from ipc/first-sight.ts when it saw the contents created,
+   *  else what it holds now. */
+  const sightOf = (wc: AuditableContents): { first: ReadonlyMap<string, ReadonlySet<unknown>>; creation: Map<string, Set<unknown>> | null } => {
+    let seen = sight.get(wc)
     if (!seen) {
-      const renderer = new Map<string, Set<unknown>>()
-      for (const event of RENDERER_EVENTS) renderer.set(event, new Set(wc.listeners?.(event) ?? []))
-      seen = { renderer, counts: null }
-      firstSeen.set(wc, seen)
+      seen = { first: opts.firstSight?.(wc) ?? listenersByEvent(wc), creation: null }
+      sight.set(wc, seen)
     }
-    if (takeCounts && !seen.counts) seen.counts = countsOf(wc)
     return seen
+  }
+  /** After the creating task: what the window and the app added then. */
+  const recordCreation = (wc: AuditableContents): void => {
+    const seen = sightOf(wc)
+    if (seen.creation) return
+    const creation = new Map<string, Set<unknown>>()
+    for (const [event, now] of listenersByEvent(wc)) {
+      if (RENDERER_EVENTS.includes(event)) continue
+      const added = [...now].filter((l) => !seen.first.get(event)?.has(l) && !ours.has(l as object))
+      if (added.length) creation.set(event, new Set(added))
+    }
+    seen.creation = creation
   }
 
   const auditContents = (wc: AuditableContents): string[] => {
     if (wc.isDestroyed()) return []
     const problems: string[] = []
-    const seen = baseline(wc, true)
-    // The events that see renderer traffic: only the listeners there at first sight.
-    for (const event of RENDERER_EVENTS) {
-      const listeners = wc.listeners ? wc.listeners(event) : []
-      const added = wc.listeners
-        ? listeners.filter((l) => !seen.renderer.get(event)!.has(l)).length
-        : Math.max(0, wc.listenerCount(event) - seen.renderer.get(event)!.size)
-      if (added) problems.push(`webContents ${wc.id}: ${added} '${event}' listener(s) added after it was created`)
-    }
-    // Every other event: no more listeners than at first sight, beyond the app's own.
-    for (const name of wc.eventNames?.() ?? []) {
+    const seen = sightOf(wc)
+    for (const name of wc.eventNames()) {
       const event = String(name)
-      if (RENDERER_EVENTS.includes(event)) continue
-      const n = wc.listenerCount(event)
-      const before = seen.counts!.get(event) ?? 0
-      const limit = appContentsLimit(event)
-      if (n > before && (limit === undefined || n > limit)) problems.push(`webContents ${wc.id}: '${event}' has ${n} listener(s), ${before} when first seen`)
+      const now = wc.listeners(event).filter((l) => !ours.has(l as object))
+      if (RENDERER_EVENTS.includes(event)) {
+        if (now.length) problems.push(`webContents ${wc.id}: ${now.length} '${event}' listener(s); none may be registered`)
+        continue
+      }
+      const first = seen.first.get(event)
+      const creation = seen.creation?.get(event)
+      // Before the creating task has ended, anything new counts as creation.
+      const atCreation = seen.creation ? (creation?.size ?? 0) : now.filter((l) => !first?.has(l)).length
+      if (atCreation > capOf(CREATION_EVENTS, event)) {
+        problems.push(`webContents ${wc.id}: ${atCreation} '${event}' listener(s) added as it was created, at most ${capOf(CREATION_EVENTS, event)}`)
+      }
+      if (!seen.creation) continue
+      const later = now.filter((l) => !first?.has(l) && !creation?.has(l)).length
+      if (later > capOf(LATER_EVENTS, event)) {
+        problems.push(`webContents ${wc.id}: ${later} '${event}' listener(s) added after it was created, at most ${capOf(LATER_EVENTS, event)}`)
+      }
     }
     problems.push(...auditIpcObject(`webContents ${wc.id} per-contents`, wc.ipc))
     let frames: ReadonlyArray<{ ipc?: unknown; url?: string }> = []
@@ -379,14 +447,26 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     return problems
   }
 
-  const auditProtocols = (): string[] => {
-    const p = opts.protocol
-    if (!p) return []
+  const auditProtocols = (contents: Iterable<AuditableContents>): string[] => {
+    const protocols = new Set<ProtocolLike>()
+    if (opts.protocol) protocols.add(opts.protocol)
+    for (const wc of contents) {
+      if (wc.isDestroyed()) continue
+      const p = wc.session?.protocol
+      if (p && typeof p.isProtocolHandled === 'function') protocols.add(p)
+    }
     const problems: string[] = []
-    for (const scheme of new Set([...(opts.schemes ?? []), ...PROTOCOL_ALLOWLIST])) {
-      let handled = false
-      try { handled = p.isProtocolHandled(scheme) } catch { continue }
-      if (handled && !PROTOCOL_ALLOWLIST.includes(scheme)) problems.push(`protocol: '${scheme}' is handled and not allowlisted`)
+    const schemes = new Set([...(opts.schemes ?? []), ...PROTOCOL_ALLOWLIST, ...BUILTIN_SCHEMES])
+    let i = 0
+    for (const p of protocols) {
+      const where = p === opts.protocol ? 'the default session' : `session ${++i}`
+      for (const scheme of schemes) {
+        let handled = false
+        try { handled = p.isProtocolHandled(scheme) } catch { continue }
+        if (handled && !PROTOCOL_ALLOWLIST.includes(scheme)) {
+          problems.push(`protocol: '${scheme}' is ${BUILTIN_SCHEMES.includes(scheme) ? 'intercepted' : 'handled'} on ${where} and not allowlisted`)
+        }
+      }
     }
     return problems
   }
@@ -401,7 +481,13 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   }
 
   const gated: GateControl = {
-    handle(channel, listener) { classified(channel); invokeChannels.add(channel); real.handle(channel, invoke(channel, listener)) },
+    handle(channel, listener) {
+      classified(channel)
+      invokeChannels.add(channel)
+      const wrapper = invoke(channel, listener)
+      real.handle(channel, wrapper)
+      liveHandlers.set(channel, wrapper)
+    },
     // Built from handle + removeHandler, so the handler on ipcMain is this
     // gate's own wrapper and not a closure of Electron's handleOnce.
     handleOnce(channel, listener) {
@@ -410,19 +496,26 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
       let done = false
       const inner = invoke(channel, listener)
       const once: InvokeListener = (event, ...args) => {
-        if (!done) { done = true; real.removeHandler(channel) }
+        if (!done) {
+          done = true
+          real.removeHandler(channel)
+          if (liveHandlers.get(channel) === once) liveHandlers.delete(channel)
+        }
         return inner(event, ...args)
       }
       ours.add(once)
       real.handle(channel, once)
+      liveHandlers.set(channel, once)
     },
-    removeHandler(channel) { real.removeHandler(channel) },
+    removeHandler(channel) { real.removeHandler(channel); liveHandlers.delete(channel) },
     overrideForTest(channel, listener) {
       if (!opts.testOverrides) throw new Error('overrideForTest is for an e2e launch only (testOverrides off)')
       classified(channel)
       if (!invokeChannels.has(channel)) throw new Error(`overrideForTest: "${channel}" is not an invoke channel (no handle or handleOnce registered it)`)
       real.removeHandler(channel)
-      real.handle(channel, invoke(channel, listener))
+      const wrapper = invoke(channel, listener)
+      real.handle(channel, wrapper)
+      liveHandlers.set(channel, wrapper)
     },
     on(channel, listener) { classified(channel); real.on(channel, message(channel, listener, false)); return gated },
     once(channel, listener) { classified(channel); real.once(channel, message(channel, listener, true)); return gated },
@@ -432,17 +525,19 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
       return gated
     },
     audit(contents = []) {
-      return report([...auditMain(), ...auditProtocols(), ...[...contents].flatMap(auditContents)])
+      const list = [...contents]
+      return report([...auditMain(), ...auditProtocols(list), ...list.flatMap(auditContents)])
     },
     watchContents(wc) {
-      // The renderer-event listeners now, as Electron created the contents;
-      // the counts after this task, once the window and the app have added
-      // theirs. This gate's own two load listeners are in APP_CONTENTS_EVENTS.
-      baseline(wc, false)
-      const check = (): void => { report([...auditMain(), ...auditProtocols(), ...auditContents(wc)]) }
+      // First sight now (or as ipc/first-sight.ts recorded it); what the
+      // window and the app add, after this task. This gate's own two load
+      // listeners are known by identity.
+      sightOf(wc)
+      const check = (): void => { report([...auditMain(), ...auditProtocols([wc]), ...auditContents(wc)]) }
+      ours.add(check)
       wc.on?.('did-finish-load', check)
       wc.on?.('did-frame-finish-load', check)
-      defer(() => { if (!wc.isDestroyed()) { baseline(wc, true); check() } })
+      defer(() => { if (!wc.isDestroyed()) { recordCreation(wc); check() } })
     },
     reauditIfView(contents) {
       return opts.mode() === 'view' ? gated.audit(contents) : []
