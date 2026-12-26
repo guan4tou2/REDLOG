@@ -8,7 +8,9 @@
 // so a half-removed view is never listed or opened; the rename's target is
 // checked again (still the same directory, not a link) before anything is
 // removed. A crash between the two leaves `.deleting-<id>`, which the startup
-// sweep removes (sweepUnfinishedViews).
+// sweep removes (sweepDeletingViews). When that check fails, whatever now has
+// the name is moved to `.quarantine-<id>-<ms>`, which nothing removes by
+// itself: it was not the folder the delete checked.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,6 +19,9 @@ import { readViewSummary, type ViewSummary } from './view-summary'
 import { compareCodeUnits } from '../code-unit-order'
 
 export const DELETING_PREFIX = '.deleting-'
+/** What a delete that found its renamed folder changed moves it to. Never
+ *  removed by RedLog; listViews and the sweep both pass it over. */
+export const QUARANTINE_PREFIX = '.quarantine-'
 /** The most views the picker lists. */
 export const MAX_LISTED_VIEWS = 200
 
@@ -53,7 +58,7 @@ export function listViews(viewsRoot: string): ListedView[] {
 }
 
 export type DeleteViewError = 'not-found' | 'failed'
-export type DeleteViewResult = { ok: true } | { ok: false; error: DeleteViewError; code?: string }
+export type DeleteViewResult = { ok: true } | { ok: false; error: DeleteViewError; code?: string; quarantined?: boolean }
 
 const errCode = (e: unknown): string => {
   const code = (e as NodeJS.ErrnoException | null)?.code
@@ -87,7 +92,10 @@ export async function deleteViewFolder(viewsRoot: string, id: unknown, hooks: { 
   try {
     const after = fs.lstatSync(doomed)
     if (!after.isDirectory() || after.isSymbolicLink() || after.dev !== before.dev || after.ino !== before.ino) {
-      return { ok: false, error: 'failed', code: 'ECHANGED' }
+      // Not the folder that was checked: out of the sweep's reach, kept.
+      let quarantined = false
+      try { fs.renameSync(doomed, path.join(root, `${QUARANTINE_PREFIX}${id}-${Date.now()}`)); quarantined = true } catch { /* left as it is */ }
+      return { ok: false, error: 'failed', code: 'ECHANGED', quarantined }
     }
   } catch (e) { return { ok: false, error: 'failed', code: errCode(e) } }
   try {
@@ -97,21 +105,44 @@ export async function deleteViewFolder(viewsRoot: string, id: unknown, hooks: { 
 }
 
 /** At startup: remove the `.deleting-<uuid>` folders a delete left (a crash
- *  or a failed check between the rename and the removal). Only a real
- *  directory with exactly that name is removed, without blocking. Resolves
- *  to the ids removed. */
+ *  between the rename and the removal). Only a real directory with exactly
+ *  that name whose real parent is the root's real path is removed, without
+ *  blocking. Resolves to the ids removed. */
 export async function sweepDeletingViews(viewsRoot: string): Promise<string[]> {
   let names: string[]
-  try { names = fs.readdirSync(viewsRoot) } catch { return [] }
+  let root: string
+  try { root = fs.realpathSync(viewsRoot); names = fs.readdirSync(root) } catch { return [] }
   const removed: string[] = []
   for (const name of names) {
     if (!name.startsWith(DELETING_PREFIX)) continue
     const id = name.slice(DELETING_PREFIX.length)
     if (!isViewId(id)) continue
-    const dir = path.join(viewsRoot, name)
-    const st = fs.lstatSync(dir, { throwIfNoEntry: false })
-    if (!st?.isDirectory() || st.isSymbolicLink()) continue
-    try { await fs.promises.rm(dir, { recursive: true }); removed.push(id) } catch { /* left for the next start */ }
+    const dir = path.join(root, name)
+    try {
+      const st = fs.lstatSync(dir, { throwIfNoEntry: false })
+      if (!st?.isDirectory() || st.isSymbolicLink()) continue
+      if (path.dirname(fs.realpathSync(dir)) !== root) continue
+      await fs.promises.rm(dir, { recursive: true })
+      removed.push(id)
+    } catch { /* left for the next start */ }
   }
   return removed
+}
+
+export type ViewsRootState = 'absent' | 'ok' | 'replaced-link' | 'not-a-directory'
+
+/** At startup, before either sweep: the views root must be a real
+ *  directory. A link there is removed (unlinking it leaves what it points at
+ *  alone) and a private directory made in its place, so nothing RedLog
+ *  lists, opens or removes is reached through it. Anything else that is not
+ *  a directory is left, and the import's own mkdir fails on it. */
+export function prepareViewsRoot(viewsRoot: string): ViewsRootState {
+  const st = fs.lstatSync(viewsRoot, { throwIfNoEntry: false })
+  if (!st) return 'absent'
+  if (st.isSymbolicLink()) {
+    fs.unlinkSync(viewsRoot)
+    fs.mkdirSync(viewsRoot, { mode: 0o700 })
+    return 'replaced-link'
+  }
+  return st.isDirectory() ? 'ok' : 'not-a-directory'
 }

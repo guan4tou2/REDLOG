@@ -174,7 +174,7 @@
   "bundleView.keysUnrecorded": "This view was imported before its keys were recorded. Import the bundle again to see them.",
   "bundleView.list.delete": "Delete",
   "bundleView.list.deleteFailed": "The view could not be deleted.",
-  "bundleView.list.deleteMessage": "RedLog removes its imported copy of the bundle. The original bundle folder is not touched.",
+  "bundleView.list.deleteMessage": "{{view}}. RedLog removes its imported copy of the bundle, and this cannot be undone. The original bundle folder is not touched.",
   "bundleView.list.deleteTitle": "Delete this bundle view?",
   "bundleView.list.empty": "No bundle views. Import a bundle to open one read-only.",
   "bundleView.list.failed": "Bundle views could not be listed.",

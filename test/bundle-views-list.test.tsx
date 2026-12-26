@@ -106,7 +106,13 @@ describe('the bundle views list', () => {
     draw()
     await waitFor(() => expect(rows()).toHaveLength(2))
     fireEvent.click(screen.getAllByTestId('bundle-view-delete')[0])
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith('Delete this bundle view?', expect.stringContaining('The original bundle folder is not touched.'), true))
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled())
+    const [title, message, irreversible] = confirmSpy.mock.calls[0]
+    expect(title).toBe('Delete this bundle view?')
+    expect(message).toMatch(/^Imported 2026-12-20/)
+    expect(message).toContain('this cannot be undone')
+    expect(message).toContain('The original bundle folder is not touched.')
+    expect(irreversible).toBe(true)
     expect(api.bundleView.delete).not.toHaveBeenCalled()
   })
 
@@ -124,13 +130,14 @@ describe('the bundle views list', () => {
   it.each([
     ['refused', { delete: vi.fn(async () => ({ ok: false, error: 'busy' })) }],
     ['rejected', { delete: vi.fn(async () => { throw new Error('view-read-only') }) }],
-  ])('a delete %s says so on the row, and the list stays', async (_label, over) => {
-    bridge(over)
+  ])('a delete %s lists again and says so on the row (#464 review)', async (_label, over) => {
+    const api = bridge(over)
     draw()
     await waitFor(() => expect(rows()).toHaveLength(2))
     fireEvent.click(screen.getAllByTestId('bundle-view-delete')[0])
     const error = await screen.findByTestId('bundle-view-row-error')
     expect(error.textContent).toBe('The view could not be deleted.')
+    expect(api.bundleView.list).toHaveBeenCalledTimes(2)
     expect(rows()).toHaveLength(2)
     expect((screen.getAllByTestId('bundle-view-delete')[0] as HTMLButtonElement).disabled).toBe(false)
   })

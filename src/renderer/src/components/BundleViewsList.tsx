@@ -49,17 +49,25 @@ export function BundleViewsList({ disabled, onOpened }: { disabled: boolean; onO
     } finally { setBusy(null) }
   }
 
-  const remove = async (id: string): Promise<void> => {
+  /** The view named by when it was imported, the one fact a row shows
+   *  that tells two views apart. */
+  const imported = (v: ListedView): string => v.summary && v.summary.completedAt > 0
+    ? t('bundleView.list.importedAt', { when: formatDateTime(v.summary.completedAt) }) : t('bundleView.list.importedUnknown')
+
+  const remove = async (v: ListedView): Promise<void> => {
+    const id = v.id
     setNote(null)
-    if (!await confirm(t('bundleView.list.deleteTitle'), t('bundleView.list.deleteMessage'), true)) return
+    if (!await confirm(t('bundleView.list.deleteTitle'), t('bundleView.list.deleteMessage', { view: imported(v) }), true)) return
     setBusy(id)
+    let failed = false
     try {
       const done = await window.redlog.bundleView.delete(id)
-      if (!done.ok) { setNote({ id, kind: 'delete-failed' }); return }
-      await load()
-    } catch {
-      setNote({ id, kind: 'delete-failed' })
-    } finally { setBusy(null) }
+      failed = !done.ok
+    } catch { failed = true }
+    // Listed again either way: a failed delete may still have moved the folder.
+    await load()
+    if (failed) setNote({ id, kind: 'delete-failed' })
+    setBusy(null)
   }
 
   const verdict = (v: ListedView): string => {
@@ -92,13 +100,13 @@ export function BundleViewsList({ disabled, onOpened }: { disabled: boolean; onO
                 <div className="min-w-0 flex-1">
                   <p className={v.summary?.category === 'verified' ? 'text-redlog-text' : 'text-redlog-warn'}>{verdict(v)}</p>
                   <p className="text-redlog-text-dim">
-                    {v.summary && v.summary.completedAt > 0 ? t('bundleView.list.importedAt', { when: formatDateTime(v.summary.completedAt) }) : t('bundleView.list.importedUnknown')}
+                    {imported(v)}
                     {v.summary && <span className="ml-3">{t('bundleView.list.rows', { count: v.summary.rows })}</span>}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button size="compact" data-testid="bundle-view-open" disabled={disabled || busy !== null} onClick={() => void open(v.id)}>{t('bundleView.list.open')}</Button>
-                  <Button size="compact" level="quiet" data-testid="bundle-view-delete" disabled={disabled || busy !== null} onClick={() => void remove(v.id)}>{t('bundleView.list.delete')}</Button>
+                  <Button size="compact" level="quiet" data-testid="bundle-view-delete" disabled={disabled || busy !== null} onClick={() => void remove(v)}>{t('bundleView.list.delete')}</Button>
                 </div>
               </div>
               {note?.id === v.id && (

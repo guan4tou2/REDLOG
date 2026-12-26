@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DELETING_PREFIX, MAX_LISTED_VIEWS, deleteViewFolder, listViews, sweepDeletingViews } from '../src/core/bundle-import/views'
+import { DELETING_PREFIX, MAX_LISTED_VIEWS, QUARANTINE_PREFIX, deleteViewFolder, listViews, prepareViewsRoot, sweepDeletingViews } from '../src/core/bundle-import/views'
 import { VIEW_COMPLETE } from '../src/core/bundle-import/import'
 import { BundleViewSession, type ViewSessionDeps } from '../src/main/services/bundle-view-session'
 import { registerBundleViewIpc } from '../src/main/ipc/bundle-view'
@@ -124,7 +124,9 @@ describe('deleting a view\'s folder', () => {
     expect(fs.readdirSync(real)).toEqual([])
   })
 
-  it('swapped for a link after the rename: refused, nothing removed, left for the sweep', async () => {
+  const quarantined = (root: string, id: string): string[] => fs.readdirSync(root).filter((n) => n.startsWith(`${QUARANTINE_PREFIX}${id}-`))
+
+  it('swapped for a link after the rename: refused, nothing removed, the link moved out of the sweep\'s reach', async () => {
     const root = tmp()
     const id = addView(root)
     const outside = tmp()
@@ -134,12 +136,14 @@ describe('deleting a view\'s folder', () => {
       fs.renameSync(doomed, path.join(root, 'moved'))
       fs.symlinkSync(outside, doomed)
     } })
-    expect(result).toEqual({ ok: false, error: 'failed', code: 'ECHANGED' })
+    expect(result).toEqual({ ok: false, error: 'failed', code: 'ECHANGED', quarantined: true })
     expect(fs.readFileSync(path.join(outside, 'keep'), 'utf8')).toBe('x')
-    expect(fs.lstatSync(doomed).isSymbolicLink()).toBe(true)
+    expect(fs.existsSync(doomed)).toBe(false)
+    const [q] = quarantined(root, id)
+    expect(fs.lstatSync(path.join(root, q)).isSymbolicLink()).toBe(true)
   })
 
-  it('swapped for another directory after the rename: refused (different inode)', async () => {
+  it('swapped for another directory after the rename: refused (different inode), and the sweep afterwards leaves it (#464 review)', async () => {
     const root = tmp()
     const id = addView(root)
     const doomed = path.join(root, `${DELETING_PREFIX}${id}`)
@@ -148,8 +152,11 @@ describe('deleting a view\'s folder', () => {
       fs.mkdirSync(doomed)
       fs.writeFileSync(path.join(doomed, 'other'), 'x')
     } })
-    expect(result).toEqual({ ok: false, error: 'failed', code: 'ECHANGED' })
-    expect(fs.existsSync(path.join(doomed, 'other'))).toBe(true)
+    expect(result).toEqual({ ok: false, error: 'failed', code: 'ECHANGED', quarantined: true })
+    expect(await sweepDeletingViews(root)).toEqual([])
+    const [q] = quarantined(root, id)
+    expect(fs.readFileSync(path.join(root, q, 'other'), 'utf8')).toBe('x')
+    expect(listViews(root)).toEqual([])
   })
 
   it('a .deleting-<id> already there: refused, the view stays', async () => {
@@ -158,6 +165,29 @@ describe('deleting a view\'s folder', () => {
     fs.mkdirSync(path.join(root, `${DELETING_PREFIX}${id}`))
     expect(await deleteViewFolder(root, id)).toEqual({ ok: false, error: 'failed', code: 'EEXIST' })
     expect(fs.existsSync(path.join(root, id, VIEW_COMPLETE))).toBe(true)
+  })
+})
+
+describe('the views root at startup (#464 review)', () => {
+  it('a link there is replaced by a private real folder; what it pointed at stays', () => {
+    const outside = tmp()
+    const target = addView(outside)
+    const root = path.join(tmp(), 'views')
+    fs.symlinkSync(outside, root)
+    expect(prepareViewsRoot(root)).toBe('replaced-link')
+    const st = fs.lstatSync(root)
+    expect(st.isDirectory() && !st.isSymbolicLink()).toBe(true)
+    expect(fs.readdirSync(root)).toEqual([])
+    expect(fs.existsSync(path.join(outside, target, VIEW_COMPLETE))).toBe(true)
+    if (process.platform !== 'win32') expect(st.mode & 0o777).toBe(0o700)
+  })
+
+  it('a real folder is ok, nothing is absent, a file is not a directory', () => {
+    const base = tmp()
+    expect(prepareViewsRoot(base)).toBe('ok')
+    expect(prepareViewsRoot(path.join(base, 'none'))).toBe('absent')
+    fs.writeFileSync(path.join(base, 'file'), '')
+    expect(prepareViewsRoot(path.join(base, 'file'))).toBe('not-a-directory')
   })
 })
 
@@ -176,6 +206,17 @@ describe('the startup sweep of what a delete left', () => {
     expect(fs.readdirSync(root).sort()).toEqual([`${DELETING_PREFIX}${linkId}`, `${DELETING_PREFIX}not-a-uuid`, view].sort())
     expect(fs.readFileSync(path.join(outside, 'keep'), 'utf8')).toBe('x')
     expect(await sweepDeletingViews(path.join(root, 'missing'))).toEqual([])
+  })
+
+  it('works under the root\'s real path, and leaves .quarantine-* alone', async () => {
+    const real = tmp()
+    const left = crypto.randomUUID()
+    fs.mkdirSync(path.join(real, `${DELETING_PREFIX}${left}`))
+    fs.mkdirSync(path.join(real, `${QUARANTINE_PREFIX}${left}-1`))
+    const linked = path.join(tmp(), 'views')
+    fs.symlinkSync(real, linked)
+    expect(await sweepDeletingViews(linked)).toEqual([left])
+    expect(fs.readdirSync(real)).toEqual([`${QUARANTINE_PREFIX}${left}-1`])
   })
 })
 

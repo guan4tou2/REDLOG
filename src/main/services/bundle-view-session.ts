@@ -149,8 +149,8 @@ export class BundleViewSession<F = unknown> {
     try {
       const done = await deleteViewFolder(this.deps.viewsRoot, id)
       if (done.ok) this.deps.log?.(`[bundle-view] deleted ${id}`)
-      else this.deps.log?.(`[bundle-view] a view was not deleted (${done.code ?? done.error})`)
-      return done
+      else this.deps.log?.(`[bundle-view] a view was not deleted (${done.code ?? done.error}${done.quarantined ? ', quarantined' : ''})`)
+      return done.ok ? done : { ok: false, error: done.error, ...(done.code ? { code: done.code } : {}) }
     } finally {
       this.deleting.delete(id)
     }
