@@ -68,7 +68,7 @@ describe('redlog-session Recorder', () => {
     fs.writeFileSync(path.join(home, '.redlog', 'api-token'), 'tok-old')
     fs.writeFileSync(path.join(home, '.redlog', 'api-port'), String(oldPort))
     const out = await run(home, { token: 'tok-new', port: newPort })
-    expect(out.trim().split('\n')).toEqual(['accepted', 'accepted'])
+    expect(out.trim().split(/\r?\n/)).toEqual(['accepted', 'accepted'])
     expect(auths).toEqual(['Bearer tok-new', 'Bearer tok-new'])
   })
 
@@ -88,7 +88,7 @@ describe('redlog-session Recorder', () => {
     fs.writeFileSync(path.join(home, '.redlog', 'api-token'), 'tok')
     fs.writeFileSync(path.join(home, '.redlog', 'api-port'), String(oldPort))
     const out = await run(home, { token: 'tok', port: newPort })
-    expect(out.trim().split('\n')).toEqual(['accepted', 'accepted'])
+    expect(out.trim().split(/\r?\n/)).toEqual(['accepted', 'accepted'])
     expect(squatted).toEqual([])
   })
 
@@ -101,6 +101,6 @@ describe('redlog-session Recorder', () => {
     fs.writeFileSync(path.join(home, '.redlog', 'api-token'), 'tok')
     fs.writeFileSync(path.join(home, '.redlog', 'api-port'), String(port))
     const out = await run(home, { token: 'tok', port })
-    expect(out.trim().split('\n')).toEqual(['failed', 'failed'])
+    expect(out.trim().split(/\r?\n/)).toEqual(['failed', 'failed'])
   })
 })
