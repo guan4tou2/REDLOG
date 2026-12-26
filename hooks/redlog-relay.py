@@ -245,7 +245,8 @@ class LateOutput:
     def _read_endpoint(client):
         """The token and the port, as RedLog last wrote them. True when they
         were read and differ from what the client held: Settings moved the API
-        or rotated the token since this command started (C3.2)."""
+        or rotated the token since the last read (C3.2). Unreadable files keep
+        what the client held."""
         try:
             token = (client["dir"] / "api-token").read_text().strip()
             url = "http://127.0.0.1:%d/api/events" % int((client["dir"] / "api-port").read_text())
@@ -354,11 +355,14 @@ class LateOutput:
         if self.client["opener"] is None:
             self.client["opener"] = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         body = json.dumps(payload).encode()
-        # A 401 or no answer, once, is followed by a second read of the token
-        # and the port: after a rotation or a move the old ones are refused,
-        # and a command that runs across it keeps recording. The second try
-        # is made only when the files changed. A refused row was not stored,
-        # and a replayed command+seq is acknowledged as its duplicate.
+        # The token and the port are read before every send, as the shell
+        # hooks and the outbox sender do: after a move, whatever binds the
+        # freed old port must not be handed the token (C3.2 review). A 401 or
+        # no answer is followed by one more read, for a rotation or a move
+        # that landed between the read and the send; the second try is made
+        # only when the files changed. A refused row was not stored, and a
+        # replayed command+seq is acknowledged as its duplicate.
+        self._read_endpoint(self.client)
         for attempt in (0, 1):
             request = urllib.request.Request(
                 self.client["url"], body,

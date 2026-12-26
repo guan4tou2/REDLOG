@@ -51,3 +51,9 @@ export interface LocalApiStatus {
   minPort: number
   maxPort: number
 }
+
+/** What a move answers. `kept` is false when the API moved but the port could
+ *  not be written for the next start, which then goes back to the old one. */
+export type LocalApiMove =
+  | { ok: true; port: number; kept: boolean; status: LocalApiStatus }
+  | { ok: false; port: number; error: 'invalid-port' | 'in-use' | 'not-running' | 'failed'; status: LocalApiStatus }

@@ -16,7 +16,7 @@ afterEach(() => cleanup())
 
 describe('LocalApiGroup', () => {
   it('moves the API only when Move is pressed, and says where it listens', async () => {
-    const setPort = vi.fn(async (port: number) => ({ ok: true, port, status: status(port) }))
+    const setPort = vi.fn(async (port: number) => ({ ok: true, port, kept: true, status: status(port) }))
     mount({ status: vi.fn(async () => status(6660)), setPort })
     const field = await screen.findByLabelText('settings.localApiPort')
     fireEvent.change(field, { target: { value: '7010' } })
@@ -25,6 +25,14 @@ describe('LocalApiGroup', () => {
     fireEvent.click(screen.getByTestId('local-api-move'))
     await screen.findByText('settings.localApiMoved {"port":7010}')
     expect(setPort).toHaveBeenCalledWith(7010)
+  })
+
+  it('says the move holds only until a restart when the setting was not saved', async () => {
+    mount({ status: vi.fn(async () => status(6660)), setPort: vi.fn(async (port: number) => ({ ok: true, port, kept: false, status: status(port, 6660) })) })
+    const field = await screen.findByLabelText('settings.localApiPort')
+    fireEvent.change(field, { target: { value: '7012' } })
+    fireEvent.click(screen.getByTestId('local-api-move'))
+    expect((await screen.findByTestId('local-api-not-kept')).textContent).toBe('settings.localApiMovedNotKept {"port":7012,"preferred":6660}')
   })
 
   it('refuses a port out of range without asking main', async () => {

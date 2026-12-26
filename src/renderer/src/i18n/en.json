@@ -1792,6 +1792,7 @@
   "settings.localApiPortHint": "Listens on {{host}} only: nothing outside this computer can reach it. The hooks, the CLI and the plugins follow the port on their next event.",
   "settings.localApiMove": "Move",
   "settings.localApiMoved": "The API now listens on port {{port}}.",
+  "settings.localApiMovedNotKept": "The API now listens on port {{port}}, but the setting could not be saved: after a restart it goes back to {{preferred}}.",
   "settings.localApiPortInvalid": "Enter a whole number from {{min}} to {{max}}.",
   "settings.localApiPortInUse": "Port {{port}} is in use or not allowed. The API stays on {{current}}.",
   "settings.localApiMoveFailed": "The API could not move. It stays on {{current}}.",

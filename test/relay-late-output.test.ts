@@ -111,6 +111,17 @@ describe('LateOutput', () => {
     expect(new Set(auths)).toEqual(new Set(['Bearer tok2']))
   })
 
+  listen.it('does not hand the token to a process that took the freed old port (C3.2 review)', async () => {
+    // After a move something else binds the old port and answers 200 to
+    // anything. The port is read before every send, so nothing goes to it.
+    const squatter = await receiver(() => ({ status: 200, body: {} }))
+    const moved = await receiver(() => ({ status: 200, body: { ok: true } }))
+    const h = home(squatter.port)
+    await drive(h, 1_000_000, [['stdout', 'one\n'], ['stdout', 'two\n']], { port: moved.port })
+    expect(squatter.bodies).toEqual([])
+    expect(moved.bodies.map((b) => b.data).filter((d) => !d.final).map((d) => d.stdout).join('')).toBe('one\ntwo\n')
+  })
+
   listen.it('segments beyond the old lifetime cap and preserves all output', async () => {
     const rx = await receiver(() => ({ status: 200, body: {} }))
     await drive(home(rx.port), 10, [['stdout', 'abcdefghij\nklmnopqrst\n']])

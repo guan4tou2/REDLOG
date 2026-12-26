@@ -95,6 +95,19 @@ describe('moveApiServer', () => {
     expect(await health(from)).toBe(200)
   })
 
+  it.skipIf(process.platform === 'win32')('replaces a link planted at api-port instead of writing through it (C3.2 review)', async () => {
+    await started()
+    const victim = path.join(FAKE_HOME, 'victim.txt')
+    fs.writeFileSync(victim, 'untouched')
+    fs.rmSync(PORT_FILE, { force: true })
+    fs.symlinkSync(victim, PORT_FILE)
+    const to = await freePort()
+    expect(await api.moveApiServer(to)).toEqual({ ok: true, port: to })
+    expect(fs.readFileSync(victim, 'utf8')).toBe('untouched')
+    expect(fs.lstatSync(PORT_FILE).isFile()).toBe(true)
+    expect(fs.readFileSync(PORT_FILE, 'utf8')).toBe(String(to))
+  })
+
   it('listens on 127.0.0.1 only, at start and after a move', async () => {
     listenHosts.length = 0
     await started()
@@ -152,14 +165,28 @@ describe('localApi IPC', () => {
     expect(api.getApiPort()).toBe(from)
   })
 
+  it('says the port was not kept when the setting cannot be written, though the API moved (C3.2 review)', async () => {
+    const blocked = path.join(FAKE_HOME, 'prefs-file-not-dir')
+    fs.writeFileSync(blocked, 'a file where the directory should be')
+    await started()
+    const moves: number[] = []
+    const h = register(blocked, moves)
+    const to = await freePort()
+    const r = await h['localApi:setPort'](null, to) as { ok: boolean; kept: boolean; status: { port: number } }
+    expect(r).toMatchObject({ ok: true, kept: false })
+    expect(r.status.port).toBe(to)
+    expect(api.getApiPort()).toBe(to)
+    expect(moves).toEqual([to])
+  })
+
   it('keeps the port for the next start only once the API answers there', async () => {
     const dir = path.join(FAKE_HOME, 'prefs-d')
     await started()
     const moves: number[] = []
     const h = register(dir, moves)
     const to = await freePort()
-    const r = await h['localApi:setPort'](null, to) as { ok: boolean; status: { port: number; preferredPort: number; host: string } }
-    expect(r.ok).toBe(true)
+    const r = await h['localApi:setPort'](null, to) as { ok: boolean; kept: boolean; status: { port: number; preferredPort: number; host: string } }
+    expect(r).toMatchObject({ ok: true, kept: true })
     expect(r.status).toMatchObject({ port: to, preferredPort: to, host: '127.0.0.1' })
     expect(readApiPrefs(dir)).toEqual({ port: to })
     expect(moves).toEqual([to])

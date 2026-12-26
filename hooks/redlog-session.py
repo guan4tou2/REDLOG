@@ -111,10 +111,13 @@ class Recorder:
         if self.command_id:
             payload['data']['command_id'] = self.command_id
         body = json.dumps(payload).encode()
-        # A refusal or no answer, once, is followed by a second read of the
-        # token and the port: Settings may have rotated the one or moved the
-        # other since this session started (C3.2). Tried again only when the
-        # files changed; a refused event was not stored.
+        # The token and the port are read before every send, as the shell
+        # hooks do: after a move, whatever binds the freed old port must not be
+        # handed the token (C3.2 review). A refusal or no answer is followed by
+        # one more read, for a rotation or a move that landed between the read
+        # and the send; tried again only when the files changed. A refused
+        # event was not stored.
+        self.reread_endpoint()
         for attempt in (0, 1):
             req = urllib.request.Request(self.url, body, {
                 'Content-Type': 'application/json', 'Authorization': f'Bearer {self.token}',

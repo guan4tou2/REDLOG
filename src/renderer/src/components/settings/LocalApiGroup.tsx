@@ -15,7 +15,7 @@ export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }):
   const [draft, setDraft] = useState('')
   const [moving, setMoving] = useState(false)
   const [error, setError] = useState<{ code: MoveError; port: number } | null>(null)
-  const [moved, setMoved] = useState<number | null>(null)
+  const [moved, setMoved] = useState<{ port: number; kept: boolean } | null>(null)
   useEffect(() => {
     let live = true
     void Promise.resolve().then(() => window.redlog.localApi.status())
@@ -33,7 +33,7 @@ export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }):
     try {
       const r = await window.redlog.localApi.setPort(n)
       setApi(r.status)
-      if (r.ok) { setMoved(r.port); setDraft(String(r.port)) } else setError({ code: r.error, port: n })
+      if (r.ok) { setMoved({ port: r.port, kept: r.kept !== false }); setDraft(String(r.port)) } else setError({ code: r.error, port: n })
     } catch {
       setError({ code: 'failed', port: n })
     } finally { setMoving(false) }
@@ -58,7 +58,9 @@ export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }):
             </Button>
           </div>
           {errorText && <p role="alert" data-testid="local-api-error" className="text-xs text-redlog-danger">{errorText}</p>}
-          {moved !== null && !errorText && <p role="status" className="text-xs text-redlog-text-dim">{t('settings.localApiMoved', { port: moved })}</p>}
+          {moved !== null && !errorText && (moved.kept
+            ? <p role="status" className="text-xs text-redlog-text-dim">{t('settings.localApiMoved', { port: moved.port })}</p>
+            : <p role="alert" data-testid="local-api-not-kept" className="text-xs text-redlog-warn">{t('settings.localApiMovedNotKept', { port: moved.port, preferred: api?.preferredPort ?? '' })}</p>)}
           {api.port !== api.preferredPort && moved === null && (
             <p role="status" data-testid="local-api-fallback" className="text-xs text-redlog-warn">
               {t('settings.localApiStartFallback', { preferred: api.preferredPort, port: api.port })}

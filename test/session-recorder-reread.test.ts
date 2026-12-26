@@ -72,6 +72,26 @@ describe('redlog-session Recorder', () => {
     expect(auths).toEqual(['Bearer tok-new', 'Bearer tok-new'])
   })
 
+  listen.it('does not hand the token to a process that took the freed old port (C3.2 review)', async () => {
+    const squatted: string[] = []
+    const oldPort = await serve((req, res) => {
+      squatted.push(String(req.headers.authorization))
+      req.resume(); req.on('end', () => { res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}') })
+    })
+    const newPort = await serve((req, res) => {
+      req.resume(); req.on('end', () => { res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}') })
+    })
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-session-reread-'))
+    dirs.push(home)
+    fs.mkdirSync(path.join(home, '.redlog'))
+    fs.writeFileSync(path.join(home, '.redlog', 'active-identity.json'), JSON.stringify({ engagementId: 'eng-A', operatorId: 'op' }))
+    fs.writeFileSync(path.join(home, '.redlog', 'api-token'), 'tok')
+    fs.writeFileSync(path.join(home, '.redlog', 'api-port'), String(oldPort))
+    const out = await run(home, { token: 'tok', port: newPort })
+    expect(out.trim().split('\n')).toEqual(['accepted', 'accepted'])
+    expect(squatted).toEqual([])
+  })
+
   listen.it('still says failed when the files did not change', async () => {
     const port = await serve((req, res) => { req.resume(); res.writeHead(401).end('{}') })
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-session-reread-'))

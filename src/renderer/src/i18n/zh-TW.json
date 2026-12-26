@@ -1792,6 +1792,7 @@
   "settings.localApiPortHint": "只在 {{host}} 上監聽，這台電腦以外連不到。hook、CLI 與插件在下一筆事件改用新埠號。",
   "settings.localApiMove": "移動",
   "settings.localApiMoved": "API 已改在埠號 {{port}} 監聽。",
+  "settings.localApiMovedNotKept": "API 已改在埠號 {{port}} 監聽，但設定沒能存下：重新啟動後會回到 {{preferred}}。",
   "settings.localApiPortInvalid": "請輸入 {{min}} 到 {{max}} 的整數。",
   "settings.localApiPortInUse": "埠號 {{port}} 已被佔用或不允許使用。API 留在 {{current}}。",
   "settings.localApiMoveFailed": "API 無法移動，留在 {{current}}。",

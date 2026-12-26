@@ -258,7 +258,7 @@ export interface RedLogAPI {
   /** C3.2: the local API's port (Settings → About, "Local API and CLI"). */
   localApi: {
     status: () => Promise<import('../core/api-prefs').LocalApiStatus>
-    setPort: (port: number) => Promise<import('../core/api-server').ApiMoveResult & { status: import('../core/api-prefs').LocalApiStatus }>
+    setPort: (port: number) => Promise<import('../core/api-prefs').LocalApiMove>
   }
   ui: {
     contextMenu: (

@@ -568,6 +568,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'settings.localApiPortHint',
     'settings.localApiMove',
     'settings.localApiMoved',
+    'settings.localApiMovedNotKept',
     'settings.localApiStartFallback',
     'settings.cli',
     'settings.cliHint'

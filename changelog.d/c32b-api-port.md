@@ -12,6 +12,9 @@
   CLI and the plugins read `api-port` for every event, so the next event goes
   to the new port. An event already on its way to the old one is spooled and
   replayed. `redlog-session` and the relay's background-output recorder read
-  the port and the token once, at start: they now read both again once when
-  the API refuses or does not answer, so a session that runs across a move
-  keeps recording.
+  the port and the token once, at start; they now read both before every
+  send, as the shell hooks do, so a process that binds the freed old port is
+  never handed the token, and a session that runs across a move keeps
+  recording. A 401 or no answer is followed by one more read.
+- **`~/.redlog/api-port` is written atomically.** It is written beside itself
+  and renamed over, and a link planted at that path is replaced, not followed.

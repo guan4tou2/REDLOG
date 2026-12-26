@@ -251,8 +251,14 @@ function upgradeProjectToken(file: string, token: string): string {
   return fresh
 }
 
+/** Written beside itself and renamed over: a reader never sees half a port,
+ *  and a link planted at api-port is replaced, not followed (C3.2 review). */
 function writePort(port: number): void {
-  fs.writeFileSync(PORT_PATH, String(port), { mode: 0o600 })
+  mkdirPrivate(path.dirname(PORT_PATH))
+  // writePrivateFileAtomic checks the target it replaces, through a link; a
+  // link is not ours to check, so it goes first.
+  try { if (!fs.lstatSync(PORT_PATH).isFile()) fs.rmSync(PORT_PATH, { force: true }) } catch { /* not there */ }
+  writePrivateFileAtomic(PORT_PATH, String(port))
   try { restrictToOwner(PORT_PATH) } catch { /* best-effort on win32 */ }
 }
 
@@ -1529,11 +1535,16 @@ export function moveApiServer(port: number): Promise<ApiMoveResult> {
   if (port === from) return Promise.resolve({ ok: true, port })
   return new Promise((resolve) => {
     const next = createApiHttpServer()
-    next.once('error', (err: NodeJS.ErrnoException) => {
+    const bindFailed = (err: NodeJS.ErrnoException): void => {
       next.close()
       resolve({ ok: false, port: from, error: err.code === 'EADDRINUSE' || err.code === 'EACCES' ? 'in-use' : 'failed' })
-    })
+    }
+    next.once('error', bindFailed)
     next.listen(port, '127.0.0.1', () => {
+      // Bound: an error from here on is the live API's, not this move's, and
+      // must not close it (C3.2 review).
+      next.removeListener('error', bindFailed)
+      next.on('error', (err) => console.error('[api] server error:', err))
       const actualPort = boundPort(next, port)
       try {
         writePort(actualPort)
@@ -1625,9 +1636,7 @@ function selfHealSidecarFiles(): void {
       mkdirPrivate(path.dirname(TOKEN_PATH))
       fs.writeFileSync(TOKEN_PATH, primaryToken, { mode: 0o600 })
     }
-    if (listeningPort && !fs.existsSync(PORT_PATH)) {
-      fs.writeFileSync(PORT_PATH, String(listeningPort), { mode: 0o600 })
-    }
+    if (listeningPort && !fs.existsSync(PORT_PATH)) writePort(listeningPort)
   } catch { /* best effort */ }
 }
 
