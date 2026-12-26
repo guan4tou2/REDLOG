@@ -20,18 +20,20 @@
 
 每個 PR 的三平台工作都執行 `visual:compare`。在 `test-results/visual-comparison/picker-performance.json` 查看基準提交、各輪時間及 GC 後的 JavaScript 堆積用量。基準與修改版使用同一份合成資料、瀏覽器與依賴。
 
-每次載入 200 筆資料，在 800 × 500 的 100%、140% 及 390 × 500 的 140% 下，先暖機 4 輪，再做 20 輪搜尋。每輪從一筆清空搜尋，計算輸入事件到讀取清單高度所需的時間，包含同步排版。這項量測不涵蓋 GPU 呈現、Electron 全程序記憶體或讀檔時間。
+每次載入 200 筆資料，在 800 × 500 的 100%、140% 及 390 × 500 的 140% 下量測。每次量測先暖機 4 輪，再做 20 輪搜尋。每輪從一筆清空搜尋，計算輸入事件到讀取清單高度所需的時間，包含同步排版。這項量測不涵蓋 GPU 呈現、Electron 全程序記憶體或讀檔時間。
 
-較長的對照可用 `PICKER_SOAK=1 npm run visual:compare -- origin/main`。兩個版本的每種尺寸各跑 600 輪，每 100 輪記錄一次回收後的堆積用量，依序存入 `retained`。
+基準與修改版同時提供服務，每種尺寸輪流量測 3 對（基準、修改版、修改版、基準、基準、修改版），每邊合計 60 輪。分開先後量測時，執行器幾秒的忙碌只落在一邊：#421 沒有改動選擇器，卻以「中位數 5.3 ms > 5.1 ms」擋下，各輪 2.3 到 13.7 ms。
 
-判定規則在 `visual/picker-performance.mjs` 的 `judgePicker`，與同一工作中量到的基準比較，`test/picker-performance.test.ts` 以合成資料驗證：
+較長的對照可用 `PICKER_SOAK=1 npm run visual:compare -- origin/main`。每次量測跑 600 輪，每 100 輪記錄一次回收後的堆積用量，依序存入 `retained`。
 
-- 中位數超過基準 2 倍且多出 1 ms 以上即擋下。真正變慢會移動中位數，偶發的停頓不會。
-- P90 超過 16.7 ms 與基準 P90 的 1.5 倍兩者中較大的值（上限 100 ms）時，只有尾端超標：同一尺寸再量一次，以第二次結果判定，連續兩次超標才擋下。第一次的結果保存在 `attempts`。
-- 尾端用 P90，不用 P95：20 輪的 P95 是第二慢的一輪，執行器上兩輪停頓就會擋下（#349：兩輪 22.5、23.4 ms，中位數 3.5 對基準 2.9）。P90 是第 18 輪，要三輪變慢才會移動。
+判定規則在 `visual/picker-performance.mjs` 的 `judgePicker`，`test/picker-performance.test.ts` 以合成資料驗證：
+
+- 中位數超過基準 1.75 倍，且多出 3 ms 以上，即擋下。3 ms 以下的差距在執行器的雜訊內。基準中位數超過 3 ms 的尺寸，變慢 2 倍會擋下。基準超過 1.5 ms 的尺寸，變慢 3 倍會擋下。
+- P90 超過 16.7 ms 與基準 P90 的 1.5 倍兩者中較大的值（上限 100 ms）時，只有尾端超標：同一尺寸重新輪流量測 3 對，以第二組判定，連續兩次超標才擋下。第一組保存在 `attempts`。
+- 尾端用 P90，不用 P95。20 輪的 P95 是第二慢的一輪，執行器上兩輪停頓就會擋下（#349：兩輪 22.5、23.4 ms，中位數 3.5 對基準 2.9）。
 - 掛載至多 40 列、頁面至多 850 個元素、GC 後相對暖機或基準的堆積增量至多 1 MiB，超過即擋下。
 
-`picker-performance.json` 的每筆量測含依執行順序排列的 `samples` 與排序後的 `times`，以及 `judgement`（判定與理由）。短測無法排除長時間使用的記憶體洩漏。
+`picker-performance.json` 的每筆量測含依執行順序排列的 `samples`、排序後的 `times`、各次量測 `runs`，以及 `judgement`（判定與理由）。短測無法排除長時間使用的記憶體洩漏。
 
 ## 如何判讀
 
@@ -45,6 +47,13 @@
 - Linux 的重設對話框使用 `fonts-arphic-uming` 補齊全形括號與逗號。若畫面出現缺字方框，先用 `fc-match 'sans:charset=ff08'` 核對字型，勿將缺字截圖存成基準。
 - 每個平台用 `npm run test:visual` 比對五個畫面。基準依 Playwright 的平台名稱放在 `visual/baselines/{darwin,win32,linux}`。Windows 11 和 Ubuntu 24.04（WSL）使用 Chromium 160.0.8195.19 建立首份基準。macOS 15.8.3 與 27.2.1 的重設對話框繁中換行位置不同，保留兩份基準。若字型或換行不同，先核對執行環境與差異圖。Electron 視窗及實體觸控仍須分開驗收。
 - 只有確認預期設計變更後，才在對應平台用 `npm run test:visual -- --grep '測試名稱' --update-snapshots` 更新受影響的圖，再用一般模式檢查。不要把失敗畫面直接覆蓋進基準。
+- 手邊沒有某個平台時，用[基準渲染工作流程](../.github/workflows/visual-baselines.yml)一次產生三個平台的圖：
+  1. 在 GitHub Actions 選 Render visual baselines，按 Run workflow，在 `ref` 填要渲染的分支（留空則使用執行的分支）。
+  2. 工作流程在 macOS 15、Ubuntu 與 Windows 執行 `npm run test:visual -- --update-snapshots=all`。`all` 連差異低於門檻的圖也重新寫入，一般的 `--update-snapshots` 會保留這些舊圖。
+  3. 下載 `visual-baselines-darwin`、`-linux`、`-win32` 產物，產物保留 7 天。
+  4. 逐張檢視圖片，只把確認為預期變更的圖複製到 `visual/baselines/<平台>/`，由維護者在自己的分支提交。
+
+  工作流程只有 `contents: read` 權限，不提交也不推送。預覽的橋接全部使用合成資料，無頭頁面不顯示網址列，所以圖中不會出現執行器的 IP 或主機名稱。
 - [PR 工作流程](../.github/workflows/desktop-visual.yml)保留 14 天的測試與對照產物。一般回歸檢查使用已提交基準，PR 比對另外使用目標提交，兩者互不覆寫。
 - 390 × 500 是窄窗，390 × 844 是模擬觸控。雙語矩陣另含 800 × 500、1280 × 800、1440 × 900、1920 × 1080，逐一檢查 100%、110%、125%、140% 以及兩種密度。
 

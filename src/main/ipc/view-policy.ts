@@ -243,6 +243,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'marker:create': deny,
   'screenshot:capture': deny,
   'screenshot:deleteFile': deny,
+  'screenshot:discardPaste': deny,
   'screenshot:paste': deny,
 
   // --- operators ---

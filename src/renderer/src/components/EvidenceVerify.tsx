@@ -215,7 +215,7 @@ function AnchorCard({ a, offline, t }: { a: ChainAnchorInfo; offline: boolean; t
         return <span key={i}
           title={r.ok ? `${r.calendar} — ${r.upgradedBytes ?? r.receiptB64?.length ?? 0} B ${r.upgraded ? '(UPGRADED)' : upgradeOff ? `(${label})` : '(pending)'}` : `${r.calendar} — ${r.error}`}
           className={`rounded px-1.5 py-0.5 font-mono text-xs ${upgradeOff ? 'bg-redlog-elevated text-redlog-text-dim' : r.upgraded ? 'bg-redlog-cyan/15 text-redlog-cyan' : r.ok ? 'bg-redlog-safe/12 text-redlog-safe' : 'bg-redlog-danger/12 text-redlog-danger'}`}>
-          {calendarHost(r.calendar)} · {label}
+          {calendarHost(r.calendar)}, {label}
         </span>
       })}
     </div>}

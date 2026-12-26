@@ -434,7 +434,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           className={`w-full bg-redlog-elevated border border-redlog-border rounded-lg px-4 py-2.5 text-sm text-redlog-text font-mono focus:border-redlog-accent placeholder-redlog-text-faint ${FIELD_FOCUS_RING}`}
         />
         {searching && (
-          <span className="absolute right-3 top-3 text-redlog-text-dim text-xs animate-pulse">...</span>
+          <span className="absolute right-3 top-3 text-redlog-text-dim text-xs">...</span>
         )}
       </div>}
 

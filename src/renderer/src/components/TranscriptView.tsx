@@ -365,9 +365,9 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
       const lateSum = streamId ? late[streamId] : undefined
       const inlinePrefix = [d.stdout, d.stderr, d.output_preview].filter(x => typeof x === 'string').join('')
       const inlineOut = lateSum ? inlinePrefix + lateSum.stdout + lateSum.stderr : inlinePrefix
-      const lateNote = lateSum?.state === 'preview' ? ` · ${t('timeline.detail.outputPreview')}`
-        : lateSum?.state === 'running' ? ` · ${t('transcript.metaLateRunning')}`
-        : lateSum?.state === 'incomplete' ? ` · ${t('transcript.metaLateIncomplete')}` : ''
+      const lateNote = lateSum?.state === 'preview' ? `, ${t('timeline.detail.outputPreview')}`
+        : lateSum?.state === 'running' ? `, ${t('transcript.metaLateRunning')}`
+        : lateSum?.state === 'incomplete' ? `, ${t('transcript.metaLateIncomplete')}` : ''
       const exitRaw = d.exit_code
       const exitKnown = exitRaw != null
       const exit = exitKnown ? Number(exitRaw) : null
@@ -399,7 +399,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
         input: `$ ${String(d.command ?? '')}`,
         output, outputBytes, outputNote, stream: lateSum,
         inlinePrefix,
-        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${mergedOutput(d) ? ` · ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
+        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? `, ${d.duration_sec}s` : ''}${mergedOutput(d) ? `, ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
         exitCode: exit,
         shell: typeof d.shell === 'string' ? d.shell : undefined,
         events: [e]
@@ -525,7 +525,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           b.outputBytes = len
           const body = responseBodyState(d)
           b.outputNote = body === 'inline' ? undefined : body === 'not-captured' ? 'uncaptured' : body
-          b.meta = `${d.status}${d.duration_ms != null ? ` · ${d.duration_ms}ms` : ''}`
+          b.meta = `${d.status}${d.duration_ms != null ? `, ${d.duration_ms}ms` : ''}`
           b.events.push(e)
           if (flow) pendingHttp.delete(flow)
         } else {

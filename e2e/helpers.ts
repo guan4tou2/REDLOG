@@ -417,7 +417,7 @@ export async function expectAppBuild(app: ElectronApplication, page: Page, expec
   const version = await app.evaluate(({app}) => app.getVersion())
   await openView(page,'settings')
   await openSettingsPage(page,'about')
-  await expect(page.getByText(`RedLog v${version} · ${expected}`,{exact:true})).toBeVisible()
+  await expect(page.getByText(`RedLog v${version} (${expected})`,{exact:true})).toBeVisible()
 }
 
 /**

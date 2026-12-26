@@ -480,7 +480,7 @@ export default function OverlayApp(): JSX.Element {
             <span aria-hidden="true" style={{ width: 1, height: px(20), background: HUD.rule, flexShrink: 0, ...dimStyle }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: px(6), flexShrink: 0, ...dimStyle }}>
               <HudTick clock={blink} active={exposed} dimOpacity={0.35} style={tick(STATE)} />
-              <span data-testid="hud-ip-state" style={{ color: STATE, fontWeight: 600 }}>{status ? LABEL : '···'}</span>
+              <span data-testid="hud-ip-state" style={{ color: STATE, fontWeight: 600 }}>{status ? LABEL : '…'}</span>
             </span>
             {/* external IP + relay capsule (left column). The two columns split
                 the room by flex basis, not by shrink weights: weights are scaled
@@ -638,14 +638,13 @@ export default function OverlayApp(): JSX.Element {
                   <div style={{ display: 'flex', alignItems: 'center', gap: px(8), color: HUD.muted }}>
                     {!markMore && (
                       <button type="button" className="hudBtn" data-testid="hud-marker-more" onClick={() => setMarkMore(true)} style={textBtn}>
-                        {t('overlay.markMore')} <span aria-hidden="true">›</span>
+                        {t('overlay.markMore')}
                       </button>
                     )}
                     <span style={{ flex: 1 }} />
                     <button type="submit" className="hudBtn" data-testid="hud-marker-save" disabled={markSaving} style={{ ...textBtn, color: HUD.action, opacity: markSaving ? 0.5 : 1, cursor: markSaving ? 'default' : 'pointer' }}>
                       {t('overlay.markSave')} <kbd style={kbd}>{KEYCAP.enter}</kbd>
                     </button>
-                    <span aria-hidden="true">·</span>
                     <button type="button" className="hudBtn" data-testid="hud-marker-cancel" onClick={closeMarkForm} style={textBtn}>
                       {t('common.cancel')} <kbd style={kbd}>{KEYCAP.esc}</kbd>
                     </button>

@@ -22,7 +22,7 @@ import { reopenDay0 } from '../lib/day0Store'
 import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
 import { isMarkerOriginal } from '../lib/markerFold'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
-import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
+import { ActivityRowCells, KindIcon, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
@@ -44,12 +44,12 @@ export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCove
     const states=describe(source)
     if(!states.length)return []
     const label=source.kind==='ai-raw'?t('content.field.ai_raw'):source.kind==='artifact'?t('content.field.artifact'):t('activity.coverage.body')
-    return [`${label}: ${states.join(' · ')}`]
+    return [`${label}: ${states.join(', ')}`]
   })??(coverage ? describe(coverage) : [])
   if (!behind && !issues.length) return null
   return <>
     {behind && <p role="status" className="mb-2 text-xs text-redlog-warn">{t('activity.coverage.behind', { done: Math.max(0, behind.total - behind.rows), total: behind.total })}</p>}
-    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(' · ')}</p>}
+    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(', ')}</p>}
   </>
 }
 
@@ -626,7 +626,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
                   <button type="button" data-testid="activity-system-fold" {...(foldAt !== undefined ? listNav.itemProps(foldAt) : {})} aria-expanded={open} onClick={toggle}
                     className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}>
                     <time className="font-mono tabular-nums text-redlog-text-faint">{formatTime(seg.items[0].firstAt, { seconds: true })}</time>
-                    <span aria-hidden="true" className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH.event}</span>
+                    <span aria-hidden="true" className="flex items-center justify-center text-redlog-text-faint"><KindIcon kind="event" /></span>
                     <span className="col-[3/-1] min-w-0 text-redlog-text-dim">{t('activity.systemFold', { count: seg.items.length })} <span aria-hidden="true" className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`}>›</span></span>
                   </button>
                 </div>

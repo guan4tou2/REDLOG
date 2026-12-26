@@ -385,7 +385,7 @@ function InstallPreview({ preview, label, onInstall }: {
       {preview.changes.map((change) => (
         <div key={change.file} className="space-y-1">
           <p className="font-mono text-redlog-text-dim break-all">
-            {change.file}{change.creates ? ` · ${t('firstRun.record.previewCreates')}` : ''}
+            {change.file}{change.creates ? `, ${t('firstRun.record.previewCreates')}` : ''}
           </p>
           <pre data-testid="record-terminal-preview-lines" className="font-mono whitespace-pre-wrap break-all bg-redlog-surface border border-redlog-border rounded px-2 py-1">{change.lines.join('\n')}</pre>
         </div>

@@ -45,7 +45,7 @@ import { HttpVerificationHistory } from './services/http-verification-history'
 import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcuts'
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
-import { ScreenshotAgent } from './services/screenshot-agent'
+import { ScreenshotAgent, watchPowerState } from './services/screenshot-agent'
 import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
 import { allContents, gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
@@ -97,7 +97,7 @@ import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
-import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory } from '../core/capture-health'
+import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, configurePeriodicScreenshotHealth, noteDbError, pendingSpoolDirectory } from '../core/capture-health'
 import { stopBrowser, isBrowserRunning } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, type ManagedProxyStatus } from './services/managed-http-proxy'
@@ -584,6 +584,7 @@ const screenshotAgent = new ScreenshotAgent()
 // store between project opens, where `retention.screenshots.maxBytes` is
 // otherwise applied: so the cap is applied after each periodic frame too.
 // Unbounded (0, the default) costs one config read and returns.
+configurePeriodicScreenshotHealth(() => screenshotAgent.periodicStatus())
 screenshotAgent.setAfterPeriodicCapture((cap) => {
   const open = projectRuntime.current()
   if (!open) return
@@ -1407,6 +1408,9 @@ function stopProject(): void {
       console.error('[project] cleanup failed:', error)
     }
   }
+  // C3.4: pastes still inside their Undo window are written while this
+  // project's database is open, synchronously; no Undo came for them.
+  clean(() => screenshotAgent.commitPendingPastesSync())
   // First, so nothing this open started can begin anything new while the
   // rest of it is taken down: aborts its signal and stops its timers.
   clean(() => projectRuntime.close())
@@ -1925,6 +1929,9 @@ app.whenReady().then(() => {
   ipc.audit(allContents())
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
+  // Periodic screenshots stop while the screen is locked or the machine
+  // sleeps, and a launch while locked starts held (C3.4).
+  watchPowerState(screenshotAgent, powerMonitor)
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
   // window asks for a check at launch and at the project picker. There is still
   // no timer here and no switch for it. A `update-check-off` flag file an older

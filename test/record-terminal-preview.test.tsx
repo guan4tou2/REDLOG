@@ -116,7 +116,7 @@ describe('the install preview', () => {
     }))
     draw()
     const preview = await screen.findByTestId('record-terminal-preview')
-    expect(preview.textContent).toContain('~/.zshrc · new file')
+    expect(preview.textContent).toContain('~/.zshrc, new file')
     expect(preview.textContent).toContain('It also removes an earlier RedLog hook line from ~/.bash_profile.')
     expect(preview.textContent).toContain('zsh did not say where it reads .zshrc, so this location is assumed.')
   })

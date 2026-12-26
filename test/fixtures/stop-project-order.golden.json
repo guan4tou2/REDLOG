@@ -1,5 +1,6 @@
 {
  "stopProject": [
+  "screenshotAgent.commitPendingPastesSync()",
   "projectRuntime.close()",
   "configApplier.reset()",
   "onApiProjectClose()",
@@ -32,6 +33,7 @@
   "setTrayRecording(<tray>, null)"
  ],
  "stopProjectWithRecomputePending": [
+  "screenshotAgent.commitPendingPastesSync()",
   "projectRuntime.close()",
   "configApplier.reset()",
   "onApiProjectClose()",
@@ -269,6 +271,7 @@
   "isProjectArchived(\"PROJECT_DIR\")",
   "prepareOpenConfig(\"PROJECT_DIR\")",
   "projectRuntime.current()",
+  "screenshotAgent.commitPendingPastesSync()",
   "projectRuntime.close()",
   "configApplier.reset()",
   "onApiProjectClose()",

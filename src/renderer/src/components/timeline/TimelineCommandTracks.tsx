@@ -23,7 +23,7 @@ function trackLabel(track: TimelineTrack, builtinLabel: (name: string) => string
   const named = safeDisplay(`${track.shell ?? ''} ${track.tmux ? tmuxName(track.tmux) : track.pid ?? track.terminalId.slice(-6)}`.trim())
   const who = track.builtin ? builtinLabel(named) : named
   if (!track.cwd) return { label: who, full: who }
-  return { label: `${who} · ${safeDisplay(shortCwd(track.cwd))}`, full: `${who} · ${safeDisplay(track.cwd)}` }
+  return { label: `${who}, ${safeDisplay(shortCwd(track.cwd))}`, full: `${who}, ${safeDisplay(track.cwd)}` }
 }
 
 export interface TimelineCommandTracksProps {
@@ -66,7 +66,7 @@ function intervalTitle(iv: TimelineInterval, label: string, t: Translate, shell:
   // row that is not loaded.
   const signal = iv.endBasis === 'observed' && iv.exitCode !== null ? exitSignalHint(iv.exitCode, t, shell) : undefined
   return [`${start}–${end}`, label, safeDisplay(iv.command), duration, state, signal,
-    iv.reversed ? t('timeline.command.reversed') : ''].filter(Boolean).join(' · ')
+    iv.reversed ? t('timeline.command.reversed') : ''].filter(Boolean).join(', ')
 }
 
 function EndShape({ mark, x, y }: { mark: IntervalMark; x: number; y: number }): JSX.Element | null {
@@ -167,7 +167,7 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
               return (
                 <button type="button" key={mark.key} data-testid="timeline-interval-mark" data-mark-kind={mark.kind}
                   data-timeline-event data-timeline-interval
-                  title={title} aria-label={`${title}${excluded ? ` · ${t('timeline.doNotExportActive')}` : ''}${dimmed && filtering ? ` · ${t('timeline.notMatching')}` : ''}`} aria-pressed={selected || undefined}
+                  title={title} aria-label={`${title}${excluded ? `, ${t('timeline.doNotExportActive')}` : ''}${dimmed && filtering ? `, ${t('timeline.notMatching')}` : ''}`} aria-pressed={selected || undefined}
                   aria-disabled={dimmed || undefined}
                   tabIndex={tabStopKey === mark.key ? 0 : -1}
                   className="absolute pointer-events-auto cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-redlog-accent"
@@ -204,7 +204,7 @@ export const TimelineCommandTracks = memo(function TimelineCommandTracks({
                     <span data-testid="timeline-exit-code" className="absolute font-mono text-xs leading-none text-redlog-text"
                       style={{ left: endX + (badge ? 20 : 8), top: TRACK_LINE_Y - 5 }}>{iv.exitCode}</span>
                   )}
-                  {io && (io.io || io.fail) && <span data-interval-io title={ioTitle(io, t).replace(/^ · /, '')}
+                  {io && (io.io || io.fail) && <span data-interval-io title={ioTitle(io, t).replace(/^, /, '')}
                     className="absolute pointer-events-none" style={{ left: endX - 4, top: TRACK_LINE_Y - 4, width: 8, height: 8 }}>
                     {io.fail && <span className="absolute rounded-full border border-redlog-warn" style={{ left: -2.5, top: -2.5, width: 13, height: 13, borderWidth: 1.5 }} />}
                     {io.io && <span className="absolute rounded-full" style={{ right: -1, bottom: -1, width: 3, height: 3, background: IO_MARK_COLOR[io.io] }} />}

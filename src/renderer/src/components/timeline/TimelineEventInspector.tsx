@@ -14,6 +14,7 @@ import type { RedLogEvent } from '../../../../core/db/event-types'
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
 import type { DetailLayout } from '../../lib/detailLayout'
 import { EventNoteField } from './EventNoteField'
+import { useProjectReadOnly } from '../../lib/shellStore'
 import { formatDateTime, formatTime } from '../../lib/time'
 import { LANE_COLORS, LANE_LABEL_KEYS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
 import { exitSignalHint } from '../../lib/commandStatus'
@@ -97,6 +98,8 @@ export function TimelineEventInspector({
   reader,
   layout, onToggleLayout, onClose, onOpenInActivity
 }: TimelineEventInspectorProps): JSX.Element {
+  // An archived project sets no delivery flag (UI v2 §10.2).
+  const readOnly = useProjectReadOnly()
   // Local, and deliberately not persisted: it survives stepping and following
   // a node's selection (the pane stays mounted), and resets when the pane is
   // closed. A remembered-open graph would fire a causal-chain query on every
@@ -177,8 +180,9 @@ export function TimelineEventInspector({
             text={() => Promise.resolve(evidenceToMarkdown(timelineSnippet(event, t(LANE_LABEL_KEYS[lane]), titleOf(event)), t))} />
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
-            disabled={exportRuleLocked}
-            title={exportRuleLocked ? undefined : exportAutomatic && dneFlag ? t('timeline.automaticExcludedHint') : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
+            data-testid="detail-do-not-export"
+            disabled={exportRuleLocked || readOnly}
+            title={readOnly ? t('shell.readOnlyBlocked') : exportRuleLocked ? undefined : exportAutomatic && dneFlag ? t('timeline.automaticExcludedHint') : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
             onClick={onToggleDoNotExport}
           >
             {t(exportRuleLocked ? 'timeline.doNotExportRuleLocked' : dneFlag ? 'timeline.doNotExportActive' : 'timeline.doNotExport')}
@@ -560,7 +564,7 @@ export function TimelineEventInspector({
         ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id} agentSource={isAgentEvent(event)}
             expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} />
         : <GenericEventDetail data={event.data as Record<string, unknown>}
-            kind={[event.agentType, event.data?.subtype].filter(Boolean).join(' · ')} />)}
+            kind={[event.agentType, event.data?.subtype].filter(Boolean).join(', ')} />)}
       {event.agentType === 'marker' && (
         <MarkerDetail
           key={event.id}
