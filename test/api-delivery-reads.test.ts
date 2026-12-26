@@ -428,6 +428,27 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect(seals().length).toBe(before)
   })
 
+  it('GET /api/config leaves the redaction lists out: a saved mask word is not delivered', async () => {
+    const word = ['client', 'mask', 'canary'].join('-')
+    const kept = ['allow', 'canary'].join('-')
+    api.configureApi({
+      engagementId: 'eng', operatorId: 'op-primary',
+      configLoader: {
+        getConfig: () => ({
+          scope: { targets: ['kept.example'] },
+          redaction: { denylist: [word, '/tenant-\\d+/'], allowlist: [kept], entropyThreshold: 4.5, minLength: 20 }
+        }),
+        getTargets: () => ['kept.example']
+      }
+    })
+    const reply = await call('GET', '/api/config')
+    expect(reply.status).toBe(200)
+    expect(reply.json()).toEqual({ scope: { targets: ['kept.example'] } })
+    expect(reply.raw.toString()).not.toContain(word)
+    expect(reply.raw.toString()).not.toContain('tenant-')
+    expect(reply.raw.toString()).not.toContain(kept)
+  })
+
   it('GET /api/config leaves the project exclusion rules out: their pattern text and salt are not delivered', async () => {
     const pattern = ['*', 'withheld-bank', 'example'].join('.')
     const saltValue = ['rule', 'salt', 'canary'].join('-')
