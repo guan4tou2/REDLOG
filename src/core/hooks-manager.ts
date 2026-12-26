@@ -1,3 +1,4 @@
+import { CAUSE_BRIDGE_ID, causeBridgeStatus, removeCauseBridgeHooks } from './agent-cause-bridge'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, rmSync, rmdirSync } from 'fs'
 import { dirname, isAbsolute, join } from 'path'
 import { homedir, tmpdir } from 'os'
@@ -1088,6 +1089,9 @@ export function removeInstalledHooks(): string[] {
         : false
     if (sourced && uninstallHook(plugin.id).success) removed.push(plugin.id)
   }
+  // The Claude Code cause bridge is not a plugin, and its hooks were left in
+  // ~/.claude/settings.json by Restore and the uninstaller (#294).
+  if (removeCauseBridgeHooks()) removed.push(CAUSE_BRIDGE_ID)
   return removed
 }
 
@@ -1134,6 +1138,10 @@ export function localFootprint(): LocalFootprint {
   const hooks = allManifests()
     .map((plugin) => ({ id: plugin.id, name: plugin.name, files: footprintFiles(plugin) }))
     .filter((h) => h.files.length > 0)
+  const bridge = causeBridgeStatus()
+  if (!bridge.error && bridge.state !== 'off') {
+    hooks.push({ id: CAUSE_BRIDGE_ID, name: 'Claude Code cause bridge', files: [tildePath(bridge.settingsPath)] })
+  }
   const dir = join(homedir(), '.redlog')
   const ca = readMitmproxyCa()
   return {

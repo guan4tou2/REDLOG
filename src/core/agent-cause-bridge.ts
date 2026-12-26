@@ -217,3 +217,22 @@ export function setCauseBridge(on: boolean, paths: BridgePaths = defaultPaths())
   // the env script, and the line it sources checks the file exists first.
   return causeBridgeStatus(paths)
 }
+
+/** The id Restore and the uninstaller report the bridge under (#294). */
+export const CAUSE_BRIDGE_ID = 'agent-cause-bridge'
+
+/** Restore and the uninstaller's `--remove-hooks` run: take the bridge's
+ *  entries out of Claude Code's settings, as turning it off does, and only
+ *  those (an entry is RedLog's when its command is exactly one this module
+ *  writes). A settings file that is not JSON is left as it was. True when
+ *  something was removed. The installed scripts stay, as they do when it is
+ *  turned off. */
+export function removeCauseBridgeHooks(paths: BridgePaths = defaultPaths()): boolean {
+  const status = causeBridgeStatus(paths)
+  if (status.error || status.state === 'off') return false
+  try {
+    return setCauseBridge(false, paths).state === 'off'
+  } catch {
+    return false
+  }
+}

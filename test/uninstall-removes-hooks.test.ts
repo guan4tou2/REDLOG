@@ -22,10 +22,14 @@ describe('removing every enrolled hook on uninstall', () => {
   let restoreEnv: () => void
   beforeEach(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-uninstall-hooks-'))
-    const prev = { u: process.env.USERPROFILE, h: process.env.HOME }
+    const prev = { u: process.env.USERPROFILE, h: process.env.HOME, c: process.env.CLAUDE_CONFIG_DIR }
     process.env.USERPROFILE = home
     process.env.HOME = home
-    restoreEnv = () => { process.env.USERPROFILE = prev.u; process.env.HOME = prev.h }
+    delete process.env.CLAUDE_CONFIG_DIR
+    restoreEnv = () => {
+      process.env.USERPROFILE = prev.u; process.env.HOME = prev.h
+      if (prev.c !== undefined) process.env.CLAUDE_CONFIG_DIR = prev.c
+    }
     const desc = Object.getOwnPropertyDescriptor(process, 'platform')!
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     restorePlatform = () => Object.defineProperty(process, 'platform', desc)
@@ -93,5 +97,20 @@ describe('removing every enrolled hook on uninstall', () => {
     expect(hooks.removeInstalledHooks()).toEqual([])
     expect(fs.readFileSync(wps, 'utf8')).toBe('Set-Alias ll Get-ChildItem\r\n')
     expect(fs.statSync(wps).mtimeMs).toBe(before)
+  })
+
+  // #294: the uninstaller's --remove-hooks run takes the cause bridge's hooks
+  // out of Claude Code's settings too. RedLog does not turn the bridge on
+  // under Windows, so the file is written here as another RedLog would have.
+  it('takes the cause bridge\'s hooks out of Claude Code\'s settings and keeps the operator\'s own', async () => {
+    const bridge = await import('../src/core/agent-cause-bridge')
+    const file = path.join(home, '.claude', 'settings.json')
+    const own = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] }, theme: 'dark' }
+    const script = path.join(bridge.installedCauseDir(home), bridge.CAUSE_SCRIPT)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(bridge.withCauseHooks(own, script), null, 2))
+
+    expect(hooks.removeInstalledHooks()).toEqual(['agent-cause-bridge'])
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(own)
   })
 })

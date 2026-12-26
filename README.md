@@ -76,10 +76,10 @@ Before removing the app, open **Settings ▸ Commands & terminal ▸ Changes on
 this machine** and choose **Restore**: it lists every hook line RedLog added,
 removes them (lines you wrote stay) and keeps `~/.redlog`; the mitmproxy CA is
 listed with a command to copy, because removing it needs administrator rights.
-Remove an AI integration with **Remove integration** on its row in **Settings ▸
-AI agent capture**. If you turned on the Claude Code cause bridge, turn it off
-first: neither Restore nor the uninstaller removes its hooks from
-`~/.claude/settings.json`.
+Restore also takes the Claude Code cause bridge's hooks out of
+`~/.claude/settings.json`, and keeps the rest of that file as it was. Remove an
+AI integration with **Remove integration** on its row in **Settings ▸ AI agent
+capture**.
 
 - **Windows** — the uninstaller removes the hooks RedLog added to PowerShell
   profiles and WSL `.bashrc` / `.zshrc`. It keeps `~/.redlog`.

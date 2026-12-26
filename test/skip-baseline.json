@@ -74,7 +74,7 @@
     }
   },
   "win32": {
-    "skippedCases": 1019,
+    "skippedCases": 1021,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -180,7 +180,7 @@
       "test/shell-list-boundary.test.ts": 3,
       "test/source-status-boundary.test.ts": 4,
       "test/terminal-activation-reload.pty.test.ts": 3,
-      "test/local-footprint.test.ts": 3,
+      "test/local-footprint.test.ts": 5,
       "test/spool-not-regular.test.ts": 4,
       "test/container-share.test.ts": 5
     }
