@@ -125,6 +125,47 @@ describeDB('re-exporting a bundle view', () => {
     expect(fs.readdirSync(out).filter((n) => n.includes('.partial-'))).toEqual([])
   })
 
+  it('logged rows are not carried: a source logged row claiming the local operator does not leave vouched for by the local seal (#465 probe)', () => {
+    const planted = exportRealBundle(path.join(root, 'planted-logged'), { noSecret: true, plantLogged: SIGNER.operatorId }).bundle
+    const srcLogged = lines(planted, 'events_logged.jsonl')
+    const claim = srcLogged.find((r) => r.operator_id === SIGNER.operatorId)!
+    expect(claim).toBeDefined()
+    const srcTiers = (JSON.parse(fs.readFileSync(path.join(planted, 'manifest.json'), 'utf8')) as { tiers: { loggedDigest: unknown } }).tiers
+    const done = reexport({ viewDir: importView(planted) })
+    expect(fs.readFileSync(path.join(done.outDir, 'events_logged.jsonl'), 'utf8')).toBe('')
+    expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')).not.toContain(String(claim.id))
+    const manifest = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as { tiers: Record<string, unknown> }
+    expect(manifest.tiers.logged).toBe(0)
+    expect(manifest.tiers.loggedDigest).toBeUndefined()
+    const prov = dataOf(lines(done.outDir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
+    expect((prov.source as Record<string, unknown>).logged).toEqual({ count: srcLogged.length, loggedDigest: srcTiers.loggedDigest, carried: false })
+    expect(String(prov.description)).toContain('logged rows are not carried')
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    if (PY) expect(spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' }).status).toBe(0)
+  })
+
+  it('the provenance row names the source seal by its line\'s sha256, and says the stubs are the source\'s claims', () => {
+    const done = reexport()
+    const srcText = fs.readFileSync(path.join(viewDir, 'bundle', 'events.jsonl'), 'utf8').trim().split('\n')
+    const sealLine = srcText[srcText.length - 1]
+    const prov = dataOf(lines(done.outDir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
+    expect((prov.source as { seal: Record<string, unknown> }).seal).toMatchObject({
+      lineSha256: crypto.createHash('sha256').update(sealLine).digest('hex'), rowHash: (JSON.parse(sealLine) as { hash: string }).hash,
+    })
+    expect(String(prov.description)).toContain('the re-exporter\'s key does not attest them')
+  })
+
+  it('a masked row holding a value JS cannot hold exactly (an integer above 2^53) is refused, not re-serialized', () => {
+    const src = fs.readFileSync(path.join(viewDir, 'bundle', 'events.jsonl'), 'utf8')
+    const odd = src.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>).find((r) => typeof r.data === 'string' && dataOf(r).title === 'odd values')!
+    expect(Number.isSafeInteger(dataOf(odd).big)).toBe(false) // 2^60 + 1, as the writer kept it
+    let thrown: unknown
+    try { reexport({ denylist: ['odd values'] }) } catch (e) { thrown = e }
+    expect(thrown).toBeInstanceOf(ReexportRefused)
+    expect((thrown as ReexportRefused).code).toBe('source-inexact')
+    expect(fs.readdirSync(out).filter((n) => n.includes('.partial-'))).toEqual([])
+  })
+
   it('loot values are masked as a live export masks them: a value left in a source row comes out masked', () => {
     const done = reexport({ lootValues: ['22/tcp open ssh'] })
     expect(done.remasked).toBeGreaterThan(0)

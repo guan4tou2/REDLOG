@@ -27,8 +27,9 @@ const ENG = 'eng-import'
  *  written as if by that operator id (a source planting a row). */
 /*  `loot`: a row whose output holds `api_key=<loot>`, a loot row naming it as
  *  its cause, and a second row holding the bare value, as an older or other
- *  writer leaves them (the caller turns the export's mask off). */
-export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; loot?: string } = {}): { bundle: string; project: string; markerId: string } {
+ *  writer leaves them (the caller turns the export's mask off).
+ *  `plantLogged`: one more logged-tier row, written as if by that operator id. */
+export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; plantLogged?: string; loot?: string } = {}): { bundle: string; project: string; markerId: string } {
   const project = path.join(root, 'project')
   fs.mkdirSync(project, { recursive: true })
   fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
@@ -55,6 +56,10 @@ export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSec
   ins('marker', { subtype: 'marker', title: 'odd values', big: 2 ** 60 + 1, text: 'half \ud800 pair' })
   // The logged tier: a DNS lookup, so events_logged.jsonl has a row.
   ins('dns', { subtype: 'dns_query', qname: DELIVERED_TARGET, qtype: 'A' })
+  if (opts.plantLogged) {
+    events.insertEvent('dns', { _ingest: { target_via: 'explicit' }, subtype: 'dns_query', qname: `planted.${DELIVERED_TARGET}`, qtype: 'A' },
+      { operatorId: opts.plantLogged, targetId: DELIVERED_TARGET })
+  }
   // B1, kind: a chain row claiming to be the seal is a row.
   const marker = ins('marker', { subtype: 'seal', title: 'claims to be the seal' })
   const meta = { id: ENG, name: 'import', path: project, createdAt: 1, lastOpened: 1 }

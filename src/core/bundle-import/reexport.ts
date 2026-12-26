@@ -49,6 +49,8 @@ import { mkdirPrivate, restrictTree } from '../private-fs'
 import { VIEW_COMPLETE } from './import'
 import { readViewSummary } from './view-summary'
 import { relativePathProblem } from './names'
+import { inexactPaths } from './build'
+import { bundleText } from './sanitize'
 import { IMPORT_LIMITS } from './limits'
 import { lootValuesAt } from '../delivery/loot-values'
 import { takeExportSnapshot } from '../export-plan'
@@ -57,13 +59,13 @@ export const REEXPORT_SUBTYPE = 'bundle_reexported'
 export const REEXPORT_VERSION = 1
 const UNATTRIBUTED = 'unattributed-export'
 /** What a re-export says about itself, in its provenance row. */
-export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s.'
+export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
 
 /** The files a re-export writes itself, never copied from the source. */
 const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
   'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac'])
 
-export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted'
+export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted' | 'source-inexact'
 export class ReexportRefused extends Error {
   constructor(readonly code: ReexportRefusal) { super(code) }
 }
@@ -136,6 +138,11 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     sourceOperators = JSON.parse(fs.readFileSync(path.join(source, 'operators.json'), 'utf8')) as Row[]
     if (!Array.isArray(sourceOperators)) throw new Error('operators')
   } catch { throw new ReexportRefused('view-unreadable') }
+  const sourceTiers = isObj(sourceManifest.tiers) ? sourceManifest.tiers : {}
+  const sourceLogged = {
+    count: lines.filter((l) => l.file === 'events_logged.jsonl').length,
+    digest: isObj(sourceTiers.loggedDigest) ? sourceTiers.loggedDigest : null,
+  }
 
   // Who signs. Only a source signed throughout is signed again.
   const signedSource = summary.category === 'verified' || summary.category === 'keyChangeUnendorsed'
@@ -153,7 +160,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   }
 
   // The source's own export rows, and its declared replacements.
-  let sourceSeal: { exportId: unknown; rowId: unknown; manifestSha256: unknown } | null = null
+  let sourceSeal: { exportId: unknown; rowId: unknown; rowHash: unknown; lineSha256: string; manifestSha256: unknown } | null = null
   /** The source seal's delivery record (FR-113): what it withheld, which the
    *  stubs carried over still are. */
   let sourceDelivery: Row | null = null
@@ -162,7 +169,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     const data = typeof l.row.data === 'string' ? JSON.parse(l.row.data) as Row : null
     if (l.kind === 'redacted') throw new ReexportRefused('source-redacted')
     if (l.kind === 'seal' && data) {
-      sourceSeal = { exportId: data.exportId ?? null, rowId: l.row.id ?? null, manifestSha256: data.manifestSha256 ?? null }
+      sourceSeal = { exportId: data.exportId ?? null, rowId: l.row.id ?? null, rowHash: l.row.hash ?? null, lineSha256: sha256Hex(l.text), manifestSha256: data.manifestSha256 ?? null }
       sourceDelivery = data.delivery && typeof data.delivery === 'object' && !Array.isArray(data.delivery) ? data.delivery as Row : null
     }
     if (l.kind === 'approval') sourceApproval = true
@@ -188,6 +195,10 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     if (canonicalStringify(masked) === canonicalStringify(stored)) return l.text
     const entries = redactionEntries(id, stored, masked)
     if (!entries.length) return l.text
+    // A value JS cannot hold exactly (an integer beyond 2^53, a lone
+    // surrogate) is not re-serialized: refused, until a stub reason for it
+    // exists in both verifiers (B2d-4).
+    if (inexactPaths(stored).length) throw new ReexportRefused('source-inexact')
     remasked++
     redactions.push(...entries)
     redactedIds.add(id)
@@ -206,8 +217,8 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     throw new ReexportRefused('output-not-a-folder')
   })()
   const work = `${finalDir}.partial-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  mkdirPrivate(work)
   try {
+    mkdirPrivate(work)
     // events.jsonl: the source's positions, then the provenance row.
     const eventsHash = crypto.createHash('sha256')
     let eventsBytes = 0
@@ -261,6 +272,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
         transcriptsLeftOut: sourceApproval,
         stubs: summary.stubs,
         inexact: summary.inexact,
+        logged: { count: sourceLogged.count, loggedDigest: sourceLogged.digest, carried: false },
       },
       policyVersion: policy.policyVersion,
       description: REEXPORT_NOTE,
@@ -269,20 +281,11 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     count++
     const headHash = provenance.hash as string
 
-    // events_logged.jsonl: the logged rows, masked the same way.
-    const loggedFd = fs.openSync(path.join(work, 'events_logged.jsonl'), 'wx', 0o600)
-    const loggedDigest = crypto.createHash('sha256')
-    let logged = 0
-    for (const l of lines) {
-      if (l.file !== 'events_logged.jsonl') continue
-      cancelled()
-      const text = deliver(l)
-      fs.writeSync(loggedFd, text + '\n')
-      loggedDigest.update(canonicalStringify(JSON.parse(text)))
-      loggedDigest.update('\n')
-      logged++
-    }
-    fs.closeSync(loggedFd)
+    // events_logged.jsonl: required, and empty. A logged row is vouched for
+    // only by the seal's loggedDigest, and a local seal would vouch for the
+    // source's rows (a row claiming a local operator among them): left out,
+    // counted in the provenance row (B2d-4 carries them in the source's segment).
+    fs.writeFileSync(path.join(work, 'events_logged.jsonl'), '', { mode: 0o600, flag: 'wx' })
 
     // Every other file the source listed, as the import verified it, except
     // its transcripts, its verifier and its wrappers, and the files rewritten here.
@@ -335,8 +338,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       unredactable,
       tiers: {
         chained: count + 1 + (redactions.length ? 1 : 0),
-        logged,
-        ...(logged > 0 ? { loggedDigest: { count: logged, sha256: loggedDigest.digest('hex') } } : {}),
+        logged: 0,
       },
       ...(sourceManifest.attachments ? { attachments: sourceManifest.attachments } : {}),
       ...(sourceManifest.attachmentScopePolicy ? { attachmentScopePolicy: sourceManifest.attachmentScopePolicy } : {}),
@@ -363,7 +365,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
 
     const self = verifyBundleDir(work, { hashOnly: true, selfCheck: true })
     if (self.category === 'malformed' || self.category === 'sealMismatch' || self.category === 'failed') {
-      throw new Error(`re-export failed its own verification: ${self.problems.slice(0, 3).join('; ')}`)
+      throw new Error(`re-export failed its own verification: ${self.problems.slice(0, 3).map((p) => bundleText(p)).join('; ')}`)
     }
     restrictTree(work)
     // Into the name taken above, still empty: rename(2) replaces an empty
@@ -397,6 +399,9 @@ const README = [
   '',
   'Attachments are copied as imported: mask rules added since the import apply to rows,',
   'not to attachments.',
+  '',
+  'The source\'s logged rows (events_logged.jsonl) are not carried: the file is empty,',
+  'and the provenance row records the source\'s logged count and digest.',
   '',
   'Run `bash verify.sh` (or `verify.cmd` on Windows) to check it.',
   '',
