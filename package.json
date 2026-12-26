@@ -25,6 +25,7 @@
     "verify:specs": "node scripts/verify-specs.mjs",
     "typecheck": "tsc -p tsconfig.check.json",
     "verify": "npm run typecheck && npm run verify:specs && npm run verify:architecture && npm run verify:i18n && npm test",
+    "verify:fast": "npm run typecheck && npm run verify:specs && npm run verify:architecture && npm run verify:i18n && npm run test:unit",
     "changelog:fold": "node scripts/changelog-fold.mjs",
     "preview": "electron-vite preview",
     "rebuild": "electron-rebuild -f",
