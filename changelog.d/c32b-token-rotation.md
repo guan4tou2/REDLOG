@@ -18,5 +18,10 @@
   identity and replayed by RedLog, which needs no token for that.
   `redlog-session` and background output read the token before every send
   and once more after a refusal.
-- **Bundles exported before a rotation** keep the `manifest.hmac` made with the
-  token in force then; it checks with that token, not the new one.
+- **Bundles exported before a rotation still verify.** Neither verifier (the
+  app's and `redlog-verify.py`) reads the token: they check the hash chain, the
+  file digests and the Ed25519 signatures, and a rotation leaves the signing
+  key as it is. Only `manifest.hmac`, which no verifier reads and which
+  docs/audit-trail.md describes as checkable by hand with the operator's
+  token, is keyed by the token's hash; for a bundle exported before a
+  rotation that check needs the old token, which RedLog does not keep.
