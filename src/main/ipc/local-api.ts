@@ -42,5 +42,5 @@ export function registerLocalApiIpc(ipc: GatedIpc, deps: LocalApiIpcDeps): void 
   // C3.2: the open project's operator token. The renderer asks only after
   // the operator confirmed what it costs; the answer names the files the new
   // value is in, never the value.
-  ipcMain.handle('localApi:rotateToken', () => rotateOperatorToken())
+  ipc.handle('localApi:rotateToken', () => rotateOperatorToken())
 }
