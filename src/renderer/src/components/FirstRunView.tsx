@@ -1,3 +1,4 @@
+import { useLayoutBelow } from '../hooks/useNarrowViewport'
 import { PAGE_BODY } from '../lib/pageLayout'
 // The first screen of a new engagement (docs/UIUX-STANDARD.md §22, design turn
 // 9a).
@@ -64,6 +65,9 @@ const STUCK_AFTER_MS = COMMANDS_TIMEOUT_MS
 /** Which source chip's types prove each card (UI v2 §9.1 sources). */
 const CARD_SOURCE: Record<Day0Card, EventSource> = { commands: 'command', browser: 'browser', ai: 'ai' }
 
+/** Below this many layout px of height the header gives its room to the cards. */
+const SHORT_BELOW_PX = 360
+
 export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone, aiConfigured = false }: {
   onNavigate: (view: string) => void
   /** Keys the operator's 稍後處理 choices (lib/day0Store). */
@@ -94,6 +98,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
   }, [])
   const readGeneration = useRef(0)
   const [showSources, setShowSources] = useState(false)
+  const short = useLayoutBelow(SHORT_BELOW_PX, 'height')
   const [stuck, setStuck] = useState(false)
   const waitingSince = useRef<number | null>(null)
   const [preflight, setPreflight] = useState<RuntimePreflight | null>(null)
@@ -286,7 +291,11 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
             not read out each time the state changes. */}
         <p role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <span data-testid={card === 'commands' ? 'first-run-commands-status' : `day0-${card}-status`} className={tone}>{word}</span>
-          {proof && <span data-testid={`day0-${card}-proof`} className="min-w-0 truncate text-redlog-text-dim">{t('day0.verifiedBy', { time: formatTime(proof.timestamp, { seconds: true }), title: eventTitle(proof, t) })}</span>}
+          {proof && (() => {
+            // Cut to the line, with the whole sentence on hover.
+            const said = t('day0.verifiedBy', { time: formatTime(proof.timestamp, { seconds: true }), title: eventTitle(proof, t) })
+            return <span data-testid={`day0-${card}-proof`} title={said} className="min-w-0 truncate text-redlog-text-dim">{said}</span>
+          })()}
           {!later && state === 'timeout' && card === 'commands' && <span className="text-redlog-text-dim">{t('day0.timeout.commands')}</span>}
           {!later && state === 'waiting' && <span className="text-redlog-text-faint">{card === 'commands' ? t('day0.waiting.commands', { terminal: commandsTerminal }) : t(`day0.waiting.${card}`)}</span>}
         </p>
@@ -303,6 +312,35 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
     )
   }
 
+  // The header's sentence and its 全部稍後處理: under the title, or, in a
+  // short window (800 x 500 at 200%), after the cards, so the first card is
+  // on the first screen (#397 review: en's longer copy put it at 284 of 250).
+  const coreFooter = (
+        <div data-testid="first-run-core-footer" className="flex flex-col items-start gap-1.5 text-xs sm:items-end sm:max-w-sm">
+          {commands !== 'none' && (
+            <Button level="primary" onClick={() => onNavigate('timeline')} data-testid="first-run-start-work">
+              {t('firstRun.core.viewRecord')}
+            </Button>
+          )}
+          {ready ? (
+            <>
+              <p data-testid="first-run-core-ready" className="text-redlog-safe font-medium">{t('firstRun.core.ready')}</p>
+            </>
+          ) : (
+            <>
+              <p className="text-redlog-text-faint">{t('firstRun.core.laterWhy')}</p>
+              {/* While hidden behind the preparation panel, that panel has the exit. */}
+              {commands === 'none' && !preparing && <button
+                onClick={() => setChoices({ ...choices, later: [...DAY0_CARDS] })}
+                data-testid="first-run-later"
+                className="inline-flex items-center min-h-8 text-redlog-text-dim hover:text-redlog-text underline"
+              >
+                {t('day0.laterAll')}
+              </button>}
+            </>
+          )}
+        </div>
+  )
   const preparation = preparing ? (
     <div className="h-full overflow-auto p-pad"><div className={`${PAGE_BODY} space-y-4`}>
       <div>
@@ -332,32 +370,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h1>
+          <h1 className={`${short ? 'text-sm' : 'text-lg'} font-semibold text-redlog-text`}>{t('firstRun.title')}</h1>
         </div>
-        <div data-testid="first-run-core-footer" className="flex flex-col items-start gap-1.5 text-xs sm:items-end sm:max-w-sm">
-          {commands !== 'none' && (
-            <Button level="primary" onClick={() => onNavigate('timeline')} data-testid="first-run-start-work">
-              {t('firstRun.core.viewRecord')}
-            </Button>
-          )}
-          {ready ? (
-            <>
-              <p data-testid="first-run-core-ready" className="text-redlog-safe font-medium">{t('firstRun.core.ready')}</p>
-            </>
-          ) : (
-            <>
-              <p className="text-redlog-text-faint">{t('firstRun.core.laterWhy')}</p>
-              {/* While hidden behind the preparation panel, that panel has the exit. */}
-              {commands === 'none' && !preparing && <button
-                onClick={() => setChoices({ ...choices, later: [...DAY0_CARDS] })}
-                data-testid="first-run-later"
-                className="inline-flex items-center min-h-8 text-redlog-text-dim hover:text-redlog-text underline"
-              >
-                {t('day0.laterAll')}
-              </button>}
-            </>
-          )}
-        </div>
+        {!short && coreFooter}
 
       </div>
 
@@ -521,6 +536,8 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
           )}
         </div>
       </div>
+
+      {short && coreFooter}
 
       {/* C2.1: what this machine already has, each with the flow below or in
           Settings that sets it up. Read-only, scanned once on open. After the
