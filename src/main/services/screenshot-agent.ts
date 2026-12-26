@@ -86,7 +86,7 @@ async function readClipboardImage(): Promise<NativeImage | null> {
 /** `token` and a positive `undoMs` when the paste waits for its Undo window;
  *  `undoMs: 0` and no token when it was saved at once (one image over the
  *  waiting cap on its own). */
-export type PasteResult = { ok: true; token?: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'project-changed' | 'failed' }
+export type PasteResult = { ok: true; token?: string; ref?: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'project-changed' | 'failed' }
 export type DiscardPasteResult = { ok: true } | { ok: false; reason: 'unknown' }
 
 /** C3.4 (UI v2 spec §3.3e): a pasted image waits this long, in main's memory
@@ -99,7 +99,13 @@ const PASTE_PENDING_BYTES = 20 * 1024 * 1024
 
 /** A paste inside its Undo window. `generation` is the database it was made
  *  in (dbGeneration): a switch, a close or a reopen is another one. */
-interface PendingPaste { token: string; frame: Frame; targetId?: string; generation: number; timer: ReturnType<typeof setTimeout> | null }
+interface PendingPaste {
+  token: string
+  /** Names the paste in capture health if its save fails. Not the token: it
+   *  takes nothing back, and the token never leaves main's reply. */
+  ref: string
+  frame: Frame; targetId?: string; generation: number; timer: ReturnType<typeof setTimeout> | null
+}
 
 export class ScreenshotAgent {
   // Held by reference and read when an event is written: the operator can be
@@ -125,7 +131,7 @@ export class ScreenshotAgent {
   private pending = new Map<string, PendingPaste>()
   /** Timed paste writes started and not finished. One still writing when the
    *  project closes is cut by captureNow's generation check: lost, counted. */
-  private pasteWritesInFlight = 0
+  private pasteWritesInFlight = new Map<string, { counted: boolean }>()
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
@@ -168,7 +174,8 @@ export class ScreenshotAgent {
       } finally { jpeg.fill(0) }
     }
     const token = crypto.randomBytes(16).toString('hex')
-    const paste: PendingPaste = { token, frame, ...(targetId ? { targetId } : {}), generation, timer: null }
+    const ref = crypto.randomBytes(8).toString('hex')
+    const paste: PendingPaste = { token, ref, frame, ...(targetId ? { targetId } : {}), generation, timer: null }
     this.pending.set(token, paste)
     paste.timer = setTimeout(() => { void this.commitPaste(token) }, PASTE_UNDO_MS)
     // Over the cap, the oldest is written now rather than held longer.
@@ -176,7 +183,7 @@ export class ScreenshotAgent {
       if (!this.overPasteCap()) break
       void this.commitPaste(oldest)
     }
-    return { ok: true, token, undoMs: PASTE_UNDO_MS }
+    return { ok: true, token, ref, undoMs: PASTE_UNDO_MS }
   }
 
   /** Undo of a paste in its window. Only a token of a paste made in the
@@ -195,8 +202,10 @@ export class ScreenshotAgent {
    *  cannot be (the project went read-only, or the write fails) is dropped; only
    *  how many is logged. */
   commitPendingPastesSync(): void {
-    // A timed write still in flight is cut when the database closes.
-    let dropped = this.pasteWritesInFlight
+    // A timed write still in flight is cut when the database closes. Counted
+    // once: a second close before it settles does not count it again.
+    let dropped = 0
+    for (const write of this.pasteWritesInFlight.values()) if (!write.counted) { write.counted = true; dropped++ }
     for (const token of [...this.pending.keys()]) {
       const paste = this.takePaste(token)
       if (!paste) continue
@@ -231,20 +240,24 @@ export class ScreenshotAgent {
     if (!paste) return null
     const started = Date.now()
     let saved: string | null = null
-    this.pasteWritesInFlight++
+    this.pasteWritesInFlight.set(paste.ref, { counted: false })
     try {
       saved = await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
     } finally {
-      this.pasteWritesInFlight--
+      this.pasteWritesInFlight.delete(paste.ref)
       paste.frame.jpeg.fill(0)
     }
     // The operator saw "Image pasted" and may think it is kept. Said through
     // capture health, marked as a paste, so the renderer can say it in a
     // toast. Not after a project close: that is the dropped count's.
+    // `ref` names this paste, so only its own page says it; `cause` is a
+    // known cause by name, so the toast never carries OS text or a path.
     if (!saved && paste.generation === dbGeneration()) {
-      const cause = getCaptureError('screenshot')
-      const why = cause && cause.at >= started ? `: ${cause.message}` : dbReadOnly() ? ': the project became read-only' : ''
-      noteCaptureError('screenshot', new Error(`A pasted screenshot was not saved${why}`), { kind: 'paste' })
+      const underlying = getCaptureError('screenshot')
+      const fresh = underlying && underlying.at >= started ? underlying.message : ''
+      const cause = dbReadOnly() ? 'read-only' as const : /ENOSPC|no space left/i.test(fresh) ? 'disk-full' as const : undefined
+      const why = fresh ? `: ${fresh}` : cause === 'read-only' ? ': the project became read-only' : ''
+      noteCaptureError('screenshot', new Error(`A pasted screenshot was not saved${why}`), { kind: 'paste', ref: paste.ref, ...(cause ? { cause } : {}) })
     }
     return saved
   }

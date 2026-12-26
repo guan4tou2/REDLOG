@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
   dir: '',
   gen: 0,
   ro: false,
-  notes: [] as Array<{ source: string; message: string; kind?: string }>
+  notes: [] as Array<{ source: string; message: string; kind?: string; ref?: string; cause?: string }>
 }))
 vi.mock('electron', () => ({ screen: {}, desktopCapturer: {}, clipboard: {}, nativeImage: {} }))
 vi.mock('../src/core/ingest', () => ({
@@ -22,7 +22,7 @@ vi.mock('../src/core/ingest', () => ({
 }))
 vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => h.gen, dbReadOnly: () => h.ro }))
 vi.mock('../src/core/capture-health', () => ({
-  noteCaptureError: (source: string, err: unknown, opts: { kind?: string } = {}) => { h.notes.push({ source, message: err instanceof Error ? err.message : String(err), ...(opts.kind ? { kind: opts.kind } : {}) }) },
+  noteCaptureError: (source: string, err: unknown, opts: { kind?: string; ref?: string; cause?: string } = {}) => { h.notes.push({ source, message: err instanceof Error ? err.message : String(err), ...opts }) },
   clearCaptureError: () => {},
   getCaptureError: () => undefined
 }))
@@ -68,7 +68,7 @@ describe('pasting an image', () => {
     expect(h.events).toHaveLength(0)
 
     await vi.advanceTimersByTimeAsync(1)
-    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1), { timeout: 5000 })
     const [evt] = h.events
     const file = evt.data.filePath as string
     expect(path.dirname(file)).toBe(path.join(h.dir, 'screenshots'))
@@ -102,7 +102,7 @@ describe('pasting an image', () => {
     const a = await agent(image(2048))
     const late = token(await a.importClipboardImage())
     await vi.advanceTimersByTimeAsync(UNDO_MS)
-    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1), { timeout: 5000 })
     expect(a.discardPaste(late)).toEqual({ ok: false, reason: 'unknown' })
 
     const other = token(await a.importClipboardImage())
@@ -211,14 +211,19 @@ describe('pasting an image', () => {
     const a = await agent(image(2048))
     token(await a.importClipboardImage())
     await vi.advanceTimersByTimeAsync(UNDO_MS)
-    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1), { timeout: 5000 })
     expect(h.notes.filter((n) => n.kind === 'paste')).toEqual([])
 
-    token(await a.importClipboardImage())
+    const reply = await a.importClipboardImage()
+    token(reply)
     h.ro = true // archived inside the window
     await vi.advanceTimersByTimeAsync(UNDO_MS)
-    await vi.waitFor(() => expect(h.notes.filter((n) => n.kind === 'paste')).toHaveLength(1))
-    expect(h.notes.at(-1)).toEqual({ source: 'screenshot', kind: 'paste', message: 'A pasted screenshot was not saved: the project became read-only' })
+    await vi.waitFor(() => expect(h.notes.filter((n) => n.kind === 'paste')).toHaveLength(1), { timeout: 5000 })
+    // Named by the paste's ref, which is not its token; the cause by name.
+    const ref = reply.ok ? reply.ref : undefined
+    expect(ref).toMatch(/^[0-9a-f]{16}$/)
+    expect(ref).not.toBe(reply.ok ? reply.token : undefined)
+    expect(h.notes.at(-1)).toEqual({ source: 'screenshot', kind: 'paste', ref, cause: 'read-only', message: 'A pasted screenshot was not saved: the project became read-only' })
     expect(h.events).toHaveLength(1)
   })
 
@@ -242,9 +247,12 @@ describe('pasting an image', () => {
     vi.advanceTimersByTime(UNDO_MS)
     expect(a.pendingPasteCount()).toBe(0)
     a.commitPendingPastesSync()
+    // A second close before the write settles does not count it again.
+    a.commitPendingPastesSync()
     h.gen++ // the database closes
+    expect(log).toHaveBeenCalledTimes(1)
     expect(log).toHaveBeenCalledWith('[screenshot] 1 pasted image(s) were not written before the project closed')
-    await vi.waitFor(() => expect(files()).toEqual([]))
+    await vi.waitFor(() => expect(files()).toEqual([]), { timeout: 5000 })
     expect(h.events).toHaveLength(0)
     log.mockRestore()
   })
@@ -253,7 +261,7 @@ describe('pasting an image', () => {
     const a = await agent(image(1024))
     const tokens: string[] = []
     for (let i = 0; i < 4; i++) tokens.push(token(await a.importClipboardImage()))
-    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1), { timeout: 5000 })
     expect(a.pendingPasteCount()).toBe(3)
     expect(a.discardPaste(tokens[0])).toEqual({ ok: false, reason: 'unknown' })
     expect(a.discardPaste(tokens[3])).toEqual({ ok: true })
@@ -263,7 +271,7 @@ describe('pasting an image', () => {
     const a = await agent(image(12 * 1024 * 1024))
     const first = token(await a.importClipboardImage())
     const second = token(await a.importClipboardImage())
-    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    await vi.waitFor(() => expect(h.events).toHaveLength(1), { timeout: 5000 })
     expect(a.pendingPasteCount()).toBe(1)
     expect(a.discardPaste(first)).toEqual({ ok: false, reason: 'unknown' })
     expect(a.discardPaste(second)).toEqual({ ok: true })

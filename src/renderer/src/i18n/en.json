@@ -1722,6 +1722,8 @@
   "screenshots.pasteFailed": "The pasted image was not saved",
   "screenshots.pasteHint": "Paste an image with {{keys}} to save it as a screenshot.",
   "screenshots.pasteSaveFailed": "The pasted screenshot couldn't be saved",
+  "screenshots.pasteSaveWhy.disk-full": "The disk is full.",
+  "screenshots.pasteSaveWhy.read-only": "The project is read-only.",
   "screenshots.pasteUndoLate": "Already saved. Delete it in Screenshots.",
   "screenshots.pasteUndone": "Paste undone; nothing was saved",
   "screenshots.pasteWhy.failed": "Writing or recording it failed; Capture Health says which.",
