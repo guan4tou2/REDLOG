@@ -16,7 +16,7 @@ import { _resetIngest } from '../src/core/ingest'
 import { LEGACY_API } from '../src/core/ingest/stamp'
 import { registerMarkersIpc } from '../src/main/ipc/markers'
 import { amendMarker } from '../src/core/marker-amend'
-import { CLEANUP_TODO_SQL_FN, isCleanupTodo, registerCleanupTodoFunction } from '../src/core/marker-category'
+import { CLEANUP_TODO_SQL_FN, cleanupTodoPredicate, isCleanupTodo, registerCleanupTodoFunction } from '../src/core/marker-category'
 import { queryActivityPage } from '../src/core/db/activity-queries'
 import { parseQuery } from '../src/core/query/contract'
 import { normalizeExportRequest } from '../src/core/export-plan'
@@ -117,6 +117,28 @@ describe('the SQL function agrees with isCleanupTodo', () => {
         expect(sql[i].yes === 1, JSON.stringify(row).slice(0, 120)).toBe(js)
       })
       expect(sql.filter(r => r.yes === 1).map(r => r.i)).toEqual([0, 1])
+      // The predicate the filter and the lookup use: the row with invalid
+      // JSON is skipped, not a failed read (#357 review).
+      const p = cleanupTodoPredicate(name => name)
+      const picked = db.prepare(`SELECT i FROM r WHERE ${p.sql} ORDER BY i`).all(...p.params) as Array<{ i: number }>
+      expect(picked.map(r => r.i)).toEqual([0, 1])
+    } finally { db.close() }
+  })
+
+  it('cannot be called from a schema object, only from a statement RedLog prepares (#357 review)', () => {
+    const db = new Database(':memory:')
+    try {
+      registerCleanupTodoFunction(db)
+      db.exec('CREATE TABLE r (agent_type TEXT, data TEXT); CREATE TABLE log (v INTEGER)')
+      const viaTrigger = (): void => {
+        db.exec(`CREATE TRIGGER t AFTER INSERT ON r BEGIN INSERT INTO log VALUES (${CLEANUP_TODO_SQL_FN}(NEW.agent_type, NEW.data)); END`)
+        db.prepare('INSERT INTO r VALUES (?, ?)').run('marker', '{}')
+      }
+      expect(viaTrigger).toThrow(/unsafe use/)
+      expect(() => { db.exec(`CREATE VIEW v AS SELECT ${CLEANUP_TODO_SQL_FN}(agent_type, data) AS yes FROM r`); db.prepare('SELECT * FROM v').all() }).toThrow(/unsafe use/)
+      expect(db.prepare('SELECT COUNT(*) AS n FROM log').get()).toEqual({ n: 0 })
+      // A direct call still works.
+      expect(db.prepare(`SELECT ${CLEANUP_TODO_SQL_FN}('marker', '{}') AS yes`).get()).toEqual({ yes: 0 })
     } finally { db.close() }
   })
 })

@@ -49,9 +49,11 @@ export function isCleanupTodo(row: { agentType: string; data?: Record<string, un
 export const CLEANUP_TODO_SQL_FN = 'redlog_cleanup_todo_v1'
 
 /** Registers CLEANUP_TODO_SQL_FN on a connection: 1 for a to-do, else 0. A
- *  payload that does not parse is not a to-do. */
+ *  payload that does not parse is not a to-do. `directOnly`: only a statement
+ *  RedLog prepares may call it, never a trigger, view, index or generated
+ *  column in the schema of a database someone else made (an import, a restore). */
 export function registerCleanupTodoFunction(db: Database.Database): void {
-  db.function(CLEANUP_TODO_SQL_FN, { deterministic: true }, (agent: unknown, raw: unknown) => {
+  db.function(CLEANUP_TODO_SQL_FN, { deterministic: true, directOnly: true }, (agent: unknown, raw: unknown) => {
     let data: unknown
     try { data = JSON.parse(String(raw)) } catch { return 0 }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) return 0
@@ -60,10 +62,12 @@ export function registerCleanupTodoFunction(db: Database.Database): void {
 }
 
 /** The predicate on a row: the bound category first, which SQLite checks
- *  cheaply on every row, then the whole rule on the few that pass. */
+ *  cheaply on every row, then the whole rule on the few that pass. The CASE
+ *  keeps one hand-edited row with invalid JSON from failing the whole read:
+ *  json_extract raises on it, and AND does not promise to test json_valid first. */
 export function cleanupTodoPredicate(col: (name: string) => string): { sql: string; params: unknown[] } {
   return {
-    sql: `json_extract(${col('data')}, '$.category') = ? AND ${CLEANUP_TODO_SQL_FN}(${col('agent_type')}, ${col('data')}) = 1`,
+    sql: `CASE WHEN json_valid(${col('data')}) THEN json_extract(${col('data')}, '$.category') END = ? AND ${CLEANUP_TODO_SQL_FN}(${col('agent_type')}, ${col('data')}) = 1`,
     params: [MARKER_CATEGORIES[0]]
   }
 }
