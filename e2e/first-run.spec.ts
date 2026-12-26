@@ -74,13 +74,13 @@ test('a dependency install failure stays beside the retry and manual command', a
     env: { ...process.env, NODE_ENV: 'test', HOME: home, USERPROFILE: home, REDLOG_E2E: '1' }
   })
   try {
-    // The override is installed once the main process is ready (#384); an
-    // evaluate straight after the launch can arrive before it.
-    await recoveryApp.firstWindow()
-    await expect.poll(() => recoveryApp.evaluate(() => typeof (globalThis as unknown as { redlogOverrideIpc?: unknown }).redlogOverrideIpc)).toBe('function')
     // Controlled IPC outcomes exercise the real renderer workflow; this is
     // not a claim that a clean host downloaded or installed a dependency.
-    await recoveryApp.evaluate(() => {
+    // The hook exists once the app is ready, in the same turn that creates the
+    // window, so waiting for it here still comes before the renderer asks.
+    // Evaluated straight after launch, a slow start used to find it missing.
+    await recoveryApp.evaluate(async () => {
+      while (typeof (globalThis as unknown as Partial<IpcOverride>).redlogOverrideIpc !== 'function') await new Promise((r) => setImmediate(r))
       ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:preflight', () => ({
         platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' },
         checks: [

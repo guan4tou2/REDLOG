@@ -2,6 +2,10 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, waitFor } from '@testing-library/react'
 import { LocalApiGroup } from '../src/renderer/src/components/settings/LocalApiGroup'
+import { confirmGraded } from '../src/renderer/src/components/ConfirmDialog'
+
+vi.mock('../src/renderer/src/components/ConfirmDialog', () => ({ confirmGraded: vi.fn() }))
+const confirmMock = vi.mocked(confirmGraded)
 
 // Synthetic values and a mocked bridge only.
 const t = (k: string, v?: Record<string, string | number>): string => (v ? `${k} ${JSON.stringify(v)}` : k)
@@ -70,5 +74,36 @@ describe('LocalApiGroup', () => {
     mount(undefined, null)
     await new Promise((r) => setTimeout(r, 0))
     expect(screen.queryByText('settings.localApi')).toBeNull()
+  })
+
+  it('asks first, naming what copies outside this machine lose, and does nothing on cancel', async () => {
+    const rotateToken = vi.fn()
+    confirmMock.mockResolvedValueOnce(false)
+    mount({ status: vi.fn(async () => status(6660)), setPort: vi.fn(), rotateToken })
+    fireEvent.click(await screen.findByTestId('local-api-rotate'))
+    await waitFor(() => expect(confirmMock).toHaveBeenCalled())
+    const opts = confirmMock.mock.calls.at(-1)![0]
+    expect(opts.level).toBe('irreversible')
+    expect(opts.consequences).toEqual(['settings.localApiRotateLocal', 'settings.localApiRotateCopies', 'settings.localApiRotateLost'])
+    expect(opts.ackLabel).toBe('settings.localApiRotateAck')
+    expect(rotateToken).not.toHaveBeenCalled()
+  })
+
+  it('after a rotation says where the new token is, not what it is', async () => {
+    confirmMock.mockResolvedValueOnce(true)
+    const rotateToken = vi.fn(async () => ({ ok: true, revokedLegacy: 1, projectFile: '/p/api-token', machineFile: '/home/u/.redlog/api-token' }))
+    mount({ status: vi.fn(async () => status(6660)), setPort: vi.fn(), rotateToken })
+    fireEvent.click(await screen.findByTestId('local-api-rotate'))
+    const done = await screen.findByTestId('local-api-rotated')
+    expect(done.textContent).toContain('/home/u/.redlog/api-token')
+    expect(done.textContent).toContain('settings.localApiRotatedCopy')
+    expect(rotateToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('says when the old token is refused but the hooks did not get the new one', async () => {
+    confirmMock.mockResolvedValueOnce(true)
+    mount({ status: vi.fn(async () => status(6660)), setPort: vi.fn(), rotateToken: vi.fn(async () => ({ ok: false, error: 'mirror-failed' })) })
+    fireEvent.click(await screen.findByTestId('local-api-rotate'))
+    expect((await screen.findByTestId('local-api-rotate-error')).textContent).toBe('settings.localApiRotateMirrorFailed')
   })
 })

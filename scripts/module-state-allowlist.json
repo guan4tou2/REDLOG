@@ -1569,6 +1569,10 @@
     "src/core/event-source.ts#EVENT_SOURCES": {
       "class": "constant",
       "reason": "The Feed source chips (UI v2), fixed at declaration; nothing mutates it."
+    },
+    "src/main/ipc/first-sight.ts#firstSight": {
+      "class": "app",
+      "reason": "One recorder per app: what each webContents held when Electron created it, for the IPC gate's audit (#315). It has to run before index.ts builds anything, so it lives in the module index.ts imports first."
     }
   }
 }
