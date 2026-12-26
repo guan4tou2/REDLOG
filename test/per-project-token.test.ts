@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
@@ -149,5 +149,61 @@ describeDB('per-project token isolation', () => {
       try { closeDB() } catch { /* */ }
       fs.rmSync(dirD, { recursive: true, force: true })
     }
+  })
+  // When the project's token cannot be read or written, the token in memory
+  // was the previous project's. Registered for this one, it opened both.
+  const opensWithoutItsFile = (setup: (dir: string) => () => void): void => {
+    initDB(dirA); api.onApiProjectOpen()
+    const tokenA = api.getApiToken()
+    const dirE = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tokE-'))
+    const undo = setup(dirE)
+    try {
+      initDB(dirE); api.onApiProjectOpen()
+      const token = api.getApiToken()
+      expect(token).not.toBe(tokenA)
+      expect(token.startsWith('rlo1.')).toBe(true)
+      expect(ops.resolveOperatorByToken(tokenA)).toBeNull()
+      expect(ops.resolveOperatorByToken(token)).toMatchObject({ isPrimary: true })
+      expect(readIf(TOKEN_PATH)).toBe(token)
+    } finally {
+      undo()
+      try { closeDB() } catch { /* */ }
+      fs.rmSync(dirE, { recursive: true, force: true })
+    }
+    initDB(dirA); api.onApiProjectOpen()
+    expect(api.getApiToken()).toBe(tokenA)
+  }
+
+  it('a project whose api-token is a directory gets a new token, not the previous project\'s', () => {
+    opensWithoutItsFile((dir) => { fs.mkdirSync(path.join(dir, 'api-token')); return () => {} })
+  })
+
+  // A read-only project folder: the write of a new project's token fails. The
+  // failure is injected so the case runs on Windows and as root too.
+  it('a project whose token cannot be written gets a new token, not the previous project\'s', () => {
+    opensWithoutItsFile((dir) => {
+      const target = path.resolve(dir, 'api-token')
+      const write = fs.writeFileSync
+      const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+        if (typeof file === 'string' && path.resolve(file) === target) throw Object.assign(new Error('injected: read-only folder'), { code: 'EACCES' })
+        return (write as (...a: unknown[]) => void)(file, ...rest)
+      })
+      return () => spy.mockRestore()
+    })
+  })
+
+  // The mode of an in-place write applied only when the file was created.
+  it('a machine token file left 0644 is replaced, owner-only', () => {
+    fs.mkdirSync(RC, { recursive: true })
+    fs.writeFileSync(TOKEN_PATH, 'stale', { mode: 0o644 })
+    fs.chmodSync(TOKEN_PATH, 0o644)
+    const before = fs.statSync(TOKEN_PATH).ino
+    initDB(dirA); api.onApiProjectOpen()
+    expect(readIf(TOKEN_PATH)).toBe(api.getApiToken())
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(TOKEN_PATH).mode & 0o777).toBe(0o600)
+      expect(fs.statSync(TOKEN_PATH).ino).not.toBe(before) // replaced, not rewritten in place
+    }
+    expect(fs.readdirSync(RC).filter((n) => n.endsWith('.tmp'))).toEqual([])
   })
 })
