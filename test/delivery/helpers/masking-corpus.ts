@@ -74,6 +74,7 @@ export const MUST_MASK: readonly MaskCase[] = [
   // A JWT cut by a line break: real, JSON-escaped, and with the next line indented.
   { id: 'jwt-split-line', input: `${JWT.slice(0, 40)}\n${JWT.slice(40)}`, expected: '[REDACTED:token]', secrets: [JWT.slice(0, 36), JWT.slice(-43)] },
   { id: 'jwt-split-escaped', input: `"t":"${JWT.slice(0, 50)}\\n${JWT.slice(50)}"`, expected: '"t":"[REDACTED:token]"', secrets: [JWT.slice(0, 36), JWT.slice(-43)] },
+  { id: 'jwt-split-quoted', input: `> ${JWT.slice(0, 40)}\n> ${JWT.slice(40)}`, expected: '> [REDACTED:token]', secrets: [JWT.slice(4, 36), JWT.slice(-43)] },
   { id: 'jwt-split-indented', input: `token:\n  ${JWT.slice(0, 30)}\n  ${JWT.slice(30)}\nnext`, expected: 'token:\n  [REDACTED:token]\nnext', secrets: [JWT.slice(4, 30), JWT.slice(-43)] },
   // NTLM: an LM:NT pair, a secretsdump account line, mimikatz's NTLM line,
   // pypykatz's NT line, a user:hash line, potfile lines and a Responder
@@ -84,6 +85,13 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'nt-pypykatz', input: `\t\tNT: ${NT}`, expected: '\t\tNT: [REDACTED:hex-key]', secrets: [NT] },
   { id: 'nt-user-colon-hash', input: `svc-demo:${NT}`, expected: 'svc-demo:[REDACTED:hex-key]', secrets: [NT] },
   { id: 'nt-hashcat-potfile', input: `${NT}:${CLEAR}\n${LM}:x`, expected: '[REDACTED:hex-key]\n[REDACTED:hex-key]', secrets: [NT, CLEAR, LM] },
+  { id: 'nt-john-pot', input: `$NT$${NT}:${CLEAR}`, expected: '$NT$[REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-indented', input: `  ${NT}:${CLEAR}`, expected: '  [REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-after-colon', input: `svc-demo:${NT}:${CLEAR}`, expected: 'svc-demo:[REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-escaped-break', input: `{"out":"cracked\\n${NT}:${CLEAR}\\nend"}`, expected: '{"out":"cracked\\n[REDACTED:hex-key]\\nend"}', secrets: [NT, CLEAR] },
+  // User names that end like a hash label are still user names (`sid` is also
+  // a secret name, which takes it first).
+  { id: 'nt-user-label-like', input: `david:${NT}\nsid:${NT}\nandroid:${NT}\nblossum:${NT}`, expected: 'david:[REDACTED:hex-key]\nsid:[REDACTED:named]\nandroid:[REDACTED:hex-key]\nblossum:[REDACTED:hex-key]', secrets: [NT] },
   {
     id: 'ntlmv2-responder', input: `[SMB] NTLMv2-SSP Hash     : svc-demo${NTLMV2_TAIL}`,
     expected: '[SMB] NTLMv2-SSP Hash     : svc-demo[REDACTED:loot]', secrets: [NTLMV2_TAIL.slice(2)]
@@ -148,7 +156,11 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'word-json-u-escape', input: '{"n":"\\u6a5f\\u5bc6\\u5c08\\u6848\\u7532"}', expected: '{"n":"[REDACTED:denylist]"}', secrets: ['\\u6a5f\\u5bc6\\u5c08\\u6848\\u7532'] },
   { id: 'word-json-u-escape-upper', input: '"\\u6A5F\\u5BC6\\u5C08\\u6848\\u7532"', expected: '"[REDACTED:denylist]"', secrets: ['\\u6A5F\\u5BC6'] },
   { id: 'word-url-encoded', input: 'GET /search?q=Project%20Falcon&x=1 and Project+Falcon', expected: 'GET /search?q=[REDACTED:denylist]&x=1 and [REDACTED:denylist]', secrets: ['Project%20Falcon', 'Project+Falcon'] },
+  { id: 'word-url-encoded-twice', input: `next=${encodeURIComponent(`/s?q=${encodeURIComponent('Project Falcon')}`)}`, expected: `next=${encodeURIComponent('/s?q=')}[REDACTED:denylist]`, secrets: [encodeURIComponent(encodeURIComponent('Project Falcon'))] },
   { id: 'word-url-encoded-cjk', input: `q=${encodeURIComponent('機密專案甲')}&lang=zh`, expected: 'q=[REDACTED:denylist]&lang=zh', secrets: [encodeURIComponent('機密專案甲')] },
+  // In raw text a backslash and `n` are two characters of the value (a
+  // DOMAIN\\user in a cookie), not a line end: the whole value goes.
+  { id: 'cookie-raw-backslash-n', input: `Cookie: dom=CORP\\nancy; sid=${SESS}`, expected: 'Cookie: [REDACTED:cookie]', secrets: [SESS] },
   // A header in an escaped HTTP message (nuclei's `request`): the value ends
   // at the escaped line break, and the next header stays.
   {
@@ -187,6 +199,8 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   { id: 'md5-labelled', input: 'md5:d41d8cd98f00b204e9800998ecf8427e' },
   { id: 'sha256-digest', input: 'image sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' },
   { id: 'hex-in-prose', input: 'object 0123456789abcdef0123456789abcdef was cached' },
+  { id: 'hash-list', input: 'd41d8cd98f00b204e9800998ecf8427e: /etc/passwd\n0cc175b9c0f1b6a831c399e269772661: /etc/hosts' },
+  { id: 'request-id-status', input: 'request 4f6c1b2e9a7d4c3b8e215d0f9a6b7c11: 200 OK' },
   { id: 'comparison', input: `if user == "${PW}-reset" then` },
   // A whole JWT is not joined to the word that starts the next line.
   { id: 'jwt-then-word', input: `${nm('eyJhbGciOiJub25lIn0', '.eyJzdWIiOiJ4In0.')}\nNext` }

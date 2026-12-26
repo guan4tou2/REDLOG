@@ -606,6 +606,7 @@
   "export.enterQuery": "Enter a search query before exporting search results.",
   "export.error.invalid-destination": "That folder was not chosen in this window's folder picker, so nothing was written. Retrying uses the project's exports folder.",
   "export.error.policy-changed": "Settings that affect this export (scope, privacy lists) changed after the preview. Recalculate to see the effect.",
+  "export.error.raw-transcripts-policy-changed": "REDLOG's masking policy changed after the AI transcripts were approved, so they would go out masked differently. Recalculate and approve the transcripts again.",
   "export.error.source-unavailable": "The recording changed between the preview and Confirm — new events, or a file whose already-previewed content was rewritten. Recalculate to preview what would be exported now.",
   "export.exchanges": "HTTP exchanges: {{count}}",
   "export.failed": "Could not export {{label}}",

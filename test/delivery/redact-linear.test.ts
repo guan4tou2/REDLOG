@@ -64,6 +64,16 @@ const INPUTS: Array<[string, string]> = [
   ['32 hex and a colon', `${HEX32}:`],
   ['a line of 32 hex, a colon and a word', `${HEX32}:a\n`],
   ['a name, spaces and =', `${N_PW}  = `],
+  // The escape level a value is read at (a JSON string's quote and its
+  // backslashes), cracked-hash lines after escaped breaks and `$NT$`, and
+  // quoted (`> `) JWT lines.
+  ['a JSON string with a cookie and escaped breaks', '{"r":"Cookie: a\\n'],
+  ['a JSON string with a cookie and backslash runs', '{"r":"Cookie: \\\\\\n'],
+  ['32 hex after an escaped break, a colon and a word', `\\n${HEX32}:a`],
+  ['$NT$, 32 hex, a colon and a word', `$NT$${HEX32}:a`],
+  ['a user, 32 hex, a colon and a word', `u:${HEX32}:a\\n`],
+  ['an indent, 32 hex and a colon', `  ${HEX32}:a`],
+  ['a quoted JWT line', 'eyJabc.\n> '],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
   ['a:$', 'a:$'],

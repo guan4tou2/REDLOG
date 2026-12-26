@@ -606,6 +606,7 @@
   "export.enterQuery": "請先輸入搜尋條件再匯出搜尋結果。",
   "export.error.invalid-destination": "這個資料夾不是從資料夾選擇器選的，所以沒有寫入任何檔案。重試會改用專案的 exports 資料夾。",
   "export.error.policy-changed": "預覽之後，影響這次匯出的設定（範圍、隱私清單）有變更。請重新計算以看到影響。",
+  "export.error.raw-transcripts-policy-changed": "核准 AI 對話記錄之後，REDLOG 的遮罩規則有變更，送出的遮罩結果會跟核准時不同。請重新計算，再核准一次對話記錄。",
   "export.error.source-unavailable": "預覽之後記錄又變動了——有新事件，或預覽過的檔案內容被改寫。請重新計算，預覽現在會匯出的內容。",
   "export.exchanges": "HTTP 交換：{{count}}",
   "export.failed": "無法匯出{{label}}",

@@ -816,7 +816,10 @@ describe('redactForDelivery: policyVersion', () => {
     // #4 (the content-free capture gap left unrewritten): d4e70d3d56b8 -> 33c7ba6dc12b.
     // `name = value`, escaped line breaks in header values, colon-joined NT
     // hashes, JWTs across a line break, mask-word forms: 33c7ba6dc12b -> 481abea0aca2.
-    expect(policyOf().policyVersion).toBe('481abea0aca2')
+    // Escaped breaks only inside a JSON string, cracked-hash cleartext, the
+    // hash-label boundary, `> ` quoted JWT lines, mask words URL-encoded
+    // twice: 481abea0aca2 -> 8969ca5ae84d.
+    expect(policyOf().policyVersion).toBe('8969ca5ae84d')
   })
 })
 
@@ -867,8 +870,25 @@ describe('redactForDelivery: header lines after a JSON-escaped line break (round
     expectUntouched(`${BS}${BS}${COOKIE.toLowerCase()}x${COOKIE}: v`)
   })
 
-  it('a two-character escape ends a header value too, so the header on the next escaped line is its own value', () => {
-    expectText(`${COOKIE}: a${NL}${H_API}: ${W}\nnext`, `${COOKIE}: [REDACTED:cookie]${NL}${H_API}: [REDACTED:header]\nnext`, ['cookiex1', 'headerx1'])
+  // Changed with the escape-level reading (see escapeLevels in redact.ts): a
+  // value ends at an escaped line break only inside a JSON string, where the
+  // break is that string's escape (an odd backslash count at level 0). Raw
+  // text such as a shell line holds `\n` as two characters of the value.
+  it('inside a JSON string, an escaped line break ends a header value, so the header on the next escaped line is its own value', () => {
+    expectText(`{"req":"${COOKIE}: a${NL}${H_API}: ${W}"}\nnext`, `{"req":"${COOKIE}: [REDACTED:cookie]${NL}${H_API}: [REDACTED:header]"}\nnext`, ['cookiex1', 'headerx1'])
+  })
+
+  it('inside a JSON string, an escaped backslash before n is not a line break: the value goes on', () => {
+    expectText(`{"req":"${COOKIE}: dom=CORP${BS}${NL}ancy; sid=${W}"}`, `{"req":"${COOKIE}: [REDACTED:cookie]"}`, ['cookiex1'])
+  })
+
+  it('one level deeper (n = 1), the break is two backslashes and n', () => {
+    expectText(`"{${BS}"req${BS}":${BS}"${COOKIE}: a${BS}${NL}${H_API}: ${W}${BS}"}"`, `"{${BS}"req${BS}":${BS}"${COOKIE}: [REDACTED:cookie]${BS}${NL}${H_API}: [REDACTED:header]${BS}"}"`, ['cookiex1', 'headerx1'])
+  })
+
+  it('in raw text a backslash and n are two characters of the value: the value goes to the line end', () => {
+    expectText(`${COOKIE}: dom=CORP${NL}ancy; sid=${W}\nnext`, `${COOKIE}: [REDACTED:cookie]\nnext`, ['cookiex1'])
+    expectText(`${PROG_CURL} -H "${COOKIE}: dom=CORP${NL}ancy; sid=${W}" x`, `${PROG_CURL} -H "${COOKIE}: [REDACTED:cookie]" x`, ['cookiex1'])
   })
 })
 
@@ -1549,7 +1569,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('481abea0aca2')
+    expect(big.policyVersion).toBe('8969ca5ae84d')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 
