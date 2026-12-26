@@ -66,7 +66,11 @@ test('a dependency install failure stays beside the retry and manual command', a
   try {
     // Controlled IPC outcomes exercise the real renderer workflow; this is
     // not a claim that a clean host downloaded or installed a dependency.
-    await recoveryApp.evaluate(() => {
+    // The hook exists once the app is ready, in the same turn that creates the
+    // window, so waiting for it here still comes before the renderer asks.
+    // Evaluated straight after launch, a slow start used to find it missing.
+    await recoveryApp.evaluate(async () => {
+      while (typeof (globalThis as unknown as Partial<IpcOverride>).redlogOverrideIpc !== 'function') await new Promise((r) => setImmediate(r))
       ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:preflight', () => ({
         platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' },
         checks: [
