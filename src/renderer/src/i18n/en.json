@@ -1979,7 +1979,7 @@
   "settings.maskWordsFailed": "The test could not run.",
   "settings.maskWordsFull": "The list holds at most {{max}} entries.",
   "settings.maskWordsGroup": "Mask words",
-  "settings.maskWordsHint": "Values you always want masked, such as a client name or an internal host. Write /pattern/ for a regular expression.",
+  "settings.maskWordsHint": "Values you always want masked, such as a client name or an internal host. Matching is case-sensitive. Write /pattern/ for a regular expression.",
   "settings.maskWordsLabel": "One entry per line",
   "settings.maskWordsLong": "An entry can be at most {{max}} characters.",
   "settings.maskWordsPattern": "A /pattern/ must be a valid regular expression.",

@@ -1979,7 +1979,7 @@
   "settings.maskWordsFailed": "無法執行測試。",
   "settings.maskWordsFull": "清單最多 {{max}} 個項目。",
   "settings.maskWordsGroup": "遮罩字詞",
-  "settings.maskWordsHint": "一律要遮罩的值，例如客戶名稱或內部主機。正規表示式寫成 /pattern/。",
+  "settings.maskWordsHint": "一律要遮罩的值，例如客戶名稱或內部主機。比對會區分大小寫。正規表示式寫成 /pattern/。",
   "settings.maskWordsLabel": "每行一個項目",
   "settings.maskWordsLong": "項目最多 {{max}} 個字元。",
   "settings.maskWordsPattern": "/pattern/ 必須是有效的正規表示式。",

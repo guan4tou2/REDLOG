@@ -57,6 +57,13 @@ const INPUTS: Array<[string, string]> = [
   ['-----BEGIN ', '-----BEGIN '],
   ['a PEM footer line', `${PEM_FOOTER}\n`],
   ['eyJ', 'eyJ'],
+  // A JWT read across line breaks (real and escaped) and a colon-joined hex run.
+  ['eyJ and a line break', 'eyJ\n'],
+  ['eyJ a dot and an escaped break', 'eyJabc.\\n'],
+  ['a base64url run broken by lines', 'eyJabcdefghij.klmnopqrstu\n  '],
+  ['32 hex and a colon', `${HEX32}:`],
+  ['a line of 32 hex, a colon and a word', `${HEX32}:a\n`],
+  ['a name, spaces and =', `${N_PW}  = `],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
   ['a:$', 'a:$'],
