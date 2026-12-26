@@ -33,12 +33,12 @@ function addFiles(proj: ProjectMeta, files: string[], selectedTarget: string | n
 const label = (value: unknown, fallback: string): string =>
   typeof value === 'string' && value.trim() ? value.slice(0, 200) : fallback
 
-export function registerArtifactsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
+export function registerArtifactsIpc(ipc: IpcMain, ctx: IpcContext): void {
   // Show an evidence file in the file manager. Reveal, never open: the file may
   // be a sample the operator was handed, and opening runs it with whatever the
   // OS associates. Only a file inside this project's artifacts/ or screenshots/
   // resolves; the renderer names it, it does not choose the location.
-  ipcMain.handle('artifacts:reveal', (_e, kind: unknown, file: unknown): boolean => {
+  ipc.handle('artifacts:reveal', (_e, kind: unknown, file: unknown): boolean => {
     const proj = ctx.getActiveProject()
     if (!proj || (kind !== 'artifact' && kind !== 'screenshot')) return false
     const resolved = resolveEvidenceFile(getProjectDir(proj), kind, file)
@@ -47,7 +47,7 @@ export function registerArtifactsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     return true
   })
 
-  ipcMain.handle('artifacts:add', async (_e, title?: unknown): Promise<ArtifactAddResponse | null> => {
+  ipc.handle('artifacts:add', async (_e, title?: unknown): Promise<ArtifactAddResponse | null> => {
     const proj = ctx.getActiveProject()
     const win = ctx.getMainWindow()
     if (!proj || !win) return null
@@ -65,7 +65,7 @@ export function registerArtifactsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // Files dropped on the window (UI/UX audit F8). The confirmation is shown by
   // the main process, naming every file, and nothing is read until the
   // operator agrees there.
-  ipcMain.handle('artifacts:addDropped', async (
+  ipc.handle('artifacts:addDropped', async (
     _e, paths: unknown, text?: { title?: unknown; message?: unknown; confirm?: unknown; cancel?: unknown }
   ): Promise<ArtifactAddResponse | null> => {
     const proj = ctx.getActiveProject()

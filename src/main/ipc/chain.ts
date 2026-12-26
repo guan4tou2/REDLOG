@@ -6,16 +6,16 @@ import {
   verifyChainFullAsync, upgradeAnchor, upgradeAllPending
 } from '../../core/chain-anchor'
 
-export function registerChainIpc(ipcMain: IpcMain, ctx: IpcContext): void {
-  ipcMain.handle('chain:length', () =>
+export function registerChainIpc(ipc: IpcMain, ctx: IpcContext): void {
+  ipc.handle('chain:length', () =>
     ctx.getActiveProject() ? getChainLength() : 0)
 
-  ipcMain.handle('chain:anchors', () =>
+  ipc.handle('chain:anchors', () =>
     ctx.getActiveProject() ? listAnchors() : [])
 
   // An anchor, null (nothing to anchor), or air-gap's `{ skipped: 'offline' }`,
   // which the renderer shows as neither an error nor a success.
-  ipcMain.handle('chain:anchorNow', async () => {
+  ipc.handle('chain:anchorNow', async () => {
     if (!ctx.getActiveProject()) return null
     return await anchorNow()
   })
@@ -25,12 +25,12 @@ export function registerChainIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // The walk reports how far it has got to the window that asked, once per
   // chunk (a thousand rows), so the button can say a number instead of a
   // spinner on a chain that takes tens of seconds.
-  ipcMain.handle('chain:verify', async (e) => {
+  ipc.handle('chain:verify', async (e) => {
     if (!ctx.getActiveProject()) return { ok: false, anchor: null, currentHead: null }
     return await verifyChainFullAsync((p) => { if (!e.sender.isDestroyed()) e.sender.send('chain:verifyProgress', p) })
   })
 
-  ipcMain.handle('chain:upgrade', async (_e, id?: string) => {
+  ipc.handle('chain:upgrade', async (_e, id?: string) => {
     if (!ctx.getActiveProject()) return null
     if (id) return await upgradeAnchor(id)
     return await upgradeAllPending()

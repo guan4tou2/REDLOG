@@ -7,8 +7,8 @@ import { clipboard, type IpcMain } from 'electron'
 // dropped the promise. Main-process `clipboard` has no permission gate and no
 // document-focus requirement, so copy works from a settings panel the same as
 // from the Timeline.
-export function registerClipboardIpc(ipcMain: IpcMain): void {
-  ipcMain.handle('clipboard:writeText', (_e, text: unknown) => {
+export function registerClipboardIpc(ipc: IpcMain): void {
+  ipc.handle('clipboard:writeText', (_e, text: unknown) => {
     if (typeof text !== 'string') return false
     try {
       clipboard.writeText(text)
@@ -18,7 +18,7 @@ export function registerClipboardIpc(ipcMain: IpcMain): void {
     }
   })
 
-  ipcMain.handle('clipboard:readText', () => {
+  ipc.handle('clipboard:readText', () => {
     try {
       return clipboard.readText()
     } catch {

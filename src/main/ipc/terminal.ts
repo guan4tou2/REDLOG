@@ -19,25 +19,25 @@ import { isBuiltinTerminalRecording } from '../../core/ingest/builtin-terminal'
 const projectCast = (castPath: string | undefined): string | null =>
   castPath ? resolveContainedFile(path.join(getProjectDir(), 'casts'), castPath) : null
 
-export function registerTerminalIpc(ipcMain: IpcMain, ctx: IpcContext): void {
-  ipcMain.handle('terminal:spawn', (_e, id: string, cols: number, rows: number, shellId?: string) =>
+export function registerTerminalIpc(ipc: IpcMain, ctx: IpcContext): void {
+  ipc.handle('terminal:spawn', (_e, id: string, cols: number, rows: number, shellId?: string) =>
     spawnTerminal(id, cols, rows, shellId))
   // Async on purpose: discovery shells out to `wsl -l -v`, and the pane that
   // is about to open must not wait on the main thread for it (#100).
-  ipcMain.handle('terminal:shells', async () => {
+  ipc.handle('terminal:shells', async () => {
     const cached = cachedShells()
     return cached.length > 0 ? cached : await discoverShells()
   })
-  ipcMain.on('terminal:write', (_e, id: string, data: string) => writeTerminal(id, data))
-  ipcMain.on('terminal:resize', (_e, id: string, cols: number, rows: number) => resizeTerminal(id, cols, rows))
-  ipcMain.on('terminal:kill', (_e, id: string) => killTerminal(id))
-  ipcMain.on('terminal:ack', (_e, id: string, chars: number) => ackTerminal(id, chars))
-  ipcMain.handle('terminal:list', () => listTerminals())
+  ipc.on('terminal:write', (_e, id: string, data: string) => writeTerminal(id, data))
+  ipc.on('terminal:resize', (_e, id: string, cols: number, rows: number) => resizeTerminal(id, cols, rows))
+  ipc.on('terminal:kill', (_e, id: string) => killTerminal(id))
+  ipc.on('terminal:ack', (_e, id: string, chars: number) => ackTerminal(id, chars))
+  ipc.handle('terminal:list', () => listTerminals())
 
   // Replay a command_end event by slicing its session's .cast file — see
   // api-server /api/terminal/replay for the logic; this IPC surface just
   // forwards to the same function so the UI doesn't need a token round-trip.
-  ipcMain.handle('terminal:replay', async (_e, eventId: string) => {
+  ipc.handle('terminal:replay', async (_e, eventId: string) => {
     try {
       const target = queryEventById(eventId)
       if (!target) return { ok: false, error: 'event not found' }
@@ -64,7 +64,7 @@ export function registerTerminalIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // the ENTIRE .cast file for that terminal. Used when the operator ssh'd
   // into a remote host and needs to see everything that scrolled by after
   // that — command_end alone only exposes the local `ssh` line.
-  ipcMain.handle('terminal:replaySession', async (_e, eventId: string) => {
+  ipc.handle('terminal:replaySession', async (_e, eventId: string) => {
     try {
       const target = queryEventById(eventId)
       if (!target) return { ok: false, error: 'event not found' }
@@ -93,7 +93,7 @@ export function registerTerminalIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // Replay by wall-clock timestamp: find the terminal session that was active
   // at the given moment and return its full cast + the relative seek offset.
   // Used by Marker → replay jump (the marker knows WHEN, not WHICH session).
-  ipcMain.handle('terminal:replayAtTime', async (_e, atMs: number) => {
+  ipc.handle('terminal:replayAtTime', async (_e, atMs: number) => {
     try {
       const sessions = queryBuiltinTerminalSessions()
       // Find the session whose start <= atMs and (end >= atMs or no end yet).
@@ -129,7 +129,7 @@ export function registerTerminalIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // not, whereas a recording may be on disk and not yet indexed. `casts:status`
   // exists so the UI can say which of those it is, rather than returning zero
   // hits and letting the operator conclude the bytes are missing.
-  ipcMain.handle('casts:search', async (_e, query: string, limit?: number) => {
+  ipc.handle('casts:search', async (_e, query: string, limit?: number) => {
     const project=ctx.getActiveProject()
     if (!project) return []
     const dir=getProjectPath(project)
@@ -137,11 +137,11 @@ export function registerTerminalIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     if(ctx.getActiveProject()?.id!==project.id)throw new Error('Recording search project changed')
     return searchCasts(query, limit,dir)
   })
-  ipcMain.handle('casts:status', async () => {
+  ipc.handle('casts:status', async () => {
     if (!ctx.getActiveProject()) return { total: 0, indexed: 0, pending: 0 }
     return castIndexStatus()
   })
-  ipcMain.handle('casts:readRange', async (_e, castRel: string, off: number, len: number, version?:string) => {
+  ipc.handle('casts:readRange', async (_e, castRel: string, off: number, len: number, version?:string) => {
     const project = ctx.getActiveProject()
     if (!project) return null
     // castRel comes from a search hit, but the hit came from a DB the renderer

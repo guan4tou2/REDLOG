@@ -97,8 +97,8 @@ export function sanitizeRendererMenu(items: unknown): RendererMenuItem[] {
   return out
 }
 
-export function registerContextMenuIpc(ipcMain: IpcMain): void {
-  ipcMain.handle('ui:contextMenu', (e, items: unknown) => {
+export function registerContextMenuIpc(ipc: IpcMain): void {
+  ipc.handle('ui:contextMenu', (e, items: unknown) => {
     const clean = sanitizeRendererMenu(items)
     if (!clean.length) return Promise.resolve(null)
     return new Promise<string | null>((resolve) => {

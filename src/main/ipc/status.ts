@@ -16,16 +16,16 @@ export interface StatusIpcDeps {
 // IP status, the active pivots, the visibility signals, the loot rules and
 // the recording switch. The listeners that push their changes stay in
 // index.ts with the windows they push to.
-export function registerStatusIpc(ipcMain: IpcMain, deps: StatusIpcDeps): void {
+export function registerStatusIpc(ipc: IpcMain, deps: StatusIpcDeps): void {
   // --- IP ---
-  ipcMain.handle('ip:getStatus', () => deps.ipStatus())
-  ipcMain.handle('pivots:getActive', () => deps.activePivots())
+  ipc.handle('ip:getStatus', () => deps.ipStatus())
+  ipc.handle('pivots:getActive', () => deps.activePivots())
   // §22: which nouns this engagement has the data for. Read-only, and the
   // flags are monotonic, so a mature project costs no queries at all.
-  ipcMain.handle('visibility:signals', () => (deps.hasProject() ? getVisibilitySignals() : null))
+  ipc.handle('visibility:signals', () => (deps.hasProject() ? getVisibilitySignals() : null))
   // --- Loot ---
-  ipcMain.handle('loot:rules', () => listLootRules())
+  ipc.handle('loot:rules', () => listLootRules())
   // --- Recording ---
-  ipcMain.handle('recording:get', () => !eventBus.paused)
-  ipcMain.handle('recording:toggle', () => deps.toggleRecording())
+  ipc.handle('recording:get', () => !eventBus.paused)
+  ipc.handle('recording:toggle', () => deps.toggleRecording())
 }

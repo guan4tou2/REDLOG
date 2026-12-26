@@ -124,7 +124,7 @@ function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
 }
 
 export function registerDataExportIpc(
-  ipcMain: IpcMain,
+  ipc: IpcMain,
   ctx: IpcContext,
   options: { planRegistry?: ExportPlanRegistry; recentExports?: RecentExportStore; runTask?: ExportTaskRunner } = {}
 ): void {
@@ -149,7 +149,7 @@ export function registerDataExportIpc(
   }
   const transcriptPolicy = (project: NonNullable<ReturnType<typeof ctx.getActiveProject>>, plan: ExportPlan) =>
     fileDeliveryPolicy(projectConfig(project), plan.snapshot, false, pluginDeliveryLiterals())
-  ipcMain.handle('data:recentExport', () => {
+  ipc.handle('data:recentExport', () => {
     const project = ctx.getActiveProject()
     if (!project) return { ok: false as const, error: 'no-active-project' }
     try { return { ok: true as const, delivery: recentExports.get(project.id, getProjectPath(project)) } }
@@ -166,7 +166,7 @@ export function registerDataExportIpc(
   // ruling 2026-12-25 §3), so for one the switch is the pick: off writes a
   // `deliver` mark naming that row alone, and on writes `clear`, which puts it
   // back to its default. A `clear` alone would leave it excluded.
-  ipcMain.handle('delivery:setExcluded', (_e, eventId: unknown, excluded: unknown) => {
+  ipc.handle('delivery:setExcluded', (_e, eventId: unknown, excluded: unknown) => {
     const engagementId = ctx.getCurrentEngagementId()
     const operatorId = ctx.getCurrentOperatorId()
     if (!ctx.getActiveProject() || !engagementId || !operatorId
@@ -189,7 +189,7 @@ export function registerDataExportIpc(
   // The operator's answer to one question group of a resolved plan (FR-026).
   // The plan is read, not claimed: it is stale now (`deliveryMarkSince`), and
   // the dialog resolves a new one.
-  ipcMain.handle('delivery:answer', (_e, input: unknown) => {
+  ipc.handle('delivery:answer', (_e, input: unknown) => {
     const project = ctx.getActiveProject()
     const engagementId = ctx.getCurrentEngagementId()
     const operatorId = ctx.getCurrentOperatorId()
@@ -218,7 +218,7 @@ export function registerDataExportIpc(
     return marks === null ? { ok: false as const, error: 'refused' } : { ok: true as const, marks }
   })
 
-  ipcMain.handle('delivery:activitySelection', (_e, projectId: unknown, input: unknown) => {
+  ipc.handle('delivery:activitySelection', (_e, projectId: unknown, input: unknown) => {
     const ids = activityIds(input)
     if (!ids || !ctx.getActiveProject() || projectId !== ctx.getCurrentEngagementId()) return null
     try {
@@ -234,7 +234,7 @@ export function registerDataExportIpc(
     } catch { return null }
   })
 
-  ipcMain.handle('delivery:changeActivitySelection', (_e, projectId: unknown, input: unknown, action: unknown, endAt: unknown) => {
+  ipc.handle('delivery:changeActivitySelection', (_e, projectId: unknown, input: unknown, action: unknown, endAt: unknown) => {
     const ids = activityIds(input)
     const engagementId = ctx.getCurrentEngagementId()
     const operatorId = ctx.getCurrentOperatorId()
@@ -266,12 +266,12 @@ export function registerDataExportIpc(
     } catch { return false }
   })
 
-  ipcMain.handle('delivery:listRules', () => {
+  ipc.handle('delivery:listRules', () => {
     if (!ctx.getActiveProject()) return null
     try { return deliveryRuleList() } catch { return null }
   })
 
-  ipcMain.handle('delivery:removeRule', (_e, id: unknown, scope: unknown) => {
+  ipc.handle('delivery:removeRule', (_e, id: unknown, scope: unknown) => {
     const engagementId = ctx.getCurrentEngagementId()
     const operatorId = ctx.getCurrentOperatorId()
     if (!ctx.getActiveProject() || !engagementId || !operatorId || typeof id !== 'string'
@@ -279,7 +279,7 @@ export function registerDataExportIpc(
     try { return removeDeliveryRule(id, scope, { engagementId, operatorId }) } catch { return false }
   })
 
-  ipcMain.handle('delivery:isExcluded', (_e, eventId: unknown, details?: unknown) => {
+  ipc.handle('delivery:isExcluded', (_e, eventId: unknown, details?: unknown) => {
     const empty = details === true ? { excluded: false, ruleLocked: false } : false
     if (!ctx.getActiveProject() || typeof eventId !== 'string' || eventId === '') return empty
     try {
@@ -288,12 +288,12 @@ export function registerDataExportIpc(
     } catch { return empty }
   })
 
-  ipcMain.handle('data:exportDestination', () => {
+  ipc.handle('data:exportDestination', () => {
     const project = ctx.getActiveProject()
     return project ? defaultExportDir(getProjectPath(project)) : null
   })
 
-  ipcMain.handle('data:pickExportDir', async () => {
+  ipc.handle('data:pickExportDir', async () => {
     const win = ctx.getMainWindow()
     const options = { properties: ['openDirectory' as const, 'createDirectory' as const] }
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
@@ -302,7 +302,7 @@ export function registerDataExportIpc(
     approvedDestinations.add(dir)
     return dir
   })
-  ipcMain.handle('data:resolveExportPlan', async (_e, request: ExportRequest, options?: { splitGroups?: unknown }) => {
+  ipc.handle('data:resolveExportPlan', async (_e, request: ExportRequest, options?: { splitGroups?: unknown }) => {
     const splitGroups = Array.isArray(options?.splitGroups) && options.splitGroups.every((key) => typeof key === 'string')
       ? options.splitGroups as string[] : []
     try {
@@ -315,7 +315,7 @@ export function registerDataExportIpc(
   // Show an export the operator just made in the file manager. Only a path
   // inside the open project's folder — the renderer names the file, it does
   // not get to open arbitrary locations (UI/UX audit F12).
-  ipcMain.handle('data:revealExport', (_e, target: unknown) => {
+  ipc.handle('data:revealExport', (_e, target: unknown) => {
     const project = ctx.getActiveProject()
     if (!project || typeof target !== 'string') return false
     const resolved = path.resolve(target)
@@ -332,7 +332,7 @@ export function registerDataExportIpc(
   // Spec 080 step 1: every saved AI transcript the plan's boundary offers,
   // with what would leave for each one that can: the transcript after this
   // export's masking policy, prepared by the function the bundle writer runs.
-  ipcMain.handle('data:rawTranscriptPreview', (_e, planId: unknown) => {
+  ipc.handle('data:rawTranscriptPreview', (_e, planId: unknown) => {
     const found = transcriptPlan(planId)
     if (!found.ok) return found
     try {
@@ -360,7 +360,7 @@ export function registerDataExportIpc(
   // when the operator presses the include button there (Cancel is the
   // default). One dialog at a time.
   let confirming = false
-  ipcMain.handle('data:approveRawTranscripts', async (e, input: unknown) => {
+  ipc.handle('data:approveRawTranscripts', async (e, input: unknown) => {
     const win = ctx.getMainWindow()
     if (!win || e.sender !== win.webContents || !e.senderFrame || e.senderFrame !== e.sender.mainFrame) return { ok: false as const, error: 'not-main-window' }
     const { planId, files, locale } = (input ?? {}) as { planId?: unknown; files?: unknown; locale?: unknown }
@@ -393,9 +393,9 @@ export function registerDataExportIpc(
 
   // Withdraw an approval before the export runs. The row stays on the chain
   // as an approval no export used.
-  ipcMain.handle('data:withdrawRawTranscripts', (_e, planId: unknown) => typeof planId === 'string' && rawApprovals.delete(planId))
+  ipc.handle('data:withdrawRawTranscripts', (_e, planId: unknown) => typeof planId === 'string' && rawApprovals.delete(planId))
 
-  ipcMain.handle('data:executeExportPlan', async (_e, input?: { planId?: string; destDir?: string }) => {
+  ipc.handle('data:executeExportPlan', async (_e, input?: { planId?: string; destDir?: string }) => {
     const project = ctx.getActiveProject()
     if (!project) return { ok: false as const, error: 'no-active-project' }
     if (!input?.planId) return { ok: false as const, error: 'invalid-request' }

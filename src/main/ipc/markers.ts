@@ -105,11 +105,11 @@ function markerTarget(cited: RedLogEvent | null, selected: string | null): { tar
 }
 
 export function registerMarkersIpc(
-  ipcMain: IpcMain,
+  ipc: IpcMain,
   ctx: IpcContext,
   screenshotAgent: ScreenshotAgent
 ): void {
-  ipcMain.handle('marker:create', (_e, data: Record<string, unknown>) => {
+  ipc.handle('marker:create', (_e, data: Record<string, unknown>) => {
     const proj = ctx.getActiveProject()
     if (!proj) return null
     const config = loadConfig(getProjectDir(proj))
@@ -153,7 +153,7 @@ export function registerMarkersIpc(
     return event
   })
 
-  ipcMain.handle('marker:amend', (_e, markerId: string, changes: Record<string, unknown>) => {
+  ipc.handle('marker:amend', (_e, markerId: string, changes: Record<string, unknown>) => {
     const proj = ctx.getActiveProject()
     if (!proj) return { ok: false, error: 'no-active-project' }
     const config = loadConfig(getProjectDir(proj))
@@ -165,10 +165,10 @@ export function registerMarkersIpc(
     return result
   })
 
-  ipcMain.handle('marker:amendments', (_e, ids: string[]) =>
+  ipc.handle('marker:amendments', (_e, ids: string[]) =>
     ctx.getActiveProject() && Array.isArray(ids) ? queryMarkerAmendments(ids.map(String)) : [])
 
-  ipcMain.handle('screenshot:capture', (_e, causeEventId?: string, opts?: { heldFrame?: unknown; hideOwnWindows?: unknown }) => {
+  ipc.handle('screenshot:capture', (_e, causeEventId?: string, opts?: { heldFrame?: unknown; hideOwnWindows?: unknown }) => {
     const proj = ctx.getActiveProject()
     return screenshotAgent.captureNow('manual', typeof causeEventId === 'string' ? causeEventId : undefined, {
       heldFrame: typeof opts?.heldFrame === 'string' ? opts.heldFrame : undefined,
@@ -178,13 +178,13 @@ export function registerMarkersIpc(
   })
 
   // A2: ⌘V / Ctrl+V on the Screenshots or Evidence page.
-  ipcMain.handle('screenshot:paste', () => {
+  ipc.handle('screenshot:paste', () => {
     const proj = ctx.getActiveProject()
     if (!proj) return { ok: false, reason: 'failed' }
     return screenshotAgent.importClipboardImage(operatorSelectedTarget(ctx.getSelectedTarget()).targetId)
   })
 
-  ipcMain.handle('screenshot:deleteFile', (_e, eventId: string, filePath: string) => {
+  ipc.handle('screenshot:deleteFile', (_e, eventId: string, filePath: string) => {
     try {
       return deleteScreenshotFile(eventId, filePath, {
         engagementId: ctx.getCurrentEngagementId(),

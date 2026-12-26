@@ -22,9 +22,9 @@ export interface HooksIpcDeps {
 // #179: moved out of src/main/index.ts unchanged: shell hook detection,
 // install and removal (each audited), the terminal policy, the hook
 // exclusions, and the local footprint.
-export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
-  ipcMain.handle('hookConfig:get', () => readHookConfig())
-  ipcMain.handle('hookConfig:save', (_e, cfg: { excludedPaths?: string[] }) => {
+export function registerHooksIpc(ipc: IpcMain, deps: HooksIpcDeps): void {
+  ipc.handle('hookConfig:get', () => readHookConfig())
+  ipc.handle('hookConfig:save', (_e, cfg: { excludedPaths?: string[] }) => {
     try {
       // Live-reconfigure the tailer so the new gate takes effect immediately
       saveHookConfig(cfg)
@@ -34,7 +34,7 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   })
   // Native folder picker for the Settings UI — text input is fine but a
   // real picker matches how operators actually pick engagement folders.
-  ipcMain.handle('hookConfig:pickPath', async (_e, title?: unknown) => {
+  ipc.handle('hookConfig:pickPath', async (_e, title?: unknown) => {
     const win = deps.getMainWindow()
     if (!win) return null
     const result = await dialog.showOpenDialog(win, {
@@ -46,7 +46,7 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   })
 
   // --- Hooks ---
-  ipcMain.handle('hooks:detect', async () => {
+  ipc.handle('hooks:detect', async () => {
     const cached = getCachedHooks()
     if (cached) {
       detectHooksAsync().catch(() => {})
@@ -62,7 +62,7 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   // stale `auto` is worse than one showing nothing.
   // `profiles` are the ones the compiler read, so a card can name the tool a
   // mode came from; one read of the snapshot serves both.
-  ipcMain.handle('hooks:terminalPolicy', () => {
+  ipc.handle('hooks:terminalPolicy', () => {
     const contributed = readContributedProfiles()
     return {
       mode: readTerminalMode(),
@@ -72,7 +72,7 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
     }
   })
 
-  ipcMain.handle('hooks:setTerminalApp', (_e, value: unknown) => writeTerminalApp(value))
+  ipc.handle('hooks:setTerminalApp', (_e, value: unknown) => writeTerminalApp(value))
   // Installing or removing a capture hook changes what the record contains
   // from then on, so the record says when it happened.
   const auditHookChange = (hookId: string, installed: boolean, r: { success: boolean; message: string }, what: 'installed' | 'retiredLine' = 'installed'): void => {
@@ -88,7 +88,7 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
       if (ev) eventBus.publish(ev)
     } catch { /* additive */ }
   }
-  ipcMain.handle('hooks:install', (_e, hookId: string) => {
+  ipc.handle('hooks:install', (_e, hookId: string) => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = installHook(hookId)
     auditHookChange(hookId, true, r)
@@ -96,8 +96,8 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   })
   // A read: what install would add to which files. Nothing is written, so no
   // audit row and no cache to drop.
-  ipcMain.handle('hooks:installPreview', (_e, hookId: string) => previewHookInstall(hookId))
-  ipcMain.handle('hooks:uninstall', (_e, hookId: string) => {
+  ipc.handle('hooks:installPreview', (_e, hookId: string) => previewHookInstall(hookId))
+  ipc.handle('hooks:uninstall', (_e, hookId: string) => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = uninstallHook(hookId)
     auditHookChange(hookId, false, r)
@@ -105,8 +105,8 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   })
   // #175: what RedLog changed on this machine, and the one click that takes
   // the hook lines back out. Each removal is audited as an uninstall is.
-  ipcMain.handle('local:footprint', () => localFootprint())
-  ipcMain.handle('local:restore', () => {
+  ipc.handle('local:footprint', () => localFootprint())
+  ipc.handle('local:restore', () => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = restoreLocalFootprint()
     for (const id of r.removed) auditHookChange(id, false, { success: true, message: 'removed by Restore in Settings' })
@@ -114,7 +114,7 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   })
   // #879. Recorded when a file was rewritten: the copy the line names may
   // still be on disk and loading, and then this ends what it was sending.
-  ipcMain.handle('hooks:removeRetiredLines', (_e, hookId: string) => {
+  ipc.handle('hooks:removeRetiredLines', (_e, hookId: string) => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = removeRetiredHookLines(hookId)
     auditHookChange(hookId, false, { success: r.changed.length > 0, message: r.message }, 'retiredLine')
