@@ -5,14 +5,14 @@
 // The addon cases run the addon's own `request` hook under Python
 // (test/helpers/addon-request-payload.ts), so they see the producer's shape.
 
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { captureLimits, DEFAULT_MAX_BODY_BYTES, DEFAULT_SKIP_BINARY_MIN_BYTES, MAX_BODY_LIMIT_BYTES, MIN_BODY_LIMIT_BYTES } from '../src/core/capture-limits'
 import { DEFAULT_CONFIG } from '../src/core/config'
 import { captureLimitEnv } from '../src/main/services/managed-http-proxy'
 import { bodySkipped, responseBodyState } from '../src/core/content-contract'
 import { extractBodyToSidecar } from '../src/core/http-body-store'
-import { runAddonRequests } from './helpers/addon-request-payload'
+import { runAddonGroups, type RequestGroup } from './helpers/addon-request-payload'
 
 const MIB = 1024 * 1024
 const http = (h: Record<string, unknown>) => ({ httpCapture: { ...DEFAULT_CONFIG.httpCapture, ...h } })
@@ -46,44 +46,53 @@ describe('captureLimits', () => {
 describe('the addon under the limits', () => {
   const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex')
   const body = (data: Record<string, unknown>): Record<string, unknown> => data.request_body as Record<string, unknown>
-  const run = (cases: Array<{ contentType: string; body: Buffer }>, env: Record<string, string> = {}) => {
-    const { results, python } = runAddonRequests(cases, { env: { REDLOG_MAX_BODY: '', REDLOG_SKIP_BINARY_MIN: '', ...env } })
-    return results.map((r) => { if (!('data' in r)) throw new Error(`addon (python ${python}): ${r.error}`); return r.data })
-  }
+  const limits = (max: number, skip?: string) => ({ REDLOG_MAX_BODY: String(max), REDLOG_SKIP_BINARY_MIN: skip ?? '' })
+  const png = Buffer.alloc(MIB + 1, 7), small = Buffer.alloc(1000, 1), big = Buffer.alloc(MIB + 1, 0x41)
+  const cut = Buffer.from('x'.repeat(300 * 1024)), overDefault = Buffer.from('y'.repeat(5 * MIB + 10))
+  // Every case below in one Python start-up: each group loads the addon
+  // under its own settings. The last group sets neither variable, so it gets
+  // the addon's own defaults.
+  const groups: RequestGroup[] = [
+    { env: limits(5 * MIB, String(MIB)), cases: [{ contentType: 'image/png', body: png }] },
+    { env: limits(5 * MIB, String(MIB)), cases: [
+      { contentType: 'image/png', body: small },
+      { contentType: 'image/svg+xml', body: big },
+      { contentType: 'application/octet-stream', body: big },
+      { contentType: 'video/mp4', body: big }
+    ] },
+    { env: limits(5 * MIB, '0'), cases: [{ contentType: 'video/mp4', body: big }] },
+    { env: limits(128 * 1024), cases: [{ contentType: 'application/json', body: cut }] },
+    { env: { REDLOG_MAX_BODY: '', REDLOG_SKIP_BINARY_MIN: '' }, cases: [{ contentType: 'text/plain', body: overDefault }] }
+  ]
+  let sent: Array<Array<Record<string, unknown>>> = []
+  beforeAll(() => {
+    const { python, groups: results } = runAddonGroups(groups)
+    sent = results.map((g) => g.map((r) => { if (!('data' in r)) throw new Error(`addon (python ${python}): ${r.error}`); return r.data }))
+  })
 
   it('skips a large image and says so: type, size and the whole body\'s SHA-256, no bytes', () => {
-    const png = Buffer.alloc(MIB + 1, 7)
-    const [data] = run([{ contentType: 'image/png', body: png }], { REDLOG_MAX_BODY: String(5 * MIB), REDLOG_SKIP_BINARY_MIN: String(MIB) })
+    const [data] = sent[0]
     expect(body(data)).toMatchObject({ data: '', skipped: 'binary-type', size: MIB + 1, sha256: sha(png), content_type: 'image/png', truncated: false })
     expect(bodySkipped(body(data))).toBe(true)
   })
 
   it('keeps a binary body below the threshold, a text body of any type, and every body at 0', () => {
-    const small = Buffer.alloc(1000, 1), big = Buffer.alloc(MIB + 1, 0x41)
-    const [a, b, c, d] = run([
-      { contentType: 'image/png', body: small },
-      { contentType: 'image/svg+xml', body: big },
-      { contentType: 'application/octet-stream', body: big },
-      { contentType: 'video/mp4', body: big }
-    ], { REDLOG_MAX_BODY: String(5 * MIB), REDLOG_SKIP_BINARY_MIN: String(MIB) })
+    const [a, b, c, d] = sent[1]
     for (const data of [a, b, c]) expect(body(data).skipped).toBeUndefined()
     expect(body(d).skipped).toBe('binary-type')
-    const [kept] = run([{ contentType: 'video/mp4', body: big }], { REDLOG_MAX_BODY: String(5 * MIB), REDLOG_SKIP_BINARY_MIN: '0' })
+    const [kept] = sent[2]
     expect(body(kept)).toMatchObject({ size: MIB + 1, truncated: false })
     expect(body(kept).skipped).toBeUndefined()
   })
 
   it('cuts a body past the cap and marks it: truncated, with its original size', () => {
-    const text = Buffer.from('x'.repeat(300 * 1024))
-    const [data] = run([{ contentType: 'application/json', body: text }], { REDLOG_MAX_BODY: String(128 * 1024) })
+    const [data] = sent[3]
     expect(body(data)).toMatchObject({ truncated: true, size: 300 * 1024, encoding: 'text' })
     expect((body(data).data as string).length).toBe(128 * 1024)
   })
 
   it('without the environment, the addon\'s own default cap is 5 MiB', () => {
-    const text = Buffer.from('y'.repeat(5 * MIB + 10))
-    const { results } = runAddonRequests([{ contentType: 'text/plain', body: text }])
-    const data = (results[0] as { data: Record<string, unknown> }).data
+    const [data] = sent[4]
     expect(body(data)).toMatchObject({ truncated: true, size: 5 * MIB + 10 })
     expect((body(data).data as string).length).toBe(5 * MIB)
   })
