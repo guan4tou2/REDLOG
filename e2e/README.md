@@ -39,6 +39,12 @@ OS focus; `REDLOG_E2E_SHOW=inactive` shows them without focus. `showHud: true`
 implies `REDLOG_E2E_SHOW=1`. Specs that set it: `hud-overlay` (through
 `showHud`), `terminal-session-rotation`, `packaged-smoke`.
 
+This applies on macOS and Windows. On Linux, where e2e runs only on CI under
+xvfb, windows behave as for an operator: a never-shown window stalled
+Playwright's stability checks, a timeline drag and a `Ctrl+,` shortcut in CI
+run 51894019574. A spec that passes on CI can therefore still fail on a Mac
+in quiet mode; give such a spec `show: '1'` rather than loosening it.
+
 ## One app per worker
 
 A spec that only needs a project of its own imports `test`, `expect` and
