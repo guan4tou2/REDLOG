@@ -199,6 +199,17 @@ const dependencyInstalls = new Map<PreflightCommand, AbortController>()
 const projectRuntime = new ProjectRuntime()
 const projectQueries = new ProjectQueryService()
 
+/** A read in the open project's query worker. A failure throws its allowed
+ *  message or 'failed'; a project that closed or changed throws 'project-changed'. */
+const readProjectQuery: IpcContext['readQuery'] = async (kind, params) => {
+  const open = projectRuntime.current()
+  if (!open) throw new Error('project-changed')
+  const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
+  if (!result.ok) throw new Error(result.message ?? result.error)
+  if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
+  return result.value
+}
+
 /** A `recording_paused` / `recording_resumed` row: the whole record of a pause.
  *  Bypasses the paused gate (system rows always land). `occurredAt` for a
  *  retry, or a marker carried from an earlier open, so it lands at the toggle. */
@@ -1187,6 +1198,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
     harExporter: apiHarExporter,
+    eventSearch: (request) => readProjectQuery('eventQuery', request),
     alertRuntime,
     // #220: capture checks go to the screen that asked for them, not to the
     // record.
@@ -1664,14 +1676,7 @@ app.whenReady().then(() => {
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
-    readQuery: async (kind, params) => {
-      const open = projectRuntime.current()
-      if (!open) throw new Error('project-changed')
-      const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
-      if (!result.ok) throw new Error(result.message ?? result.error)
-      if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
-      return result.value
-    },
+    readQuery: readProjectQuery,
     getCurrentOperatorId: () => projectRuntime.current()?.operatorId ?? null,
     getSelectedTarget: selectedTarget,
     send,
