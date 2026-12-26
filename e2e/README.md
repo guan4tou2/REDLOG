@@ -1,9 +1,12 @@
 # RedLog E2E tests
 
 Playwright drives the **built** Electron app through `_electron.launch` and its
-real windows. Separate from the vitest suite under `test/`, and deliberately
-slower: one worker, because the main process holds a single-instance lock and
-binds the RedLog API port, so two parallel launches step on each other.
+real windows. Separate from the vitest suite under `test/`. Two workers in CI,
+one locally. Each launch has its own temp HOME, with its userData and
+single-instance lock inside it, and each worker asks for its own API and
+managed-proxy ports (`e2e/ports.ts`). A spec that starts the managed proxy
+calls `startManagedProxy` or `useWorkerProxyPort` from `e2e/helpers.ts`, not
+`httpCapture.start()` on the project's default port.
 
 ## Running locally
 

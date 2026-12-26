@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import { Agent, request } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { launchWithTempHome, openView, REPO_ROOT } from './helpers'
+import { launchWithTempHome, openView, REPO_ROOT, startManagedProxy } from './helpers'
 import { startStreamSources, proxiedWebSocket, treeRss, hardKill, type StreamSources } from './stream-sources'
 
 /**
@@ -230,7 +230,7 @@ async function launch(home?: string): Promise<{ app: ElectronApplication; page: 
 
 /** The managed proxy, started here unless it is already running. */
 async function captureRunning(page: Page): Promise<{ proxy: URL; pid: number }> {
-  await page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state === 'running' ? s : window.redlog.httpCapture.start()))
+  if ((await page.evaluate(() => window.redlog.httpCapture.status())).state !== 'running') await startManagedProxy(page)
   // A start that fails says why: the state alone named nothing.
   await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state === 'failed' ? `failed: ${s.error}` : s.state)), { timeout: 60_000 }).toBe('running')
   const status = await page.evaluate(() => window.redlog.httpCapture.status())

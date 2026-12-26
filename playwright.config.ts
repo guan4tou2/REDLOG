@@ -21,10 +21,13 @@ export default defineConfig({
     // failure message, stack and timing of every case without the log.
     ...(process.env.CI ? [['junit', { outputFile: 'test-results/e2e-junit.xml' }] as const] : []),
   ],
-  // One worker at a time — the Electron main process holds a
-  // requestSingleInstanceLock and binds port 6660 for the RedLog API, so two
-  // parallel _electron.launch() calls step on each other.
-  workers: 1,
+  // Two workers in CI, one locally. Two launches do not share anything: each
+  // has its own temp HOME, and its userData and single-instance lock inside
+  // it (main/index.ts under REDLOG_E2E), and each worker asks for its own API
+  // and managed-proxy ports (e2e/ports.ts). Spec files run whole on one worker,
+  // in order, so the tests of a file still share their app. One worker for a
+  // packaged app (the install smokes), which is installed once per machine.
+  workers: process.env.CI && !process.env.REDLOG_PACKAGED_APP ? 2 : 1,
   // No `webServer` — Electron is launched inside each test via
   // `_electron.launch(...)`, not by Playwright's dev-server helper.
 })

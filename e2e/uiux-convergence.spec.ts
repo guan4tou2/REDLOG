@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { launchWithTempHome, openCaptureProof, requireMitmdump } from './helpers'
+import { launchWithTempHome, openCaptureProof, requireMitmdump, startManagedProxy } from './helpers'
 
 // The other three journeys that lived in this file now share an Electron launch:
 // HTTP scope and violation details in evidence-views.spec.ts, terminal font
@@ -18,7 +18,7 @@ test('real HTTPS evidence persists as history without restoring live proof after
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await page.reload()
     await openCaptureProof(page)
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(async () => (await page.evaluate(() => window.redlog.httpCapture.status())).certReady, { timeout: 35_000 }).toBe(true)
     const nonce = await page.getByTestId('first-run-http').getAttribute('data-nonce')
     const status = await page.evaluate(() => window.redlog.httpCapture.status())
@@ -35,7 +35,7 @@ test('real HTTPS evidence persists as history without restoring live proof after
     ;({ app, page } = await launchWithTempHome(undefined, { home: tmpHome }))
     await page.evaluate(id => window.redlog.project.open(id), a.id)
     await page.reload()
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     const restarted = await page.evaluate(() => window.redlog.httpCapture.status())
     expect(restarted.sourceInstance).not.toBe(proven.sourceInstance)
     expect(restarted.httpsVerification).toBeUndefined()

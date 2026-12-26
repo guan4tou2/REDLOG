@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { createServer, get, type ServerResponse } from 'node:http'
-import { launchWithTempHome, requireMitmdump, answerPendingViaBridge } from './helpers'
+import { launchWithTempHome, requireMitmdump, answerPendingViaBridge, startManagedProxy } from './helpers'
 
 test('SSE reaches persisted events before completion and pause refuses bytes without later replay', async () => {
   requireMitmdump()
@@ -14,7 +14,7 @@ test('SSE reaches persisted events before completion and pause refuses bytes wit
   let client: ReturnType<typeof get> | undefined
   try {
     await page.evaluate(() => window.redlog.project.create('sse-preservation', { network: { offline: true } }))
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status())).toMatchObject({ state: 'running' })
     const status = await page.evaluate(() => window.redlog.httpCapture.status())
     const proxy = new URL(status.url!)
@@ -95,7 +95,7 @@ test('WebSocket messages persist before close, retain binary bytes in HAR and re
   let tunnel: import('node:net').Socket | undefined
   try {
     await page.evaluate(() => window.redlog.project.create('ws-preservation', { network: { offline: true } }))
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state)), { timeout: 30000 }).toBe('running')
     const proxy = new URL((await page.evaluate(() => window.redlog.httpCapture.status())).url!)
     tunnel = await new Promise<import('node:net').Socket>((resolve, reject) => {
