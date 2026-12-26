@@ -27,3 +27,7 @@
 
 # Byte-compared by test/claude-subagent-capture.test.ts: keep LF everywhere.
 test/fixtures/claude-code-subagent/** -text
+
+# Tool output as the tools write it, compared line by line by
+# test/tool-output-golden.test.ts: no line-ending conversion on any checkout.
+test/fixtures/tool-golden/** -text

@@ -8,7 +8,6 @@ import { clipboard, dialog } from 'electron'
 import type { ContentReadRequest, ContentFindRequest } from '../../core/content-contract'
 import type { ActivityRequest, ActivityMembersRequest } from '../../core/activity-contract'
 import { writeAnswerMarks } from '../../core/delivery/marks'
-import type { IpcMain } from 'electron'
 import type { ActivityReadKind, IpcContext } from './types'
 import { handle, projectGate, type ProjectCall } from './handle'
 import { PROJECT_CHANGED } from '../../core/ipc-outcome'
@@ -31,9 +30,10 @@ import { dbReadOnly } from '../../core/db/index'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
 import { httpBodyIndexProgress } from '../../core/http-body-index'
+import type { GatedIpc } from './gate'
 
-export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
-  ipcMain.handle('events:commandEvidence', () =>
+export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
+  ipc.handle('events:commandEvidence', () =>
     ctx.getActiveProject() ? commandEvidence() : { builtin: false, external: false })
   // The one read of the open project's scope for every handler below.
   const activeScope = (): ReturnType<typeof snapshotScope> | null => {
@@ -53,38 +53,38 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
 
   // The sidebar reports the default Loot view's population. Sidebars do not
   // inherit the operator's temporary view filters.
-  ipcMain.handle('loot:getCount', () =>
+  ipc.handle('loot:getCount', () =>
     ctx.getActiveProject() ? getLootCount(withActiveScope({ hidePersonal: true })) : 0)
-  ipcMain.handle('loot:countIsPartial', () =>
+  ipc.handle('loot:countIsPartial', () =>
     ctx.getActiveProject() ? lootCountIsPartial(withActiveScope({ hidePersonal: true })) : false)
 
-  ipcMain.handle('events:query', (_e, opts: EventQueryOptions) =>
+  ipc.handle('events:query', (_e, opts: EventQueryOptions) =>
     ctx.getActiveProject() ? queryEvents(withActiveScope(opts ?? {})) : [])
 
-  ipcMain.handle('events:queryPage', (_e, opts: import('../../core/db/events').HttpFlowQueryOptions) =>
+  ipc.handle('events:queryPage', (_e, opts: import('../../core/db/events').HttpFlowQueryOptions) =>
     ctx.getActiveProject()
       ? queryEventsPage(withActiveScope(opts ?? {}))
       : { items: [], hasMore: false, nextCursor: null })
 
-  ipcMain.handle('events:queryHttpFlowPage', (_e, opts: import('../../core/db/events').HttpFlowQueryOptions) =>
+  ipc.handle('events:queryHttpFlowPage', (_e, opts: import('../../core/db/events').HttpFlowQueryOptions) =>
     ctx.getActiveProject()
       ? queryHttpFlowPage(withActiveScope(opts ?? {}))
       : { items: [], flowCount: 0, hasMore: false, nextCursor: null })
 
-  ipcMain.handle('events:getCount', (_e, tier: EventTierFilter) =>
+  ipc.handle('events:getCount', (_e, tier: EventTierFilter) =>
     ctx.getActiveProject() ? getEventCount({ tier }) : 0)
 
   // Spec 017. The renderer parses and sends the result, so it can show how the
   // query was read without a round trip and a parse failure never becomes a
   // query. Scope is still attached here: a renderer-supplied predicate narrows,
   // it never widens past the active project's scope snapshot.
-  ipcMain.handle('events:runQuery', (_e, req: EventQueryRequest) => {
+  ipc.handle('events:runQuery', (_e, req: EventQueryRequest) => {
     if(!ctx.getActiveProject())return {items:[],hasMore:false,nextCursor:null}
     const result=executeEventQuery({...req,filter:withActiveScope(req.filter??{})})
     if(result.bodyCoverage)result.bodyCoverage.projectId=ctx.getCurrentEngagementId()
     return result
   })
-  ipcMain.handle('events:bodyIndexStatus', () =>
+  ipc.handle('events:bodyIndexStatus', () =>
     ctx.getActiveProject() ? httpBodyIndexProgress() : { rows: 0, total: 0 })
 
   // A delayed renderer request must not run against a newly opened database:
@@ -95,7 +95,7 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   const owned = { needsProject: true, gate, claimedProject: claimed } as const
   const activityRequest = <T extends ActivityRequest>(req: T): T => ({ ...req, filter: withActiveScope(req.filter ?? {}) })
   const contentAllowed = (projectId: unknown): boolean => Boolean(ctx.getActiveProject() && typeof projectId === 'string' && projectId === ctx.getCurrentEngagementId())
-  handle(ipcMain, 'events:sourceSessions', owned, (_call, req: SourceSessionRequest) => querySourceSessions(req))
+  handle(ipc, 'events:sourceSessions', owned, (_call, req: SourceSessionRequest) => querySourceSessions(req))
   // The Activity reads run in the query worker (Spec 074 T031): building and
   // catching up the projection took 13 s on the main thread at 200k rows. A
   // read that fails there rejects, and the renderer shows a failed read; a
@@ -105,10 +105,10 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
       if (!call.isCurrent()) return PROJECT_CHANGED
       throw error
     })
-  handle(ipcMain, 'events:activityPage', owned, (call, req: ActivityRequest) => activityRead(call, 'activityPage', activityRequest(req)))
-  handle(ipcMain, 'events:activityMembers', owned, (call, req: ActivityMembersRequest) => activityRead(call, 'activityMembers', activityRequest(req)))
+  handle(ipc, 'events:activityPage', owned, (call, req: ActivityRequest) => activityRead(call, 'activityPage', activityRequest(req)))
+  handle(ipc, 'events:activityMembers', owned, (call, req: ActivityMembersRequest) => activityRead(call, 'activityMembers', activityRequest(req)))
 
-  handle(ipcMain, 'events:excludeActivityMatches', owned, async (call, req: ActivityRequest, matchKey: unknown) => {
+  handle(ipc, 'events:excludeActivityMatches', owned, async (call, req: ActivityRequest, matchKey: unknown) => {
     const operatorId = ctx.getCurrentOperatorId()
     if (!operatorId || typeof matchKey !== 'string') return false
     try {
@@ -127,31 +127,31 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     if (!contentAllowed(projectId)) return deniedContent()
     return ready.ok ? read() : ready
   }
-  ipcMain.handle('content:list', (_e, req: { projectId: string; eventId: string }) =>
+  ipc.handle('content:list', (_e, req: { projectId: string; eventId: string }) =>
     prepared(req?.projectId, req?.eventId, () => describeEventContent(req.projectId, req.eventId)))
   // #176: a fact preview of an attached Nmap, ffuf or nuclei file, read from
   // the verified copy; null when the file is none of those. Display only.
-  ipcMain.handle('content:scanPreview', (_e, req: { projectId: string; eventId: string }) =>
+  ipc.handle('content:scanPreview', (_e, req: { projectId: string; eventId: string }) =>
     prepared(req?.projectId, req?.eventId, () => {
       const read = previewSavedScan(req.projectId, req.eventId)
       if (!read.ok || !read.value) return read as import('../../core/content-contract').ContentResult<ScanArtifactPreview | null>
       return { ok: true as const, value: { preview: read.value, namedBy: commandsNamingArtifact(req.eventId) } }
     }))
-  ipcMain.handle('content:read', (_e, req: ContentReadRequest) =>
+  ipc.handle('content:read', (_e, req: ContentReadRequest) =>
     prepared(req?.ref?.projectId, req?.ref?.eventId, () => readEventContent(req)))
-  ipcMain.handle('content:find', (_e, req: ContentFindRequest) =>
+  ipc.handle('content:find', (_e, req: ContentFindRequest) =>
     prepared(req?.ref?.projectId, req?.ref?.eventId, () => findEventContent(req)))
-  ipcMain.handle('content:anchor', (_e, req: import('../../core/content-contract').ContentAnchorRequest) =>
+  ipc.handle('content:anchor', (_e, req: import('../../core/content-contract').ContentAnchorRequest) =>
     prepared(req?.ref?.projectId, req?.ref?.eventId, () => createContentAnchor(req)))
-  ipcMain.handle('content:resolveAnchor', (_e, req: import('../../core/content-contract').ContentAnchor) =>
+  ipc.handle('content:resolveAnchor', (_e, req: import('../../core/content-contract').ContentAnchor) =>
     prepared(req?.ref?.projectId, req?.ref?.eventId, () => resolveContentAnchor(req)))
-  ipcMain.handle('content:copySaved', (_e, ref: import('../../core/content-contract').ContentRef) => prepared(ref?.projectId, ref?.eventId, () => {
+  ipc.handle('content:copySaved', (_e, ref: import('../../core/content-contract').ContentRef) => prepared(ref?.projectId, ref?.eventId, () => {
     const result = readContentForClipboard(ref)
     if (!result.ok) return result
     try { clipboard.writeText(result.value.text); return { ok: true, value: { bytes: result.value.bytes } } }
     catch (error) { return { ok: false, status: 'failed', message: String(error) } }
   }))
-  ipcMain.handle('content:save', async (_e, ref: import('../../core/content-contract').ContentRef) => {
+  ipc.handle('content:save', async (_e, ref: import('../../core/content-contract').ContentRef) => {
     if(!contentAllowed(ref?.projectId))return deniedContent()
     const ready = await prepareEventContent(ref.projectId, ref.eventId)
     if (!contentAllowed(ref.projectId)) return deniedContent()
@@ -169,43 +169,43 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // Spec 038. The Timeline's total and "earlier matches", and the check of
   // rows it already holds, go through the same predicates as its pages. Scope
   // is attached here as for the pages, so the answers agree with them.
-  ipcMain.handle('events:count', (_e, req: EventCountRequest) =>
+  ipc.handle('events:count', (_e, req: EventCountRequest) =>
     ctx.getActiveProject()
       ? countEvents({ ...req, filter: withActiveScope(req?.filter ?? {}) })
       : 0)
 
   // First and last row over the same predicates as `events:count`, for the
   // Timeline's whole-project span.
-  ipcMain.handle('events:span', (_e, req: EventCountRequest) =>
+  ipc.handle('events:span', (_e, req: EventCountRequest) =>
     ctx.getActiveProject()
       ? spanEvents({ ...req, filter: withActiveScope(req?.filter ?? {}) })
       : null)
 
-  ipcMain.handle('events:matchIds', (_e, req: EventMatchRequest) =>
+  ipc.handle('events:matchIds', (_e, req: EventMatchRequest) =>
     ctx.getActiveProject()
       ? matchEventIds({ ...req, ids: req?.ids ?? [], filter: withActiveScope(req?.filter ?? {}) })
       : [])
 
-  ipcMain.handle('events:toolCounterparts', (_e, keys: ToolPairKey[]) =>
+  ipc.handle('events:toolCounterparts', (_e, keys: ToolPairKey[]) =>
     ctx.getActiveProject() ? fetchToolCounterparts(keys ?? []) : [])
 
   // #15: the captured rows that name a tool call (the Transcript's provenance).
-  ipcMain.handle('events:toolCauseEvidence', (_e, keys: ToolCauseKey[]) =>
+  ipc.handle('events:toolCauseEvidence', (_e, keys: ToolCauseKey[]) =>
     ctx.getActiveProject() ? fetchToolCauseEvidence(keys ?? []) : [])
 
   // #15: the host each AI tool call on the page aims at (the Transcript's target filter).
-  ipcMain.handle('events:toolTargets', (_e, ids: string[]) =>
+  ipc.handle('events:toolTargets', (_e, ids: string[]) =>
     ctx.getActiveProject() ? fetchToolTargets(ids ?? []) : [])
 
-  ipcMain.handle('events:distinctAgentTypes', () =>
+  ipc.handle('events:distinctAgentTypes', () =>
     ctx.getActiveProject() ? distinctAgentTypes() : [])
 
-  ipcMain.handle('events:aggregateTargets', () =>
+  ipc.handle('events:aggregateTargets', () =>
     ctx.getActiveProject() ? ctx.readTargetAggregates() : [])
 
   // Hosts that only the operator's browser asked for on its own, minus what the
   // active scope already settles. Never throws: the page shows nothing on `ok: false`.
-  ipcMain.handle('http:backgroundHosts', async () => {
+  ipc.handle('http:backgroundHosts', async () => {
     const project = ctx.getActiveProject()
     if (!project) return { ok: false as const }
     try {
@@ -222,46 +222,46 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     } catch { return { ok: false as const } }
   })
 
-  ipcMain.handle('events:queryScreenshotPage', (_e, opts: { limit?: number; cursor?: string | null; trigger?: string | null }) =>
+  ipc.handle('events:queryScreenshotPage', (_e, opts: { limit?: number; cursor?: string | null; trigger?: string | null }) =>
     ctx.getActiveProject()
       ? queryScreenshotPage(opts ?? {})
       : { items: [], hasMore: false, nextCursor: null })
 
-  ipcMain.handle('events:distinctHosts', () =>
+  ipc.handle('events:distinctHosts', () =>
     ctx.getActiveProject() ? distinctHosts() : [])
 
-  ipcMain.handle('events:queryByFlowId', (_e, flowId: string) =>
+  ipc.handle('events:queryByFlowId', (_e, flowId: string) =>
     ctx.getActiveProject() ? queryByFlowId(flowId) : [])
 
-  ipcMain.handle('events:streamCompletion', (_e, flowId: string) =>
+  ipc.handle('events:streamCompletion', (_e, flowId: string) =>
     ctx.getActiveProject() && typeof flowId === 'string' && flowId ? streamCompletion(queryStreamSegments(flowId)) : null)
 
-  ipcMain.handle('events:commandOutput', (_e, commandId: string) => {
+  ipc.handle('events:commandOutput', (_e, commandId: string) => {
     const rows = ctx.getActiveProject() && typeof commandId === 'string' && commandId ? queryCommandOutput(commandId, 2001) : []
     return { items: rows.slice(0, 2000), hasMore: rows.length > 2000 }
   })
 
-  ipcMain.handle('events:commandEnds', (_e, commandIds: string[]) =>
+  ipc.handle('events:commandEnds', (_e, commandIds: string[]) =>
     ctx.getActiveProject() && Array.isArray(commandIds) ? queryCommandEnds(commandIds.map(String)) : [])
 
   // UI v2 §13.7: the renderer names rows; the answer comes from the stored
   // rows (marker-category isCleanupTodo), never from the caller.
-  ipcMain.handle('events:cleanupTodoIds', (_e, ids: unknown) =>
+  ipc.handle('events:cleanupTodoIds', (_e, ids: unknown) =>
     ctx.getActiveProject() ? cleanupTodoIds(ids) : [])
 
-  ipcMain.handle('events:getById', (_e, ids: string[]) =>
+  ipc.handle('events:getById', (_e, ids: string[]) =>
     ctx.getActiveProject() && Array.isArray(ids)
       ? ids.slice(0, 200).map((id) => queryEventById(String(id))).filter((e): e is RedLogEvent => e !== null)
       : [])
 
-  ipcMain.handle('events:causalChain', (_e, anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) =>
+  ipc.handle('events:causalChain', (_e, anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) =>
     ctx.getActiveProject() && typeof anchorId === 'string'
       ? queryEventCausalChain(anchorId, opts ?? {})
       : { anchorId, anchorFound: false, events: [], edges: [], unavailableCauseIds: [], truncated: false })
 
   // An annotation, never a change to the event: the row is hashed and
   // immutable, and a note written an hour later must not touch it.
-  ipcMain.handle('events:setNote', (_e, eventId: string, note: unknown) => {
+  ipc.handle('events:setNote', (_e, eventId: string, note: unknown) => {
     if (!ctx.getActiveProject() || typeof eventId !== 'string' || typeof note !== 'string') return null
     // Bounded so a paste of a whole stdout cannot become an unreadable note
     // the operator has no way to shorten from the UI.
@@ -274,31 +274,31 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // Whether the command→traffic join has produced anything this session. The
   // Timeline needs it to tell "nothing was caused" apart from "this host
   // cannot answer who owns a socket" — the two look identical on screen.
-  ipcMain.handle('events:attributionStats', () => attributionStats())
+  ipc.handle('events:attributionStats', () => attributionStats())
 
-  ipcMain.handle('events:annotatedIds', () => {
+  ipc.handle('events:annotatedIds', () => {
     if (!ctx.getActiveProject()) return []
     return [...getAnnotatedIds()]
   })
 
   // The evidence basket (UI v2 spec section 13.1). Ids only: a pin is a local
   // pick, off the chain, and `readOnly` says the basket cannot change here.
-  ipcMain.handle('events:pins', () => {
+  ipc.handle('events:pins', () => {
     if (!ctx.getActiveProject()) return { ok: false as const, error: 'no-project' as const }
     return { ok: true as const, ids: getPinnedIds(), readOnly: dbReadOnly() }
   })
 
-  ipcMain.handle('events:setPinned', (_e, ids: unknown, pinned: unknown) => {
+  ipc.handle('events:setPinned', (_e, ids: unknown, pinned: unknown) => {
     if (!ctx.getActiveProject()) return { ok: false as const, error: 'no-project' as const }
     return setPinned(ids, pinned)
   })
 
-  ipcMain.handle('events:getNote', (_e, eventId: string) => {
+  ipc.handle('events:getNote', (_e, eventId: string) => {
     if (!ctx.getActiveProject() || typeof eventId !== 'string') return null
     return getEventNote(eventId)
   })
 
-  ipcMain.handle('httpBody:read', (_e, ref: BodyRef) => {
+  ipc.handle('httpBody:read', (_e, ref: BodyRef) => {
     if (!ctx.getActiveProject()) return null
     return readHttpBody(ref)
   })
