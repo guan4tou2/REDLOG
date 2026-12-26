@@ -316,6 +316,9 @@ const api: RedLogAPI = {
   data: {
     resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => ipcRenderer.invoke('data:resolveExportPlan', request, options),
     executeExportPlan: (input: { planId: string; destDir?: string }) => ipcRenderer.invoke('data:executeExportPlan', input),
+    rawTranscriptPreview: (planId: string) => ipcRenderer.invoke('data:rawTranscriptPreview', planId),
+    approveRawTranscripts: (input: { planId: string; files: Array<{ path: string; sha256: string }>; locale: 'en' | 'zh-TW' }) => ipcRenderer.invoke('data:approveRawTranscripts', input),
+    withdrawRawTranscripts: (planId: string) => ipcRenderer.invoke('data:withdrawRawTranscripts', planId) as Promise<boolean>,
     recentExport: () => ipcRenderer.invoke('data:recentExport'),
     exportDestination: () => ipcRenderer.invoke('data:exportDestination') as Promise<string | null>,
     pickExportDir: () => ipcRenderer.invoke('data:pickExportDir') as Promise<string | null>,

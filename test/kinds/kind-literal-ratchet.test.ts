@@ -163,7 +163,10 @@ const ROOT = path.join(__dirname, '..', '..')
 // rows (`e.agent_type = 'agent'`), so an id the renderer sends cannot make
 // it read another kind's data; the registry has no SQL to offer instead.
 // agent +1, 294 -> 295.
-const AGENT_BASELINE = 295
+// C3.3a: the session Markdown export reads a delivered row by its kind to
+// write it as a turn, a tool call or a command (session-markdown.ts kindOf).
+// agent +2, 295 -> 297.
+const AGENT_BASELINE = 297
 // Spec 077 FR-024 adds the title and always-delivered audit rule for system:delivery_rule.
 // FR-021/022 compare session output and end, plus two recorded pivot subtypes.
 // #4: the HAR export reads a stream's completion from the rows it exports,
