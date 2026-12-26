@@ -19,7 +19,15 @@ import { IMPORT_LIMITS } from './limits'
 
 const SHA256 = /^[0-9a-f]{64}$/
 /** The most one read holds in memory. */
-export const VIEW_READ_MAX_BYTES = 256 * 1024 ** 2
+export const VIEW_READ_MAX_BYTES = 64 * 1024 ** 2
+/** The largest cast part a view opens (the cast readers' own bound is 60 MiB). */
+const VIEW_CAST_PART_MAX_BYTES = 64 * 1024 ** 2
+
+/** A view's recording, opened and checked: read only through these handles. */
+export interface OpenedCast {
+  parts: Array<{ file: string; fd: number; handle: fs.promises.FileHandle }>
+  close: () => Promise<void>
+}
 
 export interface ViewFileEntry {
   /** The manifest's relative path. */
@@ -87,24 +95,37 @@ export class ViewFiles {
     return e && this.walk(e) ? e : null
   }
 
-  /** A cast and every part file its recording continues in (`<base>.partNNNNNN.cast`),
-   *  each a listed entry whose bytes match, in order; null otherwise. */
-  async castFiles(castPath: unknown): Promise<ViewFileEntry[] | null> {
+  /** A cast and every part file its recording continues in
+   *  (`<base>.partNNNNNN.cast`, numbered from 2 without a gap), each a listed
+   *  entry, opened without a link and checked against its SHA-256 through the
+   *  handle it stays open on. The readers read only these handles (no rescan
+   *  of the folder), and the caller closes them. A part on disk that the
+   *  manifest does not list refuses the recording. */
+  async openCast(castPath: unknown): Promise<OpenedCast | null> {
     const first = this.cast(castPath)
     if (!first) return null
     const base = path.basename(first.path, '.cast')
-    const parts: ViewFileEntry[] = [first]
     let siblings: string[]
     try { siblings = fs.readdirSync(path.dirname(first.abs)) } catch { return null }
     const partNames = siblings.filter((n) => n.startsWith(`${base}.part`) && /^\d{6,}\.cast$/.test(n.slice(base.length + 5)))
-    for (const name of partNames) {
+      .sort((a, b) => Number(a.slice(base.length + 5, -5)) - Number(b.slice(base.length + 5, -5)))
+    const entries: ViewFileEntry[] = [first]
+    for (const [i, name] of partNames.entries()) {
+      if (Number(name.slice(base.length + 5, -5)) !== i + 2) return null
       const e = this.entryAt(`casts/${name}`)
-      // A part on disk that the manifest does not list is not read.
-      if (!e || !this.walk(e)) return null
-      parts.push(e)
+      if (!e) return null
+      entries.push(e)
     }
-    for (const e of parts) if (!(await this.check(e))) return null
-    return parts
+    const parts: OpenedCast['parts'] = []
+    const close = async (): Promise<void> => { for (const p of parts.splice(0)) await p.handle.close().catch(() => {}) }
+    try {
+      for (const e of entries) {
+        const opened = await this.openVerified(e, VIEW_CAST_PART_MAX_BYTES)
+        if (!opened) { await close(); return null }
+        parts.push({ file: e.abs, fd: opened.handle.fd, handle: opened.handle })
+      }
+    } catch { await close(); return null }
+    return { parts, close }
   }
 
   /** The listed file's bytes, checked against its SHA-256 as read; null for
@@ -112,44 +133,47 @@ export class ViewFiles {
   async read(sha256: unknown, maxBytes = VIEW_READ_MAX_BYTES): Promise<Buffer | null> {
     const e = this.entry(sha256)
     if (!e || e.bytes > maxBytes) return null
-    return this.readChecked(e)
+    const opened = await this.openVerified(e, maxBytes, true)
+    if (!opened) return null
+    await opened.handle.close().catch(() => {})
+    return opened.bytes
   }
 
-  /** Whether the listed file's bytes match its SHA-256 now (cached by the
-   *  file's signature). */
-  async check(e: ViewFileEntry): Promise<boolean> {
-    const sig = this.signature(e)
-    if (sig === null) return false
-    if (this.verified.get(e.abs) === sig) return true
-    const bytes = await this.readChecked(e)
-    if (!bytes) return false
-    this.verified.set(e.abs, sig)
-    return true
+  /** After a file is opened: the walk to it still holds, and the opened file
+   *  is the one at the entry's path (same device and inode), so no component
+   *  was swapped for a link between the walk and the open. */
+  confirm(e: ViewFileEntry, opened: { dev: bigint | number; ino: bigint | number }): boolean {
+    if (!this.walk(e)) return false
+    try {
+      const st = fs.lstatSync(e.abs, { bigint: true })
+      return st.isFile() && st.dev === BigInt(opened.dev) && st.ino === BigInt(opened.ino)
+    } catch { return false }
   }
 
-  private async readChecked(e: ViewFileEntry): Promise<Buffer | null> {
+  /** Open the entry O_NOFOLLOW, confirm it, and check its bytes against the
+   *  SHA-256 (skipped when the handle's signature was checked before, unless
+   *  the bytes are wanted). Null for anything else; the handle stays open. */
+  private async openVerified(e: ViewFileEntry, maxBytes: number, wantBytes = false): Promise<{ handle: fs.promises.FileHandle; bytes: Buffer | null } | null> {
     let handle: fs.promises.FileHandle | undefined
     try {
+      if (!this.walk(e)) return null
       handle = await fs.promises.open(e.abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
-      const st = await handle.stat()
-      if (!st.isFile() || st.size !== e.bytes || st.size > VIEW_READ_MAX_BYTES) return null
+      const st = await handle.stat({ bigint: true })
+      if (!st.isFile() || st.size !== BigInt(e.bytes) || e.bytes > maxBytes || !this.confirm(e, st)) { await handle.close(); return null }
+      const sig = [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':')
+      if (!wantBytes && this.verified.get(e.abs) === sig) return { handle, bytes: null }
       const bytes = await handle.readFile()
-      if (bytes.length !== e.bytes) return null
       const digest = Buffer.from(await webcrypto.subtle.digest('SHA-256', bytes)).toString('hex')
-      return digest === e.sha256 ? bytes : null
-    } catch { return null } finally { await handle?.close() }
+      const after = await handle.stat({ bigint: true })
+      if (bytes.length !== e.bytes || digest !== e.sha256 || [after.dev, after.ino, after.size, after.mtimeNs, after.ctimeNs].join(':') !== sig) { await handle.close(); return null }
+      this.verified.set(e.abs, sig)
+      return { handle, bytes }
+    } catch { await handle?.close().catch(() => {}); return null }
   }
 
   private entryAt(rel: string): ViewFileEntry | null {
     if (this.pathCount.get(rel) !== 1) return null
     return this.entries.find((e) => e.path === rel) ?? null
-  }
-
-  private signature(e: ViewFileEntry): string | null {
-    try {
-      const st = fs.lstatSync(e.abs, { bigint: true })
-      return st.isFile() ? [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':') : null
-    } catch { return null }
   }
 
   /** Every component from the view folder down: plain directories, and a

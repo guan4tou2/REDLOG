@@ -26,19 +26,16 @@ export interface WithheldStub {
   reason: string
 }
 
+/** The stubs, at most MAX_STUBS of them, by the (file, line) key: only stub
+ *  lines are walked, and each one's previous row is one indexed lookup. The
+ *  caller caches the answer for the open view. */
 export function withheldStubs(db: Database.Database): { stubs: WithheldStub[]; total: number } {
-  const stubs: WithheldStub[] = []
-  let total = 0
-  let previous: string | null = null
-  const rows = db.prepare(`SELECT l.line AS line, l.kind AS kind, l.row_id AS id, s.withheld AS withheld
-    FROM bundle_lines l LEFT JOIN bundle_stubs s ON l.kind = 'stub' AND s.id = l.row_id
-    WHERE l.file = 'events.jsonl' ORDER BY l.line`).iterate() as Iterable<{ line: number; kind: string; id: string; withheld: unknown }>
-  for (const r of rows) {
-    if (r.kind === 'stub') {
-      total++
-      if (stubs.length < MAX_STUBS) stubs.push({ line: r.line, id: bundleText(r.id), after: previous === null ? null : bundleText(previous), reason: bundleText(reasonText(r.withheld)) })
-    } else previous = r.id
-  }
+  const total = (db.prepare(`SELECT count(*) AS n FROM bundle_lines WHERE file = 'events.jsonl' AND kind = 'stub'`).get() as { n: number }).n
+  const rows = db.prepare(`SELECT l.line AS line, l.row_id AS id, s.withheld AS withheld,
+      (SELECT p.row_id FROM bundle_lines p WHERE p.file = 'events.jsonl' AND p.line < l.line AND p.kind <> 'stub' ORDER BY p.line DESC LIMIT 1) AS after
+    FROM bundle_lines l LEFT JOIN bundle_stubs s ON s.id = l.row_id
+    WHERE l.file = 'events.jsonl' AND l.kind = 'stub' ORDER BY l.line LIMIT ?`).all(MAX_STUBS) as Array<{ line: number; id: string; withheld: unknown; after: string | null }>
+  const stubs = rows.map((r) => ({ line: r.line, id: bundleText(r.id), after: r.after === null ? null : bundleText(r.after), reason: bundleText(reasonText(r.withheld)) }))
   return { stubs, total }
 }
 

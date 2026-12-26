@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { getProjectDir, viewFiles } from './db/index'
 import { prepareCastProjection, withCastProjection } from './cast-content-source'
 import { createHash } from 'node:crypto'
@@ -208,10 +209,12 @@ export async function prepareEventContent(projectId: string, eventId: string): P
     if (range && Number.isSafeInteger(range.off) && Number.isSafeInteger(range.len) && !inline.kind && !inline.ref) {
       const files = viewFiles()
       if (files) {
-        // The cast and each of its parts: listed entries whose bytes match.
-        const parts = await files.castFiles(range.ref)
-        if (!parts) throw new ContentAccessError('missing', NOT_IN_BUNDLE)
-        await prepareCastProjection(files.bundleDir, { ...range, ref: parts[0].path })
+        // The cast and each of its parts: listed entries, opened and checked,
+        // and read through those handles only.
+        const cast = await files.openCast(range.ref)
+        if (!cast) throw new ContentAccessError('missing', NOT_IN_BUNDLE)
+        try { await prepareCastProjection(files.bundleDir, { ...range, ref: `casts/${path.basename(cast.parts[0].file)}` }, cast.parts) }
+        finally { await cast.close() }
       } else await prepareCastProjection(getProjectDir(), range)
     }
     return { ok: true, value: undefined }

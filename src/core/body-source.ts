@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { getProjectDir, viewFiles } from './db/index'
-import type { ViewFiles } from './bundle-import/resolver'
+import { VIEW_READ_MAX_BYTES, type ViewFiles } from './bundle-import/resolver'
 import type { BodyRef } from './http-body-store'
 import type { ContentUnavailable } from './content-contract'
 export class ContentAccessError extends Error {
@@ -77,12 +77,16 @@ export function withVerifiedSavedFile<T>(ref: SavedFileRef, use: (source: ByteSo
 function withViewFile<T>(files: ViewFiles, sha256: unknown, size: number | null, use: (source: ByteSource) => T): T {
   const entry = files.entry(sha256)
   if (!entry || (size !== null && entry.bytes !== size)) throw new ContentAccessError('missing', NOT_IN_BUNDLE)
-  return withVerifiedFile(entry.abs, { sha256: entry.sha256, size: entry.bytes }, false, use)
+  // The same bound as the view's other reads; the import's own limit is its 2 GiB total.
+  if (entry.bytes > VIEW_READ_MAX_BYTES) throw new ContentAccessError('unsupported', 'Too large to read in a view')
+  // After the open: the walk still holds and the open file is the entry's.
+  return withVerifiedFile(entry.abs, { sha256: entry.sha256, size: entry.bytes }, false, use, (opened) => files.confirm(entry, opened))
 }
 /** What a view answers for a ref its manifest does not list. */
 export const NOT_IN_BUNDLE = 'Not in this bundle'
 
-function withVerifiedFile<T>(file: string, ref: {sha256:string;size:number}, prefix: boolean, use: (source: ByteSource) => T): T {
+function withVerifiedFile<T>(file: string, ref: {sha256:string;size:number}, prefix: boolean, use: (source: ByteSource) => T,
+  confirm?: (opened: fs.BigIntStats) => boolean): T {
   let fd: number | undefined
   try {
     const directory = fs.lstatSync(path.dirname(file), { bigint: true })
@@ -92,6 +96,7 @@ function withVerifiedFile<T>(file: string, ref: {sha256:string;size:number}, pre
       throw new ContentAccessError('denied', 'Stored body is not a regular file')
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
     const before = fs.fstatSync(fd, { bigint: true }), sig = signature(before)
+    if (confirm && !confirm(before)) throw new ContentAccessError('denied', 'Stored body is not the listed file')
     if (sig !== signature(named) || (prefix ? before.size < BigInt(ref.size) : before.size !== BigInt(ref.size)))
       throw new ContentAccessError('changed', 'Stored body was replaced or resized')
     const read = (offset: number, length: number): Buffer => {

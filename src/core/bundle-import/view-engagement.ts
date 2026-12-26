@@ -16,8 +16,8 @@ import Database from 'better-sqlite3'
 import path from 'node:path'
 import { archivedOpenTarget } from '../db/sqlite-uri'
 
-/** The engagement ids a view may open as. */
-const ENGAGEMENT_ID = /^[A-Za-z0-9._:-]{1,128}$/
+/** The engagement ids a view may open as: no `..`, and no leading `.` or `:`. */
+const ENGAGEMENT_ID = /^(?![.:])(?!.*\.\.)[A-Za-z0-9._:-]{1,128}$/
 
 export type ViewEngagement = { ok: true; engagementId: string } | { ok: false; error: 'mixed-engagements' }
 

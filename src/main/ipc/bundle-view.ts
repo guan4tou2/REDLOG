@@ -64,6 +64,14 @@ export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): v
   ipc.handle('bundleView:cancel', async () => ({ ok: await deps.importer.cancel() }))
   ipc.handle('bundleView:open', (_event, id: unknown): ViewOpenResult => deps.session.open(id))
   ipc.handle('bundleView:close', (): ViewCloseResult => deps.session.close())
-  ipc.handle('bundleView:withheld', () => viewFiles() ? withheldStubs(getReadonlyDB()) : { stubs: [], total: 0 })
+  // Read once per open view: the view's tables never change.
+  const withheld = new WeakMap<object, ReturnType<typeof withheldStubs>>()
+  ipc.handle('bundleView:withheld', () => {
+    const files = viewFiles()
+    if (!files) return { stubs: [], total: 0 }
+    let answer = withheld.get(files)
+    if (!answer) withheld.set(files, answer = withheldStubs(getReadonlyDB()))
+    return answer
+  })
   ipc.handle('bundleView:inexact', (_event, ids: unknown) => viewFiles() ? inexactRows(getReadonlyDB(), ids) : {})
 }

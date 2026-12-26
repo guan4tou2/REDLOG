@@ -11,7 +11,9 @@ import crypto from 'node:crypto'
 import Database from 'better-sqlite3'
 import { ViewFiles, castBasenameOk } from '../src/core/bundle-import/resolver'
 import { viewEngagement } from '../src/core/bundle-import/view-engagement'
-import { inexactRows, withheldStubs } from '../src/core/bundle-import/view-marks'
+import { inexactRows, withheldStubs, MAX_STUBS } from '../src/core/bundle-import/view-marks'
+import { readCastSlice } from '../src/core/cast-slice'
+import { prepareCastProjection, withCastProjection } from '../src/core/cast-content-source'
 
 let openFiles: ViewFiles | null = null
 vi.mock('../src/core/db/index', async (importOriginal) => ({
@@ -33,6 +35,7 @@ const sha = (b: Buffer): string => crypto.createHash('sha256').update(b).digest(
 function view(files: Record<string, Buffer>, extra: Array<Record<string, unknown>> = [], manifest: Record<string, unknown> = {}): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-view-content-'))
   roots.push(dir)
+  fs.mkdirSync(path.join(dir, 'bundle'))
   const entries: Array<Record<string, unknown>> = []
   for (const [rel, body] of Object.entries(files)) {
     const abs = path.join(dir, 'bundle', ...rel.split('/'))
@@ -88,6 +91,25 @@ describe('a ref in a view is read by its SHA-256 among the listed files only', (
     expect(readBody(ref)).toBeNull()
   })
 
+  it('a listed file over 64 MiB: refused before anything is read', () => {
+    const big = Buffer.from('small on disk')
+    openFiles = ViewFiles.open(view({}, [{ path: 'artifacts/big.bin', sha256: sha(big), bytes: 64 * 1024 ** 2 + 1 }]))
+    fs.mkdirSync(path.join(openFiles!.bundleDir, 'artifacts'), { recursive: true })
+    fs.writeFileSync(path.join(openFiles!.bundleDir, 'artifacts', 'big.bin'), big)
+    expect(() => withVerifiedSavedFile({ field: 'artifact', file: 'x', sha256: sha(big), size: 64 * 1024 ** 2 + 1 }, () => 'read')).toThrow(/Too large/)
+  })
+
+  it('after the open, the opened file must still be the entry\'s (same device and inode)', () => {
+    const dir = view({ 'artifacts/a.bin': attachment })
+    const files = ViewFiles.open(dir)!
+    const entry = files.entry(sha(attachment))!
+    const before = fs.statSync(entry.abs, { bigint: true })
+    expect(files.confirm(entry, before)).toBe(true)
+    fs.writeFileSync(`${entry.abs}.new`, attachment)
+    fs.renameSync(`${entry.abs}.new`, entry.abs)
+    expect(files.confirm(entry, before)).toBe(false)
+  })
+
   it('a listed file changed after open: refused as it is read', async () => {
     const dir = view({ 'artifacts/a.bin': attachment })
     const files = ViewFiles.open(dir)!
@@ -110,14 +132,16 @@ describe('a cast row finds its recording by basename, among exactly one listed e
   it('the one casts/<basename> entry, from any directory the row names', async () => {
     const files = ViewFiles.open(view({ 'casts/s1.cast': cast }))!
     for (const p of ['/Users/op/.redlog/p/casts/s1.cast', 'C:\\Users\\op\\casts\\s1.cast', 's1.cast']) expect(files.cast(p)?.path).toBe('casts/s1.cast')
-    expect((await files.castFiles('/elsewhere/s1.cast'))?.map((e) => e.path)).toEqual(['casts/s1.cast'])
+    const opened = await files.openCast('/elsewhere/s1.cast')
+    expect(opened?.parts.map((p) => path.basename(p.file))).toEqual(['s1.cast'])
+    await opened?.close()
   })
 
   it('two entries that share the basename: not in this bundle', async () => {
     const dir = view({ 'casts/s1.cast': cast }, [{ path: 'casts/s1.cast', sha256: sha(part), bytes: part.length }])
     const files = ViewFiles.open(dir)!
     expect(files.cast('/a/casts/s1.cast')).toBeNull()
-    expect(await files.castFiles('/b/casts/s1.cast')).toBeNull()
+    expect(await files.openCast('/b/casts/s1.cast')).toBeNull()
   })
 
   it('a cast only in a deeper folder is not casts/<basename>: not in this bundle', () => {
@@ -137,13 +161,42 @@ describe('a cast row finds its recording by basename, among exactly one listed e
   })
 
   it('the recording\'s parts: each a listed entry whose bytes match; one unlisted or changed refuses it', async () => {
-    const dir = view({ 'casts/s1.cast': cast, 'casts/s1.part000001.cast': part })
-    expect((await ViewFiles.open(dir)!.castFiles('s1.cast'))?.map((e) => e.path)).toEqual(['casts/s1.cast', 'casts/s1.part000001.cast'])
-    fs.writeFileSync(path.join(dir, 'bundle', 'casts', 's1.part000002.cast'), part)
-    expect(await ViewFiles.open(dir)!.castFiles('s1.cast')).toBeNull()
-    fs.rmSync(path.join(dir, 'bundle', 'casts', 's1.part000002.cast'))
-    fs.appendFileSync(path.join(dir, 'bundle', 'casts', 's1.part000001.cast'), 'x')
-    expect(await ViewFiles.open(dir)!.castFiles('s1.cast')).toBeNull()
+    const dir = view({ 'casts/s1.cast': cast, 'casts/s1.part000002.cast': part })
+    const opened = await ViewFiles.open(dir)!.openCast('s1.cast')
+    expect(opened?.parts.map((p) => path.basename(p.file))).toEqual(['s1.cast', 's1.part000002.cast'])
+    await opened?.close()
+    fs.writeFileSync(path.join(dir, 'bundle', 'casts', 's1.part000003.cast'), part)
+    expect(await ViewFiles.open(dir)!.openCast('s1.cast')).toBeNull()
+    fs.rmSync(path.join(dir, 'bundle', 'casts', 's1.part000003.cast'))
+    fs.appendFileSync(path.join(dir, 'bundle', 'casts', 's1.part000002.cast'), 'x')
+    expect(await ViewFiles.open(dir)!.openCast('s1.cast')).toBeNull()
+  })
+
+  it('a part numbered with a gap: refused', async () => {
+    expect(await ViewFiles.open(view({ 'casts/s1.cast': cast, 'casts/s1.part000003.cast': part }))!.openCast('s1.cast')).toBeNull()
+  })
+
+  it('the readers read the opened, checked handles, not whatever the path names later', async () => {
+    const dir = view({ 'casts/s1.cast': cast })
+    const opened = (await ViewFiles.open(dir)!.openCast('s1.cast'))!
+    try {
+      // Replaced after the check: a new file at the same path.
+      const at = path.join(dir, 'bundle', 'casts', 's1.cast')
+      fs.writeFileSync(`${at}.new`, '{"version":2,"width":80,"height":24,"timestamp":1}\n[0.1,"o","swapped"]\n')
+      fs.renameSync(`${at}.new`, at)
+      const slice = await readCastSlice(opened.parts[0].file, 0, Number.MAX_SAFE_INTEGER, undefined, opened.parts)
+      expect(slice?.text).toBe('hi')
+      // The projection refuses: the path no longer names the checked file.
+      await expect(prepareCastProjection(path.join(dir, 'bundle'), { ref: 'casts/s1.cast', off: 0, len: cast.length }, opened.parts)).rejects.toThrow(/replaced/)
+    } finally { await opened.close() }
+  })
+
+  it('a projection from the opened handles reads the recording text', async () => {
+    const dir = view({ 'casts/s1.cast': cast })
+    const opened = (await ViewFiles.open(dir)!.openCast('s1.cast'))!
+    const range = { ref: 'casts/s1.cast', off: 0, len: cast.length }
+    try { await prepareCastProjection(path.join(dir, 'bundle'), range, opened.parts) } finally { await opened.close() }
+    expect(withCastProjection(path.join(dir, 'bundle'), range, (s) => s.read(0, s.bytes).toString())).toBe('hi')
   })
 })
 
@@ -170,6 +223,9 @@ describe('a view opens as the one engagement its rows carry', () => {
     ['rows with no id while the manifest names one', [null], [], 'eng-1'],
     ['rows and no manifest id', ['eng-1'], [], null],
     ['a manifest id outside the allowed form', ['eng/1'], [], 'eng/1'],
+    ['an id with ..', ['a..b'], [], 'a..b'],
+    ['an id with a leading .', ['.eng'], [], '.eng'],
+    ['an id with a leading :', [':eng'], [], ':eng'],
   ] as Array<[string, Array<string | null>, Array<string | null>, string | null]>)('%s: mixed-engagements', (_label, events, logged, named) => {
     expect(viewEngagement(project(events, logged), named, 'view-x')).toEqual({ ok: false, error: 'mixed-engagements' })
   })
@@ -183,7 +239,7 @@ describe('a view opens as the one engagement its rows carry', () => {
 describe('the Feed and Timeline marks come from the view\'s own tables, sanitized', () => {
   function marks(): Database.Database {
     const db = new Database(':memory:')
-    db.exec(`CREATE TABLE bundle_lines(file TEXT, line INTEGER, kind TEXT, row_id TEXT, keys TEXT);
+    db.exec(`CREATE TABLE bundle_lines(file TEXT, line INTEGER, kind TEXT, row_id TEXT, keys TEXT, PRIMARY KEY (file, line));
       CREATE TABLE bundle_stubs(id TEXT, hash TEXT, prev_hash TEXT, withheld TEXT);
       CREATE TABLE bundle_inexact(file TEXT, line INTEGER, path TEXT, reason TEXT)`)
     const line = db.prepare('INSERT INTO bundle_lines VALUES (?, ?, ?, ?, ?)')
@@ -200,6 +256,16 @@ describe('the Feed and Timeline marks come from the view\'s own tables, sanitize
 
   it('each stub at its place in the chain, with the exporter\'s reason sanitized', () => {
     expect(withheldStubs(marks())).toEqual({ total: 1, stubs: [{ line: 2, id: 's1', after: 'r1', reason: 'client request' }] })
+  })
+
+  it('at most MAX_STUBS stubs are listed, and all of them are counted', () => {
+    const db = marks()
+    const line = db.prepare('INSERT INTO bundle_lines VALUES (?, ?, ?, ?, ?)')
+    db.transaction(() => { for (let i = 0; i < MAX_STUBS + 5; i++) line.run('events.jsonl', 100 + i, 'stub', `x${i}`, '[]') })()
+    const answer = withheldStubs(db)
+    expect(answer.total).toBe(MAX_STUBS + 6)
+    expect(answer.stubs).toHaveLength(MAX_STUBS)
+    expect(answer.stubs[1]).toMatchObject({ id: 'x0', after: 'r2', reason: 'no reason given' })
   })
 
   it('the asked-for rows that hold a flagged value, with the two known reasons only', () => {
