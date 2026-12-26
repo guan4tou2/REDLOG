@@ -1250,8 +1250,8 @@ interface Channel {
 /** #179: `handle(ipcMain, '<channel>', …)` (src/main/ipc/handle.ts) is a
  *  registration too. The wrapper's own `ipcMain.handle(channel, …)` is the one
  *  call with a computed name, and it registers nothing by itself. */
-const REGISTRATION = /\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,/g
-const REGISTERED_NAME = /(?:\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,)\s*'([^']+)'/
+const REGISTRATION = /\bipc(?:Main)?\.handle\(|(?<![.\w])handle\(\s*ipc(?:Main)?\s*,/g
+const REGISTERED_NAME = /(?:\bipc(?:Main)?\.handle\(|(?<![.\w])handle\(\s*ipc(?:Main)?\s*,)\s*'([^']+)'/
 const WRAPPER = 'src/main/ipc/handle.ts'
 
 function extractChannels(): { channels: Channel[]; calls: number } {
@@ -1458,6 +1458,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'loot:countIsPartial': 'no-event-content:a boolean: whether the loot count was truncated',
   'loot:getCount': 'no-event-content:a count of loot matches (getLootCount), no rows',
   'loot:rules': 'no-event-content:the loot rule definitions — id, type, confidence, plugin id and description, no rows',
+  'operator:signingKey': 'no-event-content:the open project\'s operator id and the SHA-256 of this machine\'s public key for it, read from the key file; never creates a key',
   'operators:list': 'no-event-content:the operator table, not event rows',
   'overlay:beginMarker': 'no-event-content:starts a HUD marker; the response is its draft binding',
   'overlay:getPrefs': 'no-event-content:the overlay\'s display preferences, no rows',
@@ -1580,8 +1581,8 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
     }
     // The wrapper is left out of the scan, so it may hold its one generic
     // registration and nothing else: a channel written there would be unlisted.
-    expect([...stripComments(read(WRAPPER)).matchAll(/\bipcMain\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
-    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipcMain\.handle\(\s*'/)
+    expect([...stripComments(read(WRAPPER)).matchAll(/\bipc(?:Main)?\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
+    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipc(?:Main)?\.handle\(\s*'/)
     // Every registration is in a file under src/, which is what the scan covers.
     for (const ch of channels) expect(ch.file.startsWith('src/'), `${ch.name} is registered outside src/: ${ch.file}`).toBe(true)
   })

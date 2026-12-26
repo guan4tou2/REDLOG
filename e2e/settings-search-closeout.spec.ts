@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures'
-import { openTestProject, openView, resizeMainWindow } from './helpers'
+import { captureWindow, openTestProject, openView, resizeMainWindow } from './helpers'
 
 test('settings search shows a single result list and opens the matched page', async ({ app, page }) => {
   await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
@@ -10,7 +10,7 @@ test('settings search shows a single result list and opens the matched page', as
   await query.fill('proxy')
   const results = page.getByTestId('settings-search-results')
   await expect(results).toBeVisible()
-  await page.screenshot({ path: test.info().outputPath('settings-search-narrow.png') })
+  await captureWindow(app, test.info().outputPath('settings-search-narrow.png'))
   await expect(page.getByRole('navigation', { name: 'Settings categories' })).toHaveCount(0)
   await results.getByRole('button').first().click()
   await expect(page.getByTestId('settings-back')).toBeVisible()
