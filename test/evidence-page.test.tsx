@@ -14,7 +14,8 @@ import { EvidenceHeader } from '../src/renderer/src/components/EvidenceHeader'
 import { EvidencePage } from '../src/renderer/src/components/EvidencePage'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../src/renderer/src/lib/exportScope'
-import { DEFAULT_ORDER, primaryViewFor, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
+import { DEFAULT_ORDER, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
+import { targetsPlaceFor } from '../src/renderer/src/lib/targetsRoute'
 import { appShortcuts } from '../src/renderer/src/lib/shortcuts'
 import { _resetIssues } from '../src/renderer/src/lib/issues'
 import { noteOpenProject, setLastVerifyResult } from '../src/renderer/src/lib/verifyResultCache'
@@ -207,7 +208,8 @@ describe('where verification and the two views are reached', () => {
     expect(DEFAULT_ORDER[5]).toBe('evidence')
     expect(DEFAULT_ORDER).not.toContain('screenshots')
     expect(shortcutNumberFor('evidence')).toBe(6)
-    for (const v of ['evidence', 'screenshots', 'loot']) expect(primaryViewFor(v)).toBe('evidence')
+    // UI v2 PR 3a: all three are Targets' Facts & Loot tab, at their section.
+    for (const v of ['evidence', 'screenshots', 'loot']) expect(targetsPlaceFor(v)).toMatchObject({ row: 'all', tab: 'facts' })
     expect(primaryLabelKey('evidence')).toBe('sidebar.evidence')
     expect(appShortcuts(DEFAULT_ORDER, true).find((s) => s.id === 'nav:evidence')?.keys).toBe('⌘6')
   })
@@ -218,12 +220,16 @@ describe('where verification and the two views are reached', () => {
     expect(read('src/renderer/src/components/StatusBar.tsx')).not.toMatch(/view: 'screenshots'/)
   })
 
-  it('renders the page for the evidence view and keeps the two views mounted as before', () => {
+  it('renders the page for the evidence view, inside the Targets view, beside its two sections', () => {
+    // UI v2 PR 3a: Evidence, Screenshots and Loot are Facts & Loot's sections in
+    // the one Targets view, which App mounts for all six old Targets ids.
     const app = read('src/renderer/src/App.tsx')
-    expect(app).toMatch(/view === 'evidence' && <EvidencePage/)
-    expect(app).toMatch(/<EvidencePage[^>]*onOpenActivityKind=\{openActivityKind\}/)
+    const targets = read('src/renderer/src/components/targets/TargetsView.tsx')
+    expect(app).toMatch(/<TargetsView[\s\S]{0,400}onOpenActivityKind=\{openActivityKind\}/)
     expect(app).toMatch(/<RecordingWorkspace[^>]*requestedKind=\{kindRequest\}/)
-    for (const v of ['screenshots', 'loot']) expect(app).toMatch(new RegExp(`origin\\('${v}'`))
-    expect(app).toMatch(/view==='evidence'\|\|view==='screenshots'\|\|view==='loot'\) && <EvidenceHeader/)
+    expect(targets).toMatch(/section === 'files' && <EvidencePage[^>]*onOpenActivityKind=\{onOpenActivityKind\}/)
+    expect(targets).toMatch(/section === 'screenshots' && <ScreenshotsView/)
+    expect(targets).toMatch(/section === 'loot' && <LootPanel/)
+    expect(targets).toMatch(/<EvidenceHeader page=\{SECTION_VIEW\[section\]\}/)
   })
 })
