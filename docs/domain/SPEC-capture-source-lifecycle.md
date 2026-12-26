@@ -267,6 +267,8 @@ A row has the gap contract's shape when, and only when:
   `by_owner` is exactly two counts, and `_ingest` / `_clock_anomaly` are the
   forms the app writes.
 
+The sources include `app`, the live project itself, and the reasons include
+`bundle-view`, which it writes while a bundle view is open.
 The lists live in `src/core/gap-contract.ts` and, ported, in
 `tools/redlog-verify.py` (`_gap_shape_problem`). The two name the same
 problem for the same data (`test/gap-contract.test.ts`).
