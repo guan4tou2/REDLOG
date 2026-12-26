@@ -1152,6 +1152,13 @@ def finish(argv):
     row says `stdout_stderr: "merged"` and has no stderr keys.
     """
     opts = normalise(parse(argv)[0])
+    sys.stdout.write(json.dumps(finish_event(opts)))
+    return 0
+
+
+def finish_event(opts):
+    """`finish`'s body as a dict: the shell's `finish` call prints it, and the
+    outbox sender (`sender`) merges it into the command_end it delivers."""
     part = await_part(opts["stdout_part"], float(opts["drain_timeout"])) if opts["stdout_part"] else None
 
     cut = []
@@ -1219,8 +1226,7 @@ def finish(argv):
     trace("finish", "exit=%s completeness=%s disposition=%s stdout_bytes=%d drained=%s limit_hit=%s" % (
         event["exit_code"], completeness, disposition, event["stdout_bytes"],
         drained, event["limit_hit"] or "-"))
-    sys.stdout.write(json.dumps(event))
-    return 0
+    return event
 
 
 def dups_descriptor(rest):
@@ -2419,11 +2425,573 @@ def write_json(path, payload):
         pass
 
 
+# ── The outbox sender (#25) ─────────────────────────────────────────────────
+#
+# The shell's hot path writes each event to its outbox and goes back to the
+# prompt; this process, one per shell, started once as the hook loads, does
+# everything that can wait: build the JSON, POST it, keep it in `pending/` when
+# RedLog cannot take it, build a relayed command's `command_end` from the
+# relay's part file, and remove the relay's directory. What the prompt needs to
+# say — a dropped event, a target the scope excludes — comes back through the
+# status file, which the shell reads with `read` at the next prompt.
+#
+# The outbox is `<base>.<gen>.log`, append-only, written by the shell alone.
+# Each record is a frame:
+#
+#     @RL1 <n> <len_1> ... <len_n>\n<field_1>...<field_n>\n
+#
+# lengths in bytes, so a field holds any byte (a command line with a newline,
+# a directory that is not UTF-8). A frame is used only once all of it is
+# there: a shell killed in the middle of one leaves a tail that is never read
+# as an event. The fields, in order, are OUTBOX_FIELDS.
+#
+# The status file, `<base>.status`, is one line rewritten whole (rename):
+#
+#     <seq> <gen> <offset> <ok_seq> <drop_seq> <drop_reason> <scope_seq> <scope_target>
+#
+# `seq` is the last frame handled and `gen`/`offset` where the next one
+# starts, so a sender started again resumes where this one stopped. Each frame
+# is acknowledged after it was delivered, kept in `pending/` or dropped, never
+# before: a sender killed between the POST and the acknowledgement sends that
+# event again (at least once, never lost).
+
+OUTBOX_MAGIC = b"@RL1 "
+OUTBOX_FIELDS = ("subtype", "command", "extra", "shell", "tid", "wsl", "pane", "ttarget",
+                 "builtin", "ms", "secs", "ident", "pid", "relay_dir", "finish", "cause", "seq")
+# What `_redlog_send_event` capped the spool at: beyond it, loss over disk fill.
+SPOOL_CAP = 5000
+
+
+class OutboxFrameError(ValueError):
+    pass
+
+
+def read_frame(buf, pos):
+    """(fields, next_pos) for the frame at `pos`, None when it is not all
+    there yet. Raises OutboxFrameError when what is there is not a frame."""
+    end = buf.find(b"\n", pos)
+    if end < 0:
+        head = bytes(buf[pos:pos + len(OUTBOX_MAGIC)])
+        if len(buf) - pos > 4096 or not OUTBOX_MAGIC.startswith(head):
+            raise OutboxFrameError("header")
+        return None
+    header = bytes(buf[pos:end])
+    if not header.startswith(OUTBOX_MAGIC):
+        raise OutboxFrameError("magic")
+    try:
+        numbers = [int(x) for x in header[len(OUTBOX_MAGIC):].split(b" ")]
+    except ValueError:
+        raise OutboxFrameError("lengths")
+    if not numbers or numbers[0] != len(numbers) - 1 or any(n < 0 for n in numbers):
+        raise OutboxFrameError("count")
+    lengths = numbers[1:]
+    start = end + 1
+    stop = start + sum(lengths)
+    if len(buf) < stop + 1:
+        return None
+    if buf[stop:stop + 1] != b"\n":
+        raise OutboxFrameError("terminator")
+    fields, at = [], start
+    for n in lengths:
+        fields.append(bytes(buf[at:at + n]))
+        at += n
+    record = dict(zip(OUTBOX_FIELDS, fields))
+    for name in OUTBOX_FIELDS:
+        record.setdefault(name, b"")
+    return record, stop + 1
+
+
+def _btext(value):
+    return value.decode("utf-8", "replace")
+
+
+def outbox_payload(rec, now_ms):
+    """The event, as the shell's python builder (shell-common.sh) writes it,
+    from the fields the shell put in the frame at the moment of the event."""
+    ms = rec["ms"].decode("ascii", "replace")
+    if ms.isdigit():
+        stamp = int(ms)
+    else:
+        # bash 3.2 has no clock finer than a second (`secs`, from SECONDS). The
+        # moment this frame is read is the moment it was written when the
+        # sender is keeping up, so that is used while it is within the second
+        # the shell named; otherwise the second itself.
+        secs = rec["secs"].decode("ascii", "replace")
+        if not secs.isdigit():
+            stamp = now_ms
+        else:
+            base = int(secs) * 1000
+            stamp = now_ms if base <= now_ms < base + 2000 else base
+    data = {
+        "subtype": _btext(rec["subtype"]),
+        "command": _btext(rec["command"]),
+        "shell": _btext(rec["shell"]),
+        "pid": int(rec["pid"] or b"0"),
+        "source_timestamp": stamp,
+    }
+    if rec["builtin"] == b"1":
+        data["source"] = "builtin-terminal"
+    for key, name in (("tid", "terminalId"), ("wsl", "wsl_distro"), ("pane", "tmux_pane"), ("ttarget", "tmux_target")):
+        if rec[key]:
+            data[name] = _btext(rec[key])
+    if rec["relay_dir"]:
+        # A relayed command's end: the body is in the relay's part file, which
+        # `finish` waits for, and the fields the shell knew are its arguments.
+        try:
+            args = json.loads(_btext(rec["finish"]))
+            opts = normalise(parse([])[0])
+            opts.update({
+                "stdout_part": os.path.join(_btext(rec["relay_dir"]), "stdout.json"),
+                "exit_code": str(args.get("exit_code", 0)),
+                "duration_sec": str(args.get("duration_sec", 0)),
+                "cwd": args.get("cwd", ""),
+                "command_id": args.get("command_id"),
+                "command_line": args.get("command_line", ""),
+                "captured_by": args.get("captured_by", "auto-relay"),
+                "source": args.get("source"),
+            })
+            _await_relay(opts["stdout_part"], args.get("relay_pid"), float(opts["drain_timeout"]))
+            opts["drain_timeout"] = "0"
+            data.update(finish_event(opts))
+            if rec["cause"].strip():
+                data.update(json.loads(_btext(rec["cause"])))
+        except (ValueError, TypeError, AttributeError):
+            extra = _btext(rec["extra"])
+            if extra.strip():
+                data.update(json.loads(extra))
+    else:
+        extra = _btext(rec["extra"])
+        if extra.strip():
+            data.update(json.loads(extra))
+    payload = {"agent_type": "shell", "data": data}
+    try:
+        ident = json.loads(_btext(rec["ident"])) if rec["ident"].strip() else None
+        if isinstance(ident, dict) and "engagementId" in ident:
+            payload["_identity"] = ident
+    except ValueError:
+        pass
+    return payload
+
+
+def _await_relay(part, relay_pid, timeout):
+    """Wait, as `finish` would, for a relay's part, but not for one that can
+    no longer come: the directory is gone (a subshell's exit removed it) or the
+    relay that would write it has died. The shell's own `finish` waited out its
+    drain timeout in both cases; here that wait would hold every event behind
+    this one. What is sent is the same: the part, or the drain-timeout body."""
+    deadline = time.time() + timeout
+    pid = None
+    try:
+        pid = int(relay_pid) if relay_pid else None
+    except (TypeError, ValueError):
+        pid = None
+    if pid is None:
+        # The bash adapter leaves the relay's pid beside its part.
+        try:
+            with open(os.path.join(os.path.dirname(part), "pid")) as fh:
+                pid = int(fh.read().strip())
+        except (OSError, ValueError):
+            pid = None
+    while time.time() < deadline:
+        if os.path.exists(part) or not os.path.isdir(os.path.dirname(part)):
+            return
+        if pid is not None:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                # Gone: a part it wrote as it went is there now or never.
+                time.sleep(0.05)
+                return
+            except OSError:
+                pass
+        time.sleep(0.01)
+
+
+def _scope_target(head):
+    """What `_redlog_take_scope_reply` accepts from the head of the answer."""
+    prefix = '{"scope_excluded":"'
+    if not head.startswith(prefix):
+        return None
+    target = head[len(prefix):].split('"', 1)[0]
+    if target and len(target) <= 253 and re.fullmatch(r"[A-Za-z0-9._:-]+", target):
+        return target
+    return None
+
+
+class OutboxSender:
+    def __init__(self, opts):
+        self.base = opts["spool"]
+        self.redlog_dir = opts["redlog_dir"]
+        # Always 127.0.0.1, whatever the shell asks: RedLog's API binds it
+        # and refuses another Host (#284), so the WSL2 gateway is never
+        # RedLog (#302). The sender carries the Bearer token, so no shell
+        # variable (an inherited or direnv `_REDLOG_HOST`) can point it
+        # elsewhere.
+        self.host = "127.0.0.1"
+        self.owner = int(opts["owner"]) if opts["owner"] else os.getppid()
+        self.status_path = self.base + ".status"
+        self.seq = self.gen = self.offset = self.ok_seq = self.drop_seq = self.scope_seq = 0
+        self.drop_reason = self.scope_target = "-"
+        self.conn = None
+        self.conn_key = None
+        self._load_status()
+
+    def _load_status(self):
+        try:
+            with open(self.status_path) as fh:
+                parts = fh.read().split()
+            self.seq, self.gen, self.offset, self.ok_seq, self.drop_seq = (int(x) for x in parts[:5])
+            self.drop_reason = parts[5]
+            self.scope_seq = int(parts[6])
+            self.scope_target = parts[7]
+        except (OSError, ValueError, IndexError):
+            pass
+
+    def _save_status(self):
+        line = "%d %d %d %d %d %s %d %s\n" % (self.seq, self.gen, self.offset, self.ok_seq,
+                                              self.drop_seq, self.drop_reason, self.scope_seq, self.scope_target)
+        tmp = "%s.%d.part" % (self.status_path, os.getpid())
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, line.encode("ascii"))
+            finally:
+                os.close(fd)
+            os.replace(tmp, self.status_path)
+        except OSError:
+            pass
+
+    def segment(self, gen):
+        return "%s.%d.log" % (self.base, gen)
+
+    # -- delivery, as `_redlog_send_event` decided it -----------------------
+
+    def _endpoint(self):
+        try:
+            with open(os.path.join(self.redlog_dir, "api-port")) as fh:
+                port = fh.read().strip()
+            with open(os.path.join(self.redlog_dir, "api-token")) as fh:
+                token = fh.read().strip()
+        except OSError:
+            return None
+        return port, token
+
+    def _post(self, port, token, body):
+        """(status, head of the answer), or (None, None) when nothing answered."""
+        import http.client
+        key = (self.host, port)
+        if self.conn is not None and (self.conn_key != key or self._stale()):
+            self._close()
+        if self.conn is None:
+            try:
+                self.conn = http.client.HTTPConnection(self.host, int(port), timeout=2)
+            except ValueError:
+                return None, None
+            self.conn_key = key
+        try:
+            self.conn.request("POST", "/api/events", body,
+                              {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+            response = self.conn.getresponse()
+            head = response.read(300)
+            response.read()
+            if response.getheader("Connection", "").lower() == "close":
+                self._close()
+            return response.status, head.decode("utf-8", "replace")
+        except (OSError, http.client.HTTPException):
+            self._close()
+            return None, None
+
+    def _stale(self):
+        """A kept-alive connection the server has closed since (RedLog's own
+        idle timeout) reads as ready: start a new one rather than send on it.
+        Checked before sending, never retried after, so an event is never sent
+        twice by this."""
+        sock = getattr(self.conn, "sock", None)
+        if sock is None:
+            return True
+        try:
+            return bool(select.select([sock], [], [], 0)[0])
+        except (OSError, ValueError):
+            return True
+
+    def _close(self):
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+        self.conn = None
+
+    def _spool(self, body, stamp, shell_pid):
+        pending = os.path.join(self.redlog_dir, "pending")
+        try:
+            if not os.path.isdir(pending):
+                os.makedirs(pending, mode=0o700, exist_ok=True)
+            waiting = sum(1 for name in os.listdir(pending) if name.endswith(".json"))
+        except OSError:
+            return False
+        if waiting >= SPOOL_CAP:
+            return None
+        import secrets
+        for _ in range(5):
+            name = "%d.%s.redlog-send.%d.json" % (stamp * 1000000 + (self.seq % 1000000), shell_pid,
+                                                 secrets.randbelow(1 << 30))
+            path = os.path.join(pending, name)
+            try:
+                fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                continue
+            except OSError:
+                return False
+            try:
+                os.write(fd, body)
+            finally:
+                os.close(fd)
+            try:
+                os.replace(path + ".tmp", path)
+            except OSError:
+                return False
+            return True
+        return False
+
+    def handle(self, rec):
+        try:
+            seq = int(rec["seq"] or b"0")
+        except ValueError:
+            seq = self.seq + 1
+        now_ms = int(time.time() * 1000)
+        try:
+            payload = outbox_payload(rec, now_ms)
+        except (ValueError, TypeError):
+            # The python builder failed in the shell the same way: no event,
+            # nothing spooled, nothing said.
+            payload = None
+        relay_dir = _btext(rec["relay_dir"]) if rec["relay_dir"] else ""
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            endpoint = self._endpoint()
+            status = None
+            if endpoint:
+                status, head = self._post(endpoint[0], endpoint[1], body)
+                if status is not None and 200 <= status < 300:
+                    self.ok_seq = seq
+                    target = _scope_target(head or "") if payload["data"].get("subtype") == "command_start" else None
+                    if target:
+                        self.scope_seq, self.scope_target = seq, target
+            if not (status is not None and 200 <= status < 300):
+                if "_identity" in payload:
+                    kept = self._spool(body, payload["data"]["source_timestamp"], _btext(rec["pid"]) or "0")
+                    if kept:
+                        self.ok_seq = seq
+                else:
+                    # `curl -f` exits 22 for an HTTP error: RedLog answered,
+                    # and with no identity that is its 503 for no project.
+                    self.drop_seq = seq
+                    self.drop_reason = "no-project" if status is not None else "unreachable"
+        if relay_dir and os.path.basename(relay_dir).startswith("redlog-relay."):
+            import shutil
+            shutil.rmtree(relay_dir, ignore_errors=True)
+        self.seq = seq
+
+    # -- the loop --------------------------------------------------------------
+
+    def owner_alive(self):
+        try:
+            os.kill(self.owner, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+
+    def run(self):
+        waiter = _Waiter(os.path.dirname(self.base) or ".")
+        waiter.watch(None)
+        buf = bytearray()
+        fh = None
+        idle_since = time.time()
+        while True:
+            if fh is None:
+                try:
+                    fh = open(self.segment(self.gen), "rb")
+                    waiter.watch(fh.fileno())
+                    fh.seek(self.offset)
+                    buf = bytearray()
+                except FileNotFoundError:
+                    fh = None
+            progressed = False
+            if fh is not None:
+                chunk = fh.read(1 << 20)
+                if chunk:
+                    buf.extend(chunk)
+                pos = 0
+                while True:
+                    try:
+                        got = read_frame(buf, pos)
+                    except OutboxFrameError:
+                        # Not a frame: skip to the next one that starts a line.
+                        at = buf.find(b"\n" + OUTBOX_MAGIC, pos + 1)
+                        if at < 0:
+                            got = None
+                            if len(buf) - pos > (1 << 20):
+                                self.offset += len(buf) - pos
+                                pos = len(buf)
+                            break
+                        self.offset += at + 1 - pos
+                        pos = at + 1
+                        continue
+                    if got is None:
+                        break
+                    rec, nxt = got
+                    self.handle(rec)
+                    self.offset += nxt - pos
+                    pos = nxt
+                    progressed = True
+                    self._save_status()
+                del buf[:pos]
+                if not chunk and not buf and os.path.exists(self.segment(self.gen + 1)):
+                    # The shell has moved on. Anything written to this one
+                    # before it did is read above; read once more to be sure.
+                    more = fh.read()
+                    if not more:
+                        fh.close()
+                        fh = None
+                        try:
+                            os.unlink(self.segment(self.gen))
+                        except OSError:
+                            pass
+                        self.gen += 1
+                        self.offset = 0
+                        self._save_status()
+                        continue
+                    buf.extend(more)
+                    continue
+                if chunk:
+                    continue
+            if progressed:
+                idle_since = time.time()
+            if not self.owner_alive():
+                # Whatever the shell wrote before it went has been read: the
+                # loop above runs until a read returns nothing.
+                if fh is not None:
+                    rest = fh.read()
+                    if rest:
+                        buf.extend(rest)
+                        continue
+                break
+            if waiter.blocking:
+                waiter.wait(0.5)
+            else:
+                waiter.wait(0.01 if time.time() - idle_since < 2 else 0.2)
+        self._close()
+        if fh is not None:
+            fh.close()
+        for path in (self.segment(self.gen), self.status_path, self.base + ".lock"):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        return 0
+
+
+class _Waiter:
+    """Sleeps until the outbox changes or the timeout passes: kqueue on macOS
+    and the BSDs (the directory, for a new segment, and the segment being
+    read, for an append), inotify on Linux (the directory, through ctypes),
+    a short sleep anywhere else."""
+
+    def __init__(self, directory):
+        self.kq = self.dir_fd = self.ino = None
+        try:
+            if hasattr(select, "kqueue"):
+                self.dir_fd = os.open(directory, os.O_RDONLY)
+                self.kq = select.kqueue()
+            elif sys.platform.startswith("linux"):
+                import ctypes
+                libc = ctypes.CDLL(None, use_errno=True)
+                ino = libc.inotify_init1(0o4000 | 0o2000000)  # IN_NONBLOCK | IN_CLOEXEC
+                # IN_MODIFY | IN_CREATE | IN_MOVED_TO
+                if ino >= 0 and libc.inotify_add_watch(ino, directory.encode(), 0x2 | 0x100 | 0x80) >= 0:
+                    self.ino = ino
+        except (OSError, AttributeError, ValueError):
+            self.kq = self.ino = None
+
+    @property
+    def blocking(self):
+        return self.kq is not None or self.ino is not None
+
+    def watch(self, fileno):
+        """Registered before the file is read, so an append made after the
+        last read is always reported."""
+        if self.kq is None:
+            return
+        changes = [select.kevent(self.dir_fd, filter=select.KQ_FILTER_VNODE,
+                                 flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                                 fflags=select.KQ_NOTE_WRITE)]
+        if fileno is not None:
+            changes.append(select.kevent(fileno, filter=select.KQ_FILTER_VNODE,
+                                         flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                                         fflags=select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND))
+        try:
+            self.kq.control(changes, 0, 0)
+        except OSError:
+            self.kq = None
+
+    def wait(self, timeout):
+        if self.kq is not None:
+            try:
+                self.kq.control(None, 4, timeout)
+            except OSError:
+                time.sleep(min(timeout, 0.01))
+            return
+        if self.ino is not None:
+            try:
+                if select.select([self.ino], [], [], timeout)[0]:
+                    os.read(self.ino, 65536)
+            except OSError:
+                time.sleep(min(timeout, 0.01))
+            return
+        time.sleep(timeout)
+
+
+def sender_cmd(argv):
+    """`sender --spool BASE --redlog-dir DIR --owner PID`.
+
+    `--host H` is accepted and ignored: a shell still running the hooks of
+    the first version of this sender passes it, and the sender posts to
+    127.0.0.1 only."""
+    opts = {"spool": None, "redlog_dir": None, "owner": None, "host": None}
+    flags = {"--spool": "spool", "--redlog-dir": "redlog_dir", "--owner": "owner", "--host": "host"}
+    i = 0
+    while i < len(argv):
+        if argv[i] not in flags or i + 1 >= len(argv):
+            return 2
+        opts[flags[argv[i]]] = argv[i + 1]
+        i += 2
+    if not opts["spool"] or not opts["redlog_dir"]:
+        return 2
+    import fcntl
+    try:
+        lock = os.open(opts["spool"] + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        # Another sender has this outbox already.
+        return 0
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        pass
+    sender = OutboxSender(opts)
+    # Ready: the shell waits for this file before it trusts the outbox.
+    sender._save_status()
+    return sender.run()
+
+
 def main():
     modes = {"run": run, "pty": pty_pipe, "finish": finish,
              "classify": classify, "policy": policy_field,
              "state": state_cmd, "detect": detect_cmd, "boot": boot_cmd,
-             "pager": pager_mode}
+             "pager": pager_mode, "sender": sender_cmd}
     mode = modes.get(sys.argv[1]) if len(sys.argv) > 1 else None
     if mode is None:
         sys.stderr.write(__doc__)

@@ -14,6 +14,7 @@ import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
 import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { captureLimits } from '../core/capture-limits'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
@@ -325,7 +326,8 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
     addonPath,
     port: endpoint.port,
     listenHost: endpoint.host,
-    caPath: path.join(homedir(), '.mitmproxy', 'mitmproxy-ca-cert.pem')
+    caPath: path.join(homedir(), '.mitmproxy', 'mitmproxy-ca-cert.pem'),
+    limits: captureLimits(config)
   })
   if (!stillOpen()) return status
   if (status.state === 'running') {
@@ -546,6 +548,15 @@ function debouncedSaveWindowState(win: BrowserWindow): void {
 // first `openProjectHandler` call via `alertRuntime.configure(...)`.
 const alertRuntime = new AlertRuntime({ engagementId: '', operatorId: '' })
 const screenshotAgent = new ScreenshotAgent()
+// Periodic capture (owner ruling 2026-12-25 §3) writes into the screenshot
+// store between project opens, where `retention.screenshots.maxBytes` is
+// otherwise applied: so the cap is applied after each periodic frame too.
+// Unbounded (0, the default) costs one config read and returns.
+screenshotAgent.setAfterPeriodicCapture((cap) => {
+  const open = projectRuntime.current()
+  if (!open) return
+  sweepArtifactStore('screenshot', cap, { engagementId: open.engagementId, operatorId: open.operatorId })
+})
 // In-app captures must not photograph RedLog (UI/UX audit F2): take every
 // visible RedLog window — main and HUD — off screen for the grab, then put
 // them back without stealing focus from where it was.

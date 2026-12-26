@@ -6,6 +6,7 @@ import { managedProxyUrl } from '../../core/managed-proxy-url'
 import { VERIFY_HOST, isVerifyNonce, type HttpVerifyReport } from '../../core/http-verify'
 import { parseUnsavedGapLine, type UnsavedGap } from '../../core/unsaved-gap'
 import type { ProxyFailureReason } from '../../core/capture-health'
+import { captureLimits, type CaptureLimits } from '../../core/capture-limits'
 
 export type ManagedProxyState = 'stopped' | 'starting' | 'running' | 'unavailable' | 'failed'
 
@@ -126,6 +127,14 @@ const DEFAULT_DEPS: Dependencies = {
   // The addon waits up to two seconds for sends already under way. Inside the
   // five seconds a following start waits on `released()`.
   stopGraceMs: 3_500
+}
+
+/** The addon's environment for the capture limits (C3.2). The settings win
+ *  over a REDLOG_MAX_BODY left in RedLog's own environment: the proxy RedLog
+ *  starts records what Settings says. */
+export function captureLimitEnv(limits: CaptureLimits | undefined): Record<string, string> {
+  const { maxBodyBytes, skipBinaryMinBytes } = limits ?? captureLimits(null)
+  return { REDLOG_MAX_BODY: String(maxBodyBytes), REDLOG_SKIP_BINARY_MIN: String(skipBinaryMinBytes) }
 }
 
 export function buildManagedProxyArgs(addonPath: string, port: number, listenHost = '127.0.0.1'): string[] {
@@ -309,7 +318,7 @@ export class ManagedHttpProxy {
     }
   }
 
-  start(input: { addonPath: string; port: number; listenHost?: string; caPath?: string }): Promise<ManagedProxyStatus> {
+  start(input: { addonPath: string; port: number; listenHost?: string; caPath?: string; limits?: CaptureLimits }): Promise<ManagedProxyStatus> {
     if (this.snapshot.state === 'running') return Promise.resolve(this.status())
     if (this.startPromise) return this.startPromise
 
@@ -353,7 +362,7 @@ export class ManagedHttpProxy {
       try {
         child = this.deps.spawn('mitmdump', buildManagedProxyArgs(input.addonPath, input.port, listenHost), {
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...process.env, REDLOG_PROXY_READY_TOKEN: token, REDLOG_PROXY_CONTROL_TOKEN: controlToken, REDLOG_PROXY_GAP_NONCE: gapNonce }
+          env: { ...process.env, ...captureLimitEnv(input.limits), REDLOG_PROXY_READY_TOKEN: token, REDLOG_PROXY_CONTROL_TOKEN: controlToken, REDLOG_PROXY_GAP_NONCE: gapNonce }
         })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)

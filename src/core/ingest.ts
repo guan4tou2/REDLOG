@@ -33,9 +33,10 @@ import { MARKER_TEXT_FIELDS } from './marker-text'
 import { extractBodyToSidecar, extractTextToSidecar } from './http-body-store'
 import { linkHttpBodyEvent } from './http-body-index'
 import { noteDbError, notePipelineWarning } from './capture-health'
-import { DERIVED, currentEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
+import { DERIVED, currentEntrance, isInProcessEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
 import { terminalIdentity } from './ingest/terminal'
 import { fieldNumber, fieldText } from './ingest/field-text'
+import { BUILTIN_TERMINAL_TAG } from './kinds/types'
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 // core/ cannot import main/, so the pieces that live there are handed in.
@@ -73,6 +74,13 @@ export type CastProbe = (terminalId: string, at?: { ms: number; edge: 'start' | 
 const LATE_END_MS = 1500
 /** Output the PTY delivers after the shell's own end time: a ConPTY hop. */
 const END_SETTLE_MS = 250
+/** How far before its own time a command's start is placed in the cast. The
+ *  shell reads its clock in the hook and the app reads its own as each frame
+ *  arrives; a start that arrives after its output (the shell outbox, #25)
+ *  has no arrival bound to fall back on, and a frame stamped a millisecond
+ *  early would leave the first output out. One coalescing window of the cast
+ *  index: what it takes in is at most the end of the typed line. */
+const START_SKEW_MS = 10
 
 let lootDetectorRef: LootDetectorLike | null = null
 let alertRuntimeRef: AlertRuntimeLike | null = null
@@ -80,8 +88,31 @@ let castProbe: CastProbe | null = null
 export interface TerminalLifecycle {
   prepare: (data: Record<string, unknown>, engagementId: string) => boolean
   recorded: (event: RedLogEvent) => void
+  /** Resolves once the pane has read what its shell wrote before this event,
+   *  for a caller that can wait before `ingest` (the API route). */
+  drained?: (data: Record<string, unknown>) => Promise<void>
 }
 let terminalLifecycle: TerminalLifecycle | null = null
+
+/** Wait, before ingesting a built-in terminal's command_end that arrived over
+ *  the API, until its pane has read the output the shell already wrote: the
+ *  end's byte range is closed at the cast size when it is ingested. Nothing to
+ *  wait for elsewhere. */
+export function terminalReadCaughtUp(agentType: string, data: Record<string, unknown>): Promise<void> {
+  if (!shellHookEvent(agentType, false) || data.source !== BUILTIN_TERMINAL_TAG) return Promise.resolve()
+  // Which subtypes close a command is terminal-manager's to say.
+  // A late end is placed by its own time, not by the cast size at arrival:
+  // waiting gains it nothing, and a backlog of them would drain one wait apart.
+  const at = fieldNumber(data.source_timestamp)
+  if (Number.isFinite(at) && at > 0 && Date.now() - at > LATE_END_MS) return Promise.resolve()
+  return terminalLifecycle?.drained?.(data) ?? Promise.resolve()
+}
+
+/** A shell row the hook sent, not one ingest derived from another: the rows
+ *  the terminal lifecycle sees. */
+function shellHookEvent(agentType: string, derived: boolean | undefined): boolean {
+  return agentType === 'shell' && !derived
+}
 
 export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; alertRuntime?: AlertRuntimeLike | null; castProbe?: CastProbe | null; terminalLifecycle?: TerminalLifecycle | null }): void {
   if (opts.lootDetector !== undefined) lootDetectorRef = opts.lootDetector
@@ -90,9 +121,21 @@ export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; 
   if (opts.terminalLifecycle !== undefined) terminalLifecycle = opts.terminalLifecycle
 }
 
-// command_start byte offset per terminal, so command_end can bracket the
-// output it produced inside the .cast (v0.9.6 T2).
-const castOffsetAtStart = new Map<string, number>()
+// Per terminal, the .cast brackets of its commands (v0.9.6 T2):
+// - starts: command_start byte offsets, so command_end can bracket the output
+//   it produced. Several can wait at once when a start arrives before an
+//   earlier command's end; an end takes its own by command_id, or the latest
+//   only when it carries no command_id.
+// - lastEnd: where the last range given out ended (#25 review). No byte
+//   belongs to two commands: a start is never placed below it. Without it, a
+//   start looked up early (START_SKEW_MS), a late end read past its own time
+//   (END_SETTLE_MS) or a forged source_timestamp could give one command's
+//   bytes to the next, and replay of the next would show the bytes of a
+//   command whose export was withheld.
+interface CastStart { commandId: string; castPath: string; offset: number }
+interface CastBrackets { starts: CastStart[]; lastEnd?: { castPath: string; offset: number } }
+const castOffsetAtStart = new Map<string, CastBrackets>()
+const CAST_STARTS_MAX = 32
 
 // ── Input / result ──────────────────────────────────────────────────────────
 
@@ -214,7 +257,7 @@ export function ingest(input: IngestInput): IngestResult {
   const stored = storedLinks()
   const settled: Array<() => void> = []
   const lifecycleCauseIds = resolveIncomingCauses(agentType, data, stored, (change) => { settled.push(change) })
-  if (agentType === 'shell' && !input.derived && terminalLifecycle && !terminalLifecycle.prepare(data, engagementId)) {
+  if (shellHookEvent(agentType, input.derived) && terminalLifecycle && !terminalLifecycle.prepare(data, engagementId)) {
     return { event: null, skipped: 'unrecorded', companions: [] }
   }
 
@@ -330,7 +373,7 @@ export function ingest(input: IngestInput): IngestResult {
     const believed = claimed !== undefined && claimed !== 'none' && (input.derived || input.inheritsVia || claimed === 'operator-selected')
     targetVia = believed ? claimed : 'explicit'
   }
-  const plan = input.derived ? emptyPlan() : enrich(agentType, data, targetId)
+  const plan = input.derived ? emptyPlan() : enrich(agentType, data, targetId, entrance)
   if (plan.targetId && !targetId) { targetId = plan.targetId; targetVia = 'extracted' }
   // 2b. A background job's late output has no command text to read a target
   //     from, and must not get one by reading its bytes. The command it belongs
@@ -645,7 +688,7 @@ function emptyPlan(): Plan {
 
 /** Everything that reads the producer's fields and decides what else this
  *  row implies. Mutates `data` only to add stamps (tags, detectedTarget, io). */
-function enrich(agentType: string, data: Record<string, unknown>, targetId: string | undefined): Plan {
+function enrich(agentType: string, data: Record<string, unknown>, targetId: string | undefined, entrance: IngestEntrance): Plan {
   const plan = emptyPlan()
 
   // A `command` that is not a scalar is not a command (./ingest/field-text.ts).
@@ -673,18 +716,44 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
       if (pos) {
         const at = fieldNumber(data.source_timestamp)
         const timed = Number.isFinite(at) && at > 0
+        const floorOf = (): number => {
+          const last = castOffsetAtStart.get(termId)?.lastEnd
+          return last && last.castPath === pos.castPath ? last.offset : 0
+        }
+        const commandId = typeof data.command_id === 'string' ? data.command_id : ''
         if (isStart) {
-          const then = timed ? castProbe(termId, { ms: at, edge: 'start' }) : null
-          castOffsetAtStart.set(termId, then ? Math.min(then.offset, pos.offset) : pos.offset)
+          const then = timed ? castProbe(termId, { ms: at - START_SKEW_MS, edge: 'start' }) : null
+          const offset = Math.max(then ? Math.min(then.offset, pos.offset) : pos.offset, floorOf())
+          const brackets = castOffsetAtStart.get(termId) ?? { starts: [] }
+          const starts = brackets.starts.filter((s) => s.castPath === pos.castPath)
+          starts.push({ commandId, castPath: pos.castPath, offset })
+          brackets.starts = starts.slice(-CAST_STARTS_MAX)
+          castOffsetAtStart.set(termId, brackets)
         } else if (data.subtype === 'command_end') {
-          const from = castOffsetAtStart.get(termId)
-          castOffsetAtStart.delete(termId)
+          const brackets = castOffsetAtStart.get(termId) ?? { starts: [] }
+          const starts = brackets.starts.filter((s) => s.castPath === pos.castPath)
+          // An end that names its command takes only that command's start:
+          // one whose start was evicted or has not arrived stays unbracketed,
+          // rather than taking a later command's start (and its bytes).
+          const i = commandId ? starts.findIndex((s) => s.commandId === commandId) : starts.length - 1
+          const own = i >= 0 ? starts[i] : undefined
+          if (own) starts.splice(i, 1)
+          brackets.starts = starts
+          // Never below what an earlier command was given.
+          const from = own === undefined ? undefined : Math.max(own.offset, floorOf())
           // A late end the pane can no longer place is not bracketed: up to
           // arrival would take in the commands that ran since.
           let to: number | null = pos.offset
           if (timed && Date.now() - at > LATE_END_MS) {
             const then = castProbe(termId, { ms: at + END_SETTLE_MS, edge: 'end' })
             to = then ? Math.min(then.offset, pos.offset) : null
+          }
+          // Nor past a later command's start that has already arrived.
+          if (to !== null && from !== undefined) {
+            for (const next of starts) if (next.offset >= from && next.offset < to) to = next.offset
+            to = Math.max(to, from)
+            brackets.lastEnd = { castPath: pos.castPath, offset: to }
+            castOffsetAtStart.set(termId, brackets)
           }
           data.io = from === undefined || to === null
             ? { stream: 'cast', ref: pos.castPath, unbracketed: true, truncated: pos.truncated }
@@ -744,7 +813,10 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
       plan.lootValues = plan.pendingLootMatches.map((m) => m.value).filter((v) => v && v.length >= 6)
     } else if (data.subtype === 'session_start' || data.subtype === 'session_end') {
       sessionTail.delete(tid)
-      if (data.source === 'builtin-terminal') castOffsetAtStart.delete(tid)
+      // Only the built-in terminal's own row ends a pane's open command (#328):
+      // `source` and `terminalId` are the producer's word, and one sent
+      // through the API or the spool would let a later end bracket earlier bytes.
+      if (data.source === 'builtin-terminal' && isInProcessEntrance(entrance)) castOffsetAtStart.delete(tid)
     }
   }
 

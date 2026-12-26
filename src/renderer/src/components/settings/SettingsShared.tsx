@@ -17,7 +17,7 @@ export interface ConfigState {
   operator: { id: string; name: string }
   network: { whitelist: string[]; blacklist: string[]; checkInterval: number; providers?: string[]; confirmations?: number; ipMode?: 'dns' | 'http' | 'auto'; offline?: boolean; showWifiName?: boolean; vpnAdapters?: Array<{ name: string; pattern: string; enabled: boolean }> }
   scope: { warnOnViolation?: boolean; targets: string[]; excludeTargets: string[]; scopeFile: string; personalDomains?: string[] }
-  screenshot: { quality: number }
+  screenshot: { quality: number; periodic?: { enabled: boolean; intervalSec: number; diffThreshold: number } }
   fileWatcher?: { watchPaths?: string[]; ignorePatterns?: string[] }
   processMonitor?: { pollMs?: number; ignoreCommands?: string[] }
   connectionMonitor?: { pollMs?: number }
@@ -33,7 +33,7 @@ export interface ConfigState {
     startUrl: string
     extraArgs: string[]
   }
-  httpCapture?: { port: number; listenHost?: string; routeTerminals?: boolean }
+  httpCapture?: { port: number; listenHost?: string; routeTerminals?: boolean; maxBodyBytes?: number; skipBinaryMinBytes?: number }
   // v0.7.7 U1: Settings > AI Agents surface for the built-in Claude Code
   // tailer. v0.8.0 will expand this into a list of installed tailer
   // plugins; the shape here (enabled + emitThinking) stays the "default"

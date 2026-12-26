@@ -1,9 +1,13 @@
 import type { ContentAnchor } from '../../core/content-contract'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { flushSync } from 'react-dom'
-import { Button, TITLEBAR_CONTROL } from './components/Button'
-import { ControlBoundary } from './components/ControlBoundary'
-import Sidebar from './components/Sidebar'
+import { ShellStatus, TopBar } from './components/shell/TopBar'
+import { ProjectSwitcher } from './components/shell/ProjectSwitcher'
+import { ContextRow } from './components/shell/ViewNav'
+import { ShellBanner } from './components/shell/IpStatus'
+import { InspectorColumn } from './components/shell/Inspector'
+import { TerminalDrawer } from './components/shell/TerminalDrawer'
+import { openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
 import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
 import { ReplayDrawer } from './components/ReplayDrawer'
@@ -21,7 +25,6 @@ import { CommandPalette } from './components/CommandPalette'
 import { EvidenceDropOverlay, draggedFileCount } from './components/EvidenceDropOverlay'
 import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
-import { ExportMenu } from './components/ExportMenu'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
 import { toast } from './components/Toast'
 import { installRejectionToast } from './lib/unhandledRejection'
@@ -52,20 +55,19 @@ import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
 import { leaveProject } from './lib/pendingSaves'
 import { confirmLeaveProject } from './lib/leaveProject'
 import { addDroppedWithFeedback } from './lib/addArtifacts'
-import { toggleRecordingWithFeedback } from './lib/recordingToggle'
 import { ScopeBurstBar } from './components/ScopeBurstBar'
-import { FilterBar } from './components/FilterBar'
 import { keepOnJump, keptView, restoreScroll, type KeptOrigin } from './lib/keptOrigin'
 import { currentTrail, trailTo, trailToActivity, trailToTimeline, type Trail } from './lib/returnTrail'
 import { ReturnTrail } from './components/ReturnTrail'
 
 // Extracted components
-import { DashboardView, LaunchBrowserButton } from './components/DashboardView'
+import { DashboardView } from './components/DashboardView'
 import { ScreenshotsView } from './components/ScreenshotsView'
 
 // Extracted hooks
 import { useVisibility } from './hooks/useVisibility'
 import { useAppShortcuts } from './hooks/useAppShortcuts'
+import { loadPins, resetPins } from './lib/pinBasket'
 
 type View = SidebarViewId | 'settings'
 
@@ -92,8 +94,9 @@ export default function App(): JSX.Element {
   // A setup command sent from Settings needs the terminal on screen to
   // receive it. The command itself is held by lib/terminalRunner until the
   // view mounts, so this only has to do the navigating.
-  useEffect(() => onRunInTerminal(() => setView('terminal')), [])
-  useEffect(() => onNewTerminalTab(() => setView('terminal')), [])
+  // UI v2: the terminal is a drawer under the views, not a view (§28.5).
+  useEffect(() => onRunInTerminal(openTerminalDrawer), [])
+  useEffect(() => onNewTerminalTab(openTerminalDrawer), [])
   // Event to focus when the Timeline opens (set by a jump); cleared by every
   // page move (`navigate`) so a normal Timeline visit scrolls to "now".
   const [focusEvent, setFocusEvent] = useState<{ id: string; ts: number } | null>(null)
@@ -177,13 +180,15 @@ export default function App(): JSX.Element {
     return window.redlog.app.onUpdateOutcomeReady(say)
   }, [])
 
-  // Every page move — the sidebar, ⌘-number, the palette's pages — goes through
+  // Every page move — the top bar's views, ⌘-number, the palette's pages — goes through
   // here, so a target that names a Settings page opens that page. It ends the
   // way back; a link inside a page goes through `jump` below instead.
   const [readingRequest, setReadingRequest] = useState<{ mode: 'io' | 'ai'; at: number } | null>(null)
   const [kindRequest, setKindRequest] = useState<{ agentType: string; at: number } | null>(null)
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
+    // The terminal opens over the page on screen; nothing else moves.
+    if (next === 'terminal') { openTerminalDrawer(); return }
     setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
     // A page move names no event: one left over from an earlier jump would be an
     // arrival for a Timeline opened or re-created later.
@@ -244,6 +249,7 @@ export default function App(): JSX.Element {
   // for the jumps to the Timeline, and so is the page it was made from.
   const jump = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
+    if (next === 'terminal') { openTerminalDrawer(); return }
     const destination = next === 'transcript' ? 'search' : next
     setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
     if (destination === view) return
@@ -260,6 +266,21 @@ export default function App(): JSX.Element {
   // The Dashboard mixes page moves with links to Settings: only the links keep
   // the way back.
   const link = useCallback((target: string): void => (parseTarget(target).settingsPage ? jump(target) : navigate(target)), [jump, navigate])
+  // An 800px window at 200%: the IP and recording status leave the main row for the context row.
+  const tinyShell = useShell((s) => s.barSqueeze >= 3)
+  // The project picker over the open project (§10.3); a project change ends it.
+  const [switching, setSwitching] = useState(false)
+  // Paths outside a component that knows the project ask the shell store.
+  // Before paint: a page's write controls never flash on for an archived project.
+  useLayoutEffect(() => { setProjectReadOnly(!!project?.readOnly) }, [project?.readOnly])
+  // A marker asked for by the global shortcut or a page lands here; read-only
+  // writes none and says why rather than opening a dialog that cannot save.
+  useEffect(() => {
+    if (!showMarker || !project?.readOnly) return
+    setShowMarker(false)
+    toast(t('shell.readOnlyBlocked'), 'info')
+  }, [showMarker, project?.readOnly, t])
+  useEffect(() => { setSwitching(false) }, [project?.id])
 
   // Stitch 05: from an event on the Timeline to the activity that holds it.
   // The Activity workspace already answers `event:<id>` (the condition
@@ -321,24 +342,49 @@ export default function App(): JSX.Element {
     return restoreScroll(back.scroll)
   }, [view])
 
-  // Cmd+[ / Alt+Left goes back, as in a browser: only while there is somewhere
-  // to go back to, and never while the operator is typing.
+  // ⌘[ / ⌘] (Alt+← / Alt+→ elsewhere) go back and forward, as in a browser:
+  // through the way back a jump made first, then through the views visited.
+  // Never while the operator is typing.
+  const visited = useRef<{ back: View[]; forward: View[]; last: View; travelling: boolean }>({ back: [], forward: [], last: view, travelling: false })
   useEffect(() => {
-    if (!backFrom) return
+    const h = visited.current
+    if (h.last === view) return
+    if (!h.travelling) { h.back = [...h.back.slice(-49), h.last]; h.forward = [] }
+    h.travelling = false
+    h.last = view
+  }, [view])
+  useEffect(() => { visited.current = { back: [], forward: [], last: view, travelling: false } }, [project?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const el = e.target as HTMLElement | null
       if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return
-      const back = isMac ? (e.metaKey && e.key === '[') : (e.altKey && e.key === 'ArrowLeft')
-      if (!back) return
+      const back = isMac ? (e.metaKey && !e.shiftKey && e.key === '[') : (e.altKey && e.key === 'ArrowLeft')
+      const forward = isMac ? (e.metaKey && !e.shiftKey && e.key === ']') : (e.altKey && e.key === 'ArrowRight')
+      if (!back && !forward) return
+      const h = visited.current
+      if (back && backFrom) { e.preventDefault(); goBack(); return }
+      const from = back ? h.back : h.forward
+      const to = from[from.length - 1]
+      if (!to) return
       e.preventDefault()
-      goBack()
+      if (back) { h.back = h.back.slice(0, -1); h.forward = [...h.forward, view] }
+      else { h.forward = h.forward.slice(0, -1); h.back = [...h.back, view] }
+      h.travelling = true
+      navigate(to)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [backFrom, view, goBack])
+  }, [backFrom, view, goBack, navigate])
 
   // Visibility / first-run state is fully managed by the extracted hook.
   const { visibility, firstRunActive } = useVisibility(project, view)
+
+  // The evidence basket belongs to the open project: read on open, and
+  // forgotten when no project is open, so another project never shows it.
+  useEffect(() => {
+    if (projectId) void loadPins(projectId)
+    else resetPins()
+  }, [projectId])
 
   useEffect(() => {
     let alive = true
@@ -401,7 +447,7 @@ export default function App(): JSX.Element {
     return window.redlog.recording.onChange(setRecordingOn)
   }, [])
 
-  // Cmd/Ctrl+1..N follow the sidebar's current (possibly user-reordered) order.
+  // Cmd/Ctrl+1..3 open the top bar's three views, Cmd/Ctrl+, Settings.
   // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
   // HUD corner). Extracted to hooks/useAppShortcuts.ts.
   useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump, toggleShortcuts)
@@ -430,7 +476,6 @@ export default function App(): JSX.Element {
     )
   }
 
-  const showFilterBar = ['search', 'http_history', 'timeline', 'loot'].includes(view)
   const keep = keptView({ view, trail: steps, projectId: project.id, kept })
   // Each page that can be kept sits in the same place whether it is shown or
   // hidden behind the trail, so the switch is not a remount. It has its own
@@ -460,100 +505,44 @@ export default function App(): JSX.Element {
         if (!e.dataTransfer.files.length) return
         e.preventDefault()
         setDropping(false)
+        // Read-only adds no evidence (spec §10.2): the drop says why.
+        if (project.readOnly) { toast(t('shell.readOnlyBlocked'), 'info'); return }
         void addDroppedWithFeedback([...e.dataTransfer.files], t, openInTimelineNow)
       }}
     >
-      {dropping !== false && <EvidenceDropOverlay project={project.name} count={dropping} t={t} />}
-      {/* One row at every width (B5): the project name truncates first, and
-          the two controls on the right keep their size. Leave overlays
-          unclipped and OS caption controls free. */}
-      <div
-        data-testid="titlebar"
-        data-recording={recordingOn === null ? 'unknown' : recordingOn ? 'on' : 'paused'}
-        className="relative flex h-10 items-center gap-2 px-4 select-none shrink-0 border-b border-redlog-border bg-redlog-bg whitespace-nowrap"
-        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-      >
-        {/* A1: a pause is on the strip the eye returns to, not only in the
-            status bar: a 2px warn line along its top edge. */}
-        {recordingOn === false && <span aria-hidden="true" data-testid="titlebar-paused-line" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-redlog-warn" />}
-        <div className="flex items-center gap-2 shrink-0 pl-caption">
-          {/* Title-bar size is small, so the ring collapses to a solid dot
-              (§4). Single wordmark — the old image + plain-text pair is gone. */}
-          <Wordmark className="text-xs" dotOnly />
-        </div>
-        {/* The one control on this strip that had no outline — it leaned on a
-            50% elevated tint, and `elevated` is 1.17:1 from `bg`, so there was
-            nothing there to see. §3.5: every control has a visible boundary,
-            and this one closes a project. */}
-        <ControlBoundary name={t('app.closeProject')}>
-          <button
-            className={`${TITLEBAR_CONTROL} min-w-0 ml-2 bg-redlog-elevated/50 border-redlog-border font-semibold text-redlog-text hover:bg-redlog-elevated`}
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            data-testid="titlebar-leave-project"
-            onClick={() => { void closeProject() }}
-            title={t('app.closeProject')}
-          >
-            <span className="text-xs shrink-0">&#9664;</span>
-            {/* The button's own title names the action; the name needs its own
-                route to the full value once it can be cut short (§9). */}
-            <span className="truncate" title={project.name}>{project.name}</span>
-          </button>
-        </ControlBoundary>
-        {recordingOn === false && (
-          <div data-testid="titlebar-paused" className="flex shrink-0 items-center gap-2 text-xs text-redlog-warn" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-            <span>{t('statusBar.paused')}</span>
-            <Button level="secondary" size="compact" data-testid="titlebar-resume" onClick={() => { void toggleRecordingWithFeedback(t) }}>{t('titlebar.resume')}</Button>
-          </div>
-        )}
-        {/* The outer net. Anything unforeseen in this strip costs the strip,
-            not the window: the title bar sits outside the view's ErrorBoundary
-            (below), so until now a throw here unmounted the app root and left
-            a black window -- with the shortcuts still working and nothing on
-            screen to say what had happened. */}
-        <div className="flex gap-2 ml-auto shrink-0 pr-caption" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-          <ControlBoundary name={t('control.titlebar')}>
-            {/* B5: the project name, export and the capture browser, nothing
-                else, so the strip is one row at the 800px window floor. The
-                evidence verbs are a shortcut and a palette action each
-                (⌘⇧M marker, the quick-shot key, ⌘K) and a button on their own
-                page (Evidence ▸ add file, Screenshots ▸ capture). Each stateful
-                control gets its own barrier, so one failing leaves the other
-                working. */}
-            {/* §10: one export control, in the shell rather than six places.
-                Its scope is an option, not a location. */}
-            <ControlBoundary name={t('export.title')}>
-              <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={() => jump(settingsTarget('scope'))} />
-            </ControlBoundary>
-            {/* Spec 073 FR-032: nothing captures in an archived project's session. */}
-            {!project.readOnly && <ControlBoundary name={t('browser.launch')}>
-              <LaunchBrowserButton onNavigate={link} />
-            </ControlBoundary>}
-          </ControlBoundary>
-        </div>
-      </div>
+      {dropping !== false && !project.readOnly && <EvidenceDropOverlay project={project.name} count={dropping} t={t} />}
+      {/* UI v2 (§28): one 44px main row and the view's 34px context row. */}
+      <TopBar
+        project={project}
+        view={view}
+        recording={recordingOn}
+        exportableCount={exportableCount}
+        onCloseProject={() => { void closeProject() }}
+        onSwitchProject={() => setSwitching(true)}
+        onNavigate={link}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenScopeSettings={() => jump(settingsTarget('scope'))}
+      />
+      <ShellBanner onOpenNetwork={() => jump(settingsTarget('network'))} onNavigate={link} />
+      <ContextRow view={view} projectId={project.id} onNavigate={navigate}
+        status={tinyShell ? <ShellStatus recording={recordingOn} readOnly={!!project.readOnly} compact onNavigate={link} /> : undefined} />
 
       <ScopeBurstBar key={project.id} projectName={project.name} recording={recordingOn} onSwitchProject={() => { void closeProject() }} />
 
       {/* Spec 036: re-checked each time a project opens (key), since an
           operator may have edited their profile while the picker was up. */}
 
-      {/* Body */}
-      <div className="flex flex-1 min-h-0">
-        <Sidebar
-          active={view}
-          projectId={project.id}
-          onNavigate={navigate}
-        />
-
+      {/* Body: the view, and the shared Inspector beside it (§28.3). */}
+      <div className="relative flex flex-1 min-h-0">
+        {switching && <ProjectSwitcher project={project} recording={recordingOn} onDismiss={() => setSwitching(false)}
+          onCloseProject={() => { void closeProject() }} onProjectClosed={() => setProject(null)} />}
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
-          {showMarker && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
+          {showMarker && !project.readOnly && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
           {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
           {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
-          {showFilterBar && <FilterBar />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
             {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} firstRun={firstRunActive} projectName={project.name} />}
-            {view === 'terminal' && <Suspense fallback={<PaneLoading />}><TerminalView /></Suspense>}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
@@ -573,7 +562,11 @@ export default function App(): JSX.Element {
           {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
           </div>
         </div>
+        <InspectorColumn />
       </div>
+
+      {/* An archived project spawns no shell (UI v2 P0-5): the drawer is not drawn. */}
+      {!project.readOnly && <TerminalDrawer />}
 
       {/* Above the status bar and outside the view-root: a session replay keeps
           playing here when the operator switches views (§14). */}
@@ -588,6 +581,7 @@ export default function App(): JSX.Element {
         onJump={jump}
         onOpenEvent={openInTimelineNow}
         recording={recordingOn}
+        readOnly={!!project?.readOnly}
         onProjectClosed={() => setProject(null)}
       />
       <ShortcutsHelpModal open={shortcutsOpen && view !== 'timeline'} onClose={() => setShortcutsOpen(false)} isMac={isMac} t={t} page={pageShortcutGroups(view, isMac)} />

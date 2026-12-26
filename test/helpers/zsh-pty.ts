@@ -127,6 +127,9 @@ export interface ZshReport {
   /** The interactive shell's pid: what its relays were started with as `--owner`. */
   shell_pid?: number
   spooledEvents?: Record<string, unknown>[]
+  /** One line per outbox sender a shell found gone and started again
+   *  (`_redlog_outbox_note_restart`): a cause of a slow prompt. */
+  senderRestarts?: string[]
   /** Wall clock for the shell itself, measured INSIDE the WSL lock.
    *  A caller timing `await runZsh(...)` from outside would be timing the
    *  queue as much as the shell, and the one test that asserts a ceiling on

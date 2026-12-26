@@ -49,7 +49,9 @@ export function deliverySelection(
   rules?: DeliveryRules
 ): Loaded {
   return loadDeliveryRequest({
-    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, rules, includeOutOfScope: request.includeOutOfScope
+    rows: iterateExportSelection(request, snapshot, scope), basis: snapshot, scope, rules, includeOutOfScope: request.includeOutOfScope,
+    // The basket's ids (#322). The loader keeps those pinned now as pins.
+    ...(request.subset.kind === 'picked' ? { pickedIds: request.subset.eventIds } : {})
   })
 }
 
@@ -122,7 +124,9 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
   const rules = loadDeliveryRules(cfg)
   const scopeSnap = snapshotScope(cfg)
   const scope = exportScopePolicy(scopeSnap)
-  const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' ? request.subset : null
+  const operation = request.subset.kind === 'activity' || request.subset.kind === 'session' || request.subset.kind === 'picked' ? request.subset : null
+  // A pick is bounded the way an operation is: its rows are the operator's,
+  // and a bundle's files are attributed from the whole snapshot around them.
   const bounded = operation !== null
   if (operation && operation.projectId !== project.id) throw new Error('project-changed')
   // The plan's own position, for every subset. The rows of an activity or a
@@ -242,6 +246,7 @@ export function buildExportPlan(project: ProjectMeta, rawRequest: ExportRequest,
       includedOutOfScope: summary.includedOutOfScope,
       deliveredByDecision: summary.deliveredByDecision,
       ...(summary.localInScope ? { localInScope: summary.localInScope } : {}),
+      ...(summary.automaticScreenshots ? { automaticScreenshots: summary.automaticScreenshots } : {}),
       unanswered: summary.withheld.unanswered,
       operatorExcluded: summary.withheld.operatorExcluded,
       cleared: summary.withheld.cleared,
@@ -311,7 +316,7 @@ export function validateExportSources(
   const evidence = sequenceFingerprint()
   // As in `buildExportPlan`: the bundle's files are collected in the walk that
   // rechecks the evidence, not in eight more of their own.
-  const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session'
+  const bounded = plan.request.subset.kind === 'activity' || plan.request.subset.kind === 'session' || plan.request.subset.kind === 'picked'
   const attachmentListing = plan.request.format === 'bundle' ? attachmentListingFold() : null
   const attachmentTally = plan.request.format === 'bundle' && !bounded ? attachmentCountsFold() : null
   let delivery: DeliverySummary | null = null

@@ -22,6 +22,7 @@ import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash, operato
 import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
+import { isAutomaticShotFile } from './delivery/state'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
 import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
@@ -810,7 +811,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // status. Asked of every screenshot row, not only the delivered ones; the
   // rest of the snapshot is read only when the operator excluded something,
   // because only that holds a recording back.
-  const withheld = withheldAttachments((filter) => iterateSnapshotEvents(snap ?? takeExportSnapshot(), filter), {
+  const shotSnap = snap ?? takeExportSnapshot()
+  const withheld = withheldAttachments((filter) => iterateSnapshotEvents(shotSnap, filter), {
     scope: opts.scope, ...verdict
   })
   const srcShots = path.join(projectDir, 'screenshots')
@@ -821,11 +823,17 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (fs.existsSync(srcShots)) {
     const shotFilenameToTarget = new Map<string, string | null>()
     const shotRows = db.prepare(
-      `SELECT json_extract(data, '$.filename') AS filename, target_id
+      `SELECT json_extract(data, '$.filename') AS filename, target_id, rowid AS row_id
        FROM events WHERE agent_type = 'screenshot'`
-    ).all() as Array<{ filename: string | null; target_id: string | null }>
+    ).all() as Array<{ filename: string | null; target_id: string | null; row_id: number }>
+    // The screenshot files a row inside the snapshot names. An automatic file
+    // with none is not judged by any row, so it is not delivered (owner
+    // ruling 2026-12-25 §3); `isAutomaticShotFile` says why.
+    const shotsInSnapshot = new Set<string>()
     for (const r of shotRows) {
-      if (r.filename) shotFilenameToTarget.set(r.filename, r.target_id)
+      if (!r.filename) continue
+      shotFilenameToTarget.set(r.filename, r.target_id)
+      if (r.row_id <= shotSnap.chainedMaxRowId) shotsInSnapshot.add(r.filename)
     }
     let dirCreated = false
     for (const name of fs.readdirSync(srcShots).sort(compareCodeUnits)) {
@@ -838,6 +846,10 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         // unanswered one for want of a target; neither is counted here.
         if (reason === 'out-of-scope' || reason === 'personal-domain') screenshotsExcluded++
         omitReason.set(`screenshots/${name}`, reason)
+        continue
+      }
+      if (isAutomaticShotFile(name) && !shotsInSnapshot.has(name)) {
+        omitReason.set(`screenshots/${name}`, 'operator-excluded')
         continue
       }
       if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue

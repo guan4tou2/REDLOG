@@ -554,12 +554,17 @@ function _RedLogOutboxStart {
             Done     = 0
             Signal   = [System.Threading.AutoResetEvent]::new($false)
             Current  = ''
+            # How long the exit waits past the sender's last answer.
+            ExitIdleMs = 2500
+            # `_RedLogSlowFailureMs` for the sender, read on every send: the
+            # sender is started when this file is loaded, so a value set after
+            # that (a profile, a test) reaches it only here.
+            SlowFailureMs = $script:_RedLogSlowFailureMs
         })
         $vars = @{
             _RedLogDir = $script:_RedLogDir; _RedLogPortFile = $script:_RedLogPortFile
             _RedLogTokenFile = $script:_RedLogTokenFile; _RedLogSpoolDir = $script:_RedLogSpoolDir
             _RedLogSpoolCap = $script:_RedLogSpoolCap; _RedLogRetryAfterSec = $script:_RedLogRetryAfterSec
-            _RedLogSlowFailureMs = $script:_RedLogSlowFailureMs
         }
         $runspace = [runspacefactory]::CreateRunspace()
         $runspace.Open()
@@ -583,6 +588,7 @@ function _RedLogOutboxStart {
                 try {
                     $body = [System.IO.File]::ReadAllText($file)
                     $script:_RedLogUnsaved = ''
+                    $script:_RedLogSlowFailureMs = $State.SlowFailureMs
                     _RedLogDeliver -Body $body
                     $outcome = $script:_RedLogUnsaved
                 } catch { }
@@ -595,12 +601,15 @@ function _RedLogOutboxStart {
         }).AddArgument((_RedLogSenderScript)).AddArgument($vars).AddArgument($state)
         $handle = $ps.BeginInvoke()
         $script:_RedLogSender = @{ State = $state; PowerShell = $ps; Handle = $handle }
-        # At exit, the sender is given time to finish: as long as it keeps
-        # getting through events, up to 10 s, and 2.5 s past its last one,
-        # which covers one POST that runs out its 2 s timeout. What it has not
-        # reached by then is taken from it and moved into `pending/` here, as a
-        # failed POST would have put it there. The one it is sending is left
-        # to it, or, if this process ends first, to the next shell's sweep.
+        # At exit, the sender is given time to finish: up to 10 s, for as long
+        # as it is sending an event, and 2.5 s past its last answer otherwise.
+        # The send it is in is waited for, not timed: the first POST of a
+        # shell also loads the web stack, and on a loaded Windows runner that
+        # POST outlived the 2.5 s, so the process ended under it and the row
+        # was left in the outbox for some later shell's sweep. What the sender
+        # has not reached by then is taken from it and moved into `pending/`
+        # here, as a failed POST would have put it there. Only a send still
+        # running at 10 s is left to it, or to the next shell's sweep.
         #
         # The state is read from a global: an Exiting action gets no
         # `$Event.MessageData` (measured, pwsh 7.7), and does not see this
@@ -612,7 +621,7 @@ function _RedLogOutboxStart {
             $all = [System.Diagnostics.Stopwatch]::StartNew()
             $idle = [System.Diagnostics.Stopwatch]::StartNew()
             $seen = $s.Done
-            while ($s.Done -lt $s.Posted -and $idle.ElapsedMilliseconds -lt 2500 -and $all.ElapsedMilliseconds -lt 10000) {
+            while ($s.Done -lt $s.Posted -and $all.ElapsedMilliseconds -lt 10000 -and ($s.Current -or $idle.ElapsedMilliseconds -lt $s.ExitIdleMs)) {
                 [void]$s.Signal.WaitOne(20)
                 if ($s.Done -ne $seen) { $seen = $s.Done; $idle.Restart() }
             }
