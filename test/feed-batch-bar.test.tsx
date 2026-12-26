@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ActivityResults } from '../src/renderer/src/components/ActivityResults'
 import { loadPins, resetPins } from '../src/renderer/src/lib/pinBasket'
-import { _resetShellState, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
+import { _getShellState, _resetShellState, claimInspector, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
+import { InspectorColumn } from '../src/renderer/src/components/shell/Inspector'
 
 vi.mock('../src/renderer/src/i18n', () => ({ useI18n: () => ({ t: (k: string, v?: Record<string, unknown>) => v ? `${k} ${JSON.stringify(v)}` : k }) }))
 vi.mock('../src/renderer/src/components/CopyButton', () => ({ CopyButton: ({ text }: { text: string }) => <button>{text}</button> }))
@@ -30,15 +31,22 @@ const writeText = vi.fn()
 const contextMenu = vi.fn()
 const changeActivitySelection = vi.fn()
 const onBatch = vi.fn()
-async function mount({ readOnly = false, slot = false }: { readOnly?: boolean; slot?: boolean } = {}): Promise<HTMLElement | null> {
+const httpRow = (id: string) => ({
+  id, kind: 'http', toolAction: 'unknown', provider: null, firstAt: 1000, matchedCount: 1, sourceCount: 1, contextCount: 0,
+  anchor: { id, timestamp: 1000, agentType: 'scanner', sessionId: 's', targetId: 'h.test', hash: `h-${id}`, prevHash: `p-${id}`, data: { subtype: 'http_request_start', flow_id: `f-${id}`, method: 'GET', url: 'https://h.test/' } }
+})
+async function mount({ readOnly = false, slot = false, http = false, inspector = false }: { readOnly?: boolean; slot?: boolean; http?: boolean; inspector?: boolean } = {}): Promise<HTMLElement | null> {
   ;(window as any).redlog = {
     config: { get: vi.fn().mockResolvedValue({ engagement: { id: 'p' } }) },
     events: {
       onNewBatch: () => () => {},
-      activityPage: vi.fn().mockResolvedValue({ items: ['a', 'b', 'c', 'd'].map(row), hasMore: false, nextCursor: null, totalGroups: 4, totalMatches: 4, snapshot: {} }),
+      activityPage: vi.fn().mockResolvedValue({ items: ['a', 'b', 'c', 'd'].map((id) => http && id === 'c' ? httpRow(id) : row(id)), hasMore: false, nextCursor: null, totalGroups: 4, totalMatches: 4, snapshot: {} }),
       activityMembers: vi.fn().mockResolvedValue({ items: [], hasMore: false, nextCursor: null, sourceCount: 0, matchedCount: 0, snapshot: {} }),
       pins: async () => ({ ok: true, ids: [], readOnly }),
-      setPinned
+      setPinned,
+      // The HTTP row's exchange cannot be read.
+      queryByFlowId: vi.fn().mockRejectedValue(new Error('database unavailable')),
+      getById: vi.fn().mockRejectedValue(new Error('database unavailable'))
     },
     delivery: { activitySelection: vi.fn().mockResolvedValue({ excluded: false, excludedIds: [], ruleLocked: false, pathRule: false, command: true }), changeActivitySelection },
     ui: { contextMenu },
@@ -49,7 +57,10 @@ async function mount({ readOnly = false, slot = false }: { readOnly?: boolean; s
   await act(async () => { await loadPins('p') })
   const holder = slot ? document.createElement('div') : null
   if (holder) document.body.appendChild(holder)
-  render(<ActivityResults request={{ projectId: 'p', parsed: { text: '', conditions: [], tokens: [] } } as any} batchSlot={holder} onBatch={onBatch} />)
+  render(<>
+    <ActivityResults request={{ projectId: 'p', parsed: { text: '', conditions: [], tokens: [] } } as any} batchSlot={holder} onBatch={onBatch} />
+    {inspector && <InspectorColumn />}
+  </>)
   await screen.findAllByTestId('activity-row')
   return holder
 }
@@ -146,6 +157,33 @@ it('clears with Esc at the selection layer', async () => {
   act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
   expect(bar()).toBeNull()
   expect(selected()).toEqual([])
+})
+
+it('copies nothing when any selected row cannot be read: no partial text on the clipboard', async () => {
+  await mount({ http: true })
+  fireEvent.click(rows()[1])
+  fireEvent.click(rows()[3], { shiftKey: true })
+  expect(selected()).toEqual(['b', 'c', 'd'])
+  await act(async () => { fireEvent.click(within(bar()!).getByTestId('feed-batch-copy')) })
+  await waitFor(() => expect(toasts.at(-1)).toEqual(['common.copyFailed {"count":3}', 'error']))
+  expect(writeText).not.toHaveBeenCalled()
+})
+
+it('with the Inspector open, Esc clears the selection first (step 5) and closes the Inspector on the next press (step 6)', async () => {
+  await mount({ inspector: true })
+  const onClose = vi.fn()
+  act(() => { claimInspector({ owner: 'test', label: 'Detail', onClose }) })
+  fireEvent.click(rows()[0])
+  fireEvent.click(rows()[2], { shiftKey: true })
+  expect(bar()).not.toBeNull()
+  const esc = (): void => { act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) }) }
+  esc()
+  expect(bar()).toBeNull()
+  expect(selected()).toEqual([])
+  expect(_getShellState().inspector).not.toBeNull()
+  expect(onClose).not.toHaveBeenCalled()
+  esc()
+  expect(_getShellState().inspector).toBeNull()
 })
 
 it('portals into the context row when the host gives it a place', async () => {
