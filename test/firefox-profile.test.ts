@@ -86,7 +86,7 @@ describe('the capture CA in the Firefox profile only', () => {
     const trust = prepareFirefoxProfile(cfg, profile, ca, { platform: 'linux', envPath: binDir, run: (bin, args) => { calls.push([bin, ...args]) } })
     expect(trust).toBe('imported')
     expect(fs.readFileSync(path.join(profile, 'user.js'), 'utf8')).toContain('network.proxy.http_port", 6661')
-    expect(calls.map((c) => c[0])).toEqual([path.join(binDir, 'certutil'), path.join(binDir, 'certutil')])
+    expect(calls.map((c) => c[0])).toEqual([path.posix.join(binDir, 'certutil'), path.posix.join(binDir, 'certutil')])
     for (const c of calls) expect(c).toContain(`sql:${profile}`)
     if (process.platform !== 'win32') expect(fs.statSync(profile).mode & 0o777).toBe(0o700)
 

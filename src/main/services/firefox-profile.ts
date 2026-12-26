@@ -162,9 +162,11 @@ const CERTUTIL_DIRS: Partial<Record<NodeJS.Platform, string[]>> = {
  *  `certutil.exe`, which is a different tool with the same name. */
 export function findCertutil(platform: NodeJS.Platform, envPath: string, exists: (p: string) => boolean): string | null {
   if (platform === 'win32') return null
+  // PATH is split the host's way; the binary is a POSIX path (NSS certutil
+  // runs on macOS and Linux only), so it is joined the POSIX way.
   const dirs = [...envPath.split(path.delimiter).filter(Boolean), ...(CERTUTIL_DIRS[platform] ?? [])]
   for (const d of dirs) {
-    const p = path.join(d, 'certutil')
+    const p = path.posix.join(d, 'certutil')
     if (exists(p)) return p
   }
   return null

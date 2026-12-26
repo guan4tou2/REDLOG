@@ -78,8 +78,9 @@ describe('the isolated Firefox profile, on a real Firefox', () => {
       const origin = await listen(createHttps({ key: readFileSync(join(certDir, 'k.pem')), cert: readFileSync(join(certDir, 'c.pem')) }, (_q, r) => { originHits++; r.end('<title>tls origin</title>') }) as unknown as Server)
       // mitmdump makes its CA in this confdir on first start.
       const confdir = tmp('mitm')
-      const probe = await listen(createHttp())
-      const port = (probe.address() as AddressInfo).port
+      // A free port for mitmdump: bind one, read it, let it go.
+      const probe = createHttp()
+      const port = await new Promise<number>((r) => probe.listen(0, '127.0.0.1', () => r((probe.address() as AddressInfo).port)))
       await new Promise<void>((r) => probe.close(() => r()))
       const mitm = spawn('mitmdump', ['--listen-host', '127.0.0.1', '--listen-port', String(port), '--set', `confdir=${confdir}`, '--ssl-insecure', '-q'], { stdio: 'ignore' })
       children.push(mitm)
