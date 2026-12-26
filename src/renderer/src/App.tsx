@@ -385,7 +385,13 @@ export default function App(): JSX.Element {
   // operator asks to see the setup again; an archived one records nothing.
   const [day0Choices] = useDay0Choices(project?.id ?? null)
   const day0Active = !!project && !project.readOnly && (firstRunActive || day0Choices.reopened) && !day0Choices.done
-  useEffect(() => { if (day0Active && view === 'dashboard') setView('search') }, [day0Active, view])
+  // Lands there once per project open; the dashboard stays reachable after.
+  const day0LandedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!project) { day0LandedFor.current = null; return }
+    if (day0LandedFor.current === project.id) return
+    if (day0Active && view === 'dashboard') { day0LandedFor.current = project.id; setView('search') }
+  }, [day0Active, view, project])
 
   // The evidence basket belongs to the open project: read on open, and
   // forgotten when no project is open, so another project never shows it.
@@ -553,7 +559,8 @@ export default function App(): JSX.Element {
             {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
-            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search' || day0Active} className={view === 'search' && !day0Active ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search' && !day0Active} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
+            {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}
+            {!day0Active && (view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
           {/* key on project.id: a project switch (e.g. project:open) must

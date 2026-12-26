@@ -110,19 +110,25 @@ export async function openTestProject(
   name = 'e2e-test',
   /** Config the project is created with, e.g. a scope. A project has none by
    *  default, and with no scope nothing is judged against one. */
-  initial?: Record<string, unknown>
+  initial?: Record<string, unknown>,
+  /** UI v2 §11: an empty project's Feed shows the Day-0 cards, and the
+   *  project opens on the Feed. Most specs are about something else, so the
+   *  cards start put off (as an operator pressing 稍後處理 on all three) and
+   *  the project opens on the dashboard as before. `day0: true` keeps them. */
+  { day0 = false }: { day0?: boolean } = {}
 ): Promise<{ id: string; name: string }> {
-  const project = await page.evaluate(async ([n, cfg]) => {
+  const project = await page.evaluate(async ([n, cfg, keepDay0]) => {
     const created = await (window as unknown as { redlog: RedLogBridge }).redlog.project.create(n, cfg)
+    if (!keepDay0) localStorage.setItem(`redlog-day0:${created.id}`, 'commands,browser,ai|1|0')
     await (window as unknown as { redlog: RedLogBridge }).redlog.project.open(created.id)
     return { id: created.id, name: created.name }
-  }, [name, initial] as const)
+  }, [name, initial, day0] as const)
   // App.tsx only reads project.active() once on mount; a reload lets that
   // effect see the now-active project and swap ProjectPicker out for the
   // main shell without needing to click through the picker UI.
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', {
+  await page.waitForSelector(`[data-testid="view-root"][data-view="${day0 ? 'search' : 'dashboard'}"]`, {
     timeout: 10_000
   })
   return project

@@ -33,7 +33,7 @@ test('packaged setup installs missing HTTP tools and reaches real capture', asyn
     // PATH. Existing host mitmdump must not satisfy the missing-tool condition.
     await page.evaluate(() => window.redlog.runtime.preflight())
     await app.evaluate((_electron, bin) => { process.env.PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` }, bin)
-    await openTestProject(page, 'real-dependency-install')
+    await openTestProject(page, 'real-dependency-install', undefined, { day0: true })
     expect((await page.evaluate(() => window.redlog.runtime.preflight())).checks.find(c => c.id === 'mitmdump')?.found).toBe(false)
     await page.getByTestId('first-run-http-prepare').click()
     await expect(page.getByTestId('prepare-dependency-mitmdump')).toBeVisible()

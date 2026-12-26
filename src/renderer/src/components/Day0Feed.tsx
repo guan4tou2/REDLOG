@@ -1,18 +1,26 @@
 // UI v2 §11 (P0-8): an empty project's Feed shows the Day-0 cards in place of
 // its list. The cards are FirstRunView's own steps, unchanged, each with its
 // state; the ten sources stay behind its disclosure as the capture card.
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useI18n } from '../i18n'
 import { FirstRunView } from './FirstRunView'
 import { CaptureHealthCard } from './CaptureHealth'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
 import { readDay0Choices, writeDay0Choices } from '../lib/day0Store'
+import { createThrottledRead } from '../lib/throttledRead'
 
 export function Day0Feed({ projectId, onNavigate }: { projectId: string; onNavigate: (view: string) => void }): JSX.Element {
   const { t } = useI18n()
   const { health: capture, status, lastOkAt, refresh } = useCaptureHealthState()
   const unknown = status === 'unknown' ? captureUnknownLine(t, capture, lastOkAt) : undefined
+  // The card follows live batches at most once a second, as the dashboard's
+  // did: its next step changes once the first command lands.
+  useEffect(() => {
+    const live = createThrottledRead({ read: () => { refresh(); return Promise.resolve() }, minIntervalMs: 1000 })
+    const unsub = window.redlog.events.onNewBatch(() => live.request())
+    return () => { unsub(); live.dispose() }
+  }, [refresh])
   // Every card verified or put off: the Feed's live list takes over (§11).
   const onDone = useCallback(() => {
     const now = readDay0Choices(projectId)

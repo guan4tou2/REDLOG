@@ -40,7 +40,7 @@ test.describe.serial('project-flow: project flow', () => {
     await page.reload()
   })
 
-  test('repeated Enter creates only one project and opens the dashboard', async () => {
+  test('repeated Enter creates only one project and opens the Feed on its Day-0 cards', async () => {
     // Fresh HOME → no projects yet, so ProjectPicker owns the window.
     await expect(page).toHaveTitle(/RedLog/)
     await expect(page.locator('[data-testid="project-picker"]')).toBeVisible()
@@ -55,7 +55,12 @@ test.describe.serial('project-flow: project flow', () => {
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     const viewRoot = page.locator('[data-testid="view-root"]')
-    await expect(viewRoot).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: an empty project opens on the Feed, which shows the Day-0 cards.
+    await expect(viewRoot).toHaveAttribute('data-view', 'search')
+    await expect(page.getByTestId('day0-feed')).toBeVisible()
+    // The rest of this block works the Feed's list: put the setup off.
+    await page.getByTestId('first-run-later').click()
+    await expect(page.getByTestId('day0-feed')).toHaveCount(0)
     const projects = await page.evaluate(() => window.redlog.project.list())
     expect(projects).toHaveLength(1)
     expect(projects[0]).toMatchObject({ name: 'e2e-flow', id: expect.any(String) })
@@ -784,7 +789,7 @@ test.describe.serial('scope-entry: scope entry and project identity', () => {
     await page.getByRole('button', { name: 'Create new project' }).click()
     await page.getByPlaceholder('e.g. Client-Pentest-Q3').fill('Scope Lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'dashboard')
+    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')
 
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     await page.keyboard.press(`${mod}+,`)

@@ -469,8 +469,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
               </section>
             </div>
             <div data-testid="day0-browser-card" className="space-y-2">
-              {cardStatus('browser')}
-              {!preparingFor('web') && <HttpCaptureStep onVerified={onHttpVerified} onProgress={setHttpProgress} onPrepare={() => openPreparation('web')} paused={recordingOn === false} />}
+              {preparingFor('web')
+                ? cardStatus('browser')
+                : <HttpCaptureStep onVerified={onHttpVerified} onProgress={setHttpProgress} onPrepare={() => openPreparation('web')} paused={recordingOn === false} status={cardStatus('browser')} />}
             </div>
             {/* An AI agent operator's way in, on the first screen rather than
                 inside the collapsed list of sources below (#135). Not a core

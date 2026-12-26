@@ -19,7 +19,7 @@
 // without HTTP the card names the reasons that apply and keeps listening, so a
 // late request still verifies.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
@@ -135,13 +135,15 @@ export interface HttpStepProgress {
   verified: boolean
 }
 
-export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = false }: {
+export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = false, status: cardStatus }: {
   /** HTTPS capture reached this attempt; CA trust is reported separately by the card. */
   onVerified?: (verified: boolean) => void
   onProgress?: (progress: HttpStepProgress) => void
   onPrepare: () => void
   /** Recording is paused right now: no check can pass, so a timed-out check says so. */
   paused?: boolean
+  /** UI v2 §11: the Day-0 state line, under the card's header. */
+  status?: ReactNode
 }): JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<ManagedProxyStatus>({ state: 'stopped', url: null })
@@ -319,6 +321,7 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
             : t('firstRun.core.pending')}
         </span>}
       </div>
+      {cardStatus}
       {/* Not "verify again" beside this check's own fresh pass: RedLog cannot
           tie a later request to the same client, so a stored pass always
           reads as previous, and right after one it read as a failure (#97). */}
