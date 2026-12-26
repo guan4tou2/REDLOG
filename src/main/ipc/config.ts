@@ -18,6 +18,8 @@ import { resolveAgentCapture } from '../../core/agent-capture-policy'
 import { listPlugins } from '../../core/plugins'
 import { DEFAULT_PORT_PROBE } from '../services/port-holder'
 import { isListening } from '../services/port-listening'
+import { readOperatorPublicKey } from '../../core/signing'
+import { keyFingerprint } from '../../core/signer-keys'
 import { testMaskWords } from '../../core/mask-words'
 import { stoppedOperatorPatterns } from '../../core/redaction'
 import type { GatedIpc } from './gate'
@@ -28,6 +30,8 @@ export interface ConfigIpcDeps {
   /** The open project's directory, or null when none is open. */
   openProjectDir: () => string | null
   configStore: Pick<ConfigStore, 'patch' | 'saveWhole'>
+  /** The operator id the open project stamps rows with, or null. */
+  openOperatorId: () => string | null
 }
 
 // #179: moved out of src/main/index.ts unchanged: the config read, patch and
@@ -85,6 +89,14 @@ export function registerConfigIpc(ipc: GatedIpc, deps: ConfigIpcDeps): void {
     testMaskWords(typeof text === 'string' ? text : '', Array.isArray(words) ? words : []))
   // The operator's own patterns that live capture stopped this session.
   ipc.handle('redaction:stopped', () => stoppedOperatorPatterns())
+  // Settings, About: the fingerprint of this machine's signing key for the
+  // open project's operator id. Reads only; a key is never created here.
+  ipc.handle('operator:signingKey', () => {
+    const operatorId = deps.openOperatorId()
+    if (!operatorId) return { operatorId: null, fingerprint: null }
+    const publicKey = readOperatorPublicKey(operatorId)
+    return { operatorId, fingerprint: publicKey ? keyFingerprint(publicKey) : null }
+  })
   ipc.handle('config:patch', (_e, patch: unknown) => deps.configStore.patch(patch))
   // The whole-object save. No renderer page uses it any more; the e2e suite
   // sets its fixtures through it. Same validation, write and apply as a patch.

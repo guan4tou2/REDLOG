@@ -45,7 +45,7 @@ import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
-import { configureRedaction, redactFields } from '../core/redaction'
+import { configureRedaction, pluginDeliveryLiterals, redactFields } from '../core/redaction'
 import { runScopeRecompute } from '../core/scope-recompute-run'
 import { observeEffectiveScope, scopeEffectiveChange, SCOPE_EFFECTIVE_KEY } from '../core/scope-version'
 import { invalidateObservationCount } from '../core/scope-observation-count'
@@ -57,6 +57,7 @@ import { resetBodiesDirCache } from '../core/http-body-store'
 import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
+import { createApiHarExporter } from '../core/har-export-stream'
 import { runExportTask } from './services/export-runner'
 import { ProjectQueryService } from './services/query-service'
 import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS, QUERY_LANE } from './services/query-protocol'
@@ -197,6 +198,7 @@ function writeRecordingMarker(context: NonNullable<ReturnType<typeof projectRunt
 }
 // One for the process, so concurrent API bundle requests queue across opens.
 const apiBundleExporter = createDirectBundleExporter(runExportTask, () => projectRuntime.project())
+const apiHarExporter = createApiHarExporter(runExportTask, () => projectRuntime.project(), pluginDeliveryLiterals)
 
 /** The open project's directory, or null when none is open. */
 function openProjectDir(): string | null {
@@ -1174,6 +1176,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     lootDetector: lootDetector,
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
+    harExporter: apiHarExporter,
     alertRuntime,
     // #220: capture checks go to the screen that asked for them, not to the
     // record.
@@ -1442,8 +1445,19 @@ const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
     .then((wsl) => {
-      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
-      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+      const { removed, causeBridge } = removeInstalledHooks()
+      debugLog('hooks', 'removed on uninstall', [...removed, ...wsl].join(',') || 'none')
+      const { unreadable, failed } = causeBridge
+      if (unreadable.length > 0) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; not JSON, left as it was', unreadable.join(','))
+      }
+      for (const f of failed) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; could not write', `${f.file}: ${f.reason}`)
+      }
+      // While its hooks may survive, the bridge's scripts and its record stay,
+      // so those hooks find their script and stay quiet.
+      const keepCauseBridge = unreadable.length > 0 || failed.length > 0
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog'), { keepCauseBridge }).join(',') || 'none')
     })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
@@ -1707,7 +1721,7 @@ app.whenReady().then(() => {
     toggleRecording
   })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
-  registerConfigIpc(ipc, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
+  registerConfigIpc(ipc, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore, openOperatorId: () => projectRuntime.current()?.operatorId ?? null })
   registerScopeIpc(ipc, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
