@@ -66,7 +66,7 @@ AI 擷取把每段已授權的對話原樣存成 `<專案>/agent-transcripts/<ag
 ## 需求
 
 - **FR-001** 預設不帶。只有操作者在一份匯出的預覽裡選入並核准的 session 才會出去。沒有全域設定。
-- **FR-002** 預覽與匯出出自同一個函式（`prepareRawTranscripts`），讀同一個快照前綴、套同一份政策。匯出時重算一次，與核准列的 `files` 逐欄比較（canonical JSON）；不同就整份匯出失敗（`raw-transcripts-changed`），不會出去一份與預覽不同的檔。
+- **FR-002** 預覽與匯出出自同一個函式（`prepareRawTranscripts`），讀同一個快照前綴、套同一份政策。匯出時重算一次，與核准列的 `files` 逐欄比較（canonical JSON）；不同就整份匯出失敗（`raw-transcripts-changed`），不會出去一份與預覽不同的檔。核准列記下的遮罩政策版本（`policyVersion`）與匯出時的不同，代表內建遮罩規則在核准後改了：整份匯出失敗（`raw-transcripts-policy-changed`），介面說明遮罩規則變了、需要重新核准。
 - **FR-003** 核准時，主行程用操作者送來的 `{path, sha256}` 重算；摘要與重算不同時拒絕（`raw-transcripts-changed`）。操作者沒看過的位元組不能被核准。
 - **FR-004** D3：有被扣下的列的 session 不能被選入。
 - **FR-005** 核准列只能由 app 內的程式寫：`system` 列對 API、外掛憑證與 spool 一律拒絕（`external-event-policy.ts`；登記表 `system:raw_transcripts_approved` 的 writers 是 `in-process`）。匯出時只用這次 app 行程在核准時記下的列 id；直接塞進資料庫的列不會被用到。

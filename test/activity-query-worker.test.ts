@@ -96,7 +96,8 @@ requires('better-sqlite3').describe('Activity reads in the query worker', () => 
   it('answers a read it cannot make with a failure, not an empty page', async () => {
     const request: ActivityRequest = { projectId: 'project', parsed: parsed(''), limit: 10, cursor: 'not-a-cursor' }
     expect(() => queryActivityPage(request)).toThrow()
-    expect(await ask(ACTIVITY_PAGE, request)).toEqual({ ok: false, error: 'failed' })
+    // The refusal the reader acts on comes through as it is (query-protocol READ_MESSAGES).
+    expect(await ask(ACTIVITY_PAGE, request)).toEqual({ ok: false, error: 'failed', message: 'Invalid Activity cursor or changed query/project' })
     expect(await service.query({ ...ACTIVITY_PAGE, generation: 1, params: null as never, minSeq: 0 })).toEqual({ ok: false, error: 'bad-request' })
   })
 })

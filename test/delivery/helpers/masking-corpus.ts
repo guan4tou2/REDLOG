@@ -1,0 +1,213 @@
+// The golden masking corpus: terminal text that holds a credential, the exact
+// text the delivery mask must turn it into, and the substrings that must not
+// survive anywhere the mask feeds. Plus a negative set: text that holds no
+// credential and must leave exactly as it came.
+//
+// Every value is synthetic. Addresses are RFC 5737, names are `.test` and
+// `.example`, and every credential is assembled from fragments at run time, so
+// no line of this file is a credential a scanner would read as one. Names that
+// read as secret before `=`, `:` or a quote are assembled too (`nm`), as in
+// test/delivery/redact.test.ts.
+
+export const nm = (...parts: string[]): string => parts.join('')
+const b64u = (s: string): string => Buffer.from(s, 'utf8').toString('base64url')
+const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
+
+/** The operator's mask words, as config.yaml `redaction.denylist` holds them. */
+export const MASK_WORDS = ['ExampleCorp-Internal', '機密專案甲', 'Project Falcon', 'cafe\u0301-host'] as const
+
+const PW = nm('pass', 'word')
+const AUTH = nm('Author', 'ization')
+
+export const JWT = [
+  b64u('{"alg":"HS256","typ":"JWT"}'),
+  b64u('{"sub":"svc-demo","iat":1700000000,"aud":"app.example.test"}'),
+  nm('Qx7vT2mZp9LkR4sW8nB1', 'cY6dF3hJ5gA0eU_oI-tEy2w')
+].join('.')
+const LM = nm('aad3b435b51404ee', 'aad3b435b51404ee')
+const NT = nm('c0ffee00deadbeef', '1234567890abcdef')
+const NTLMV2_TAIL = nm('::EXAMPLE:1122334455667788:', 'ab'.repeat(16), ':0101000000000000', 'cd'.repeat(40))
+const AKID = nm('AK', 'IA', 'Z7Q3EXAMPLE4N2KD')
+const ASK = nm('q8Vb2', 'Lr5Nw0', 'Xt3Kz7Pm1Hy9Dj4Fs6', 'Ga2Ce8Ru')
+const STS = nm('IQoJb3JpZ2luX2VjE', 'Aaexamplesessiontoken0123456789')
+const BEARER = nm('sv-bear', 'er-0123456789abcdef')
+const CLEAR = nm('Winter', '2026!')
+const BASIC = b64(nm('svc-demo:', 'Winter2026!'))
+const CURL_PW = nm('Winter', '2026!x')
+const SESS = nm('sv', 'sess0123456789')
+const SID = nm('sv', 'sid0123456789')
+const FOLD = nm('sv-fold', '-0123456789abcdef')
+const JSON_PW = nm('Spr', 'ing2026-x9')
+const API_KEY = nm('sv-api', '-0123456789abcdef')
+const KEY_LINES = [
+  nm('b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAE', 'bm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW'),
+  nm('QyNTUxOQAAACBSyntheticKeyMaterialFor', 'RedLogGoldenCorpus0000000000AAAAAJ'),
+  nm('syntheticSecondLineOfKeyMaterial01', '23456789abcdefghijklmnopqrstuv==')
+]
+const PRIV = nm('PRIVATE', ' KEY-----')
+export const OPENSSH_KEY = [`-----BEGIN OPENSSH ${PRIV}`, ...KEY_LINES, `-----END OPENSSH ${PRIV}`].join('\n')
+const RSA_LINES = [nm('MIIEowIBAAKCAQEAsynthetic', 'RSAkeyline000000000000000000000000000000'), nm('syntheticRSAkeyline1111', '111111111111111111111111111111111111111111')]
+const RSA_KEY = [`-----BEGIN RSA ${PRIV}`, ...RSA_LINES, `-----END RSA ${PRIV}`].join('\r\n')
+
+export interface MaskCase {
+  id: string
+  /** The terminal text, as a shell row's stdout holds it. */
+  input: string
+  /** The stdout the delivery mask returns, exactly. */
+  expected: string
+  /** Substrings that must not be in any output surface. */
+  secrets: readonly string[]
+}
+
+export const MUST_MASK: readonly MaskCase[] = [
+  // JWTs: bare, in prose, in a cookie, a JSON body, a query string, and inside
+  // a URL-encoded redirect target.
+  { id: 'jwt-bare', input: JWT, expected: '[REDACTED:token]', secrets: [JWT] },
+  { id: 'jwt-prose', input: `token ok ${JWT} done`, expected: 'token ok [REDACTED:token] done', secrets: [JWT] },
+  { id: 'jwt-cookie', input: `Cookie: session=${JWT}; theme=dark`, expected: 'Cookie: [REDACTED:cookie]', secrets: [JWT] },
+  { id: 'jwt-json', input: JSON.stringify({ [nm('access', '_token')]: JWT, ok: true }), expected: `{"${nm('access', '_token')}":"[REDACTED:named]","ok":true}`, secrets: [JWT] },
+  { id: 'jwt-query', input: `GET /cb?${nm('id', '_token')}=${JWT}&state=xyz HTTP/1.1`, expected: `GET /cb?${nm('id', '_token')}=[REDACTED:named] HTTP/1.1`, secrets: [JWT] },
+  {
+    id: 'jwt-url-encoded', input: `next=${encodeURIComponent(`https://app.example.test/cb?t=${JWT}`)}`,
+    expected: 'next=https%3A%2F%2Fapp.example.test%2Fcb%3Ft%3D[REDACTED:token]', secrets: [JWT]
+  },
+  // A JWT cut by a line break: real, JSON-escaped, and with the next line indented.
+  { id: 'jwt-split-line', input: `${JWT.slice(0, 40)}\n${JWT.slice(40)}`, expected: '[REDACTED:token]', secrets: [JWT.slice(0, 36), JWT.slice(-43)] },
+  { id: 'jwt-split-escaped', input: `"t":"${JWT.slice(0, 50)}\\n${JWT.slice(50)}"`, expected: '"t":"[REDACTED:token]"', secrets: [JWT.slice(0, 36), JWT.slice(-43)] },
+  { id: 'jwt-split-quoted', input: `> ${JWT.slice(0, 40)}\n> ${JWT.slice(40)}`, expected: '> [REDACTED:token]', secrets: [JWT.slice(4, 36), JWT.slice(-43)] },
+  { id: 'jwt-split-indented', input: `token:\n  ${JWT.slice(0, 30)}\n  ${JWT.slice(30)}\nnext`, expected: 'token:\n  [REDACTED:token]\nnext', secrets: [JWT.slice(4, 30), JWT.slice(-43)] },
+  // NTLM: an LM:NT pair, a secretsdump account line, mimikatz's NTLM line,
+  // pypykatz's NT line, a user:hash line, potfile lines and a Responder
+  // NetNTLMv2 capture.
+  { id: 'ntlm-pair', input: `${LM}:${NT}`, expected: '[REDACTED:loot]', secrets: [NT] },
+  { id: 'ntlm-secretsdump', input: `EXAMPLE\\svc-demo:1104:${LM}:${NT}:::`, expected: 'EXAMPLE\\svc-demo[REDACTED:loot]', secrets: [NT] },
+  { id: 'ntlm-mimikatz', input: `\t * NTLM     : ${NT}`, expected: '\t * NTLM     : [REDACTED:hex-key]', secrets: [NT] },
+  { id: 'nt-pypykatz', input: `\t\tNT: ${NT}`, expected: '\t\tNT: [REDACTED:hex-key]', secrets: [NT] },
+  { id: 'nt-user-colon-hash', input: `svc-demo:${NT}`, expected: 'svc-demo:[REDACTED:hex-key]', secrets: [NT] },
+  { id: 'nt-hashcat-potfile', input: `${NT}:${CLEAR}\n${LM}:x`, expected: '[REDACTED:hex-key]\n[REDACTED:hex-key]', secrets: [NT, CLEAR, LM] },
+  { id: 'nt-john-pot', input: `$NT$${NT}:${CLEAR}`, expected: '$NT$[REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-indented', input: `  ${NT}:${CLEAR}`, expected: '  [REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-after-colon', input: `svc-demo:${NT}:${CLEAR}`, expected: 'svc-demo:[REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-escaped-break', input: `{"out":"cracked\\n${NT}:${CLEAR}\\nend"}`, expected: '{"out":"cracked\\n[REDACTED:hex-key]\\nend"}', secrets: [NT, CLEAR] },
+  // User names that end like a hash label are still user names (`sid` is also
+  // a secret name, which takes it first).
+  { id: 'nt-user-label-like', input: `david:${NT}\nsid:${NT}\nandroid:${NT}\nblossum:${NT}`, expected: 'david:[REDACTED:hex-key]\nsid:[REDACTED:named]\nandroid:[REDACTED:hex-key]\nblossum:[REDACTED:hex-key]', secrets: [NT] },
+  {
+    id: 'ntlmv2-responder', input: `[SMB] NTLMv2-SSP Hash     : svc-demo${NTLMV2_TAIL}`,
+    expected: '[SMB] NTLMv2-SSP Hash     : svc-demo[REDACTED:loot]', secrets: [NTLMV2_TAIL.slice(2)]
+  },
+  // SSH and PEM private keys: a whole OpenSSH key between two prompts, the
+  // same key JSON-escaped, an RSA key with CRLF line ends, a key cut before its
+  // footer, and an indented key.
+  { id: 'ssh-openssh', input: `$ cat id_ed25519\n${OPENSSH_KEY}\n$ ls`, expected: '$ cat id_ed25519\n[REDACTED:private-key]\n$ ls', secrets: KEY_LINES },
+  { id: 'ssh-openssh-json', input: JSON.stringify({ file: 'id_ed25519', content: OPENSSH_KEY }), expected: '{"file":"id_ed25519","content":"[REDACTED:private-key]"}', secrets: KEY_LINES },
+  { id: 'pem-rsa-crlf', input: `key:\r\n${RSA_KEY}\r\nend`, expected: 'key:\r\n[REDACTED:private-key]\r\nend', secrets: RSA_LINES },
+  { id: 'ssh-no-footer', input: `${OPENSSH_KEY.split('\n').slice(0, 3).join('\n')}\n[truncated]`, expected: '[REDACTED:private-key]', secrets: KEY_LINES.slice(0, 2) },
+  { id: 'ssh-indented', input: OPENSSH_KEY.split('\n').map((l) => `    ${l}`).join('\n'), expected: '    [REDACTED:private-key]', secrets: KEY_LINES },
+  // AWS: environment variables and the STS JSON the CLI prints.
+  {
+    id: 'aws-env', input: `AWS_ACCESS_KEY_ID=${AKID}\nAWS_${nm('SECRET', '_ACCESS_KEY')}=${ASK}\nAWS_${nm('SESSION', '_TOKEN')}=${STS}`,
+    expected: `AWS_ACCESS_KEY_ID=[REDACTED:named]\nAWS_${nm('SECRET', '_ACCESS_KEY')}=[REDACTED:named]\nAWS_${nm('SESSION', '_TOKEN')}=[REDACTED:named]`, secrets: [AKID, ASK, STS]
+  },
+  {
+    id: 'aws-sts-json', input: JSON.stringify({ AccessKeyId: AKID, [nm('Secret', 'AccessKey')]: ASK, [nm('Session', 'Token')]: STS }, null, 2),
+    expected: `{\n  "AccessKeyId": "[REDACTED:named]",\n  "${nm('Secret', 'AccessKey')}": "[REDACTED:named]",\n  "${nm('Session', 'Token')}": "[REDACTED:named]"\n}`, secrets: [AKID, ASK, STS]
+  },
+  {
+    id: 'aws-credentials-file', input: `[default]\naws_access_key_id = ${AKID}\naws_${nm('secret', '_access_key')} = ${ASK}\naws_${nm('session', '_token')} = ${STS}\n`,
+    expected: `[default]\naws_access_key_id = [REDACTED:named]\naws_${nm('secret', '_access_key')} = [REDACTED:named]\naws_${nm('session', '_token')} = [REDACTED:named]\n`, secrets: [AKID, ASK, STS]
+  },
+  { id: 'aws-key-id-prose', input: `found ${AKID} in .env`, expected: 'found [REDACTED:loot] in .env', secrets: [AKID] },
+  // Bearer and Basic headers, in either case, in a JSON header map, after a
+  // proxy prefix, and a curl -u.
+  { id: 'bearer-header', input: `${AUTH}: Bearer ${BEARER}`, expected: `${AUTH}: [REDACTED:header]`, secrets: [BEARER] },
+  { id: 'bearer-lower', input: `${AUTH.toLowerCase()}: bearer ${BEARER}`, expected: `${AUTH.toLowerCase()}: [REDACTED:header]`, secrets: [BEARER] },
+  { id: 'bearer-json-headers', input: JSON.stringify({ headers: { [AUTH]: `Bearer ${BEARER}` } }), expected: `{"headers":{"${AUTH}":"[REDACTED:header]"}}`, secrets: [BEARER] },
+  { id: 'basic-header', input: `${AUTH}: Basic ${BASIC}`, expected: '[REDACTED:loot]', secrets: [BASIC] },
+  { id: 'basic-proxy', input: `Proxy-${AUTH}: Basic ${BASIC}`, expected: 'Proxy-[REDACTED:loot]', secrets: [BASIC] },
+  { id: 'basic-curl-u', input: `curl -u svc-demo:${CURL_PW} https://app.example.test/`, expected: 'curl -u svc-demo:[REDACTED:password-flag] https://app.example.test/', secrets: [CURL_PW] },
+  { id: 'x-api-key', input: `X-Api-Key: ${API_KEY}`, expected: 'X-Api-Key: [REDACTED:header]', secrets: [API_KEY] },
+  // Cookies.
+  { id: 'cookie-header', input: `Cookie: PHPSESSID=${SESS}; theme=dark`, expected: 'Cookie: [REDACTED:cookie]', secrets: [SESS] },
+  { id: 'cookie-multiline', input: `Cookie: a=1; ${nm('sess', 'ion')}=${SESS}\nUser-Agent: x`, expected: 'Cookie: [REDACTED:cookie]\nUser-Agent: x', secrets: [SESS] },
+  { id: 'set-cookie', input: `Set-Cookie: sid=${SID}; Path=/; HttpOnly`, expected: 'Set-Cookie: [REDACTED:cookie]', secrets: [SID] },
+  // Split over lines: a curl command continued with backslashes, and a
+  // pretty-printed JSON pair whose value is on the next line.
+  {
+    id: 'split-curl-continuation', input: `curl https://app.example.test/api \\\n  -H '${AUTH}: Bearer ${FOLD}' \\\n  -d x=1`,
+    expected: `curl https://app.example.test/api \\\n  -H '${AUTH}: [REDACTED:header]' \\\n  -d x=1`, secrets: [FOLD]
+  },
+  {
+    id: 'split-json-pair', input: `{\n  "user": "svc-demo",\n  "${PW}":\n    "${JSON_PW}"\n}`,
+    expected: `{\n  "user": "svc-demo",\n  "${PW}":\n    "[REDACTED:named]"\n}`, secrets: [JSON_PW]
+  },
+  // Mask words from config: exact, CJK, with a space, inside a host name,
+  // JSON-escaped twice, and the decomposed form the list holds.
+  { id: 'word-exact', input: 'host ExampleCorp-Internal.example.test', expected: 'host [REDACTED:denylist].example.test', secrets: ['ExampleCorp-Internal'] },
+  { id: 'word-cjk', input: '專案：機密專案甲 已完成', expected: '專案：[REDACTED:denylist] 已完成', secrets: ['機密專案甲'] },
+  { id: 'word-space', input: 'codename Project Falcon', expected: 'codename [REDACTED:denylist]', secrets: ['Project Falcon'] },
+  { id: 'word-in-url', input: 'https://ExampleCorp-Internal.example.test/login', expected: 'https://[REDACTED:denylist].example.test/login', secrets: ['ExampleCorp-Internal'] },
+  {
+    id: 'word-json-twice', input: JSON.stringify(JSON.stringify({ c: 'ExampleCorp-Internal' })),
+    expected: JSON.stringify(JSON.stringify({ c: '[REDACTED:denylist]' })), secrets: ['ExampleCorp-Internal']
+  },
+  { id: 'word-decomposed', input: 'cafe\u0301-host up', expected: '[REDACTED:denylist] up', secrets: ['cafe\u0301-host'] },
+  { id: 'word-composed', input: 'caf\u00e9-host up', expected: '[REDACTED:denylist] up', secrets: ['caf\u00e9-host'] },
+  { id: 'word-json-u-escape', input: '{"n":"\\u6a5f\\u5bc6\\u5c08\\u6848\\u7532"}', expected: '{"n":"[REDACTED:denylist]"}', secrets: ['\\u6a5f\\u5bc6\\u5c08\\u6848\\u7532'] },
+  { id: 'word-json-u-escape-upper', input: '"\\u6A5F\\u5BC6\\u5C08\\u6848\\u7532"', expected: '"[REDACTED:denylist]"', secrets: ['\\u6A5F\\u5BC6'] },
+  { id: 'word-url-encoded', input: 'GET /search?q=Project%20Falcon&x=1 and Project+Falcon', expected: 'GET /search?q=[REDACTED:denylist]&x=1 and [REDACTED:denylist]', secrets: ['Project%20Falcon', 'Project+Falcon'] },
+  { id: 'word-url-encoded-twice', input: `next=${encodeURIComponent(`/s?q=${encodeURIComponent('Project Falcon')}`)}`, expected: `next=${encodeURIComponent('/s?q=')}[REDACTED:denylist]`, secrets: [encodeURIComponent(encodeURIComponent('Project Falcon'))] },
+  { id: 'word-url-encoded-cjk', input: `q=${encodeURIComponent('機密專案甲')}&lang=zh`, expected: 'q=[REDACTED:denylist]&lang=zh', secrets: [encodeURIComponent('機密專案甲')] },
+  // In raw text a backslash and `n` are two characters of the value (a
+  // DOMAIN\\user in a cookie), not a line end: the whole value goes.
+  { id: 'cookie-raw-backslash-n', input: `Cookie: dom=CORP\\nancy; sid=${SESS}`, expected: 'Cookie: [REDACTED:cookie]', secrets: [SESS] },
+  // A header in an escaped HTTP message (nuclei's `request`): the value ends
+  // at the escaped line break, and the next header stays.
+  {
+    id: 'cookie-escaped-crlf', input: `{"request":"GET / HTTP/1.1\\r\\nCookie: sid=${SESS}\\r\\nAccept: */*\\r\\n\\r\\n","ip":"203.0.113.30"}`,
+    expected: '{"request":"GET / HTTP/1.1\\r\\nCookie: [REDACTED:cookie]\\r\\nAccept: */*\\r\\n\\r\\n","ip":"203.0.113.30"}', secrets: [SESS]
+  }
+]
+
+/** Text that holds no credential. Each must leave unchanged. */
+export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
+  { id: 'git-sha', input: 'commit 3f9c2a1b7d4e8f6a0b5c9d2e1f7a3b8c4d6e0f12 (HEAD -> main)' },
+  { id: 'file-sha256', input: 'sha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  report.pdf' },
+  { id: 'md5sum', input: 'd41d8cd98f00b204e9800998ecf8427e  empty.bin' },
+  { id: 'uuid', input: 'request-id: 4f6c1b2e-9a7d-4c3b-8e21-5d0f9a6b7c11' },
+  { id: 'sort-key', input: 'sort_key=created_at&order=desc&page=2' },
+  { id: 'invalid-token-prose', input: 'error: invalid token provided' },
+  { id: 'authorization-prose', input: `HTTP/1.1 401 ${AUTH} Required` },
+  { id: 'cookie-prose', input: 'See the cookie policy at https://example.com/cookies' },
+  { id: 'password-policy', input: `Minimum ${PW} length: 14` },
+  { id: 'ssh-public-key', input: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHq3jX9vY2mP4kR7sT1wN8bL5cF0dG6hJ2aE9uI3oQ7z ops@example.test' },
+  { id: 'certificate', input: '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUSynthetic0000000000000000000wCgYIKoZIzj0EAwIw\n-----END CERTIFICATE-----' },
+  { id: 'nmap-port-line', input: '443/tcp  open  ssl/http  nginx 1.24.0' },
+  { id: 'plain-url', input: 'GET https://app.example.test/api/v1/users?id=42&sort=name' },
+  { id: 'address-list', input: 'hosts: 192.0.2.10, 198.51.100.7, 203.0.113.99' },
+  { id: 'bearer-realm', input: 'WWW-Authenticate: Bearer realm="api"' },
+  { id: 'any-key', input: 'Press any key to continue' },
+  { id: 'hex-colour', input: 'background: #ffcc00; id=0x1f' },
+  { id: 'tokenizer', input: 'tokenizer=wordpiece vocab=30522' },
+  { id: 'author', input: 'author: svc-demo' },
+  { id: 'tests-passed', input: 'Tests passed: 120, failed: 0' },
+  { id: 'word-other-host', input: 'host examplecorp.example.test is up' },
+  // A mask word matches in the case it was written (Settings says so).
+  { id: 'word-other-case', input: 'host examplecorp-internal.example.test' },
+  // A 32-hex file hash after a hash label, a longer digest after a colon, a
+  // hex run with no colon or key word, and a comparison.
+  { id: 'md5-labelled', input: 'md5:d41d8cd98f00b204e9800998ecf8427e' },
+  { id: 'sha256-digest', input: 'image sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' },
+  { id: 'hex-in-prose', input: 'object 0123456789abcdef0123456789abcdef was cached' },
+  { id: 'hash-list', input: 'd41d8cd98f00b204e9800998ecf8427e: /etc/passwd\n0cc175b9c0f1b6a831c399e269772661: /etc/hosts' },
+  { id: 'request-id-status', input: 'request 4f6c1b2e9a7d4c3b8e215d0f9a6b7c11: 200 OK' },
+  { id: 'comparison', input: `if user == "${PW}-reset" then` },
+  // A whole JWT is not joined to the word that starts the next line.
+  { id: 'jwt-then-word', input: `${nm('eyJhbGciOiJub25lIn0', '.eyJzdWIiOiJ4In0.')}\nNext` }
+]
+
+/** The forms of a secret a surface could carry it in. */
+export function secretForms(secret: string): string[] {
+  const json = JSON.stringify(secret).slice(1, -1)
+  return [...new Set([secret, json, JSON.stringify(json).slice(1, -1)])]
+}

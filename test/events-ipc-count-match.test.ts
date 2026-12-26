@@ -11,7 +11,7 @@ import { registerEventsIpc } from '../src/main/ipc/events'
 import type { IpcContext } from '../src/main/ipc/types'
 import type { ProjectMeta } from '../src/core/project-manager'
 import { insertFixtureRow, seedTimelineFixture, type TimelineFixture } from './helpers/timeline-query-fixture'
-import { directActivityRead } from './helpers/direct-activity-read'
+import { directWorkerRead } from './helpers/direct-worker-read'
 
 type Handler = (_event: unknown, input?: unknown) => unknown
 
@@ -33,7 +33,7 @@ describe('events:count and events:matchIds', () => {
     active = { id: 'eng-1', name: 'Test', path: dir, createdAt: 1, lastOpened: 1 }
     handlers = new Map()
     const ipcMain = { handle: (name: string, fn: Handler) => { handlers.set(name, fn) } }
-    const ctx = { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null, readActivity: directActivityRead } as unknown as IpcContext
+    const ctx = { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null, readQuery: directWorkerRead } as unknown as IpcContext
     registerEventsIpc(ipcMain as never, ctx)
     fx = seedTimelineFixture({ total: 60, newestShell: 10 })
   })
@@ -69,13 +69,13 @@ describe('events:count and events:matchIds', () => {
     expect(handlers.get('events:count')?.({}, sent)).toBe(inScope)
   })
 
-  it('never widens direct, paged or parsed reads to the renderer-supplied scope', () => {
+  it('never widens direct, paged or parsed reads to the renderer-supplied scope', async () => {
     const parsed = parseQuery('nmap'); if (!parsed.ok) throw new Error('fixture')
     const forged = { inScopeOnly: true, scope: { targets: ['*'], excludeTargets: [] }, limit: 1000 }
     for (const name of ['events:query', 'events:queryPage', 'events:runQuery']) {
       const request = name === 'events:runQuery'
         ? { parsed: parsed.parsed, filter: forged, limit: 1000 } : forged
-      const result = handlers.get(name)?.({}, request) as Array<{ targetId: string | null }> | { items: Array<{ targetId: string | null }> }
+      const result = await handlers.get(name)?.({}, request) as Array<{ targetId: string | null }> | { items: Array<{ targetId: string | null }> }
       const rows = Array.isArray(result) ? result : result.items
       expect(rows.some(row => row.targetId === '10.0.0.5'), name).toBe(true)
       expect(rows.every(row => row.targetId === null || row.targetId === '10.0.0.5'), name).toBe(true)
