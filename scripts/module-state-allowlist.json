@@ -1577,6 +1577,10 @@
     "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
       "class": "constant",
       "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/event-source.ts#EVENT_SOURCES": {
+      "class": "constant",
+      "reason": "The Feed source chips (UI v2), fixed at declaration; nothing mutates it."
     }
   }
 }

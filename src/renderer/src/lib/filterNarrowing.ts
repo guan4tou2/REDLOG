@@ -7,6 +7,6 @@ import type { EventFilter } from '../../../core/db/event-queries'
  *  list owes its emptiness to the conditions only when this is true. */
 export function narrowsEvents(filter: EventFilter | undefined): boolean {
   if (!filter) return false
-  return !!(filter.targetId || filter.agentType || filter.since != null || filter.before != null
+  return !!(filter.targetId || filter.agentType || filter.source !== undefined || filter.since != null || filter.before != null
     || filter.inScopeOnly || filter.tier === 'chained' || filter.cleanupTodo === true)
 }
