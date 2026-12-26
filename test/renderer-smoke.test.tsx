@@ -17,7 +17,7 @@ import OverlayApp from '../src/renderer/src/OverlayApp'
 import TimelinePanel from '../src/renderer/src/components/Timeline'
 import Settings from '../src/renderer/src/components/Settings'
 import ProjectPicker from '../src/renderer/src/components/ProjectPicker'
-import Sidebar from '../src/renderer/src/components/Sidebar'
+import { ViewTabs } from '../src/renderer/src/components/shell/ViewNav'
 import StatusBar from '../src/renderer/src/components/StatusBar'
 import IPStatusCard from '../src/renderer/src/components/IPStatusCard'
 import { TargetView } from '../src/renderer/src/components/TargetView'
@@ -262,7 +262,7 @@ describe('renderer views render without throwing', () => {
     ['Timeline', () => <TimelinePanel />],
     ['Settings', () => <Settings />],
     ['ProjectPicker', () => <ProjectPicker onProjectOpen={() => {}} />],
-    ['Sidebar', () => <Sidebar active="dashboard" onNavigate={() => {}} />],
+    ['ViewTabs', () => <ViewTabs view="search" projectId="p1" onNavigate={() => {}} />],
     ['StatusBar', () => <StatusBar />],
     ['IPStatusCard', () => <IPStatusCard />],
     ['TargetView', () => <TargetView />],

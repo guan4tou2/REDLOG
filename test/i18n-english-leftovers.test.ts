@@ -37,6 +37,8 @@ const SAME_IN_BOTH = new Set([
   'upstreamChain.caidoHost', 'upstreamChain.caidoPort',
   // #15: an AI session tab is its source, time and id, all filled in.
   'workspace.sessionTab',
+  // UI v2 Inspector position: two numbers and a slash, a format rather than a word.
+  'shell.inspectorPosition',
   // C2.1: a tool name.
   'environmentScan.item.tmux'
 ])

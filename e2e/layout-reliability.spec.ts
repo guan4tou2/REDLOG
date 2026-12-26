@@ -167,8 +167,7 @@ test('four workspaces remain usable across native size, zoom and language change
       await fit(800, 600, 2)
       // The marker left the title bar (B5). Its ⌘⇧M is an OS-level shortcut a
       // page key press does not reach, so this opens it from the palette.
-      await page.locator('nav [aria-current="page"]').focus()
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+      await page.getByTestId('omnibar').click()
       await page.locator('[data-command-id="action:marker"]').click()
       // The mark action is one row in the page, not a dialog: its input and
       // the options control stay on screen, and Escape closes it.
@@ -181,7 +180,9 @@ test('four workspaces remain usable across native size, zoom and language change
       await expect(marker).toBeHidden()
 
       await fit(1280, 800, 1)
-      await page.getByTitle(strings['app.closeProject'], { exact: true }).click()
+      // UI v2 §10.3: the project name opens a menu; closing is its item.
+      await page.getByTestId('titlebar-leave-project').click()
+      await page.getByTestId('project-menu-close').click()
       await page.getByTestId('confirm-actions').getByRole('button').last().click()
       await page.locator('[data-project-actions]').first().click()
       await page.getByRole('menuitem', { name: strings['project.delete'], exact: true }).click()

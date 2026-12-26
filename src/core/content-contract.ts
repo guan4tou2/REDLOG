@@ -200,13 +200,20 @@ export function commandOutputState(data: Record<string, unknown>, hasInlineText 
 }
 
 /** The same question for an HTTP response body, as the transcript asks it:
- *  a preview on the event is `inline`, a stored body (inline object or ref) is
- *  `saved` and opens in the HTTP detail, a declared length of 0 is `empty`, and
- *  only the rest is `not-captured`. */
-export type ResponseBodyState = 'inline' | 'saved' | 'empty' | 'not-captured'
+ *  a preview on the event is `inline`, a body the capture limits skipped is
+ *  `skipped` (C3.2: its type and size are on the event, its bytes are not), a
+ *  stored body (inline object or ref) is `saved` and opens in the HTTP detail,
+ *  a declared length of 0 is `empty`, and only the rest is `not-captured`. */
+export type ResponseBodyState = 'inline' | 'skipped' | 'saved' | 'empty' | 'not-captured'
+
+/** Whether a body object is the capture limits' marker for a body not kept. */
+export function bodySkipped(body: unknown): boolean {
+  return !!body && typeof body === 'object' && (body as { skipped?: unknown }).skipped === 'binary-type'
+}
 
 export function responseBodyState(data: Record<string, unknown>): ResponseBodyState {
   if (typeof data.response_preview === 'string' && data.response_preview.length > 0) return 'inline'
+  if (bodySkipped(data.response_body)) return 'skipped'
   if (data.response_body_ref || data.response_body) return 'saved'
   return data.content_length === 0 ? 'empty' : 'not-captured'
 }

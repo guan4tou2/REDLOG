@@ -33,7 +33,7 @@ import { MARKER_TEXT_FIELDS } from './marker-text'
 import { extractBodyToSidecar, extractTextToSidecar } from './http-body-store'
 import { linkHttpBodyEvent } from './http-body-index'
 import { noteDbError, notePipelineWarning } from './capture-health'
-import { DERIVED, currentEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
+import { DERIVED, currentEntrance, isInProcessEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
 import { terminalIdentity } from './ingest/terminal'
 import { fieldNumber, fieldText } from './ingest/field-text'
 
@@ -349,7 +349,7 @@ export function ingest(input: IngestInput): IngestResult {
     const believed = claimed !== undefined && claimed !== 'none' && (input.derived || input.inheritsVia || claimed === 'operator-selected')
     targetVia = believed ? claimed : 'explicit'
   }
-  const plan = input.derived ? emptyPlan() : enrich(agentType, data, targetId)
+  const plan = input.derived ? emptyPlan() : enrich(agentType, data, targetId, entrance)
   if (plan.targetId && !targetId) { targetId = plan.targetId; targetVia = 'extracted' }
   // 2b. A background job's late output has no command text to read a target
   //     from, and must not get one by reading its bytes. The command it belongs
@@ -664,7 +664,7 @@ function emptyPlan(): Plan {
 
 /** Everything that reads the producer's fields and decides what else this
  *  row implies. Mutates `data` only to add stamps (tags, detectedTarget, io). */
-function enrich(agentType: string, data: Record<string, unknown>, targetId: string | undefined): Plan {
+function enrich(agentType: string, data: Record<string, unknown>, targetId: string | undefined, entrance: IngestEntrance): Plan {
   const plan = emptyPlan()
 
   // A `command` that is not a scalar is not a command (./ingest/field-text.ts).
@@ -789,7 +789,10 @@ function enrich(agentType: string, data: Record<string, unknown>, targetId: stri
       plan.lootValues = plan.pendingLootMatches.map((m) => m.value).filter((v) => v && v.length >= 6)
     } else if (data.subtype === 'session_start' || data.subtype === 'session_end') {
       sessionTail.delete(tid)
-      if (data.source === 'builtin-terminal') castOffsetAtStart.delete(tid)
+      // Only the built-in terminal's own row ends a pane's open command (#328):
+      // `source` and `terminalId` are the producer's word, and one sent
+      // through the API or the spool would let a later end bracket earlier bytes.
+      if (data.source === 'builtin-terminal' && isInProcessEntrance(entrance)) castOffsetAtStart.delete(tid)
     }
   }
 

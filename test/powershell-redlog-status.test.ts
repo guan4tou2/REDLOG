@@ -277,16 +277,23 @@ pwsh.describe.each(shells)('%s says once per reason that a command was not recor
     expect(reasons(out), out).toEqual(['no-project', 'unreachable', 'no-project', 'no-project'])
   }, 60_000)
 
+  // Since the outbox (#25), a prompt waits 5 ms for its command's events and a
+  // later answer is said at the next prompt. With commands piped in, the shell
+  // can reach its last prompt before a slow sender has answered (a loaded CI
+  // runner, #332), and nothing is said at all. REDLOG_OUTBOX_SYNC=1 makes each
+  // prompt wait for its own events, so the line is said where the cases count it.
   pwsh.it('RedLog closed and no project: one line, however many commands', async () => {
     home = makeHome({ identity: false })
-    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], {})
+    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], { REDLOG_OUTBOX_SYNC: '1' })
     const said = out.split(/\r?\n/).filter((l) => l.includes('RedLog is not reachable; this terminal is not being recorded'))
     expect(said, out).toHaveLength(1)
   }, 60_000)
 
   pwsh.it('RedLog closed with a project: the events are spooled and nothing is said', async () => {
     home = makeHome({})
-    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], {})
+    // Synchronous too: without it, "nothing is said" also holds when the
+    // sender has not answered yet.
+    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], { REDLOG_OUTBOX_SYNC: '1' })
     expect(out).not.toContain('not being recorded')
     const pending = path.join(home, '.redlog', 'pending')
     expect(fs.existsSync(pending) && fs.readdirSync(pending).some((f) => f.endsWith('.json'))).toBe(true)

@@ -247,7 +247,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByRole('button',{name:/Back to Activity/}).click()
     // Root workspaces own their real secondary routes; no duplicate Sidebar
     // entries or query shortcuts masquerade as the removed primary pages.
-    await expect(page.locator('nav').first().locator('[data-view-btn]')).toHaveCount(8)
+    await expect(page.getByTestId('view-nav').first().locator('[data-view-btn]')).toHaveCount(3)
     await openView(page,'scope')
     await expect(page.getByRole('tab',{name:/^Scope observations/})).toHaveAttribute('aria-selected','true')
     await openView(page,'search')
@@ -261,7 +261,8 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await win.evaluate(w=>w.webContents.setZoomFactor(1.5))
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
     await expect(page.getByRole('tab',{name:'AI conversations',exact:true})).toBeInViewport()
-    await expect.poll(()=>page.locator('nav').first().evaluate(el=>Math.round(parseFloat(getComputedStyle(el).width)))).toBe(48)
+    // UI v2: narrow, the three views move to the context row (no sidebar rail).
+    await expect(page.getByTestId('context-row').getByTestId('view-nav')).toBeVisible()
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
     const capture=await win.evaluate(async w=>(await w.capturePage()).toPNG().toString('base64'))
     writeFileSync(testInfo.outputPath('workspace-narrow-150.png'),Buffer.from(capture,'base64'))
