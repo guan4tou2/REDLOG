@@ -419,8 +419,11 @@ test.describe('packaged app', () => {
         const r = await page.evaluate(async () => window.redlog.bundleView.pickAndImport()) as { ok: boolean; id?: string; category?: string }
         expect(r.ok, `import failed: ${JSON.stringify(r)}`).toBe(true)
         expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(r.category)
-        expect(readdirSync(join(home, 'userdata', 'views'))).toEqual([r.id])
-        expect(existsSync(join(home, 'userdata', 'views', r.id!, 'view-complete.json'))).toBe(true)
+        // Under REDLOG_E2E the app moves userData into HOME (src/main/index.ts):
+        // ask it where it is rather than assume --user-data-dir.
+        const views = join(await app.evaluate(({ app }) => app.getPath('userData')), 'views')
+        expect(readdirSync(views)).toEqual([r.id])
+        expect(existsSync(join(views, r.id!, 'view-complete.json'))).toBe(true)
       })
 
       await app.close()
