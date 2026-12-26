@@ -195,32 +195,6 @@ _redlog_terminal_wanted() {
   _redlog_wanted=${_redlog_wanted%"${_redlog_wanted##*[![:space:]]}"}
 }
 
-# --- Resolve reachable host ---
-# Both probes are bounded by --max-time, not only by --connect-timeout. A
-# connect timeout expires when nothing *accepts*; a process that accepts the
-# socket and then never answers — RedLog mid-crash, a port inherited by
-# something else, an SSH forward whose far end is gone — satisfies the connect
-# and then waits forever. This runs from preexec on the operator's prompt, so
-# "forever" means the engagement's shell is wedged by its own logger. Bounded,
-# the worst case is 127.0.0.1 and the gateway in turn, once per shell:
-# _REDLOG_HOST is exported after the first resolve.
-_redlog_resolve_host() {
-  local port="$1"
-  if curl --noproxy '*' -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
-    echo "127.0.0.1"
-    return
-  fi
-  if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
-    local gw
-    gw=$(ip route show default 2>/dev/null | awk '{print $3; exit}')
-    if [[ -n "$gw" ]] && curl --noproxy '*' -sf --connect-timeout 1 --max-time 2 "http://${gw}:${port}/api/health" >/dev/null 2>&1; then
-      echo "$gw"
-      return
-    fi
-  fi
-  echo "127.0.0.1"
-}
-
 # The correlation key for one command. `command_start`, every `command_output`
 # chunk and `command_end` carry it, and it is the ONLY thing that says which
 # command a chunk belongs to — never a marker in the bytes, which the command's
@@ -1260,18 +1234,12 @@ _redlog_send_event() {
     _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
     _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
     _redlog_text=""
-    if [[ -z "${_REDLOG_HOST:-}" ]]; then
-      # Outside WSL the answer is 127.0.0.1 whatever the probe says, so the
-      # probe — a curl, and the subshell around it — is only paid where there
-      # is a gateway to choose between. Each is a process, and under Git Bash
-      # starting one costs hundreds of milliseconds on the operator's prompt.
-      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
-        _REDLOG_HOST=$(_redlog_resolve_host "$port")
-      else
-        _REDLOG_HOST=127.0.0.1
-      fi
-      export _REDLOG_HOST
-    fi
+    # RedLog's API binds 127.0.0.1 and refuses any other Host (#284), so that
+    # is where the token goes, whatever an inherited _REDLOG_HOST says. Under
+    # WSL that means mirrored networking or a forward to 127.0.0.1; the
+    # WSL2 gateway is never RedLog (#302).
+    _REDLOG_HOST=127.0.0.1
+    export _REDLOG_HOST
   fi
 
   # Where the spool lives when nothing resolved it. Under WSL the directory
@@ -1797,10 +1765,7 @@ _redlog_status() {
     _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
     _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
     _redlog_text=""
-    host=${_REDLOG_HOST:-}
-    if [[ -z "$host" ]]; then
-      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then host=$(_redlog_resolve_host "$port"); else host=127.0.0.1; fi
-    fi
+    host=127.0.0.1
     if body=$(_redlog_status_get "http://${host}:${port}/api/health"); then
       case "$body" in
         *'"projectOpen":false'*) app=no-project ;;
@@ -1850,10 +1815,7 @@ _redlog_api_endpoint() {
   _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
   _redlog_text=""
   [[ -n "$port" && -n "$token" ]] || return 1
-  host=${_REDLOG_HOST:-}
-  if [[ -z "$host" ]]; then
-    if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then host=$(_redlog_resolve_host "$port"); else host=127.0.0.1; fi
-  fi
+  host=127.0.0.1
   _redlog_api_base="http://${host}:${port}"
   _redlog_api_token=$token
 }
