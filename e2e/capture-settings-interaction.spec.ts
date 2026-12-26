@@ -295,10 +295,7 @@ test('optional AI recovers in its source entry and requires explicit project aut
       await window.redlog.plugins.reload()
     })
     await page.reload()
-    await openView(page, 'settings')
-    const other = page.locator('[data-settings-page="agents"]')
-    await expect(other).toBeVisible()
-    await other.click()
+    await openSettingsPage(page, 'agents')
     const before = await page.evaluate(() => window.redlog.config.get())
     const row = page.getByTestId('agent-source-codex')
     // #138 S2: a disabled integration is restored on its own row, without

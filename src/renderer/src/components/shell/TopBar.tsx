@@ -23,9 +23,11 @@ import { setBarSqueeze } from '../../lib/shellStore'
 
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
-export function TopBar({ project, view, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
+export function TopBar({ project, view, settingsOpen = false, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
   project: { id: string; name: string; readOnly?: boolean }
   view: string
+  /** The Settings sheet is open over the view (UI v2 spec §3.3f). */
+  settingsOpen?: boolean
   recording: boolean | null
   exportableCount: number
   onCloseProject: () => void
@@ -113,9 +115,9 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
           <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={onOpenScopeSettings} />
         </ControlBoundary>
         <IconButton label={`${t('sidebar.settings')} ${mod},`} data-view-btn="settings"
-          aria-current={view === 'settings' ? 'page' : undefined}
+          aria-haspopup="dialog" aria-expanded={settingsOpen}
           aria-keyshortcuts={isMac ? 'Meta+,' : 'Control+,'}
-          className={`h-7 w-7 border ${view === 'settings' ? 'border-redlog-text-dim bg-redlog-elevated text-redlog-text' : 'border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text'}`}
+          className={`h-7 w-7 border ${settingsOpen ? 'border-redlog-text-dim bg-redlog-elevated text-redlog-text' : 'border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text'}`}
           onClick={() => onNavigate('settings')}>
           <SettingsIcon size={16} strokeWidth={1.5} aria-hidden />
         </IconButton>

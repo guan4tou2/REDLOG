@@ -2,18 +2,20 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Settings from '../src/renderer/src/components/Settings'
+import { _resetShellState, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// The Settings home: one line per page — the page's name, its current value
-// when that is cheap and certain, and `›`. The row and the page it opens use
-// one name (five pages had two). A value whose read failed is not shown,
-// rather than shown as 0.
+// The Settings sheet's rail (UI v2 spec §3.3f, §6.12): five numbered sections,
+// each listing its groups with the group's name and, beside it, its current
+// value when that is cheap and certain. The rail link and the group heading
+// use one name. A value whose read failed says "Unknown", never 0 or
+// "stopped" (§14).
 
-// Ten pages (#138 S2): the HUD is on `general`, the loot rules on `retention`.
+// Ten groups (#138 S2): the HUD is in `general`, the loot rules in `retention`.
 const PAGES = ['hooks', 'browser', 'agents', 'captureControl', 'scope', 'network', 'plugins', 'retention', 'general', 'about']
 const CONFIG = {
   engagement: { id: 'proj-a', name: 'A' }, operator: { id: 'op' }, overlay: {}, optionalCapture: {}, screenshot: {},
@@ -54,92 +56,73 @@ beforeEach(() => {
   }
   ;(window as unknown as { redlog: unknown }).redlog = new Proxy(known, { get: (t, prop: string) => (prop in t ? t[prop] : fallback()) })
 })
-afterEach(() => { cleanup(); localStorage.clear() })
+afterEach(() => { cleanup(); localStorage.clear(); _resetShellState() })
 
-const home = async (): Promise<HTMLElement> => {
+const sheet = async (): Promise<HTMLElement> => {
   render(<I18nProvider><Settings /></I18nProvider>)
-  return screen.findByTestId('settings-home')
+  return screen.findByTestId('settings-rail')
 }
 const row = (id: string): HTMLElement => document.querySelector(`[data-settings-page="${id}"]`) as HTMLElement
+const value = (id: string): string => screen.getByTestId(`settings-home-value-${id}`).textContent ?? ''
+const fill = (key: string, vars: Record<string, string | number>): string =>
+  Object.entries(vars).reduce((text, [k, v]) => text.replaceAll(`{{${k}}}`, String(v)), (en as Record<string, string>)[key])
 
-describe('the Settings home', () => {
-  it('keeps a search jump separate from the normal reading position', async () => {
-    await home()
-    const pane = screen.getByTestId('settings-content')
-    fireEvent.click(row('general'))
-    pane.scrollTop = 46
-    fireEvent.click(screen.getByTestId('settings-back'))
-    const search = screen.getByRole('textbox', { name: en['settings.searchSettings'] })
-    fireEvent.change(search, { target: { value: 'font size' } })
-    fireEvent.keyDown(search, { key: 'Enter' })
-    expect(pane.scrollTop).toBe(0)
-    pane.scrollTop = 243
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-    fireEvent.click(row('general'))
-    expect(pane.scrollTop).toBe(46)
+describe('the Settings rail', () => {
+  it('lists the five sections in order, each with its groups', async () => {
+    const rail = await sheet()
+    const sections = Array.from(rail.querySelectorAll('section[data-settings-section]')).map((sec) => ({
+      name: sec.getAttribute('aria-label'), rows: Array.from(sec.querySelectorAll('[data-settings-page]')).map((r) => r.getAttribute('data-settings-page'))
+    }))
+    expect(sections).toEqual([
+      { name: en['settings.section.project'], rows: ['scope', 'retention'] },
+      { name: en['settings.section.network'], rows: ['network'] },
+      { name: en['settings.section.capture'], rows: ['hooks', 'browser', 'captureControl'] },
+      { name: en['settings.section.plugins'], rows: ['agents', 'plugins'] },
+      { name: en['settings.section.machine'], rows: ['general', 'about'] }
+    ])
+    expect(rail.querySelectorAll('[data-settings-page]')).toHaveLength(PAGES.length)
+    // B7: a marker only where a group is not all of its section's kind.
+    expect(screen.getByTestId('settings-home-badge-retention').textContent).toBe(en['settings.home.badge.mixed'])
+    expect(screen.getByTestId('settings-home-badge-hooks').textContent).toBe(en['settings.home.badge.local'])
+    expect(screen.getByTestId('settings-home-badge-plugins').textContent).toBe(en['settings.home.badge.local'])
+    for (const id of ['browser', 'agents', 'captureControl', 'scope', 'network', 'general', 'about']) {
+      expect(screen.queryByTestId(`settings-home-badge-${id}`), id).toBeNull()
+    }
   })
 
-  it('expands a startup search result and gives the disclosure keyboard focus', async () => {
-    await home()
-    const search = screen.getByRole('textbox', { name: en['settings.searchSettings'] })
-    fireEvent.change(search, { target: { value: en['settings.startupGroup'] } })
-    fireEvent.click(screen.getByText(en['settings.startupGroup']).closest('button')!)
-    const summary = screen.getByText(en['settings.startupGroup'])
-    expect(summary.closest('details')?.open).toBe(true)
-    expect(document.activeElement).toBe(summary)
-  })
-
-  it('restores the detail scroll position within this settings visit', async () => {
-    await home()
-    fireEvent.click(row('general'))
-    const pane = screen.getByTestId('settings-content')
-    pane.scrollTop = 80
-    fireEvent.click(screen.getByTestId('settings-back'))
-    fireEvent.click(row('general'))
-    expect(pane.scrollTop).toBe(80)
-  })
-
-  it('moves between search and results, returns to the same match and respects composition', async () => {
-    await home()
-    const search = screen.getByRole('textbox', { name: en['settings.searchSettings'] })
-    fireEvent.change(search, { target: { value: 'font size' } })
-    const row = screen.getByText(en['settings.uiScale']).closest('button')!
-    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
-    expect(screen.queryByTestId('settings-back')).toBeNull()
-    fireEvent.keyDown(search, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(row)
-    fireEvent.keyDown(row, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(search)
-    fireEvent.keyDown(search, { key: 'Enter' })
-    expect(document.activeElement?.textContent).toBe(en['settings.uiScale'])
-    fireEvent.click(screen.getByTestId('settings-back'))
-    const result = screen.getByText(en['settings.uiScale']).closest('button')!
-    expect(document.activeElement).toBe(result)
-    expect(screen.getByDisplayValue('font size')).toBeTruthy()
-    fireEvent.keyDown(result, { key: 'Escape' })
-    expect(document.activeElement).toBe(screen.getByDisplayValue(''))
-    expect(screen.queryByTestId('settings-search-results')).toBeNull()
-  })
-
-  it('names each row exactly as the page it opens names itself', async () => {
-    // The page heading is `pageLabel.get(tab)`; the row must read the same
-    // map, not a home-only key of its own.
-    const src = readFileSync(join(__dirname, '../src/renderer/src/components/Settings.tsx'), 'utf8')
-    expect(src).toMatch(/<h2[^>]*>\{pageLabel\.get\(tab\)\}<\/h2>/)
-    await home()
+  it('names each rail link exactly as the group heading it opens', async () => {
+    await sheet()
     for (const id of PAGES) {
       const key = `settings.page${id[0].toUpperCase()}${id.slice(1)}`
       expect(screen.getByTestId(`settings-home-title-${id}`).textContent, id).toBe((en as Record<string, string>)[key])
     }
-    // Opening one shows that same string as its heading.
-    const title = screen.getByTestId('settings-home-title-retention').textContent
     fireEvent.click(row('retention'))
-    expect((await screen.findByRole('heading', { level: 2 })).textContent).toBe(title)
+    const content = screen.getByTestId('settings-content')
+    expect(content.getAttribute('data-section')).toBe('project')
+    const heading = await waitFor(() => {
+      const el = content.querySelector('[data-settings-group="retention"] [data-group-heading]')
+      if (!el) throw new Error('no heading')
+      return el
+    })
+    expect(heading.textContent).toBe(screen.getByTestId('settings-home-title-retention').textContent)
+    expect(document.activeElement).toBe(heading)
+    expect(row('retention').getAttribute('aria-current')).toBe('location')
+  })
+
+  it('shows a whole section at once and moves to another from the rail', async () => {
+    await sheet()
+    const content = screen.getByTestId('settings-content')
+    await waitFor(() => expect(content.querySelector('[data-settings-group="scope"]')).not.toBeNull())
+    expect(content.querySelector('[data-settings-group="retention"]')).not.toBeNull()
+    fireEvent.click(row('browser'))
+    expect(content.getAttribute('data-section')).toBe('capture')
+    expect(content.getAttribute('data-page')).toBe('browser')
+    for (const id of ['hooks', 'browser', 'captureControl']) expect(content.querySelector(`[data-settings-group="${id}"]`), id).not.toBeNull()
+    expect(content.querySelector('[data-settings-group="scope"]')).toBeNull()
   })
 
   it('has no subtitle, no per-row description and no action word', async () => {
-    const el = await home()
+    const el = await sheet()
     expect(el.textContent).not.toMatch(/Manage RedLog|Manage|Go to scope settings|Shell hooks and PTY/)
     for (const dict of [en, zh] as Array<Record<string, string>>) {
       const left = Object.keys(dict).filter((k) => /^settings\.home\.(subtitle|manage|view|openScope|\w+\.(desc|title))$/.test(k))
@@ -148,81 +131,112 @@ describe('the Settings home', () => {
   })
 
   it('shows the current value where it is known', async () => {
-    await home()
-    // The merged page says both of its counts: the loot rules on, the days kept.
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-retention').textContent).toBe('2 on, 30 days'))
-    await waitFor(() => expect(row('plugins').textContent).toContain('2 installed'))
-    expect(row('about').textContent).toMatch(/v\d+\.\d+\.\d+/)
-    expect(row('scope').textContent).toContain('2 targets, 1 excluded')
-    for (const id of PAGES) expect(row(id).textContent?.trim().endsWith('›'), id).toBe(true)
+    await sheet()
+    await waitFor(() => expect(value('retention')).toBe(`${fill('settings.home.value.lootRules', { n: 2 })}, ${fill('settings.home.value.days', { n: 30 })}`))
+    await waitFor(() => expect(value('plugins')).toBe(fill('settings.home.value.plugins', { n: 2 })))
+    expect(value('about')).toMatch(/v\d+\.\d+\.\d+/)
+    expect(value('scope')).toBe(fill('settings.home.scope.status', { n: 2, m: 1 }))
   })
 
   // The first thing an operator opens Settings for is a source that is not
-  // recording. The row says which one before a page is opened.
-  it('says on the row whether the shell and HTTP capture are connected', async () => {
-    await home()
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-hooks').textContent).toBe('Zsh installed'))
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture running, 127.0.0.1:6661'))
+  // recording. The rail says which one before a group is opened.
+  it('says on the rail whether the shell and HTTP capture are connected', async () => {
+    await sheet()
+    await waitFor(() => expect(value('hooks')).toBe('Zsh installed'))
+    await waitFor(() => expect(value('browser')).toBe('HTTP capture running, 127.0.0.1:6661'))
     for (const id of ['hooks', 'browser']) expect(screen.getByTestId(`settings-home-value-${id}`).className).not.toContain('text-redlog-warn')
-    expect(screen.getByTestId('settings-home-value-network').textContent).toBe('0 safe, 0 exposed IPs')
+    expect(value('network')).toBe(fill('settings.home.value.ipLists', { n: 0, m: 0 }))
     // From this project's own file: nothing switched on here.
-    expect(screen.getByTestId('settings-home-value-agents').textContent).toBe('Off in this project')
+    expect(value('agents')).toBe('Off in this project')
   })
 
   it('marks a source that is not connected or not working, and does not mark one that is only stopped', async () => {
     hooksDetect = async () => [hook('shell-zsh', 'Zsh', false), hook('mitmproxy', 'mitmproxy', true)]
     captureStatus = async () => ({ state: 'unavailable', url: null })
     const first = render(<I18nProvider><Settings /></I18nProvider>)
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-hooks').textContent).toBe('Not installed'))
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('mitmdump unavailable'))
+    await waitFor(() => expect(value('hooks')).toBe('Not installed'))
+    await waitFor(() => expect(value('browser')).toBe('mitmdump unavailable'))
     for (const id of ['hooks', 'browser']) expect(screen.getByTestId(`settings-home-value-${id}`).className).toContain('text-redlog-warn')
     first.unmount()
     captureStatus = async () => ({ state: 'stopped', url: null })
-    await home()
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture stopped'))
+    await sheet()
+    await waitFor(() => expect(value('browser')).toBe('HTTP capture stopped'))
     expect(screen.getByTestId('settings-home-value-browser').className).not.toContain('text-redlog-warn')
   })
 
-  it('shows no state, rather than "not installed" or "stopped", when the read failed', async () => {
+  it('says "Unknown", rather than "not installed" or "stopped", when a read failed', async () => {
     hooksDetect = async () => { throw new Error('ipc down') }
     captureStatus = async () => ({ state: 'something-new' })
-    await home()
-    await waitFor(() => expect((window.redlog.hooks.detect as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled())
-    await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByTestId('settings-home-value-hooks')).toBeNull()
-    expect(screen.queryByTestId('settings-home-value-browser')).toBeNull()
+    await sheet()
+    await waitFor(() => expect(value('hooks')).toBe(en['settings.home.value.unknown']))
+    await waitFor(() => expect(value('browser')).toBe(en['settings.home.value.unknown']))
   })
 
-  // Retention settings share a page with cleanup and delivery rules that can
-  // apply to the machine as well as the current project.
-  it('groups the rows by what they belong to, with the version last', async () => {
-    const root = await home()
-    const groups = Array.from(root.querySelectorAll('nav section')).map((sec) => ({
-      name: sec.getAttribute('aria-label'), rows: Array.from(sec.querySelectorAll('[data-settings-page]')).map((r) => r.getAttribute('data-settings-page'))
-    }))
-    expect(groups).toEqual([
-      { name: en['settings.home.group.capture'], rows: ['hooks', 'browser', 'agents', 'captureControl'] },
-      { name: en['settings.home.group.project'], rows: ['scope', 'network', 'retention'] },
-      { name: 'This machine', rows: ['general', 'plugins', 'about'] }
-    ])
-    expect(root.querySelectorAll('[data-settings-page]')).toHaveLength(10)
-    // B7: a badge only where a row crosses its block's line.
-    expect(row('retention').textContent).toContain(en['settings.home.badge.mixed'])
-    expect(row('hooks').textContent).toContain(en['settings.home.badge.local'])
-    for (const id of ['browser', 'agents', 'captureControl', 'scope', 'network']) {
-      expect(row(id).textContent, id).not.toMatch(/Current project|Enabled per project/)
-    }
-  })
-
-  it('shows nothing, not 0, when a count could not be read', async () => {
+  it('says "Unknown", not 0, when a count could not be read', async () => {
     lootRules = async () => { throw new Error('ipc down') }
     pluginList = async () => { throw new Error('ipc down') }
-    await home()
-    await waitFor(() => expect((window.redlog.plugins.list as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled())
-    await new Promise((r) => setTimeout(r, 20))
+    await sheet()
+    await waitFor(() => expect(value('plugins')).toBe(en['settings.home.value.unknown']))
     // The days kept come from the config in hand; the unread rule count is
     // left out, not drawn as 0.
-    expect(screen.getByTestId('settings-home-value-retention').textContent).toBe('30 days')
-    expect(row('plugins').textContent).not.toMatch(/\d/)
+    expect(value('retention')).toBe(fill('settings.home.value.days', { n: 30 }))
+  })
+})
+
+describe('the Settings search', () => {
+  it('opens a result in its section and focuses the match', async () => {
+    await sheet()
+    const search = screen.getByRole('searchbox', { name: en['settings.searchSettings'] })
+    fireEvent.change(search, { target: { value: 'font size' } })
+    const result = screen.getByText(en['settings.uiScale']).closest('button')!
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true })
+    expect(screen.getByTestId('settings-search-results')).toBeTruthy()
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(result)
+    fireEvent.keyDown(result, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(search)
+    fireEvent.keyDown(search, { key: 'Enter' })
+    const content = screen.getByTestId('settings-content')
+    expect(content.getAttribute('data-section')).toBe('machine')
+    expect(screen.queryByTestId('settings-search-results')).toBeNull()
+    await waitFor(() => expect(document.activeElement?.textContent).toBe(en['settings.uiScale']))
+  })
+
+  it('expands a startup search result and gives the disclosure keyboard focus', async () => {
+    await sheet()
+    const search = screen.getByRole('searchbox', { name: en['settings.searchSettings'] })
+    fireEvent.change(search, { target: { value: en['settings.startupGroup'] } })
+    fireEvent.click(screen.getByText(en['settings.startupGroup']).closest('button')!)
+    await waitFor(() => {
+      const summary = screen.getByText(en['settings.startupGroup'])
+      expect(summary.closest('details')?.open).toBe(true)
+      expect(document.activeElement).toBe(summary)
+    })
+  })
+
+  it('leaves Escape to the sheet: a typed query does not swallow it', async () => {
+    await sheet()
+    const search = screen.getByRole('searchbox', { name: en['settings.searchSettings'] })
+    fireEvent.change(search, { target: { value: 'font size' } })
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    search.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(false)
+  })
+})
+
+describe('a read-only project', () => {
+  it('keeps sections 1 to 4 in place, disabled, with the reason; section 5 stays usable', async () => {
+    setProjectReadOnly(true)
+    await sheet()
+    const content = screen.getByTestId('settings-content')
+    await waitFor(() => expect(content.querySelector('fieldset')).not.toBeNull())
+    for (const id of ['scope', 'network', 'hooks', 'agents']) {
+      fireEvent.click(row(id))
+      expect(content.querySelector('fieldset')!.disabled, id).toBe(true)
+      expect(screen.getByTestId('settings-read-only').textContent).toBe(en['settings.readOnlySection'])
+    }
+    fireEvent.click(row('general'))
+    expect(content.querySelector('fieldset')!.disabled).toBe(false)
+    expect(screen.queryByTestId('settings-read-only')).toBeNull()
   })
 })
