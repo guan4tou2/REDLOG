@@ -38,7 +38,6 @@ export function operatorIdProblem(id: string): OperatorIdProblem | null {
  *  themselves would be invisible in this file. */
 // eslint-disable-next-line no-control-regex
 const LOOKS_LIKE_OTHER_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
-const LOOKS_LIKE_OTHER_TEXT_ALL = new RegExp(LOOKS_LIKE_OTHER_TEXT.source, 'g')
 
 /** Windows reserves these as device names, with or without an extension and
  *  in any case: `nul.txt` cannot be a file either, so `keys/<id>.key` could
@@ -68,7 +67,7 @@ export function operatorNameProblem(name: string): 'long' | 'control' | null {
  *  the refused characters removed, and cut at the cap. Opening a project must
  *  not fail on its display name, so this cleans rather than refuses. */
 export function cleanOperatorName(name: string): string {
-  const stripped = typeof name === 'string' ? name.replace(LOOKS_LIKE_OTHER_TEXT_ALL, '') : ''
+  const stripped = typeof name === 'string' ? name.replace(new RegExp(LOOKS_LIKE_OTHER_TEXT.source, 'g'), '') : ''
   const chars = [...stripped]
   return chars.length > OPERATOR_NAME_MAX ? chars.slice(0, OPERATOR_NAME_MAX).join('') : stripped
 }
