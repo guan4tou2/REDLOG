@@ -549,6 +549,7 @@ function debouncedSaveWindowState(win: BrowserWindow): void {
 // Constructed with placeholder ids; real engagement/operator ids land on the
 // first `openProjectHandler` call via `alertRuntime.configure(...)`.
 const alertRuntime = new AlertRuntime({ engagementId: '', operatorId: '' })
+alertRuntime.ipProducer.useFixedExternal(testHooks.fixedExternalIp)
 const screenshotAgent = new ScreenshotAgent()
 // Periodic capture (owner ruling 2026-12-25 §3) writes into the screenshot
 // store between project opens, where `retention.screenshots.maxBytes` is

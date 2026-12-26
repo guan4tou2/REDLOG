@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
 import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 
@@ -75,8 +75,7 @@ test('four workspaces remain usable across native size, zoom and language change
         await test.step(`${locale} ${name}: ${width}×${height} @${zoom * 100}%`, check)
         matrix.push({ locale, name, width, height, zoom, result: 'pass' })
         // Every size/zoom has an actual Electron screenshot for inspection.
-        const capture = await win.evaluate(async w => (await w.capturePage()).toPNG().toString('base64'))
-        writeFileSync(info.outputPath(`${locale}-${name}-${width}-${zoom}.png`), Buffer.from(capture, 'base64'))
+        await captureWindow(app, info.outputPath(`${locale}-${name}-${width}-${zoom}.png`))
       }
     }
     for (const [language, strings] of [['en', en], ['zh-TW', zh]] as const) {

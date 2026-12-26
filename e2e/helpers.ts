@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -306,6 +306,23 @@ export async function expectAppBuild(app: ElectronApplication, page: Page, expec
   await openView(page,'settings')
   await openSettingsPage(page,'about')
   await expect(page.getByText(`RedLog v${version} · ${expected}`,{exact:true})).toBeVisible()
+}
+
+/**
+ * Write a PNG of the main window as it is drawn, taken by the main process with
+ * `webContents.capturePage()`. Use it for every shot taken under a zoom factor
+ * or in a short window. `page.screenshot` keeps the viewport Playwright measured
+ * before `setZoomFactor`: at 200 % in an 800×500 window it returns the top-left
+ * 400×250. capturePage takes the whole surface at any zoom and size.
+ */
+export async function captureWindow(app: ElectronApplication, path: string): Promise<void> {
+  const png = await app.evaluate(async ({ BrowserWindow }) => {
+    const main = BrowserWindow.getAllWindows()
+      .find((w) => !w.isDestroyed() && !w.webContents.getURL().includes('overlay'))
+    if (!main) throw new Error('main window not found (only the overlay was open)')
+    return (await main.webContents.capturePage()).toPNG().toString('base64')
+  })
+  writeFileSync(path, Buffer.from(png, 'base64'))
 }
 
 /** The main window's size right after launch, for `resetSharedApp` to return to. */
