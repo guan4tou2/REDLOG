@@ -1,7 +1,8 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { openTestProject, openView, resizeMainWindow } from './helpers'
 import { captionState, expectClearOfCaptionControls } from './caption-geometry'
 
 // The OS window buttons (Windows, Linux) are drawn over the top-right of the
@@ -42,12 +43,11 @@ async function everySize(app: ElectronApplication, page: Page, label: string): P
   }
 }
 
-test('nothing the app draws sits under the OS window buttons', async () => {
+// On the shared app (CI run of #380) the title bar once kept Settings under
+// the OS window buttons where a fresh window laid out clear of them: an item
+// of the row grew after the row was laid out, and nothing watched it (#387).
+test('nothing the app draws sits under the OS window buttons', async ({ app, page, tmpHome }) => {
   test.setTimeout(180_000)
-  // Its own launch, not the shared app: on the shared app (CI run of #380)
-  // the title bar kept a Settings button under the OS window buttons that a
-  // fresh window lays out clear of (#387). Back on the shared app once fixed.
-  const { app, page, tmpHome } = await launchWithTempHome()
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await page.reload()
@@ -83,9 +83,8 @@ test('nothing the app draws sits under the OS window buttons', async () => {
     await expect(page.getByTestId('export-dialog')).toBeVisible()
     await everySize(app, page, 'export dialog')
   } catch (e) {
-    console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
+    const squeeze = await page.getByTestId('titlebar').getAttribute('data-squeeze').catch(() => null)
+    console.log(`[DBG] squeeze=${squeeze} ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
-  } finally {
-    await app.close()
   }
 })
