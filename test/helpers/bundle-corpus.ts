@@ -25,7 +25,10 @@ const ENG = 'eng-import'
  *  `noSecret`, the row with a bearer token (which the export redacts) is left
  *  out, so no row is redacted; `plant`, one more row with a bearer token,
  *  written as if by that operator id (a source planting a row). */
-export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string } = {}): { bundle: string; project: string; markerId: string } {
+/*  `loot`: a row whose output holds `api_key=<loot>`, a loot row naming it as
+ *  its cause, and a second row holding the bare value, as an older or other
+ *  writer leaves them (the caller turns the export's mask off). */
+export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; loot?: string } = {}): { bundle: string; project: string; markerId: string } {
   const project = path.join(root, 'project')
   fs.mkdirSync(project, { recursive: true })
   fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
@@ -37,6 +40,11 @@ export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSec
   ins('shell', { subtype: 'command_end', command: 'nmap -sV 192.0.2.10', command_id: 'c1', exit_code: 0, stdout: '22/tcp open ssh\n' })
   const bearer = ['imp-bear', 'er-0123456789abcdef'].join('')
   if (!opts.noSecret) ins('shell', { subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}' https://${DELIVERED_TARGET}/`, command_id: 'c2', exit_code: 0, stdout: '{}' })
+  if (opts.loot) {
+    const found = ins('shell', { subtype: 'command_end', command: 'cat .env', command_id: 'c4', exit_code: 0, stdout: `api_key=${opts.loot}\n` }) as { id: string }
+    ins('loot', { subtype: 'loot_detected', type: 'generic_api_key', _causes: [found.id] })
+    ins('shell', { subtype: 'command_end', command: 'grep -r key .', command_id: 'c5', exit_code: 0, stdout: `config.yml: ${opts.loot}\n` })
+  }
   if (opts.plant) {
     events.insertEvent('shell', { _ingest: { target_via: 'explicit' }, subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}x' https://${DELIVERED_TARGET}/`, command_id: 'c3', exit_code: 0, stdout: 'planted' },
       { operatorId: opts.plant, targetId: DELIVERED_TARGET })

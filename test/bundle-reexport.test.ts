@@ -7,7 +7,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+// The crafted loot source (below): an export with its mask turned off, as an
+// older or other writer leaves rows. Off only while `maskOff.on` is set.
+const maskOff = vi.hoisted(() => ({ on: false }))
+vi.mock('../src/core/delivery/file-mask', async (orig) => {
+  const real = await orig<typeof import('../src/core/delivery/file-mask')>()
+  return { ...real, fileDeliveryMask: (...a: Parameters<typeof real.fileDeliveryMask>) => maskOff.on ? ((row: never) => row) : real.fileDeliveryMask(...a) }
+})
 import { importBundleFolder } from '../src/core/bundle-import/import'
 import { reexportView, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE, rewrittenNameProblem, viewLootValues } from '../src/core/bundle-import/reexport'
 import { ViewFiles } from '../src/core/bundle-import/resolver'
@@ -123,6 +131,32 @@ describeDB('re-exporting a bundle view', () => {
     expect(verifyBundleDir(done.outDir).category).toBe('verified')
     expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')).not.toContain('22/tcp open ssh')
     expect(fs.readFileSync(path.join(viewDir, 'bundle', 'events.jsonl'), 'utf8')).toContain('22/tcp open ssh')
+  })
+
+  it('a loot value an older writer left unmasked in another row comes out masked, through the real view open (#465 review)', () => {
+    const LOOT = 'Zq9vLm3kP7wX2nB4'
+    maskOff.on = true
+    let src: string
+    try { src = exportRealBundle(path.join(root, 'loot'), { noSecret: true, loot: LOOT }).bundle } finally { maskOff.on = false }
+    const srcText = fs.readFileSync(path.join(src, 'events.jsonl'), 'utf8')
+    expect(srcText.split(LOOT).length - 1).toBe(2) // in the cause row and in the second row
+    expect(verifyBundleDir(src).redacted).toBeUndefined() // nothing redacted: a view this writer can re-export
+    const view = importView(src)
+    const files = ViewFiles.open(view)!
+    openReadonlyProjectDB(path.join(view, 'project'), files.manifestEngagement ?? 'eng', { archived: true, view: true, viewFiles: files })
+    let loot: string[]
+    try { loot = viewLootValues() } finally { closeDB() }
+    expect(loot).toContain(LOOT)
+    // Control: without the loot values the bare copy would leave as it is.
+    expect(fs.readFileSync(path.join(reexport({ viewDir: view, lootValues: [] }).outDir, 'events.jsonl'), 'utf8')).toContain(`config.yml: ${LOOT}`)
+    const done = reexport({ viewDir: view, lootValues: loot })
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    const rows = lines(done.outDir)
+    expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')).not.toContain(LOOT)
+    const bare = rows.find((r) => typeof r.data === 'string' && String(dataOf(r).command) === 'grep -r key .')!
+    const redaction = dataOf(rows[rows.length - 2])
+    expect(redaction.subtype).toBe('redacted')
+    expect((redaction.replacements as Array<{ event: string; field: string }>)).toContainEqual(expect.objectContaining({ event: bare.id, field: '/stdout' }))
   })
 
   it('viewLootValues reads the loot of the view\'s own read-only database', () => {
