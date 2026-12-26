@@ -4,12 +4,14 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { I18nProvider } from '../src/renderer/src/i18n'
 import RecordingWorkspace from '../src/renderer/src/components/RecordingWorkspace'
 import { setFeedSlot } from '../src/renderer/src/lib/shellStore'
+import { loadPins, resetPins } from '../src/renderer/src/lib/pinBasket'
+import { OPEN_EXPORT_EVENT } from '../src/renderer/src/lib/exportScope'
 
 // The stand-in portals a count into the slot the workspace hands it, as
 // ActivityResults does, so the row it lands in can be checked here.
 vi.mock('../src/renderer/src/components/SearchPanel', async () => {
   const { createPortal } = await import('react-dom')
-  return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd }: any) => <div data-testid="workspace-search" data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId}>{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
+  return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd, pinnedOnly, onClearPinned }: any) => <div data-testid="workspace-search" data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId} data-pinned={String(!!pinnedOnly)}><button data-testid="stand-in-clear-pinned" aria-label="clear pinned" onClick={onClearPinned} />{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
 })
 vi.mock('../src/renderer/src/components/TranscriptView', () => ({ default: ({ reading, externalQuery, active }: any) => <div data-testid={`workspace-${reading}`} data-active={active}><input aria-label={`position-${reading}`} defaultValue="" />{externalQuery}</div> }))
 // The stand-in keeps the props it was last given: the source menu is built from what the picker reports.
@@ -22,7 +24,7 @@ vi.mock('../src/renderer/src/lib/useCaptureHealth', () => ({ useCaptureHealthSta
 const source = vi.hoisted(() => ({ value: null as string | null, set: (_: string | null) => {}, agentType: null as string | null, setType: (_: string | null) => {} }))
 vi.mock('../src/renderer/src/lib/FilterContext', async (real) => ({ ...(await real<object>()), useSharedFilter: () => ({ filter: { agentType: source.agentType, source: source.value }, setAgentType: (v: string | null) => source.setType(v), setSource: (v: string | null) => source.set(v), knownAgentTypes: ['shell', 'agent', 'dns'] }) }))
 beforeEach(() => { (window as any).redlog = { recording: { get: async () => true, onChange: () => () => {} } } })
-afterEach(() => { cleanup(); capture.health = null; source.value = null; source.set = () => {}; source.agentType = null; source.setType = () => {}; picker.props = null })
+afterEach(() => { cleanup(); resetPins(); capture.health = null; source.value = null; source.set = () => {}; source.agentType = null; source.setType = () => {}; picker.props = null })
 
 describe('recording workspace', () => {
   it('opens a requested reader without losing its query or mounted reading position', async () => {
@@ -387,5 +389,49 @@ describe('the Feed header in a short window (#360)', () => {
     expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(false)
     expect(screen.getByTestId('activity-tab-row').classList.contains('flex-wrap')).toBe(true)
     expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
+  })
+
+  // UI v2 §9.3: the evidence basket sits in the Feed's own controls, beside
+  // the readings, and its count is the Feed's own filter.
+  describe('the evidence basket', () => {
+    const withPins = async (ids: string[]): Promise<void> => {
+      ;(window as any).redlog.events = { pins: async () => ({ ok: true, ids, readOnly: false }) }
+      await act(async () => { await loadPins('p') })
+    }
+
+    it('shows "Pinned N", filters the list to the basket and back, and export opens the dialog on the pins', async () => {
+      await withPins(['a', 'b', 'c'])
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      const count = within(screen.getByTestId('pin-basket')).getByTestId('pinned-count')
+      expect(count.textContent).toBe('Pinned 3')
+      expect(count.getAttribute('aria-pressed')).toBe('false')
+      expect(screen.getByTestId('workspace-search').dataset.pinned).toBe('false')
+      fireEvent.click(count)
+      expect(count.getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByTestId('workspace-search').dataset.pinned).toBe('true')
+      // "Clear all" on an empty filtered list turns it off too.
+      fireEvent.click(screen.getByTestId('stand-in-clear-pinned'))
+      expect(screen.getByTestId('workspace-search').dataset.pinned).toBe('false')
+      const opened = vi.fn()
+      window.addEventListener(OPEN_EXPORT_EVENT, opened)
+      fireEvent.click(screen.getByTestId('export-pinned'))
+      window.removeEventListener(OPEN_EXPORT_EVENT, opened)
+      expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ source: 'pinned' })
+    })
+
+    it('with nothing pinned, the count and the export are there and disabled', async () => {
+      await withPins([])
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      expect((screen.getByTestId('pinned-count') as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByTestId('export-pinned') as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('is not offered in the AI reading, which does not read the basket', async () => {
+      await withPins(['a'])
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      expect(screen.getByTestId('pin-basket')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'AI' }))
+      expect(screen.queryByTestId('pin-basket')).toBeNull()
+    })
   })
 })

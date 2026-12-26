@@ -290,7 +290,7 @@ const api: RedLogAPI = {
     getObservations: () => ipcRenderer.invoke('scope:getObservations'),
     getObservationCount: () => ipcRenderer.invoke('scope:getObservationCount'),
     isConfigured: () => ipcRenderer.invoke('scope:isConfigured'),
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('scope:addTarget', target, opts) as Promise<boolean | import('../core/ipc-outcome').ProjectChanged>,
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('scope:addTarget', target, opts) as Promise<boolean | import('../core/ipc-outcome').ProjectChanged | { ok: false; error: 'project-archived' }>,
     fileInForce: () => ipcRenderer.invoke('scope:fileInForce'),
     getLastRecompute: () => ipcRenderer.invoke('scope:getLastRecompute')
   },

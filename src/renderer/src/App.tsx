@@ -6,11 +6,10 @@ import { ProjectSwitcher } from './components/shell/ProjectSwitcher'
 import { ContextRow } from './components/shell/ViewNav'
 import { ShellBanner } from './components/shell/IpStatus'
 import { InspectorColumn } from './components/shell/Inspector'
-import { TerminalDrawer } from './components/shell/TerminalDrawer'
-import { openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
+import { BottomDock } from './components/shell/BottomDock'
+import { isProjectReadOnly, openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
 import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
-import { ReplayDrawer } from './components/ReplayDrawer'
 import TimelinePanel, { type TimelineFilterRequest } from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
@@ -79,6 +78,13 @@ type View = SidebarViewId | 'settings'
  *  flashes is worse than a surface that is simply not filled in yet. */
 function PaneLoading(): JSX.Element {
   return <div className="h-full w-full bg-redlog-surface/30 animate-pulse" aria-hidden />
+}
+
+/** ⌘7, ⌃` and a page's link to the terminal. An archived project spawns no
+ *  shell (UI v2 §10.2): it says why rather than doing nothing. */
+function openTerminalOrSayWhy(t: (key: string) => string): void {
+  if (isProjectReadOnly()) { toast(t('shell.readOnlyBlocked'), 'info'); return }
+  openTerminalDrawer()
 }
 
 export default function App(): JSX.Element {
@@ -162,6 +168,9 @@ export default function App(): JSX.Element {
   // The Settings page a link asked for; see lib/navigation.ts.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
   const { t } = useI18n()
+  // Read by the stable callbacks below, which keep no deps.
+  const tRef = useRef(t)
+  tRef.current = t
   // Installed here rather than in main.tsx: the toast needs `t` and this
   // component's ToastContainer. The overlay has no toast surface, so there an
   // unhandled rejection stays a devtools log.
@@ -190,7 +199,7 @@ export default function App(): JSX.Element {
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
     // The terminal opens over the page on screen; nothing else moves.
-    if (next === 'terminal') { openTerminalDrawer(); return }
+    if (next === 'terminal') { openTerminalOrSayWhy(tRef.current); return }
     setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
     // A page move names no event: one left over from an earlier jump would be an
     // arrival for a Timeline opened or re-created later.
@@ -251,7 +260,7 @@ export default function App(): JSX.Element {
   // for the jumps to the Timeline, and so is the page it was made from.
   const jump = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
-    if (next === 'terminal') { openTerminalDrawer(); return }
+    if (next === 'terminal') { openTerminalOrSayWhy(tRef.current); return }
     const destination = next === 'transcript' ? 'search' : next
     setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
     if (destination === view) return
@@ -465,6 +474,8 @@ export default function App(): JSX.Element {
   useEffect(() => {
     return window.redlog.screenshot.onShortcutResult?.((r) => r.ok
       ? toast(t('palette.screenshotTaken'), 'success')
+      // An archived project takes none (UI v2 §10.2): say that, not a failure.
+      : isProjectReadOnly() ? toast(t('shell.readOnlyBlocked'), 'info')
       : toast(t('palette.screenshotNotSaved'), { type: 'error', why: t('palette.screenshotNotSavedWhy') }))
   },[t])
 
@@ -595,12 +606,11 @@ export default function App(): JSX.Element {
         <InspectorColumn />
       </div>
 
-      {/* An archived project spawns no shell (UI v2 P0-5): the drawer is not drawn. */}
-      {!project.readOnly && <TerminalDrawer />}
-
-      {/* Above the status bar and outside the view-root: a session replay keeps
-          playing here when the operator switches views (§14). */}
-      <ReplayDrawer />
+      {/* Above the status bar and outside the view-root: the terminal and a
+          session replay keep running here when the operator switches views
+          (§14, UI v2 P1-6). An archived project spawns no shell (P0-5): the
+          dock draws its Terminal tab disabled and opens only for a replay. */}
+      <BottomDock />
       <ProjectStorageStatus />
       <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard'} />
       <CommandPalette

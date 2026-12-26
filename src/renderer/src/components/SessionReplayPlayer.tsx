@@ -174,8 +174,10 @@ export function SessionReplayPlayer({ events, truncated, initialSeekMs }: { even
   }, [])
 
   return (
-    <div className="mt-1.5 rounded border border-redlog-border bg-redlog-bg overflow-hidden">
-      <div ref={wrapRef} className="h-[360px] w-full p-2" />
+    // It fills the bottom dock's height (the operator sizes the dock); the
+    // terminal takes what the controls leave, and refits as it changes.
+    <div className="mt-1.5 flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-redlog-border bg-redlog-bg">
+      <div ref={wrapRef} className="min-h-[96px] w-full flex-1 p-2" />
       <div className="flex flex-wrap items-center gap-2 border-t border-redlog-border bg-redlog-surface/70 px-2 py-1.5 text-xs">
         <button
           onClick={() => (playing ? doPause() : doPlay())}

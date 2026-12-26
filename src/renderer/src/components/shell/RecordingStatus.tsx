@@ -239,7 +239,10 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             )}
             {!readOnly && <Button size="compact" data-testid="recording-popover-screenshot" onClick={() => act(() => { void captureScreenshotWithFeedback(t) })}>{t('shell.screenshot')}</Button>}
             <HudToggle t={t} />
-            {!readOnly && <Button size="compact" data-testid="recording-popover-terminal" onClick={() => act(openTerminalDrawer)}>{t('sidebar.terminal')}</Button>}
+            {/* UI v2 §10.2: read-only, the terminal is disabled in place, not
+                hidden; it never tries to start a shell. */}
+            <Button size="compact" data-testid="recording-popover-terminal" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined}
+              onClick={() => act(openTerminalDrawer)}>{t('sidebar.terminal')}</Button>
             {!readOnly && <LaunchBrowserButton onNavigate={(target) => act(() => onNavigate(target))} />}
           </div>
           <div className="flex flex-wrap gap-2 border-t border-redlog-border-subtle p-3">

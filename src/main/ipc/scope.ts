@@ -3,6 +3,10 @@ import { loadConfig, snapshotScope, readScopeFile } from '../../core/config'
 import { queryScopeObservationRows, queryLastScopeRecompute } from '../../core/scope-recompute-run'
 import { activeObservationCount } from '../../core/scope-observation-count'
 import { handle, type ProjectGate } from './handle'
+import { isProjectArchived } from '../../core/project-archive'
+
+/** scope:addTarget's refusal in an archived project, by name. */
+const PROJECT_ARCHIVED = Object.freeze({ ok: false as const, error: 'project-archived' as const })
 import type { GatedIpc } from './gate'
 
 export interface ScopeIpcDeps {
@@ -30,12 +34,19 @@ export function registerScopeIpc(ipc: GatedIpc, deps: ScopeIpcDeps): void {
   handle(ipc, 'scope:addTarget', { needsProject: true, gate: deps.gate, claimedProject: claimed }, (_call, target: unknown, opts?: { expectProjectId?: string }) => {
     const projectDir = openProjectDir()
     if (!projectDir || typeof target !== 'string' || !target.trim()) return false
+    // An archived project is read-only (Spec 073 FR-032): refused by name,
+    // before the config is read, like the other archived writes. The project
+    // identity check above still comes first: a call that does not name the
+    // open project is PROJECT_CHANGED whatever that project's state.
+    if (isProjectArchived(projectDir)) return PROJECT_ARCHIVED
     const targets = loadConfig(projectDir).scope?.targets ?? []
     if (targets.includes(target)) return true
-    return configStore.patch({
+    const result = configStore.patch({
       ops: [{ path: ['scope', 'targets'], value: [...targets, target], base: targets }],
       ...(opts?.expectProjectId ? { expectProjectId: opts.expectProjectId } : {})
-    }).ok
+    })
+    // Archived between the check and the write: the store refuses it too.
+    return result.ok ? true : result.reason === 'project-archived' ? PROJECT_ARCHIVED : false
   })
   // Read from the chain, not from the in-process log the alert runtime keeps.
   // That log holds 500 rows and resets on every project switch, so it could
