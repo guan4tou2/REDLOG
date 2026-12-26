@@ -76,8 +76,13 @@ requires('built-main').describe('SQLite URIs are on before better-sqlite3 loads:
     // test/setup.ts has set it in this process: start from a process that has not.
     delete process.env.SQLITE_USE_URI
     for (const key of Object.keys(Module._cache)) if (key.startsWith(path.join(ROOT, 'out', 'main'))) delete Module._cache[key]
+    // In plain Node `electron` is a path string. ipc/first-sight.ts's chunk
+    // runs before better-sqlite3 is requested and puts a listener on
+    // app (test/first-sight-entry.test.ts): give it one.
+    const electronStub = { app: { prependListener: () => {} } }
     Module._load = function (request: string, ...rest: unknown[]) {
       if (request === 'better-sqlite3') { atLoad = process.env.SQLITE_USE_URI; throw stop }
+      if (request === 'electron') return electronStub
       return original.call(this, request, ...rest)
     }
     try {

@@ -52,6 +52,15 @@ function sqliteUriEnvChunk(id: string): string | undefined {
   return /[\\/]src[\\/]core[\\/]db[\\/]sqlite-uri-env\.ts$/.test(id) ? 'sqlite-uri-env' : undefined
 }
 
+/** src/main/ipc/first-sight.ts must put its web-contents-created listener on
+ *  before any dependency's import-time code runs. It gets a chunk of its own
+ *  for the same reason, required right after sqlite-uri-env's
+ *  (test/first-sight-entry.test.ts reads the built entry to check). */
+function mainChunk(id: string): string | undefined {
+  if (/[\\/]src[\\/]main[\\/]ipc[\\/]first-sight\.ts$/.test(id)) return 'first-sight'
+  return sqliteUriEnvChunk(id)
+}
+
 export default defineConfig(({ command }) => ({
   main: {
     plugins: [externalizeDepsPlugin(), writeBuildVariant],
@@ -61,7 +70,7 @@ export default defineConfig(({ command }) => ({
     build: {
       // The dev command builds the worker entries before electron-vite starts.
       emptyOutDir: command !== 'serve',
-      rollupOptions: { output: { strict: true, manualChunks: sqliteUriEnvChunk } }
+      rollupOptions: { output: { strict: true, manualChunks: mainChunk } }
     }
   },
   preload: {

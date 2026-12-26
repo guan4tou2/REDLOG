@@ -1,10 +1,11 @@
 // #315 gap 3: the gate's own behaviour, and its runtime audit, on a fake ipcMain.
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ ipcMain: {} }))
+vi.mock('electron', () => ({ ipcMain: {}, app: { prependListener: () => {} } }))
 
 import { EventEmitter } from 'node:events'
-import { createGatedIpc, GATE_BREACHED, listenersByEvent, VIEW_READ_ONLY, type IpcMode } from '../src/main/ipc/gate'
+import { createGatedIpc, GATE_BREACHED, VIEW_READ_ONLY, type IpcMode } from '../src/main/ipc/gate'
+import { listenersByEvent } from '../src/main/ipc/first-sight'
 import { IPC_VIEW_POLICY } from '../src/main/ipc/view-policy'
 
 type Fn = (...args: unknown[]) => unknown

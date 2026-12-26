@@ -1,4 +1,5 @@
 import { ipcMain, webContents, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { listenersByEvent } from './first-sight'
 import { viewPolicyOf } from './view-policy'
 
 /**
@@ -243,13 +244,6 @@ const LATER_EVENTS: Readonly<Record<string, number>> = Object.freeze({
 
 function capOf(table: Readonly<Record<string, number>>, name: string): number {
   return Object.prototype.hasOwnProperty.call(table, name) ? table[name] : 0
-}
-
-/** Every listener on every event of an emitter, by event name. */
-export function listenersByEvent(wc: { eventNames(): Array<string | symbol>; listeners(event: string): Function[] }): Map<string, Set<unknown>> {
-  const out = new Map<string, Set<unknown>>()
-  for (const name of wc.eventNames()) out.set(String(name), new Set(wc.listeners(String(name))))
-  return out
 }
 
 /** Electron keeps invoke handlers in a private map on every IpcMain-shaped
