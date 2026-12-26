@@ -191,8 +191,8 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('activity-title')).toHaveText('Activity')
     // 2026-11-18: the zone left the page header for the status bar (wide only).
     await expect(page.getByTestId('statusbar-zone')).toHaveText(/^(UTC|local \(UTC[+-]\d)/)
-    await expect(page.getByTestId('activity-source').getByRole('button')).toHaveText(['Commands', 'AI', 'Files', 'Markers'])
-    await expect(page.getByTestId('activity-source').locator('[aria-pressed="true"]')).toHaveCount(0)
+    await expect(page.getByTestId('activity-source').getByRole('button')).toHaveText(['All', 'Commands', 'Browser', 'AI', 'Markers', 'Other'])
+    await expect(page.getByTestId('activity-source').locator('[aria-pressed="true"]')).toHaveText('All')
     // The collapsed "more filters" entrance is the existing shared FilterBar.
     await expect(page.getByRole('button', { name: /Filters?/ }).first()).toHaveAttribute('aria-expanded', 'false')
   })

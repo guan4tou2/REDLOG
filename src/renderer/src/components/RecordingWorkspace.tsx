@@ -1,4 +1,5 @@
 import type { MarkEventAnchor } from '../lib/markAnchor'
+import { EVENT_SOURCES } from '../../../core/event-source'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { TabBar } from './TabBar'
 import { SearchInput } from './SearchInput'
@@ -7,7 +8,7 @@ import type { SourceSession } from '../../../core/source-sessions'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
-import { useSharedFilter } from '../lib/FilterContext'
+import { useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
 import { ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { HEADER_GUTTER } from '../lib/pageLayout'
@@ -43,12 +44,6 @@ function SourceAlert({ onFilter, knownAgentTypes }: { onFilter: (agentType: stri
  *  connection and C2 rows, and browser navigation is a type of its own. Every
  *  other source stays in the FilterBar panel's full type list, whose chip shows
  *  it while none of these is pressed. */
-const SOURCE_KINDS: ReadonlyArray<{ agentType: string; label: string }> = [
-  { agentType: 'shell', label: 'activity.filter.command' },
-  { agentType: 'agent', label: 'timeline.agent' },
-  { agentType: 'file_transfer', label: 'timeline.files' },
-  { agentType: 'marker', label: 'timeline.markers' }
-]
 
 const TranscriptView = lazy(() => import('./TranscriptView'))
 /** AI sessions kept open beside "All sessions", each with its own place. */
@@ -78,7 +73,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const { t } = useI18n()
   // The source choice is the filter context's own agent type, not a second
   // state: the FilterBar's chip, every other view and these buttons read one value.
-  const { filter, setAgentType, knownAgentTypes } = useSharedFilter()
+  const { filter, setAgentType, setSource, knownAgentTypes } = useSharedFilter()
   const [reading, setReading] = useState<Reading>('activities')
   const [query, setQuery] = useState('')
   const [provider,setProvider]=useState('')
@@ -149,6 +144,8 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     if (!requestedKind) return
     endLocating()
     setQuery('')
+    // A source chip left on would intersect with the type and hide it.
+    setSource(null)
     setAgentType(requestedKind.agentType)
     choose('activities')
   }, [requestedKind?.at]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -169,8 +166,11 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         <SearchInput ref={field} size="normal" data-testid="search-input" className="flex-1 basis-60" label={t('search.placeholder')}
           value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
         {searching && <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className="flex flex-wrap items-center gap-1">
-          {SOURCE_KINDS.map(({ agentType, label }) => <Button key={agentType} level="quiet" size="compact" aria-pressed={filter.agentType === agentType}
-            onClick={() => setAgentType(filter.agentType === agentType ? null : agentType)}>{t(label)}</Button>)}
+          {/* UI v2 source chips: one at a time, "All" clears it. "Other" is
+              every type the named chips leave out (core/event-source.ts). */}
+          <Button level="quiet" size="compact" aria-pressed={!filter.source} onClick={() => setSource(null)}>{t('filter.source.all')}</Button>
+          {EVENT_SOURCES.map((source) => <Button key={source} level="quiet" size="compact" aria-pressed={filter.source === source}
+            onClick={() => setSource(filter.source === source ? null : source)}>{t(SOURCE_LABEL[source])}</Button>)}
         </div>}
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>

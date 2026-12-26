@@ -17,11 +17,11 @@ vi.mock('../src/renderer/src/components/SourceSessionPicker', () => ({default: (
 // The title row reads capture health for a failing source; null unless a test sets one.
 const capture = vi.hoisted(() => ({ health: null as unknown }))
 vi.mock('../src/renderer/src/lib/useCaptureHealth', () => ({ useCaptureHealthState: () => ({ health: capture.health, status: 'ok', lastOkAt: null, refresh: () => {} }) }))
-// The page's source choice is the filter context's one agent type.
-const source = vi.hoisted(() => ({ agentType: null as string | null, set: (_: string | null) => {} }))
-vi.mock('../src/renderer/src/lib/FilterContext', () => ({ useSharedFilter: () => ({ filter: { agentType: source.agentType }, setAgentType: (v: string | null) => source.set(v), knownAgentTypes: ['shell', 'agent', 'dns'] }) }))
+// The page's source choice is the filter context's source chip (UI v2).
+const source = vi.hoisted(() => ({ value: null as string | null, set: (_: string | null) => {}, agentType: null as string | null, setType: (_: string | null) => {} }))
+vi.mock('../src/renderer/src/lib/FilterContext', async (real) => ({ ...(await real<object>()), useSharedFilter: () => ({ filter: { agentType: source.agentType, source: source.value }, setAgentType: (v: string | null) => source.setType(v), setSource: (v: string | null) => source.set(v), knownAgentTypes: ['shell', 'agent', 'dns'] }) }))
 beforeEach(() => { (window as any).redlog = { recording: { get: async () => true, onChange: () => () => {} } } })
-afterEach(() => { cleanup(); capture.health = null; source.agentType = null; source.set = () => {}; picker.props = null })
+afterEach(() => { cleanup(); capture.health = null; source.value = null; source.set = () => {}; source.agentType = null; source.setType = () => {}; picker.props = null })
 
 describe('recording workspace', () => {
   it('opens a requested reader without losing its query or mounted reading position', async () => {
@@ -90,39 +90,35 @@ describe('recording workspace title row (2026-11-14)', () => {
   })
 })
 
-// 2026-11-18: the source <select> became one button per kind the page can map
-// to a single agent type. HTTP has none: proxy traffic is `scanner`, which
-// also holds connection and C2 rows, and browser navigation is its own type.
-describe('recording workspace source kinds (2026-11-18)', () => {
+// UI v2: the source chips name groups of agent types (core/event-source.ts).
+// Browser is everything the proxy and the browser record, `scanner` with its
+// connection rows included; Other is what no chip names.
+describe('recording workspace source chips (UI v2)', () => {
   const kinds = (): HTMLElement[] => Array.from(screen.getByTestId('activity-source').querySelectorAll('button'))
-  it('offers commands, AI, files and marks as single-select buttons, none pressed when nothing is chosen', () => {
+  it('offers All and the five sources as single-select buttons, All pressed when nothing is chosen', () => {
     render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
     expect(screen.getByTestId('activity-source').getAttribute('role')).toBe('group')
-    expect(screen.queryByRole('combobox', { name: 'Source' })).toBeNull()
-    expect(kinds().map((b) => b.textContent)).toEqual(['Commands', 'AI', 'Files', 'Markers'])
-    expect(kinds().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false'])
+    expect(kinds().map((b) => b.textContent)).toEqual(['All', 'Commands', 'Browser', 'AI', 'Markers', 'Other'])
+    expect(kinds().map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false'])
   })
 
-  it('sets the one source the filter holds, and pressing the active one clears it', () => {
+  it('sets the one source the filter holds; pressing the active one or All clears it', () => {
     const set = vi.fn()
     source.set = set
     const { unmount } = render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Commands' }))
-    expect(set).toHaveBeenLastCalledWith('shell')
-    fireEvent.click(screen.getByRole('button', { name: 'Files' }))
-    expect(set).toHaveBeenLastCalledWith('file_transfer')
+    expect(set).toHaveBeenLastCalledWith('command')
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }))
+    expect(set).toHaveBeenLastCalledWith('other')
     unmount()
-    source.agentType = 'agent'
+    source.value = 'ai'
     render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
     expect(screen.getByRole('button', { name: 'AI' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'AI' }))
     expect(set).toHaveBeenLastCalledWith(null)
-  })
-
-  it('presses none of them for a source that is not one of the four', () => {
-    source.agentType = 'dns'
-    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
-    expect(kinds().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false'])
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(set).toHaveBeenLastCalledWith(null)
   })
 })
 
@@ -132,40 +128,42 @@ describe('recording workspace requested source', () => {
   const box = (): HTMLInputElement => screen.getByRole('searchbox') as HTMLInputElement
   const mount = () => {
     // The mocked filter holds no state: let it keep what was set, as the real one does.
-    source.set = (v) => { source.agentType = v }
+    source.set = (v) => { source.value = v }
+    source.setType = (v) => { source.agentType = v }
     const ui = (extra: Record<string, unknown>) => <I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} {...extra} /></I18nProvider>
     const view = render(ui({}))
     return { show: (extra: Record<string, unknown>) => view.rerender(ui(extra)) }
   }
-  const pressed = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('aria-pressed')
 
-  it('chooses that source, in the activities reading, with an empty query', () => {
-    const set = vi.fn((v: string | null) => { source.agentType = v })
+  it('chooses that type, clears the source chip, in the activities reading, with an empty query', () => {
     const { show } = mount()
-    source.set = set
+    source.value = 'command'
+    const setType = vi.fn((v: string | null) => { source.agentType = v })
+    const setSource = vi.fn((v: string | null) => { source.value = v })
+    source.setType = setType
+    source.set = setSource
     fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
     fireEvent.change(box(), { target: { value: 'sqlmap' } })
     show({ requestedKind: { agentType: 'file_transfer', at: 1 } })
-    expect(set).toHaveBeenCalledWith('file_transfer')
+    expect(setType).toHaveBeenCalledWith('file_transfer')
+    // A chip left on would intersect with the type asked for and hide it.
+    expect(setSource).toHaveBeenCalledWith(null)
     expect(screen.getByRole('tab', { name: 'Input / output' }).getAttribute('aria-selected')).toBe('false')
     expect(screen.getByTestId('workspace-search').dataset.mode).toBe('activities')
     expect(box().value).toBe('')
-    expect(pressed('Files')).toBe('true')
-    expect(pressed('Markers')).toBe('false')
   })
 
   it('moves the choice for a new request and does nothing more for the same one', () => {
     const { show } = mount()
     show({ requestedKind: { agentType: 'file_transfer', at: 1 } })
-    expect(pressed('Files')).toBe('true')
+    expect(source.agentType).toBe('file_transfer')
     show({ requestedKind: { agentType: 'marker', at: 2 } })
-    expect(pressed('Markers')).toBe('true')
-    expect(pressed('Files')).toBe('false')
+    expect(source.agentType).toBe('marker')
     // Same `at`: a typed query and a chosen reading are the operator's again.
     fireEvent.change(box(), { target: { value: 'later' } })
     fireEvent.click(screen.getByRole('tab', { name: 'Raw events' }))
     const set = vi.fn()
-    source.set = set
+    source.setType = set
     show({ requestedKind: { agentType: 'marker', at: 2 } })
     expect(set).not.toHaveBeenCalled()
     expect(box().value).toBe('later')
