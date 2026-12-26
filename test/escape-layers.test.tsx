@@ -3,7 +3,8 @@
 // One Escape closes one layer. Every dialog below listened for Escape on the
 // window, and so did the Timeline inspector behind them, so one press with the
 // Export dialog (or a confirm, or the mark row) open over an open
-// inspector closed both. The replay drawer closed on any Escape anywhere.
+// inspector closed both. The replay drawer closed on any Escape anywhere; it
+// is now a dock tab that Escape does not close.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -13,7 +14,7 @@ import { I18nProvider } from '../src/renderer/src/i18n'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { ConfirmDialogContainer, confirm } from '../src/renderer/src/components/ConfirmDialog'
 import EventMarker from '../src/renderer/src/components/EventMarker'
-import { ReplayDrawer } from '../src/renderer/src/components/ReplayDrawer'
+import { BottomDock } from '../src/renderer/src/components/shell/BottomDock'
 import { Modal } from '../src/renderer/src/components/Modal'
 import { replayStore } from '../src/renderer/src/lib/replayStore'
 import { capabilitiesFor } from '../src/core/export-capabilities'
@@ -121,9 +122,12 @@ describe('one Escape closes one layer', () => {
     await waitFor(() => expect(body()).toBeNull())
   })
 
-  it('the replay drawer under a dialog closes on the second Escape, not the first', async () => {
+  // UI v2 P1-6 (option A): the replay is a tab of the bottom dock, not a layer
+  // on the Escape stack. A dialog over it takes the Escape; neither that one
+  // nor the next unloads the replay. Its tab's close button does.
+  it('the replay in the dock survives every Escape; its close button unloads it', async () => {
     function Harness({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element {
-      return <I18nProvider><ReplayDrawer /><Modal open={open} onClose={onClose} label="top"><button type="button">x</button></Modal></I18nProvider>
+      return <I18nProvider><BottomDock /><Modal open={open} onClose={onClose} label="top"><button type="button">x</button></Modal></I18nProvider>
     }
     let open = true
     const close = vi.fn(() => { open = false })
@@ -133,16 +137,10 @@ describe('one Escape closes one layer', () => {
     esc()
     expect(close).toHaveBeenCalledTimes(1)
     ui.rerender(<Harness open={open} onClose={close} />)
-    expect(screen.getByTestId('replay-player')).toBeTruthy()
     esc()
-    expect(screen.queryByTestId('replay-player')).toBeNull()
-  })
-
-  it('the replay drawer leaves an Escape that a layer above already answered', async () => {
-    render(<I18nProvider><ReplayDrawer /><input data-testid="owner" onKeyDown={(e) => { if (e.key === 'Escape') e.preventDefault() }} /></I18nProvider>)
-    act(() => { replayStore.open({ events: [], truncated: false }) })
-    expect(await screen.findByTestId('replay-player')).toBeTruthy()
-    fireEvent.keyDown(screen.getByTestId('owner'), { key: 'Escape' })
+    esc()
     expect(screen.getByTestId('replay-player')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('dock-replay-close'))
+    expect(screen.queryByTestId('replay-player')).toBeNull()
   })
 })

@@ -1,4 +1,5 @@
-// The same fixture and browser run against both source trees in compare.mjs.
+// The same fixture and browser run against both source trees in compare.mjs,
+// in turns (measureInterleaved).
 // Measure input dispatch through forced layout, not GPU presentation or RSS.
 export async function measurePicker(browser, origin, width, scale) {
   const page = await browser.newPage({
@@ -74,29 +75,76 @@ export function summarize(samples) {
   const times = [...samples].sort((a, b) => a - b)
   const at = q => times[Math.max(0, Math.ceil(times.length * q) - 1)]
   const mid = times.length / 2
-  const medianMs = times.length % 2 ? times[Math.floor(mid)] : (times[mid - 1] + times[mid]) / 2
+  const medianMs = times.length % 2 ? times[Math.floor(mid)] : Number(((times[mid - 1] + times[mid]) / 2).toFixed(2))
   return { medianMs, p90Ms: at(0.9), p95Ms: at(0.95), times }
 }
 
+/** How many base-and-proposed pairs one size is measured in. */
+export const PAIRS = 3
+
+/** The order of the two sides in pair `k`: base first, then proposed first,
+ *  and so on (ABBA), so a load that rises or falls through the pairs falls on
+ *  both sides alike. */
+export function pairOrder(k) {
+  return k % 2 ? ['current', 'base'] : ['base', 'current']
+}
+
+/** Several measurements of one side as one: every round, in the order they
+ *  ran; the largest heap and heap growth; the counts of the last run. `runs`
+ *  keeps each measurement. */
+export function pool(runs) {
+  const samples = runs.flatMap(r => r.samples)
+  const last = runs.at(-1)
+  return {
+    width: last.width, scale: last.scale, rows: last.rows, elements: last.elements,
+    heapBytes: Math.max(...runs.map(r => r.heapBytes)),
+    heapDelta: Math.max(...runs.map(r => r.heapDelta)),
+    ...summarize(samples), samples, runs
+  }
+}
+
 /**
- * Compare one measurement with the base measured in the same job, same browser.
+ * Measure the base and the proposed build of one size in `pairs` pairs, each
+ * side in turn (pairOrder), so both see the same runner load. Measured one
+ * side after the other, a few busy seconds on the runner fell on one side
+ * only: #421 failed at "median 5.3 ms > 5.1 ms" on a change that does not
+ * touch the picker, with rounds from 2.3 to 13.7 ms.
+ */
+export async function measureInterleaved(browser, origins, width, scale, pairs = PAIRS, measure = measurePicker) {
+  const runs = { base: [], current: [] }
+  for (let k = 0; k < pairs; k++) {
+    for (const side of pairOrder(k)) runs[side].push(await measure(browser, origins[side], width, scale))
+  }
+  return { base: pool(runs.base), current: pool(runs.current) }
+}
+
+/** The proposed median may be at most this many times the base median ... */
+export const MEDIAN_RATIO = 1.75
+/** ... unless it is less than this much slower, in ms: under it, the
+ *  difference is inside a runner's noise at these times. */
+export const MEDIAN_FLOOR_MS = 3
+
+/**
+ * Compare the proposed build with the base, measured interleaved in the same
+ * job and browser (measureInterleaved).
  *
- * - `fail`: the median is slower (over 2× the base and over it by 1 ms or more),
- *   or the heap, the mounted rows or the elements are over their limits. A real
- *   slowdown moves the median; two stalled rounds do not.
+ * - `fail`: the median is slower, over MEDIAN_RATIO × the base median and over
+ *   it by more than MEDIAN_FLOOR_MS; or the heap, the mounted rows or the
+ *   elements are over their limits. A real slowdown moves the median; stalled
+ *   rounds do not. A 2× slowdown fails on any size whose base median is over
+ *   3 ms, and a 3× slowdown on any over 1.5 ms.
  * - `tail`: only the p90 is over the limit, max(16.7 ms, 1.5× the base p90),
- *   capped at 100 ms. compare.mjs measures once more and judges the second
- *   attempt; a tail over twice in a row fails.
+ *   capped at 100 ms. compare.mjs measures a fresh set of pairs and judges
+ *   that; a tail twice in a row fails.
  * - `pass`: otherwise.
  *
- * Tail on the p90, not the p95: over 20 rounds the p95 is the second-worst
+ * Tail on the p90, not the p95: over 20 rounds the p95 was the second-worst
  * round, so two scheduler stalls on the runner failed it (#349: p95 22.5 ms
- * from rounds of 22.5 and 23.4 ms, median 3.5 against 2.9). The p90 is the
- * 18th of 20 and needs three slow rounds to move.
+ * from rounds of 22.5 and 23.4 ms, median 3.5 against 2.9).
  */
 export function judgePicker(base, current) {
   const reasons = []
-  const medianLimit = Math.max(base.medianMs * 2, base.medianMs + 1)
+  const medianLimit = Number(Math.max(base.medianMs * MEDIAN_RATIO, base.medianMs + MEDIAN_FLOOR_MS).toFixed(2))
   const tailLimit = Math.min(100, Math.max(16.7, base.p90Ms * 1.5))
   if (current.medianMs > medianLimit) reasons.push(`median ${current.medianMs} ms > ${medianLimit} ms`)
   if (current.heapDelta > 1024 ** 2) reasons.push(`heap grew ${current.heapDelta} bytes during the rounds`)
