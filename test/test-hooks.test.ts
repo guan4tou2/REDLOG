@@ -7,22 +7,22 @@ const ON = { REDLOG_E2E: '1', REDLOG_E2E_HIDE_HUD: '1' }
 
 describe('resolveTestHooks', () => {
   it('honours REDLOG_E2E in dev and an unpackaged e2e launch, whatever the variant', () => {
-    for (const smoke of [false, true]) expect(resolveTestHooks(ON, false, smoke)).toEqual({ e2e: true, hideHud: true, integrityHoldMs: 0 })
+    for (const smoke of [false, true]) expect(resolveTestHooks(ON, false, smoke)).toEqual({ e2e: true, hideHud: true, integrityHoldMs: 0, fixedExternalIp: '203.0.113.254' })
   })
 
   it('honours REDLOG_E2E in a packaged smoke build', () => {
-    expect(resolveTestHooks(ON, true, true)).toEqual({ e2e: true, hideHud: true, integrityHoldMs: 0 })
+    expect(resolveTestHooks(ON, true, true)).toEqual({ e2e: true, hideHud: true, integrityHoldMs: 0, fixedExternalIp: '203.0.113.254' })
   })
 
   it('ignores every REDLOG_E2E switch in a packaged release build', () => {
-    expect(resolveTestHooks(ON, true, false)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0 })
+    expect(resolveTestHooks(ON, true, false)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0, fixedExternalIp: null })
   })
 
   it('needs REDLOG_E2E=1 itself; the HUD switch alone does nothing', () => {
-    expect(resolveTestHooks({}, false, false)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0 })
+    expect(resolveTestHooks({}, false, false)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0, fixedExternalIp: null })
     expect(resolveTestHooks({ REDLOG_E2E: 'true' }, false, false).e2e).toBe(false)
-    expect(resolveTestHooks({ REDLOG_E2E_HIDE_HUD: '1' }, false, true)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0 })
-    expect(resolveTestHooks({ REDLOG_E2E: '1' }, false, false)).toEqual({ e2e: true, hideHud: false, integrityHoldMs: 0 })
+    expect(resolveTestHooks({ REDLOG_E2E_HIDE_HUD: '1' }, false, true)).toEqual({ e2e: false, hideHud: false, integrityHoldMs: 0, fixedExternalIp: null })
+    expect(resolveTestHooks({ REDLOG_E2E: '1' }, false, false)).toEqual({ e2e: true, hideHud: false, integrityHoldMs: 0, fixedExternalIp: '203.0.113.254' })
   })
 
   it('pauses the integrity worker only in an e2e launch, at most a minute', () => {
@@ -31,6 +31,15 @@ describe('resolveTestHooks', () => {
     expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_INTEGRITY_HOLD_MS: 'x' }, false, false).integrityHoldMs).toBe(0)
     expect(resolveTestHooks({ REDLOG_E2E_INTEGRITY_HOLD_MS: '2500' }, false, false).integrityHoldMs).toBe(0)
     expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_INTEGRITY_HOLD_MS: '2500' }, true, false).integrityHoldMs).toBe(0)
+  })
+
+  it('answers every e2e IP read with a documentation address unless a spec asks for the real lookup', () => {
+    // CI's screenshots, traces and visual artefacts are public: the runner's
+    // real egress address must not be in them.
+    expect(resolveTestHooks({ REDLOG_E2E: '1' }, false, false).fixedExternalIp).toBe('203.0.113.254')
+    expect(resolveTestHooks({ REDLOG_E2E: '1', REDLOG_E2E_REAL_IP: '1' }, false, false).fixedExternalIp).toBeNull()
+    expect(resolveTestHooks({}, false, false).fixedExternalIp).toBeNull()
+    expect(resolveTestHooks({ REDLOG_E2E: '1' }, true, false).fixedExternalIp).toBeNull()
   })
 
   it('is a release build when nothing compiled the smoke define in', () => {
