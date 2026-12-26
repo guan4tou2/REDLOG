@@ -214,6 +214,8 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
     noteNestingRefusal: 'writes RedLog\'s own gap row, in-process',
     flushNestingRefusals: 'writes RedLog\'s own gap row, in-process, before the project closes',
     CEILING_TEXT: 'a constant',
+    // Replay's overlap check reads the cast bracket's tolerances (#328).
+    START_SKEW_MS: 'a constant', END_SETTLE_MS: 'a constant',
     requireScopeVersion: 'a check: throws when the scope is not on the chain, writes nothing'
   }
   const INJECTED = ['lootDetectorRef.scan', 'screenshotAgentRef.captureNow', 'bundleExporterRef']
