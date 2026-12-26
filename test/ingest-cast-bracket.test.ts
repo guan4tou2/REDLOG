@@ -4,6 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { CastTimeIndex } from '../src/main/cast-time-index'
+import { LEGACY_API, LEGACY_HANDOFF } from '../src/core/ingest/stamp'
 
 // A built-in terminal command's output is the cast between its own start and
 // end, wherever its events arrive (#94). PowerShell sends start and end
@@ -206,6 +207,25 @@ describeDB('ingest brackets built-in terminal output by the command\'s own times
       disjoint([a, forged])
       expect(forged.off).toBeGreaterThanOrEqual(a.off + a.len)
     })
+
+    // #328 M1: a session row resets the floor with the pane's starts. One sent
+    // through the API or the spool must not, or an old start reaches back again.
+    for (const [door, entrance] of [['the API', LEGACY_API], ['the spool', LEGACY_HANDOFF]] as const) {
+      for (const subtype of ['session_start', 'session_end'] as const) {
+        it(`a ${subtype} through ${door} does not clear the floor`, () => {
+          const t = Date.now() - 100
+          write(t - 50, 20)
+          write(t - 40, 5)
+          const a = run('A', t - 45, t - 35)!
+          ingestMod.ingest({ agentType: 'shell', operatorId: op, engagementId: 'eng-cast', entrance, data: {
+            subtype, terminalId: 'T1', source: 'builtin-terminal', source_timestamp: t - 30
+          } })
+          write(t - 10, 9)
+          const forged = run('F', t - 60, t)!
+          expect(forged.off).toBeGreaterThanOrEqual(a.off + a.len)
+        })
+      }
+    }
   })
 
   it('falls back to arrival when the start carries no usable time', () => {
@@ -215,5 +235,34 @@ describeDB('ingest brackets built-in terminal output by the command\'s own times
     write(now - 5, 8)
     const end = send('command_end', now, { exit_code: 0 })
     expect(end.event?.data.io).toMatchObject({ off: 105, len: 8 })
+  })
+
+  // #328: a session row resets the pane's bracket state. Only the built-in
+  // terminal itself writes those, in-process; one sent through the API or the
+  // spool with the pane's id must not clear a command's start.
+  for (const [door, entrance] of [['the API', LEGACY_API], ['the spool', LEGACY_HANDOFF]] as const) {
+    for (const subtype of ['session_start', 'session_end'] as const) {
+      it(`keeps a command's start when a ${subtype} for the pane arrives through ${door}`, () => {
+        const now = Date.now()
+        send('command_start', now)
+        write(now + 1, 12)
+        ingestMod.ingest({ agentType: 'shell', operatorId: op, engagementId: 'eng-cast', entrance, data: {
+          subtype, terminalId: 'T1', source: 'builtin-terminal', source_timestamp: now + 2
+        } })
+        const end = send('command_end', now + 3, { exit_code: 0 })
+        expect(end.event?.data.io).toMatchObject({ off: 100, len: 12 })
+      })
+    }
+  }
+
+  it('lets the terminal\'s own session_end end the pane\'s open command', () => {
+    const now = Date.now()
+    send('command_start', now)
+    write(now + 1, 12)
+    ingestMod.ingest({ agentType: 'shell', operatorId: op, engagementId: 'eng-cast', data: {
+      subtype: 'session_end', terminalId: 'T1', source: 'builtin-terminal', source_timestamp: now + 2
+    } })
+    const end = send('command_end', now + 3, { exit_code: 0 })
+    expect(end.event?.data.io).toMatchObject({ unbracketed: true })
   })
 })
