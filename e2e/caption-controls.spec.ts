@@ -1,8 +1,7 @@
-import { type ElectronApplication, type Page } from '@playwright/test'
-import { test, expect } from './fixtures'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openTestProject, openView, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
 import { captionState, expectClearOfCaptionControls } from './caption-geometry'
 
 // The OS window buttons (Windows, Linux) are drawn over the top-right of the
@@ -43,8 +42,12 @@ async function everySize(app: ElectronApplication, page: Page, label: string): P
   }
 }
 
-test('nothing the app draws sits under the OS window buttons', async ({ app, page, tmpHome }) => {
+test('nothing the app draws sits under the OS window buttons', async () => {
   test.setTimeout(180_000)
+  // Its own launch, not the shared app: on the shared app (CI run of #380)
+  // the title bar kept a Settings button under the OS window buttons that a
+  // fresh window lays out clear of. Window-controls geometry stays isolated.
+  const { app, page, tmpHome } = await launchWithTempHome()
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await page.reload()
@@ -82,5 +85,7 @@ test('nothing the app draws sits under the OS window buttons', async ({ app, pag
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
+  } finally {
+    await app.close()
   }
 })

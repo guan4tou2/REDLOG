@@ -63,7 +63,10 @@ of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
 IPC fault injection, patched main-process objects, global settings under
 `~/.redlog`, the managed HTTP proxy.
 
-Shared so far: `timeline-density`, `layout-leftovers`, `caption-controls`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`.
+Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`.
+`caption-controls` keeps its own launch: on the shared app its title bar
+kept a button under the OS window buttons that a fresh window lays out clear
+of (CI run of #380 at 0beef8bd).
 
 ## What it covers
 
