@@ -56,10 +56,10 @@ function listen(server: net.Server, attempts: () => number): Promise<Listener> {
   })))
 }
 
-/** Holds the port and answers nothing. */
-function deadPort(): Promise<Listener> {
+/** Holds the port and answers nothing. `onAttempt` runs on each connection. */
+function deadPort(onAttempt: () => void = () => undefined): Promise<Listener> {
   const held: net.Socket[] = []
-  const server = net.createServer((socket) => { held.push(socket); socket.on('error', () => undefined) })
+  const server = net.createServer((socket) => { held.push(socket); socket.on('error', () => undefined); onAttempt() })
   return listen(server, () => held.length).then((l) => ({
     ...l,
     close: () => { for (const socket of held) socket.destroy(); return l.close() }
@@ -154,12 +154,21 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
   }, 120_000)
 
   it('asks again as soon as the port file is written again', async () => {
-    listener = await deadPort()
+    // The stand-in marks the first attempt, which the rewrite waits for: the
+    // sender runs beside the prompt, so a rewrite made before the sender first
+    // asked was simply the file that ask read, and there was nothing to ask
+    // again (main CI, 3977b3e8 and dfd99d64). The pause makes the sender that
+    // late every time, so the rewrite has to wait for the attempt.
+    const asked = path.join(home, 'first-attempt')
+    listener = await deadPort(() => { if (!fs.existsSync(asked)) fs.writeFileSync(asked, '') })
     fs.writeFileSync(portFile, String(listener.port))
     // RedLog starting writes the file. Here the second command does, with the
-    // same port, so the stand-in can count the attempt that follows.
-    const rewrite = `Set-Content -LiteralPath '${portFile}' -Value '${listener.port}'`
-    const events = await runShell(ps, home, ['Write-Output one', rewrite, 'Write-Output three'])
+    // same port, once the first attempt is waiting, so the stand-in can count
+    // the attempt that follows. 30 s only bounds a hook that never asks.
+    const rewrite = `$until = [DateTime]::UtcNow.AddSeconds(30); ` +
+      `while (-not (Test-Path -LiteralPath '${asked}') -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 20 }; ` +
+      `Set-Content -LiteralPath '${portFile}' -Value '${listener.port}'`
+    const events = await runShell(ps, home, ['Write-Output one', rewrite, 'Write-Output three'], '; $global:_RedLogSenderState.TakePauseMs = 300')
     expect(listener.attempts()).toBe(2)
     expect(commandsOf(events, 'command_end')).toHaveLength(3)
   }, 120_000)

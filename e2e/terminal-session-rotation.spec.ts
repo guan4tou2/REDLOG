@@ -7,7 +7,7 @@ import { launchWithTempHome, openTestProject, openView } from './helpers'
 test('a live shell survives picker and project switches with separate verifiable recordings', async () => {
   test.skip(process.platform === 'win32', 'POSIX shell interaction; native PowerShell acceptance has its own matrix')
   test.setTimeout(90_000)
-  const { app, page, tmpHome } = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  const { app, page, tmpHome } = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP, { show: '1' })
   try {
     // Ubuntu's zsh-newuser-install consumes input when a fresh HOME has no
     // startup files. This journey tests recording rotation, not that wizard.

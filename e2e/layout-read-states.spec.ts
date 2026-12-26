@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
 import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 
@@ -64,8 +64,7 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
         await retry.scrollIntoViewIfNeeded()
         await expect(retry).toBeInViewport()
         expect(await page.getByTestId('view-root').evaluate(el => el.scrollWidth <= el.clientWidth + 2)).toBe(true)
-        const capture = await win.evaluate(async w => (await w.capturePage()).toPNG().toString('base64'))
-        writeFileSync(info.outputPath(`${locale}-${source.view}-error-800-2.png`), Buffer.from(capture, 'base64'))
+        await captureWindow(app, info.outputPath(`${locale}-${source.view}-error-800-2.png`))
         matrix.push({ locale, view: source.view, state: 'error', width: 800, height: 600, zoom: 2 })
         await answer(source.channel, source.empty)
         await retry.click()

@@ -1,7 +1,8 @@
-import { test, expect, type Page } from '@playwright/test'
+import { type Page } from '@playwright/test'
+import { test, expect, resetProject, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, resetTimelineZoom } from './helpers'
+import { openView, resizeMainWindow, resetTimelineZoom } from './helpers'
 
 // Layout leftovers (owner, 2026-11-14): measured in a real window, not
 // estimated. Three things a person sees:
@@ -67,13 +68,13 @@ async function rulerEnds(page: Page): Promise<{ pane: Box; first: Box; last: Box
   })
 }
 
-test('layout leftovers: activity rows at 800x500, ruler end labels, targets header edge', async () => {
+test.afterEach(async ({ sharedApp }) => { await resetShared(sharedApp) })
+
+test('layout leftovers: activity rows at 800x500, ruler end labels, targets header edge', async ({ sharedApp }) => {
   test.setTimeout(240_000)
-  const { app, page, tmpHome } = await launchWithTempHome()
+  const { app, page, tmpHome } = sharedApp
   try {
-    await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
-    await page.reload()
-    await openTestProject(page, 'layout-leftovers')
+    await resetProject(sharedApp, 'layout-leftovers', { locale: 'zh-TW' })
     await page.waitForTimeout(1200)
 
     // Twelve commands in the last half hour (one day, so no separator falls
@@ -136,8 +137,6 @@ test('layout leftovers: activity rows at 800x500, ruler end labels, targets head
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
-  } finally {
-    await app.close()
   }
 })
 
@@ -167,13 +166,11 @@ async function stickyHeaderBand(page: Page): Promise<{ scrollTop: number; scroll
   })
 }
 
-test('layout leftovers: HTTP rows never show above or through the sticky header', async () => {
+test('layout leftovers: HTTP rows never show above or through the sticky header', async ({ sharedApp }) => {
   test.setTimeout(180_000)
-  const { app, page, tmpHome } = await launchWithTempHome()
+  const { app, page, tmpHome } = sharedApp
   try {
-    await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
-    await page.reload()
-    await openTestProject(page, 'layout-http-sticky')
+    await resetProject(sharedApp, 'layout-http-sticky', { locale: 'zh-TW' })
     await page.waitForTimeout(1200)
     for (let i = 0; i < 60; i++) {
       const flow_id = `sticky-${i}`
@@ -207,7 +204,5 @@ test('layout leftovers: HTTP rows never show above or through the sticky header'
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
-  } finally {
-    await app.close()
   }
 })

@@ -3,8 +3,10 @@ import { closeDB, getReadonlyDB, openReadonlyProjectDB } from '../../core/db/ind
 import { aggregateTargets } from '../../core/db/event-aggregates'
 import { browserOwnHostCandidates } from '../../core/http-browser-own'
 import { queryActivityMatchingIds, queryActivityMembers, queryActivityPage } from '../../core/db/activity-queries'
+import { executeEventQuery } from '../../core/db/event-queries'
+import { querySourceSessions } from '../../core/source-sessions'
 import type { ReadRequest } from '../../core/read-contract'
-import { wellFormed, type QueryCommand, type QueryKind, type QueryParams, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
+import { readFailure, wellFormed, type QueryCommand, type QueryKind, type QueryParams, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
 
 function start(port: NonNullable<typeof parentPort>): void {
   let open: Extract<QueryCommand, { t: 'open' }> | null = null
@@ -14,7 +16,9 @@ function start(port: NonNullable<typeof parentPort>): void {
     browserOwnHosts: () => browserOwnHostCandidates(),
     activityPage: queryActivityPage,
     activityMembers: queryActivityMembers,
-    activityMatchingIds: ({ request, matchKey }) => queryActivityMatchingIds(request, matchKey)
+    activityMatchingIds: ({ request, matchKey }) => queryActivityMatchingIds(request, matchKey),
+    eventQuery: executeEventQuery,
+    sourceSessions: querySourceSessions
   }
   const query = (request: ReadRequest): QueryResult => {
     if (request.generation !== open?.context.generation) return { ok: false, error: 'project-changed' }
@@ -40,7 +44,7 @@ function start(port: NonNullable<typeof parentPort>): void {
       case 'req': {
         const { request } = command
         let result: QueryResult
-        try { result = query(request) } catch { result = { ok: false, error: 'failed' } }
+        try { result = query(request) } catch (error) { result = readFailure(error) }
         reply({ t: 'res', id: request.id, generation: request.generation, result })
         break
       }

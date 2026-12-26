@@ -1,3 +1,4 @@
+import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
@@ -10,7 +11,7 @@ import { useI18n } from '../i18n'
 import { formatWhen } from '../lib/time'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { CastResults, type CastHit } from './CastResults'
-import { isMarkerAmendment, foldAllMarkers, type MarkerFold } from '../lib/markerFold'
+import { isMarkerAmendment, isMarkerOriginal, foldAllMarkers, type MarkerFold } from '../lib/markerFold'
 import { isCommandStreamChunk } from '../lib/lateOutput'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
@@ -24,6 +25,7 @@ import { agentTypeLabel } from '../lib/timelineDomain'
 import { listRow } from '../lib/listRow'
 import type { ExportRequest } from '../../../core/export-plan'
 import type { RedLogEvent } from '../../../core/db/events'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 // §1 collapsed the timeline's eighteen lane hues into one grey, because a
 // colour per category means colour says nothing when something is actually
@@ -106,9 +108,9 @@ const PAGE_SIZE = 100
 // Date, time with seconds and the UTC suffix can occupy 20 mono characters.
 const EVENT_ROW_GRID = 'grid-cols-[160px_112px_minmax(0,1fr)] @min-[720px]:grid-cols-[160px_112px_minmax(0,1fr)_132px]'
 
-function readProjectPage(parsed: import('../../../core/query/contract').ParsedQuery, filter: ReturnType<typeof toEventFilter>, cursor?: string | null): ReturnType<typeof window.redlog.events.runQuery> {
+function readProjectPage(parsed: import('../../../core/query/contract').ParsedQuery, filter: ReturnType<typeof toEventFilter>, cursor?: string | null): Promise<import('../../../core/db/events').EventQueryResult> {
   if(!parsed.text.trim() && !parsed.conditions.length) return window.redlog.events.queryPage({...filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})}).then(page=>({...page,bodyCoverage:undefined,toolSession:undefined}))
-  return window.redlog.events.runQuery({parsed,filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})})
+  return window.redlog.events.runQuery({parsed,filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})}).then(unlessProjectChanged)
 }
 
 function errorText(error: unknown): string {
@@ -181,6 +183,8 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     ...(browse || exportQuery.trim() ? {} : { disabledReason: t('export.enterQuery') }) } : null)
 
   const filtered = results
+  const markerIds = useMemo(() => filtered.filter(isMarkerOriginal).map(e => e.id), [filtered])
+  const cleanupIds = useCleanupTodoIds(active ? filtered[0]?.engagementId : undefined, markerIds)
   const listNav = useListKeyboard({
     count: filtered.length,
     enabled: active && mode === 'events',
@@ -515,6 +519,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
                         </time>
                         <span title={source} className="truncate text-redlog-text-dim">{source}</span>
                         <span className={listRow.content}>
+                          {cleanupIds.has(e.id) && <span data-testid="cleanup-todo-label" className="shrink-0 text-redlog-text-dim">{t('marker.cleanupTag')}</span>}
                           <span title={hoverTitle(e, summary, fold, t)} className={listRow.primary}>{summary}</span>
                           {fold && (
                             <span

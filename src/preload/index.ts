@@ -105,6 +105,9 @@ const api: RedLogAPI = {
     exportProfile: () => ipcRenderer.invoke('config:exportProfile'),
     importProfile: (opts?: { scopeOnly?: boolean }) => ipcRenderer.invoke('config:importProfile', opts)
   },
+  operator: {
+    signingKey: () => ipcRenderer.invoke('operator:signingKey')
+  },
   redaction: {
     testWords: (text: string, words: string[]) => ipcRenderer.invoke('redaction:testWords', text, words),
     stopped: () => ipcRenderer.invoke('redaction:stopped')
@@ -165,7 +168,7 @@ const api: RedLogAPI = {
     getCount: (tier: import('../core/db/events').EventTierFilter) => ipcRenderer.invoke('events:getCount', tier),
     // Spec 017: the renderer parses, so a parse failure never crosses the bridge.
     runQuery: (req: import('../core/db/events').EventQueryRequest) =>
-      ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult>,
+      ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult | import('../core/ipc-outcome').ProjectChanged>,
     sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => ipcRenderer.invoke('events:sourceSessions', req) as Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>,
     activityPage: (req: import('../core/activity-contract').ActivityRequest) =>
       ipcRenderer.invoke('events:activityPage', req) as Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>,
@@ -211,6 +214,8 @@ const api: RedLogAPI = {
     commandOutput: (commandId: string) => ipcRenderer.invoke('events:commandOutput', commandId) as Promise<import('../core/db/events').CommandOutputPage>,
     commandEnds: (commandIds: string[]) => ipcRenderer.invoke('events:commandEnds', commandIds) as Promise<RedLogEvent[]>,
     getById: (ids: string[]) => ipcRenderer.invoke('events:getById', ids) as Promise<RedLogEvent[]>,
+    /** Which of these rows are cleanup to-dos (UI v2 §13.7), at most 500. */
+    cleanupTodoIds: (ids: string[]) => ipcRenderer.invoke('events:cleanupTodoIds', ids) as Promise<string[]>,
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) =>
       ipcRenderer.invoke('events:causalChain', anchorId, opts) as Promise<import('../core/db/events').EventCausalChain>,
     // The main process coalesces burst traffic into one delivery per turn;

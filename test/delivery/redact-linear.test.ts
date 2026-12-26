@@ -57,6 +57,23 @@ const INPUTS: Array<[string, string]> = [
   ['-----BEGIN ', '-----BEGIN '],
   ['a PEM footer line', `${PEM_FOOTER}\n`],
   ['eyJ', 'eyJ'],
+  // A JWT read across line breaks (real and escaped) and a colon-joined hex run.
+  ['eyJ and a line break', 'eyJ\n'],
+  ['eyJ a dot and an escaped break', 'eyJabc.\\n'],
+  ['a base64url run broken by lines', 'eyJabcdefghij.klmnopqrstu\n  '],
+  ['32 hex and a colon', `${HEX32}:`],
+  ['a line of 32 hex, a colon and a word', `${HEX32}:a\n`],
+  ['a name, spaces and =', `${N_PW}  = `],
+  // The escape level a value is read at (a JSON string's quote and its
+  // backslashes), cracked-hash lines after escaped breaks and `$NT$`, and
+  // quoted (`> `) JWT lines.
+  ['a JSON string with a cookie and escaped breaks', '{"r":"Cookie: a\\n'],
+  ['a JSON string with a cookie and backslash runs', '{"r":"Cookie: \\\\\\n'],
+  ['32 hex after an escaped break, a colon and a word', `\\n${HEX32}:a`],
+  ['$NT$, 32 hex, a colon and a word', `$NT$${HEX32}:a`],
+  ['a user, 32 hex, a colon and a word', `u:${HEX32}:a\\n`],
+  ['an indent, 32 hex and a colon', `  ${HEX32}:a`],
+  ['a quoted JWT line', 'eyJabc.\n> '],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
   ['a:$', 'a:$'],
@@ -98,6 +115,23 @@ describe('redactForDelivery is linear on 128 KiB of adversarial input', () => {
       expect(ms, `${name}: ${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
     }, 60_000)
   }
+})
+
+// A run of `<hash>:<hash>:…` on one line: every hash after the first follows a
+// colon and is followed by one, so each is a cracked-hash line whose cleartext
+// runs to the line's end. Read once, 1 MiB takes well under a second; read
+// again from each hash, it took about 0.8 s at 128 KiB and four times longer per
+// doubling, which the 128 KiB bound above did not catch.
+describe('a cracked-hash cleartext is read once', () => {
+  it(`1 MiB of 32 hex and a colon finishes within ${BOUND_MS / 1000} s`, () => {
+    const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
+    const unit = `${HEX32}:`
+    const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
+    const t0 = performance.now()
+    redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+    const ms = performance.now() - t0
+    expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+  }, 120_000)
 })
 
 // Round 2, item 1: the name rule is tested where a name is introduced, once.

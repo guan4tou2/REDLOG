@@ -273,7 +273,7 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
 // handler reached is one whose row was matched and authorized.
 
 /** FR-070's closed set. */
-export type Capability = 'append' | 'read' | 'control' | 'export' | 'sanitize' | 'admin' | 'seed'
+export type Capability = 'append' | 'read' | 'control' | 'export' | 'admin' | 'seed'
 
 interface RouteRule {
   readonly method: 'GET' | 'POST'
@@ -357,7 +357,7 @@ type Principal =
   | { kind: 'operator'; operator: Operator }
   | { kind: 'source'; credential: SourceCredential }
 
-const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'sanitize', 'admin']
+const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'admin']
 
 /** FR-070. The operator holds every capability but `seed`, and `seed` too
  *  while test hooks are on, which is how e2e plants fixture rows. A source

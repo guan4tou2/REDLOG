@@ -7,6 +7,7 @@ interface ShowableWindow {
   isVisible(): boolean
   isDestroyed(): boolean
   show(): void
+  showInactive(): void
   webContents: { once(event: 'did-finish-load', listener: () => void): unknown }
 }
 
@@ -18,9 +19,14 @@ interface ShowableWindow {
  *  `--disable-gpu` brought it back). So the page having loaded is enough too;
  *  the window's background colour matches the app, so showing a frame early
  *  does not flash. */
-export function showWhenReady(win: ShowableWindow): void {
+export function showWhenReady(win: ShowableWindow, policy: { quiet: boolean; hidden: boolean } = { quiet: false, hidden: false }): void {
+  // #275: under the e2e harness a window comes up without taking the
+  // keyboard, or by default never comes up at all. e2e-window-policy.ts.
+  if (policy.hidden) return
   const show = (): void => {
-    if (!win.isDestroyed() && !win.isVisible()) win.show()
+    if (win.isDestroyed() || win.isVisible()) return
+    if (policy.quiet) win.showInactive()
+    else win.show()
   }
   win.once('ready-to-show', show)
   win.webContents.once('did-finish-load', () => { setTimeout(show, SHOW_FALLBACK_MS) })

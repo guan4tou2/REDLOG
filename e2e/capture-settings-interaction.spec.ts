@@ -9,7 +9,8 @@ test.describe('settings interaction journey', () => {
   let app: ElectronApplication
   let page: Page
   test.beforeAll(async () => {
-    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+    // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's clicks: Playwright waits for a stable element that never paints (CI run 51894019574). e2e/README.md lists the specs that do this.
+    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP, { show: '1' })
     app = launched.app; page = launched.page
   })
   test.beforeEach(async () => {
@@ -26,7 +27,8 @@ test.describe('settings interaction journey', () => {
     await page.evaluate(async () => {
       await window.redlog.httpCapture.stop()
       const cfg = await window.redlog.config.get()
-      cfg.operator.name = 'Operator'.repeat(40)
+      // The longest name a save takes (OPERATOR_NAME_MAX, 128 characters).
+      cfg.operator.name = 'Operator'.repeat(16)
       await window.redlog.config.save(cfg)
       await window.redlog.marker.create({ title: 'Layout acceptance' })
     })
@@ -78,7 +80,7 @@ test.describe('settings interaction journey', () => {
         // rounding in scrollWidth, with nothing actually pushed off screen.
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
         await openView(page, 'dashboard')
-        const name = page.getByText('Operator'.repeat(40), { exact: true })
+        const name = page.getByText('Operator'.repeat(16), { exact: true })
         await expect(name).toBeAttached()
         expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
         await openView(page, 'settings')

@@ -104,7 +104,8 @@ describe('ExportMenu as a dialog', () => {
 
   it.each([
     ['source-unavailable', 'changed between the preview and Confirm'],
-    ['policy-changed', 'Settings that affect this export']
+    ['policy-changed', 'Settings that affect this export'],
+    ['raw-transcripts-policy-changed', 'masking policy changed']
   ])('explains the known failure %s in words, and still shows the code', async (code, words) => {
     install(async () => ({ ok: true as const, plan: plan(2) }))
     ;(window as unknown as { redlog: { data: Record<string, unknown> } }).redlog.data.executeExportPlan =

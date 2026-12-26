@@ -52,15 +52,15 @@ const READ_SYMBOLS: readonly string[] = [
 const READ_MODULES: readonly string[] = ['src/core/db/activity-queries.ts', 'src/core/db/event-aggregates.ts']
 const DYNAMIC_READ_MODULE = /\b(?:await\s+|=\s*|\.then\(\s*\(\)\s*=>\s*)import\(\s*['"]\.[^'"]*(?:db\/(?:activity-queries|event-aggregates|event-queries|events|index)|http-body-index|cast-index|source-sessions)['"]/
 
-/** Counted 2026-11-30: 24 entries in 8 files; 23 since the Activity reads moved (Spec 074 T031). Main starts the index catch-up until Spec 074 T045 moves the writer. */
+/** Counted 2026-11-30: 24 entries in 8 files; 23 since the Activity reads moved (Spec 074 T031); 21 since the search and the source Session catalogue moved (#19). Main starts the index catch-up until Spec 074 T045 moves the writer. */
 const BASELINE: Record<string, readonly string[]> = {
   'src/core/api-server.ts': ['executeEventQuery', 'queryEvents'],
   'src/main/active-pivots.ts': ['queryCommandStartsMentioning'],
   'src/main/index.ts': ['backfillCastIndex', 'queryEvents', 'startHttpBodyIndexCatchUp'],
   'src/main/ipc/data-export.ts': ['getReadonlyDB'],
   'src/main/ipc/events.ts': [
-    'countEvents', 'distinctAgentTypes', 'distinctHosts', 'executeEventQuery', 'getLootCount',
-    'queryEventCausalChain', 'queryEvents', 'queryEventsPage', 'queryHttpFlowPage', 'queryScreenshotPage', 'querySourceSessions', 'spanEvents'
+    'countEvents', 'distinctAgentTypes', 'distinctHosts', 'getLootCount',
+    'queryEventCausalChain', 'queryEvents', 'queryEventsPage', 'queryHttpFlowPage', 'queryScreenshotPage', 'spanEvents'
   ],
   'src/main/ipc/terminal.ts': ['backfillCastIndex'],
   'src/main/terminal-manager.ts': ['indexCast']

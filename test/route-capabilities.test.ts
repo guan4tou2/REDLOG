@@ -16,7 +16,7 @@ process.env.HOME = FAKE_HOME
 process.env.USERPROFILE = FAKE_HOME
 
 const ROOT = path.join(__dirname, '..')
-const CAPABILITIES = ['append', 'read', 'control', 'export', 'sanitize', 'admin', 'seed']
+const CAPABILITIES = ['append', 'read', 'control', 'export', 'admin', 'seed']
 
 let api: typeof import('../src/core/api-server')
 let db: typeof import('../src/core/db/index')
@@ -144,6 +144,17 @@ describeDB('route capabilities (Spec 071 T040)', () => {
   })
 
   // --- What T042 adds -------------------------------------------------------
+
+  // #294: the closed set is the capabilities some route needs, and no more.
+  // `sanitize` stayed in it after /api/sanitize was removed (Spec 077 T055).
+  it('every capability in the closed set is one some route needs', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'src', 'core', 'api-server.ts'), 'utf8')
+    const line = /export type Capability = ([^\n]+)/.exec(source)?.[1] ?? ''
+    const declared = [...line.matchAll(/'([a-z]+)'/g)].map((m) => m[1]).sort()
+    const needed = [...new Set(routes().map((r) => r.capability).filter((c) => c !== 'public'))].sort()
+    expect(declared).toEqual(needed)
+    expect([...CAPABILITIES].sort()).toEqual(needed)
+  })
 
   it('every route declares exactly one capability from the closed set', () => {
     const rules = routes()

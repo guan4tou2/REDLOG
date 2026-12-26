@@ -38,7 +38,7 @@ Two kinds of token are accepted:
 ### Capabilities
 
 Every route needs exactly one capability (Spec 071 FR-070): `append`, `read`,
-`control`, `export`, `sanitize`, `admin` or `seed`; the Endpoint Summary lists
+`control`, `export`, `admin` or `seed`; the Endpoint Summary lists
 which. `seed` belongs to the e2e fixture route, which exists only in a build
 with test hooks on and is not listed here. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
 before the route reads its body. An `append` route takes a source credential

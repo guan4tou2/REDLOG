@@ -1,11 +1,12 @@
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
-import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
+import { app, BrowserWindow, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
+import { presentWindow, windowPolicy } from './e2e-window-policy'
 import { visibleWindowBounds } from './window-bounds'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
 import { createTray, refreshTrayMenu, setTrayRecording } from './tray'
@@ -39,7 +40,8 @@ import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcut
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
-import { installCapturePrerequisites } from './services/capture-prerequisites'
+import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
+import { gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
@@ -156,6 +158,15 @@ import { SMOKE_BUILD, resolveTestHooks } from './test-hooks'
 
 // Resolved once, here; nothing else reads REDLOG_E2E* (test/test-hooks-scan.test.ts).
 const testHooks = resolveTestHooks(process.env, app.isPackaged, SMOKE_BUILD)
+
+// #275: the e2e harness runs RedLog under a fake HOME with no login keychain.
+// Electron's own cookie store asks the keychain like Chrome's does, which puts
+// macOS's "keychain not found" dialog on the screen of whoever runs the suite.
+// The capture browser gets the same switch in browser-launcher.ts.
+if (testHooks.e2e && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain')
+// #275: under the harness no window is shown, none takes focus and macOS has
+// no Dock icon, unless the launch asks to see them (e2e-window-policy.ts).
+const windowMode = windowPolicy(testHooks, process.platform)
 
 // macOS routes ⌘C/⌘V/⌘Q through the application menu, so the default menu has
 // to stay there. Windows and Linux don't — and RedLog draws its own title bar
@@ -466,8 +477,7 @@ function triggerBookmark(): void {
   const hold = fromElsewhere ? screenshotAgent.holdFrame().catch(() => null) : Promise.resolve(null)
   void hold.then((heldFrame) => {
     send(mainWindow, 'shortcut:marker', heldFrame ? { heldFrame } : {})
-    mainWindow?.show()
-    mainWindow?.focus()
+    presentWindow(mainWindow, windowMode, { focus: true })
   })
 }
 
@@ -549,6 +559,7 @@ function debouncedSaveWindowState(win: BrowserWindow): void {
 // Constructed with placeholder ids; real engagement/operator ids land on the
 // first `openProjectHandler` call via `alertRuntime.configure(...)`.
 const alertRuntime = new AlertRuntime({ engagementId: '', operatorId: '' })
+alertRuntime.ipProducer.useFixedExternal(testHooks.fixedExternalIp)
 const screenshotAgent = new ScreenshotAgent()
 // Periodic capture (owner ruling 2026-12-25 §3) writes into the screenshot
 // store between project opens, where `retention.screenshots.maxBytes` is
@@ -570,7 +581,7 @@ screenshotAgent.setWindowHider(async () => {
   await new Promise((r) => setTimeout(r, 250))
   return () => {
     for (const w of shown) if (!w.isDestroyed()) w.showInactive()
-    if (focused && !focused.isDestroyed()) focused.focus()
+    if (focused && !focused.isDestroyed() && !windowMode.quiet) focused.focus()
   }
 })
 const lootDetector = new LootDetector()
@@ -712,7 +723,7 @@ let linkTimer: ReturnType<typeof setInterval> | null = null
 let keepDockIcon = true
 function applyDock(): void {
   if (process.platform !== 'darwin') return
-  if (keepDockIcon) app.dock?.show()
+  if (keepDockIcon && !windowMode.hideDock) app.dock?.show()
   else app.dock?.hide()
 }
 function startLinkMonitor(): void {
@@ -1312,7 +1323,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   // the HUD (stopProject), so this is what brings it back.
   const showHud = hud.autoShow && !testHooks.hideHud
   if (!overlayWindow) {
-    overlayWindow = createOverlayWindow(loadOverlayPosition(), { show: showHud })
+    overlayWindow = createOverlayWindow(loadOverlayPosition(), { show: showHud, policy: windowMode })
     bindOverlayReleaseShortcut(overlayWindow.webContents)
     // Every way the HUD is shown or hidden (tray, HUD button, project close)
     // ends in one of these, and the release chord follows its visibility.
@@ -1333,7 +1344,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       overlayWindow.on('show', applyDock)
       setTimeout(applyDock, 250)
     }
-  } else if (showHud && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
+  } else if (showHud && !windowMode.hidden && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
     overlayWindow.showInactive()
     send(mainWindow, 'overlay:visibilityChanged', true)
   }
@@ -1444,8 +1455,19 @@ const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
     .then((wsl) => {
-      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
-      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+      const { removed, causeBridge } = removeInstalledHooks()
+      debugLog('hooks', 'removed on uninstall', [...removed, ...wsl].join(',') || 'none')
+      const { unreadable, failed } = causeBridge
+      if (unreadable.length > 0) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; not JSON, left as it was', unreadable.join(','))
+      }
+      for (const f of failed) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; could not write', `${f.file}: ${f.reason}`)
+      }
+      // While its hooks may survive, the bridge's scripts and its record stay,
+      // so those hooks find their script and stay quiet.
+      const keepCauseBridge = unreadable.length > 0 || failed.length > 0
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog'), { keepCauseBridge }).join(',') || 'none')
     })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
@@ -1480,11 +1502,7 @@ const toolDetector = createToolDetector({
   log: (line) => debugLog('tools', 'scan', line)
 })
 app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-  }
+  presentWindow(mainWindow, windowMode, { focus: true })
 })
 
 // v0.6.97 B: `redlog-screenshot://` privileged scheme — MUST be registered
@@ -1543,7 +1561,11 @@ app.whenReady().then(() => {
   // Guarantee a Dock presence on macOS. A CLI-launched dev build (electron-vite)
   // registers as an accessory (UIElement) and gets no Dock icon; force 'regular'
   // so RedLog always shows in the Dock, matching the packaged app.
-  if (process.platform === 'darwin') app.dock?.show()
+  // #275: not under the e2e harness, which runs Dock-less (windowMode).
+  if (process.platform === 'darwin') {
+    if (windowMode.hideDock) app.dock?.hide()
+    else app.dock?.show()
+  }
 
   // Content-Security-Policy. windows.ts blocks navigation off our own origin;
   // this caps what the loaded document may fetch/execute, so a captured link or
@@ -1582,7 +1604,8 @@ app.whenReady().then(() => {
   // different desktop geometry, and the window opens off the screen: running,
   // in the task bar, drawing nothing. See window-bounds.ts.
   mainWindow = createMainWindow(
-    visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea))
+    visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea)),
+    windowMode
   )
   bindOverlayReleaseShortcut(mainWindow.webContents)
   // Read here, ahead of the renderer, so a focused terminal cannot take it.
@@ -1608,10 +1631,16 @@ app.whenReady().then(() => {
 
   tray = createTray(mainWindow, () => overlayWindow, toggleRecording, triggerBookmark, () => setOverlayPassThrough(false), isOverlayPassThrough)
 
+  // #315: every channel is registered through the one gate (ipc/gate.ts).
+  // Nothing opens a bundle view yet, so the mode is always 'live' and every
+  // channel runs as before; view PR 1 supplies the view's mode here.
+  const ipc = gateMainIpc({ mode: () => 'live' })
+  registerCapturePrerequisitesIpc(ipc)
+
   // Renderer-requested native menus (the terminal's right-click — xterm owns
   // its own selection, so Chromium's context-menu event sees nothing there).
-  registerContextMenuIpc(ipcMain)
-  registerClipboardIpc(ipcMain)
+  registerContextMenuIpc(ipc)
+  registerClipboardIpc(ipc)
 
   // Shared context for extracted IPC handler modules.
   const ipcCtx: IpcContext = {
@@ -1635,11 +1664,11 @@ app.whenReady().then(() => {
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
-    readActivity: async (kind, params) => {
+    readQuery: async (kind, params) => {
       const open = projectRuntime.current()
       if (!open) throw new Error('project-changed')
       const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
-      if (!result.ok) throw new Error(result.error)
+      if (!result.ok) throw new Error(result.message ?? result.error)
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
@@ -1651,8 +1680,9 @@ app.whenReady().then(() => {
     hudMarkerBinding: () => (projectRuntime.project() ? projectRuntime.current()?.engagementId ?? null : null),
     onPluginsChanged: () => reapplyOpenConfig('plugins-changed')
   }
-  registerOverlayIpc(ipcMain, ipcCtx, {
+  registerOverlayIpc(ipc, ipcCtx, {
     prefsDir: path.join(homedir(), '.redlog'),
+    quiet: windowMode.quiet,
     onPrefsApplied: (p) => {
       keepDockIcon = p.showInDock
       applyDock()
@@ -1661,14 +1691,14 @@ app.whenReady().then(() => {
   })
   // The tray was built before the stored prefs were read.
   refreshTrayMenu(tray)
-  registerDataExportIpc(ipcMain, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
-  registerTerminalIpc(ipcMain, ipcCtx)
-  registerPluginsIpc(ipcMain, ipcCtx)
-  registerOperatorsIpc(ipcMain, ipcCtx)
-  registerEventsIpc(ipcMain, ipcCtx)
-  registerChainIpc(ipcMain, ipcCtx)
-  registerMarkersIpc(ipcMain, ipcCtx, screenshotAgent)
-  registerTargetContextIpc(ipcMain, ipcCtx, {
+  registerDataExportIpc(ipc, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
+  registerTerminalIpc(ipc, ipcCtx)
+  registerPluginsIpc(ipc, ipcCtx)
+  registerOperatorsIpc(ipc, ipcCtx)
+  registerEventsIpc(ipc, ipcCtx)
+  registerChainIpc(ipc, ipcCtx)
+  registerMarkersIpc(ipc, ipcCtx, screenshotAgent)
+  registerTargetContextIpc(ipc, ipcCtx, {
     commit: (next, prev) => {
       const dir = openProjectDir()
       const open = projectRuntime.current()
@@ -1677,21 +1707,21 @@ app.whenReady().then(() => {
       return true
     }
   })
-  registerArtifactsIpc(ipcMain, ipcCtx)
+  registerArtifactsIpc(ipc, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
+  registerProjectIpc(ipc, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
-  registerStatusIpc(ipcMain, {
+  registerStatusIpc(ipc, {
     ipStatus: () => alertRuntime.ipStatus(),
     activePivots: getActivePivots,
     hasProject: () => !!projectRuntime.project(),
     toggleRecording
   })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
-  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
-  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
+  registerConfigIpc(ipc, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore, openOperatorId: () => projectRuntime.current()?.operatorId ?? null })
+  registerScopeIpc(ipc, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
   // only sees actual verdict changes; this listener is UI-only.
@@ -1735,7 +1765,7 @@ app.whenReady().then(() => {
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 
   // --- Proxied browser and CDP (ipc/browser.ts) ---
-  registerBrowserIpc(ipcMain, ipcCtx, {
+  registerBrowserIpc(ipc, ipcCtx, {
     currentProject: () => projectRuntime.current(),
     isCurrent: (open) => projectRuntime.isCurrent(open),
     openProjectDir,
@@ -1747,13 +1777,14 @@ app.whenReady().then(() => {
     httpCaptureStatus,
     startManagedHttpCapture,
     stopManagedHttpCapture: () => stopManagedHttpCapture(),
-    managedProxyEndpoint
+    managedProxyEndpoint,
+    e2e: testHooks.e2e
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
-  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
+  registerHooksIpc(ipc, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
   // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
-  registerCaptureIpc(ipcMain, {
+  registerCaptureIpc(ipc, {
     hasProject: () => !!projectRuntime.project(),
     appliedScope: () => {
       const open = projectRuntime.current()
@@ -1764,7 +1795,7 @@ app.whenReady().then(() => {
     toolDetector
   })
   // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
-  registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
+  registerRuntimeIpc(ipc, { loginPathReady, dependencyInstalls })
 
   eventBus.on('recording', (recording: boolean, source?: string) => {
     send(mainWindow, 'recording:changed', recording)
@@ -1822,7 +1853,7 @@ app.whenReady().then(() => {
   })) console.warn(`[shortcuts] ${QUICK_SHOT_ACCELERATOR} is taken by another application`)
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
-  registerAppIpc(ipcMain, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  registerAppIpc(ipc, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
@@ -1832,7 +1863,7 @@ app.whenReady().then(() => {
   restoreUnfinishedUpdate()
 
   app.on('activate', () => {
-    mainWindow?.show()
+    presentWindow(mainWindow, windowMode)
   })
 })
 

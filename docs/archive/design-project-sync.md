@@ -283,7 +283,7 @@ append-only trigger 本來就不允許，這正是把修訂做成新事件而非
 ### 2026-09-04 · 標誌原稿取回，並且真的換上去
 
 `assets/redlog-mark.svg` 與 `assets/redlog-mark-small.svg` 從設計專案取回，放在 repo 的
-[`design/assets/`](../design/assets/)，並且已經套用：`.icns`、`.ico`、七張 app PNG、系統列三態
+[`design/assets/`](../../design/assets/)，並且已經套用：`.icns`、`.ico`、七張 app PNG、系統列三態
 各 1x／2x 全部重新產生，`resources/logo.svg`（手排的向量字標，§16 說不該存在）刪除。
 產生器是 `tools/make-icons.py`，守衛是 `test/mark-assets.test.ts`。
 

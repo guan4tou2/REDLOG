@@ -125,7 +125,7 @@ describe('PowerShell profile follows the redirected Documents folder', () => {
   it('--remove-hooks path detects a hook that exists only at the legacy location', () => {
     fs.mkdirSync(path.dirname(legacy()), { recursive: true })
     fs.writeFileSync(legacy(), '# RedLog PowerShell hook\r\n. "$HOME\\.redlog\\shell-hook.ps1"\r\n')
-    expect(hooks.removeInstalledHooks()).toContain('shell-powershell')
+    expect(hooks.removeInstalledHooks().removed).toContain('shell-powershell')
     expect(fs.existsSync(legacy())).toBe(false)
   })
 })
