@@ -778,6 +778,7 @@ export default function Settings({ request = null, onClose }: {
           </nav>
         )}
         <div ref={pane} data-testid="settings-content" data-page={group} data-section={section}
+          role="region" aria-label={q ? t('settings.searchResults') : sectionTitle(section)}
           onKeyDown={onContentKey}
           className="flex-1 min-w-0 min-h-0 overflow-y-auto p-pad space-y-4 [overflow-wrap:anywhere]">
           {q ? (
@@ -808,7 +809,6 @@ export default function Settings({ request = null, onClose }: {
             </div>
           ) : (
             <>
-              <h2 className="sr-only">{sectionTitle(section)}</h2>
               {locked && <p role="note" data-testid="settings-read-only" className="text-xs text-redlog-text-dim">{t('settings.readOnlySection')}</p>}
               {/* A disabled fieldset disables every control inside it and keeps
                   each where it is (spec §10.2). */}
