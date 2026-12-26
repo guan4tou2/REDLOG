@@ -340,7 +340,7 @@ export interface RedLogAPI {
   }
   targetContext: {
     get: () => Promise<string | null>
-    set: (target: string | null) => Promise<{ ok: boolean; target: string | null }>
+    set: (target: string | null) => Promise<{ ok: boolean; target: string | null; error?: 'project-archived' }>
     onChange: (cb: (target: string | null) => void) => () => void
   }
   /** #221: copy operator-picked local files into the project as evidence. */
@@ -510,7 +510,7 @@ export interface RedLogAPI {
     isConfigured: () => Promise<boolean>
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged | { ok: false; error: 'project-archived' }>
     fileInForce: () => Promise<{ path: string } & import('../core/config').ScopeFileRead | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */
