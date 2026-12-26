@@ -5,6 +5,7 @@ import fs, { existsSync } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { getDB, getProjectDir } from './db/index'
+import { marked } from './perf-marks'
 import { rowsThrough } from './db/dataset-snapshot'
 import type { RedLogEvent } from './db/events'
 import type { ExportSnapshot } from './export-plan'
@@ -101,18 +102,65 @@ let indexState: {
   dir: string | null
   behind: boolean
   catchUp: { projectDir: string; inlineBudget: () => () => boolean; wake: () => void } | null
-} = { db: null, dir: null, behind: false, catchUp: null }
+  /** The reader's index is the empty in-memory one (openIndexToRead). */
+  standIn: boolean
+} = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
 function getIndex(projectDir = getProjectDir()): Database.Database {
-  if (indexState.db && indexState.dir === projectDir)
+  if (indexState.db && indexState.dir === projectDir) {
+    // A reader that opened before the writer had written the file looks again,
+    // so it does not keep reading every row from its source for the session.
+    if (indexState.standIn) {
+      const file = marked('index: reader looks for the file', () => openCurrentIndexToRead(projectDir))
+      if (file) {
+        try { indexState.db.close() } catch { }
+        // Statements are cached by their text alone; those of the closed one go with it.
+        statements = new Map()
+        indexState.standIn = false
+        indexState.db = file
+      }
+    }
     return indexState.db
+  }
   if (indexState.db || (indexState.catchUp && indexState.catchUp.projectDir !== projectDir)) closeHttpBodyIndex()
-  // A search that finds the write lock held waits at most this long, on the
-  // main thread, before it answers from what is there (readPlan). Only main's
-  // own connection writes the index, so in practice nobody holds it.
-  const db = new Database(path.join(projectDir, 'http-body-index.db'), { timeout: 1000 })
-  try { initializeIndex(db) } catch (error) { db.close(); throw error }
+  const db = indexWriter() ? openIndexToWrite(projectDir) : marked('index: reader opens', () => openIndexToRead(projectDir))
   indexState.dir = projectDir
   return indexState.db = db
+}
+/** The index's one writer: the connection whose source it may write (main's,
+ *  today). It creates the file and writes the schema. A search that finds the
+ *  write lock held waits at most this long, on the main thread, before it
+ *  answers from what is there (readPlan). */
+function openIndexToWrite(projectDir: string): Database.Database {
+  const db = new Database(path.join(projectDir, 'http-body-index.db'), { timeout: 1000 })
+  try { initializeIndex(db) } catch (error) { db.close(); throw error }
+  return db
+}
+/** A reader whose source is read-only (the query and export workers, a
+ *  read-only project) never writes the file: not its schema, not a new file.
+ *  It reads the file when the file is there at this build's version. Else it
+ *  keeps an empty index in memory: no watermark, so every source row is read
+ *  from its TEMP tables (readPlan) and the answer is the same, only slower,
+ *  until the writer has brought the file up to date. */
+function openIndexToRead(projectDir: string): Database.Database {
+  const file = openCurrentIndexToRead(projectDir)
+  indexState.standIn = !file
+  if (file) return file
+  const empty = new Database(':memory:')
+  try { initializeIndex(empty) } catch (error) { empty.close(); throw error }
+  return empty
+}
+function openCurrentIndexToRead(projectDir: string): Database.Database | null {
+  if (!existsSync(path.join(projectDir, 'http-body-index.db'))) return null
+  let db: Database.Database | null = null
+  try {
+    db = new Database(path.join(projectDir, 'http-body-index.db'), { readonly: true, fileMustExist: true, timeout: 1000 })
+    if (db.pragma('user_version', { simple: true }) === INDEX_VERSION) {
+      createSliceTables(db)
+      return db
+    }
+  } catch { /* Not readable yet (a WAL file with no -shm, a schema being written): not current. */ }
+  try { db?.close() } catch { }
+  return null
 }
 function initializeIndex(db: Database.Database): void {
   db.pragma('journal_mode = WAL')
@@ -144,11 +192,15 @@ function initializeIndex(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS body_index_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL);`)
     db.pragma(`user_version=${INDEX_VERSION}`)
   })()
+  createSliceTables(db)
+}
+/** This connection's own tables (TEMP): what one walk slice saw. */
+function createSliceTables(db: Database.Database): void {
   db.exec('CREATE TEMP TABLE body_seen(event_id TEXT NOT NULL,slot TEXT NOT NULL,PRIMARY KEY(event_id,slot));')
 }
 export function closeHttpBodyIndex(): void {
   try { indexState.db?.close() } catch { }
-  indexState = { db: null, dir: null, behind: false, catchUp: null }
+  indexState = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
   statements = new Map()
 }
 
@@ -233,6 +285,17 @@ export function _extraLayout(projectDir = getProjectDir()): { refs: Array<RefDoc
  *  re-links changed refs. Background slices skip that recheck. */
 function readOnlySource(): boolean {
   try { return getDB().readonly } catch { return false }
+}
+/** Who writes the index in this process (Spec 074 FR-040, T045): the heavy
+ *  query worker says `true`, main says `false`. Unset (tests, a frozen export
+ *  reader), the connection whose source is writable is the writer, as before. */
+let writerRole: boolean | null = null
+export function setHttpBodyIndexWriter(writer: boolean | null): void {
+  if (writerRole !== writer) closeHttpBodyIndex()
+  writerRole = writer
+}
+function indexWriter(): boolean {
+  return writerRole ?? !readOnlySource()
 }
 function fileSignature(file: string): string {
   try {
@@ -396,7 +459,7 @@ function ftsWriter(write: (part: string) => void): FtsWriter {
  *  watermark and finds the ref already verified. An event with no body
  *  writes nothing. */
 export function linkHttpBodyEvent(event: Pick<RedLogEvent, 'id' | 'data' | 'engagementId'> & {agentType?:string}, projectDir = getProjectDir()): void {
-  if (readOnlySource()) return
+  if (!indexWriter()) return
   linkEvent(event, projectDir, null, { engagementId: event.engagementId ?? null, row: null }, true)
 }
 interface SourceRow { engagementId: string | null; row: number | null }
@@ -794,6 +857,10 @@ export interface BodyIndexCatchUp {
   onError?: (error: unknown) => void
 }
 /** Attach one driver to the project and queue its first turn. */
+/** Run catch-up again if it stopped, e.g. after a derived op (derived-ops.ts). */
+export function wakeHttpBodyIndexCatchUp(projectDir: string): void {
+  if (indexState.catchUp?.projectDir === projectDir) indexState.catchUp.wake()
+}
 export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndexCatchUp): void {
   if (indexState.catchUp?.projectDir === projectDir) { indexState.catchUp.wake(); return }
   const { isCurrent, schedule = setImmediate, now = () => performance.now(), sliceMs = 30, inlineMs = 100, onError } = options
@@ -812,11 +879,17 @@ export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndex
     schedule(() => { if (scheduling) setImmediate(step); else step() })
     scheduling = false
   }
+  // One slice reads its source rows in one read transaction. On main nothing
+  // else commits during a slice; in the heavy worker, main commits whenever it
+  // likes, and a slice must not see the tiers change between two statements.
+  function slice(): boolean {
+    const source = getDB(), run = () => sync(projectDir, { budget: () => deadline(sliceMs), recheck: false })
+    return source.readonly && !source.inTransaction ? source.transaction(run)() : run()
+  }
   function step(): void {
     try {
       if (indexState.catchUp === driver && isCurrent() && (indexState.dir === null || indexState.dir === projectDir) &&
-        getProjectDir() === projectDir && !getDB().readonly &&
-        !sync(projectDir, { budget: () => deadline(sliceMs), recheck: false })) enqueue()
+        getProjectDir() === projectDir && indexWriter() && !slice()) enqueue()
       else running = false
     } catch (error) { failed(error) }
   }
@@ -946,7 +1019,7 @@ function unverified(db: Database.Database, upTo: [number, number]): Local[] {
  *  its sync budget counts the uncovered tail. With `link`, the local events
  *  are linked into TEMP first, and TEMP keeps nothing else. */
 function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link: boolean): ReadPlan {
-  const db = getIndex(projectDir), source = getDB(), bounds = boundsOf(snapshot), reader = source.readonly
+  const db = getIndex(projectDir), source = getDB(), bounds = boundsOf(snapshot), reader = !indexWriter()
   const latest = latestSnapshots(snapshot), latestIds = latest.map(l => l.id), wanted = new Set(latestIds)
   // One read transaction: another connection's sync lands before or after.
   const { held, upTo, changed } = db.transaction(() => {
@@ -991,12 +1064,30 @@ function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link
  *  link table rather than a scan of `events`. Only events the index has been
  *  told about appear: `ingest` links scanner rows, and a search links the rest. */
 export function eventIdsReferencingBody(sha256: string, projectDir = getProjectDir()): string[] {
-  const rows = getIndex(projectDir).prepare("SELECT event_id FROM body_event_refs WHERE sha256=? AND kind='body' AND file=?")
-    .all(sha256, `${sha256}.body`) as { event_id: string }[]
-  return rows.map(row => row.event_id)
+  return marked('index: bodies referencing', () => referencing(sha256, projectDir))
+}
+function referencing(sha256: string, projectDir: string): string[] {
+  const db = getIndex(projectDir)
+  const ids = (db.prepare("SELECT event_id FROM body_event_refs WHERE sha256=? AND kind='body' AND file=?")
+    .all(sha256, `${sha256}.body`) as { event_id: string }[]).map(row => row.event_id)
+  if (ids.length || indexWriter()) return ids
+  // A reader (main, since T045): the writer links a scanner row a moment after
+  // its commit, so a body fetched right after its event was recorded can be in
+  // a row above the watermark still. Those rows are read from their source.
+  const mark = readMark(db), found = new Set<string>()
+  for (const [i, table] of TIERS.entries()) {
+    const rows = getDB().prepare(`SELECT id,data FROM ${table} INDEXED BY idx_${table}_content_refs
+      WHERE rowid>? AND (${BODY_SOURCE_PREDICATE}) AND instr(data,?)>0`).all(mark?.tiers[i].max ?? 0, sha256) as Array<{ id: string; data: string }>
+    for (const row of rows) {
+      let data: Record<string, unknown>
+      try { data = JSON.parse(row.data) } catch { continue }
+      if (BODY_REF_FIELDS.some(field => { const ref = data[field] as BodyRef | undefined; return ref?.sha256 === sha256 && ref.file === `${sha256}.body` })) found.add(row.id)
+    }
+  }
+  return [...found]
 }
 export function pruneHttpBodyIndex(sha256: string, projectDir = getProjectDir()): void {
-  if (readOnlySource()) return
+  if (!indexWriter()) return
   const db = getIndex(projectDir)
   db.transaction(() => {
     for (const row of stmt(db, 'SELECT ref,raw_docs,decoded_docs FROM body_event_refs WHERE sha256=?').all(sha256) as RefDocs[]) dropDocs(db, row)
@@ -1010,7 +1101,7 @@ export function pruneHttpBodyIndex(sha256: string, projectDir = getProjectDir())
 }
 /** Retention must remove derived raw text together with its saved file. */
 export function pruneSavedFileIndex(file:string, projectDir=getProjectDir()):void {
-  if(readOnlySource()||!existsSync(path.join(projectDir,'http-body-index.db')))return
+  if(!indexWriter()||!existsSync(path.join(projectDir,'http-body-index.db')))return
   const db=getIndex(projectDir),absolute=path.resolve(file)
   const refs=db.prepare("SELECT ref,raw_docs,decoded_docs,file FROM body_event_refs WHERE kind<>'body'").all() as Array<RefDocs&{file:string}>
   db.transaction(()=>{for(const ref of refs)if(path.resolve(projectDir,ref.file)===absolute){
@@ -1047,7 +1138,7 @@ export function searchHttpBodyTermIds(query: string, projectDir = getProjectDir(
   // not be written (a full disk) and was rolled back whole: this call reads
   // the rows the watermark does not cover from TEMP instead (readPlan), and
   // the next search syncs again.
-  if (!getDB().readonly) {
+  if (indexWriter()) {
     const driver = indexState.catchUp?.projectDir === projectDir ? indexState.catchUp : null
     try {
       if (!sync(projectDir, { budget: driver?.inlineBudget, recheck: true })) driver?.wake()
@@ -1226,7 +1317,12 @@ export function bodySearchCoverage(snapshot?: ExportSnapshot, projectId?: string
  *  would keep the progress line up indefinitely during capture. This read
  *  never opens the index, syncs or writes. */
 export function httpBodyIndexProgress(projectDir = getProjectDir()): { rows: number; total: number } {
-  const db = indexState.dir === projectDir && indexState.behind ? indexState.db : null
+  return marked('index: progress', () => progress(projectDir))
+}
+function progress(projectDir: string): { rows: number; total: number } {
+  // The writer knows when it is behind. A reader (main, since T045) reads the
+  // writer's watermark from the file: the rows above it are still to index.
+  const db = !indexWriter() ? getIndex(projectDir) : indexState.dir === projectDir && indexState.behind ? indexState.db : null
   const mark = db ? readMark(db) : null
   let rows = 0, total = 0
   for (const [i, table] of TIERS.entries()) {

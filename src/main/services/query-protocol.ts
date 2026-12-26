@@ -3,6 +3,7 @@ import type { ActivityMembersPage, ActivityMembersRequest, ActivityPage, Activit
 import type { QueryLane, ReadParam, ReadRequest, ReadResult } from '../../core/read-contract'
 import type { EventQueryRequest, EventQueryResult } from '../../core/db/event-queries'
 import type { SourceSessionPage, SourceSessionRequest } from '../../core/source-sessions'
+import type { DerivedOp } from '../../core/derived-ops'
 
 export const AGGREGATE_TARGETS = { kind: 'aggregateTargets', lane: 'heavy' } as const
 export const BROWSER_OWN_HOSTS = { kind: 'browserOwnHosts', lane: 'heavy' } as const
@@ -114,13 +115,23 @@ export interface QueryOpen {
   projectDir: string
   engagementId: string
   generation: number
+  /** An archived project opened read-only: nothing writes its files, the
+   *  body index included, and the heavy worker only reads it. */
+  readOnly?: true
 }
 
 export type QueryCommand =
   | { t: 'open'; context: QueryOpen; lane: QueryLane }
   | { t: 'req'; request: ReadRequest }
+  /** To the heavy lane only, outside its queue (T045): applied in the order
+   *  sent, acknowledged by `seq`, sent again to a restarted worker until then. */
+  | { t: 'derived-op'; generation: number; seq: number; op: DerivedOp }
   | { t: 'close' }
 
 export type QueryReply =
   | { t: 'ready'; generation: number }
   | { t: 'res'; id: number; generation: number; result: QueryResult }
+  | { t: 'derived-done'; generation: number; seq: number }
+  /** The index writer failed (a full disk, a corrupt file): main reports it
+   *  where it reported it when it wrote the index itself. */
+  | { t: 'derived-error'; generation: number; message: string }

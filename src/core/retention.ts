@@ -21,7 +21,7 @@ import { rowToEvent, type RedLogEvent } from './db/event-types'
 import { readDeliveryMarks } from './delivery/marks'
 import { getPinnedIds } from './db/event-pins'
 import { isAutomaticScreenshot, isAutomaticShotFile, resolveMarks } from './delivery/state'
-import { pruneHttpBodyIndex, pruneSavedFileIndex } from './http-body-index'
+import { pruneBody, pruneSavedFile } from './derived-ops'
 import type { RedLogConfig } from './config'
 
 // v0.6.89 `_causes`: cast_pruned and screenshot_pruned should reference the
@@ -94,10 +94,10 @@ function sweepDir(
         try { pruneCast(name) } catch (e) { noteDbError('retention-cast-index', e) }
       }
       if (auditSubtype === 'http_body_pruned') {
-        try { pruneHttpBodyIndex(path.basename(name, '.body')) } catch (e) { noteDbError('retention-body-index', e) }
+        try { pruneBody(path.basename(name, '.body')) } catch (e) { noteDbError('retention-body-index', e) }
       }
       if(auditSubtype==='agent_transcript_pruned'){
-        try{pruneSavedFileIndex(full)}catch(error){noteDbError('retention-transcript-index',error)}
+        try{pruneSavedFile(full)}catch(error){noteDbError('retention-transcript-index',error)}
       }
       try {
         ingestEvent('system', {
@@ -315,7 +315,7 @@ export function sweepBodyStore(
   for (const file of plan.evict) {
     try {
       fs.unlinkSync(path.join(dir, file))
-      pruneHttpBodyIndex(path.basename(file, '.body'), projectDir)
+      pruneBody(path.basename(file, '.body'), projectDir)
       evicted++
       freedBytes += stat.get(file)?.sizeBytes ?? 0
     } catch { /* already gone — fine */ }
@@ -693,7 +693,7 @@ export function cleanLargeSidecars(
     }
     // An index that outlives its file is a lie: drop the entry with it.
     try {
-      if (f.kind === 'httpBodies') pruneHttpBodyIndex(path.basename(f.file, '.body'), projectDir)
+      if (f.kind === 'httpBodies') pruneBody(path.basename(f.file, '.body'), projectDir)
       if (f.kind === 'casts') pruneCast(f.file)
     } catch (e) { noteDbError('large-sidecar-index', e) }
     perKind[f.kind].count++

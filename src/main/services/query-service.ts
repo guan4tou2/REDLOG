@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { ProjectionStatus, QueryLane, ReadFailure, ReadRequest, ReadResult } from '../../core/read-contract'
+import type { DerivedOp } from '../../core/derived-ops'
+import { point } from '../../core/perf-marks'
 import { wellFormed, type QueryOpen, type QueryCommand, type QueryKind, type QueryParams, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
 
 type Pending = { request: ReadRequest; resolve: (result: QueryResult) => void }
@@ -19,6 +21,19 @@ type Open = {
   signal: AbortSignal
   lanes: Record<QueryLane, Lane>
   stopOnAbort: () => void
+  /** Derived ops the heavy worker has not acknowledged, in the order sent. */
+  ops: Array<{ seq: number; op: DerivedOp }>
+}
+
+/** Ops held for a heavy worker that is down. Past this, new ones are dropped:
+ *  a dropped link is a row above the watermark, which catch-up reaches and
+ *  every reader reads from its source meanwhile; a dropped prune is a ref
+ *  whose file is gone, which the next search's recheck finds. */
+const OPS_HELD = 10_000
+
+export interface QueryServiceOptions {
+  /** The heavy worker could not write the body index. */
+  onDerivedError?: (error: Error) => void
 }
 
 const queueLimit: Record<QueryLane, number> = { interactive: 64, heavy: 16 }
@@ -50,13 +65,16 @@ function pump(lane: Lane): void {
 export class ProjectQueryService {
   private open: Open | null = null
   private nextId = 0
+  private nextOp = 0
   private closing: Promise<void> = Promise.resolve()
+
+  constructor(private readonly options: QueryServiceOptions = {}) {}
 
   start(context: QueryOpen, signal: AbortSignal): void {
     void this.stop()
     if (signal.aborted) return
     const stopOnAbort = () => { void this.stop() }
-    const open: Open = { context, signal, lanes: { interactive: newLane(), heavy: newLane() }, stopOnAbort }
+    const open: Open = { context, signal, lanes: { interactive: newLane(), heavy: newLane() }, stopOnAbort, ops: [] }
     this.open = open
     signal.addEventListener('abort', stopOnAbort, { once: true })
     this.spawn(open, 'interactive')
@@ -112,6 +130,21 @@ export class ProjectQueryService {
     })
   }
 
+  /** Hand a derived op to the heavy worker, the body index's one writer
+   *  (Spec 074 FR-040, T045). It goes past the request queue: it is never
+   *  `busy`, never superseded, and never waits behind a queued read, only
+   *  behind the read the worker is running. An op for another project than
+   *  the open one is dropped; nothing of that project is open to write. */
+  derivedOp(op: DerivedOp): void {
+    const open = this.open
+    if (!open || open.signal.aborted || op.projectDir !== open.context.projectDir) return
+    if (open.ops.length >= OPS_HELD) return
+    const entry = { seq: ++this.nextOp, op }
+    open.ops.push(entry)
+    const lane = open.lanes.heavy
+    if (lane.worker) lane.worker.postMessage({ t: 'derived-op', generation: open.context.generation, seq: entry.seq, op } satisfies QueryCommand)
+  }
+
   health() {
     const lanes = this.open?.lanes
     const status = !lanes ? 'unavailable'
@@ -145,10 +178,19 @@ export class ProjectQueryService {
     worker.once('error', fail)
     worker.once('exit', fail)
     worker.on('message', (message: QueryReply) => {
+      // Arrived, and cloned: a long delay ending here is the clone.
+      if (message.t === 'res') point(`query reply ${lane.active?.request.kind ?? '?'}`)
       if (this.open !== open || lane.worker !== worker || open.signal.aborted ||
         message.generation !== open.context.generation) return
       if (message.t === 'ready') {
         lane.ready = true
+      } else if (message.t === 'derived-done') {
+        const at = open.ops.findIndex(entry => entry.seq === message.seq)
+        if (at >= 0) open.ops.splice(0, at + 1)
+        return
+      } else if (message.t === 'derived-error') {
+        try { this.options.onDerivedError?.(new Error(message.message)) } catch { /* A reporter cannot stop the service. */ }
+        return
       } else {
         if (lane.active?.request.id !== message.id) return
         lane.active.resolve(message.result)
@@ -157,6 +199,11 @@ export class ProjectQueryService {
       pump(lane)
     })
     worker.postMessage({ t: 'open', context: open.context, lane: name } satisfies QueryCommand)
+    // A restarted heavy worker gets every op its predecessor did not
+    // acknowledge, in order, before any read: the worker takes messages in
+    // the order they were posted.
+    if (name === 'heavy') for (const { seq, op } of open.ops)
+      worker.postMessage({ t: 'derived-op', generation: open.context.generation, seq, op } satisfies QueryCommand)
   }
 
   private restart(open: Open, name: QueryLane): void {

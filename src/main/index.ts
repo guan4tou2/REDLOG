@@ -105,7 +105,8 @@ import { contentSecurityPolicy } from '../core/csp'
 import { backfillCastIndex, closeCastIndex } from '../core/cast-index'
 import { ProjectRuntime, type ProjectContext } from '../core/project-runtime'
 import { applyOperatorChange } from './operator-change'
-import { closeHttpBodyIndex, startHttpBodyIndexCatchUp } from '../core/http-body-index'
+import { closeHttpBodyIndex, setHttpBodyIndexWriter } from '../core/http-body-index'
+import { setDerivedOpSink } from '../core/derived-ops'
 import { startSpoolDrain } from '../core/spool-replay'
 import { drainSpoolOnce, SpoolDrainSession } from '../core/spool-drain'
 import { clearContainerIdentity, writeActiveIdentity, writeContainerIdentity } from '../core/active-identity'
@@ -197,7 +198,11 @@ const dependencyInstalls = new Map<PreflightCommand, AbortController>()
 // nothing here writes. And it is which project is open: `project()`, where a
 // module variable of its own used to be set and cleared at moments of its own.
 const projectRuntime = new ProjectRuntime()
-const projectQueries = new ProjectQueryService()
+const projectQueries = new ProjectQueryService({ onDerivedError: (error) => noteDbError('http-body-index', error) })
+// Spec 074 FR-040 (T045): the heavy query worker writes the body index and
+// catches it up; main reads it, and hands what it used to write to the worker.
+setHttpBodyIndexWriter(false)
+setDerivedOpSink((op) => projectQueries.derivedOp(op))
 
 /** A read in the open project's query worker. A failure throws its allowed
  *  message or 'failed'; a project that closed or changed throws 'project-changed'. */
@@ -884,7 +889,7 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string, options:
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
     openArchivedProjectDB(projectDir, config.engagement.id, options)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, readOnly: true }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
     try { stopProject() } catch (cleanupError) {
@@ -1379,12 +1384,8 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   // pending, which is the honest version of the same information.
   void backfillCastIndex(projectDir, undefined, opening.signal)
     .catch(() => { /* index is rebuildable; never block opening a project */ })
-  // Queue saved-content indexing on open so it can make progress before the
-  // first search. Each slice runs after project-open returns to the event loop.
-  startHttpBodyIndexCatchUp(projectDir, {
-    isCurrent: () => projectRuntime.isCurrent(opening),
-    onError: (error) => noteDbError('http-body-index', error)
-  })
+  // Saved-content indexing catches up in the heavy query worker, which starts
+  // it when it opens the project (Spec 074 T045).
 }
 
 function stopProject(): void {
