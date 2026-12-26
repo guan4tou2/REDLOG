@@ -182,7 +182,7 @@ describe('writing a correction', () => {
 describe('a mark with and without severity and category', () => {
   it('shows an old mark\'s severity and category, read-only', () => {
     mount(marker({ severity: 'important', category: 'finding' }))
-    expect(document.body.textContent).toContain('Important · ')
+    expect(document.body.textContent).toContain('Important, ')
     expect(document.body.textContent).toContain('Category')
   })
 

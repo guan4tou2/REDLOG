@@ -560,7 +560,7 @@ export function TimelineEventInspector({
         ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id} agentSource={isAgentEvent(event)}
             expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} />
         : <GenericEventDetail data={event.data as Record<string, unknown>}
-            kind={[event.agentType, event.data?.subtype].filter(Boolean).join(' · ')} />)}
+            kind={[event.agentType, event.data?.subtype].filter(Boolean).join(', ')} />)}
       {event.agentType === 'marker' && (
         <MarkerDetail
           key={event.id}

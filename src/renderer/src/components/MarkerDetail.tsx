@@ -135,7 +135,7 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
               {[
                 effective.severity !== undefined ? t(`marker.severity.${effective.severity}`) : null,
                 typeof data.category === 'string' ? t(`marker.category.${data.category}`) : null
-              ].filter((x) => x !== null).join(' · ')}
+              ].filter((x) => x !== null).join(', ')}
             </p>
           )}
           {effective.notes && (
@@ -202,7 +202,7 @@ function changeText(changes: MarkerFold['history'][number]['changes'], t: Transl
       : c.from === undefined
         ? t('marker.amendDiffSet', { field: t(`marker.field.${c.field}`), to: String(c.to) })
         : t('marker.amendDiff', { field: t(`marker.field.${c.field}`), from: String(c.from), to: String(c.to) })
-  )).join(' · ')
+  )).join(', ')
 }
 
 /** The context a migrated bookmark captured, one entry per field that is there
@@ -227,7 +227,7 @@ function bookmarkContextFields(bookmark: unknown): Array<{ label: string; value:
     if (typeof address === 'string' && address !== '') {
       out.push({
         label: 'marker.readonly.bookmarkLastKnownIp',
-        value: typeof readAt === 'number' && readAt > 0 ? `${address} · ${formatDateTime(readAt, { seconds: true })}` : address
+        value: typeof readAt === 'number' && readAt > 0 ? `${address}, ${formatDateTime(readAt, { seconds: true })}` : address
       })
     }
   }

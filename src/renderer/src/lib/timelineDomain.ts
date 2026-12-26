@@ -241,11 +241,11 @@ export function dotShape(e: RedLogEvent, effectiveSeverity?: string): { shape: D
 
 export function shapeTitle(e: RedLogEvent, t: (k: string) => string, effectiveSeverity?: string): string {
   const sub = e.data?.subtype as string | undefined
-  if (e.agentType === 'system' && sub === SCOPE_VIOLATION_SUBTYPE && e.data?.distance !== 'in_scope') return ` · ${t('timeline.shape.scopeObservation')}`
+  if (e.agentType === 'system' && sub === SCOPE_VIOLATION_SUBTYPE && e.data?.distance !== 'in_scope') return `, ${t('timeline.shape.scopeObservation')}`
   if (e.agentType === 'marker') {
     if (sub === 'amended') return ''
     const sev = String(effectiveSeverity ?? e.data?.severity ?? 'info')
-    if (sev === 'critical' || sev === 'important') return ` · ${t(`marker.severity.${sev}`)}`
+    if (sev === 'critical' || sev === 'important') return `, ${t(`marker.severity.${sev}`)}`
   }
   return ''
 }
@@ -255,7 +255,7 @@ export function ioTitle(m: { io: IoMark; fail: boolean }, t: (k: string) => stri
   if (m.fail) parts.push(t('timeline.io.failed'))
   if (m.io === 'recorded') parts.push(t('timeline.io.recorded'))
   else if (m.io === 'uncaptured') parts.push(t('timeline.io.uncaptured'))
-  return parts.length ? ` · ${parts.join(' · ')}` : ''
+  return parts.length ? `, ${parts.join(', ')}` : ''
 }
 
 /** The signal-range hint for an event's title, with its separator; '' when the
@@ -263,7 +263,7 @@ export function ioTitle(m: { io: IoMark; fail: boolean }, t: (k: string) => stri
  * the fields, not the kind: only a command's end row carries `exit_code`. */
 export function exitHintTitle(e: RedLogEvent, t: (key: string, vars?: Record<string, string | number>) => string): string {
   const hint = exitSignalHint(e.data?.exit_code, t, e.data?.shell)
-  return hint ? ` · ${hint}` : ''
+  return hint ? `, ${hint}` : ''
 }
 
 export function computeBadges(

@@ -37,7 +37,7 @@ describe('lib/eventTitle: the headline of a mark', () => {
   })
   it('still reads an amendment row as the fields it carries, severity included', () => {
     const amended = mark({ subtype: 'amended', markerId: 'x', _causes: ['x'], title: 'New', severity: 'critical' })
-    expect(eventTitle(amended)).toBe('New · critical')
+    expect(eventTitle(amended)).toBe('New, critical')
     expect(eventTitle(mark({ subtype: 'amended', markerId: 'x', _causes: ['x'], notes: 'n2' }))).toBe('n2')
   })
 })
@@ -47,7 +47,7 @@ describe('lib/timelineDomain: the dot and its tooltip', () => {
     expect(dotShape(old('critical'))).toEqual({ shape: 'ring', scale: 1.5 })
     expect(dotShape(old('important'))).toEqual({ shape: 'circle', scale: 1.25 })
     expect(dotShape(old('info'))).toEqual({ shape: 'circle', scale: 1 })
-    expect(shapeTitle(old('critical'), (k) => k)).toBe(' · marker.severity.critical')
+    expect(shapeTitle(old('critical'), (k) => k)).toBe(', marker.severity.critical')
   })
   it('draws the plain dot, with no tooltip suffix, for a row with none', () => {
     expect(dotShape(fresh())).toEqual({ shape: 'circle', scale: 1 })

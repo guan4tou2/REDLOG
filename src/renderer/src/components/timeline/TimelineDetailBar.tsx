@@ -55,7 +55,7 @@ export function scopeStateKey(target: string, policy: ScopePolicy | null | undef
   return 'httpScope.out-of-scope'
 }
 
-const SEP = <span aria-hidden="true" className="text-redlog-text-faint"> · </span>
+const SEP = <span aria-hidden="true" className="text-redlog-text-faint">, </span>
 
 export function TimelineDetailBar({
   event, pluginTypes, titleOf, onOpenInActivity,
@@ -99,7 +99,7 @@ export function TimelineDetailBar({
       className="shrink-0 border-t border-redlog-border/50 bg-redlog-surface/80 px-4 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5"
     >
       <div className="min-w-0 flex-1 basis-64 text-xs">
-        <p className="font-mono truncate" title={`${formatTime(event.timestamp, { seconds: true })} · ${t(LANE_LABEL_KEYS[lane])} · ${title}`}>
+        <p className="font-mono truncate" title={`${formatTime(event.timestamp, { seconds: true })}, ${t(LANE_LABEL_KEYS[lane])}, ${title}`}>
           <span className="tabular-nums text-redlog-text-dim">{formatTime(event.timestamp, { seconds: true })}</span>
           {SEP}<span className="text-redlog-text-dim">{t(LANE_LABEL_KEYS[lane])}</span>
           {SEP}<span data-testid="timeline-bar-title" className="text-redlog-text">{title}</span>

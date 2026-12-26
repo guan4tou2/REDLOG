@@ -335,7 +335,7 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
         && (status.verificationEvidence || status.verificationState === 'unknown' || status.verificationState === 'invalidated') && (
         <p data-testid="http-verification-history" className="text-redlog-text-faint">
           {t(`httpVerification.${status.verificationState}`)}
-          {status.verificationEvidence && <> · {status.verificationEvidence.clientLabel} · <time dateTime={new Date(status.verificationEvidence.verifiedAt).toISOString()}>{formatDateTime(status.verificationEvidence.verifiedAt)}</time></>}
+          {status.verificationEvidence && <>, {status.verificationEvidence.clientLabel}, <time dateTime={new Date(status.verificationEvidence.verifiedAt).toISOString()}>{formatDateTime(status.verificationEvidence.verifiedAt)}</time></>}
         </p>
       )}
       {preflightFailed && (

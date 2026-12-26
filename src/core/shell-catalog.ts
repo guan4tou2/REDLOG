@@ -100,7 +100,7 @@ export function buildShellCatalog(probe: ShellProbe): ShellOption[] {
       if (isInternalWslDistro(distro)) continue
       push({
         id: `wsl:${distro}`,
-        label: `WSL · ${distro} · Bash`,
+        label: `WSL ${distro} (Bash)`,
         command: 'wsl.exe',
         args: ['-d', distro, '--', '/bin/bash'],
         flavour: 'posix',

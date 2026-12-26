@@ -118,7 +118,7 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
             <span data-testid="rail-card-meta" className="ml-auto shrink-0 font-mono tabular-nums text-redlog-text-faint">
               {card.meta.map((m, i) => (
                 <span key={i} title={endsCommand && i === 0 ? exitSignalHint(evt.data.exit_code, t, evt.data.shell) : undefined} className={endsCommand && i === 0 && typeof evt.data.exit_code === 'number' && evt.data.exit_code !== 0 ? 'text-redlog-warn' : ''}>
-                  {i > 0 ? ' · ' : ''}{m}
+                  {i > 0 ? ', ' : ''}{m}
                 </span>
               ))}
             </span>

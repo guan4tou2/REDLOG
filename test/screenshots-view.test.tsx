@@ -99,9 +99,9 @@ it('keeps a deleted file as a row that says the event record is kept, and offers
   }) as never
   mount()
   await screen.findByTestId('screenshot-list')
-  await waitFor(() => expect(screen.getAllByText('File deleted · event record kept').length).toBeGreaterThan(0))
+  await waitFor(() => expect(screen.getAllByText('File deleted, event record kept').length).toBeGreaterThan(0))
   const preview = openRow(/s1\.png/)
-  expect(within(preview).getByText('File deleted · event record kept')).toBeTruthy()
+  expect(within(preview).getByText('File deleted, event record kept')).toBeTruthy()
   expect(within(preview).getByTestId('screenshot-copy-hash')).toBeTruthy()
   expect(within(preview).queryByTestId('screenshot-delete')).toBeNull()
   expect(within(preview).queryByTestId('screenshot-reveal')).toBeNull()
@@ -173,7 +173,7 @@ it('replaces an image that fails to load with a placeholder, in list and grid, a
     expect(within(preview).queryByTestId('screenshot-reveal')).toBeNull()
     expect(within(preview).getByTestId('screenshot-copy-hash')).toBeTruthy()
     expect(within(preview).getByTestId('screenshot-delete')).toBeTruthy()
-    expect(screen.queryByText('File deleted · event record kept')).toBeNull()
+    expect(screen.queryByText('File deleted, event record kept')).toBeNull()
     // Reset for the next view: a fresh mount forgets the failure.
     cleanup(); install(); mount()
     await screen.findByTestId(view === 'list' ? 'screenshot-list' : 'screenshot-grid')
@@ -311,7 +311,7 @@ describe('round 2', () => {
     }) as never
     mount()
     await screen.findByTestId('screenshot-list')
-    await waitFor(() => expect(rowOf(/s1\.png/).getAttribute('aria-label')).toContain('File deleted · event record kept'))
+    await waitFor(() => expect(rowOf(/s1\.png/).getAttribute('aria-label')).toContain('File deleted, event record kept'))
     fireEvent.error(rowOf(/s2\.png/).querySelector('img') as HTMLImageElement)
     expect(rowOf(/s2\.png/).getAttribute('aria-label')).toContain('Image unavailable')
     expect(rowOf(/s3\.png/).getAttribute('aria-label')).toMatch(/^Screenshot at [^·]*$/)
@@ -345,7 +345,7 @@ it('shows a recorded deletion on a fresh mount, before trying to load the image'
   query.mockImplementation(async () => ({ items: all, deletedIds: ['s1'], hasMore: false, nextCursor: null }))
   mount()
   await screen.findByText('s1.png')
-  expect(within(rowOf(/s1\.png/)).getByText('File deleted · event record kept')).toBeTruthy()
+  expect(within(rowOf(/s1\.png/)).getByText('File deleted, event record kept')).toBeTruthy()
   expect(rowOf(/s1\.png/).querySelector('img')).toBeNull()
 })
 

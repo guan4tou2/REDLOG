@@ -47,7 +47,10 @@ describe('project list read state', () => {
     act(() => { vi.advanceTimersByTime(1700) })
     expect(screen.getByRole('status').textContent).toContain('Reading the project list')
     expect(screen.getByTestId('project-picker').querySelector('.animate-spin-slow')).toBeNull()
-    expect(screen.getByTestId('project-picker').querySelector('[aria-hidden="true"].motion-safe\\:animate-pulse')).not.toBeNull()
+    // The skeleton is static (UI v2 design bans: no pulse), and keeps its place.
+    const skeleton = screen.getByTestId('project-picker').querySelector('[aria-hidden="true"][data-testid="loading-skeleton"]')
+    expect(skeleton).not.toBeNull()
+    expect(skeleton!.className).not.toMatch(/animate-/)
     expect(screen.queryByTestId('project-search-count')).toBeNull()
   })
 

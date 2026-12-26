@@ -224,7 +224,6 @@
   --shadow-card-hover: 0 4px 12px 0 rgba(0, 0, 0, 0.5);
 
   /* ── Animations ─────────────────────────────────────────────────────── */
-  --animate-pulse-slow: pulse 3s ease-in-out infinite;
   --animate-toast-in: toastIn 0.25s ease-out;
   --animate-spin-slow: spin 2s linear infinite;
 }
