@@ -27,6 +27,7 @@ import { isComposing } from '../lib/ime'
 import type { TimelineFilterRequest } from './Timeline'
 import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
 import type { RedLogEvent } from '../../../core/db/events'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 // ⌘K — the jumper.
 //
@@ -222,7 +223,7 @@ export function CommandPalette({
       // never becomes a store query; a failed query is not an empty result.
       const outcome = parseQuery(q)
       if (!outcome.ok) { setEvents([]); setSearchState('unparsable'); setAnsweredFor(q); return }
-      window.redlog.events.runQuery({ parsed: outcome.parsed, limit: EVENT_LIMIT })
+      window.redlog.events.runQuery({ parsed: outcome.parsed, limit: EVENT_LIMIT }).then(unlessProjectChanged)
         .then((page) => {
           if (latestQuery.current !== q) return
           setEvents(page.items); setEventsHasMore(page.hasMore); setSearchState('answered'); setAnsweredFor(q)

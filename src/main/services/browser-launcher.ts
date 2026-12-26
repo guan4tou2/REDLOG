@@ -114,12 +114,41 @@ const QUIET_ARGS = [
   `--gcm-checkin-url=https://gcm.${OFFLINE_SUFFIX}/checkin`
 ]
 
+// #275: Chrome keys the profile's cookie and password store from the OS
+// secret store: the login keychain on macOS ("Chrome Safe Storage"), the
+// desktop keyring on Linux. With no usable one (a fresh account, a managed
+// Mac, an SSH session, a HOME without Library/Keychains), the first navigation
+// waits on it: measured on macOS 27.3 with Chrome 159 under a HOME with no
+// keychain, 2.6-6.7 s before the first page loaded, against 0.3-0.9 s with
+// the switch; the original report saw it hang outright. A locked keychain can
+// also put up an unlock prompt.
+//
+// RedLog's own profile does not need the OS store, so it does not ask it.
+// What that costs: the profile's cookies and saved logins are encrypted with
+// a fixed key instead, so at rest they are as readable as the rest of the
+// project folder (0700), which already holds every captured request and
+// response, cookies included. A profile made before this change loses its
+// cookies and saved logins once, because they were encrypted with the
+// keychain's key. The operator's own profile is given these switches only
+// under the e2e harness, whose fake HOME never has a keychain: there a real
+// Chrome otherwise puts up macOS's "keychain not found" dialog on the
+// owner's screen. Windows keys the store from DPAPI and has no such wait.
+function secretStoreArgs(platform: NodeJS.Platform): string[] {
+  if (platform === 'darwin') return ['--use-mock-keychain']
+  if (platform === 'linux') return ['--password-store=basic']
+  return []
+}
+
 /** `trustSpki`: the managed proxy CA's public-key pin. RedLog's own profile
  *  trusts that one CA by it, so HTTPS works without a root certificate in the
  *  OS trust store. Every other certificate is still checked, and the operator's
  *  own profile is never pinned. Chrome ignores the switch without
  *  --user-data-dir, which only the isolated profile passes. */
-export function buildArgs(cfg: BrowserConfig, profileDir: string, opts: { trustSpki?: string | null } = {}): string[] {
+export function buildArgs(
+  cfg: BrowserConfig,
+  profileDir: string,
+  opts: { trustSpki?: string | null; platform?: NodeJS.Platform; e2e?: boolean } = {}
+): string[] {
   const args: string[] = []
   if (cfg.proxy) {
     args.push(`--proxy-server=${cfg.proxy}`)
@@ -142,6 +171,7 @@ export function buildArgs(cfg: BrowserConfig, profileDir: string, opts: { trustS
   // wants a port on this browser too can add one in extraArgs; Chrome serves
   // both.
   if (cfg.cdpPort > 0) args.push(PIPE_FLAG)
+  if (cfg.isolateProfile || opts.e2e) args.push(...secretStoreArgs(opts.platform ?? process.platform))
   if (cfg.isolateProfile) {
     args.push(`--user-data-dir=${profileDir}`)
     args.push('--no-first-run', '--no-default-browser-check')
@@ -219,7 +249,7 @@ export function isBrowserRunning(): boolean {
   return !!child && child.exitCode === null && !child.killed
 }
 
-export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { trustSpki?: string | null } = {}): LaunchResult {
+export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { trustSpki?: string | null; e2e?: boolean } = {}): LaunchResult {
   if (isBrowserRunning()) {
     return { ok: false, error: 'A RedLog browser is already running', pid: child?.pid }
   }
