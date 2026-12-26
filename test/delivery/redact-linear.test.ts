@@ -173,6 +173,7 @@ describe('an AWS CLI table is read once per row', () => {
     ['header rows with blank rows', '| SessionToken | a |\n\n\n'],
     ['key-and-value rows', '| SecretAccessKey | v |\n| AccessKeyId | w |\n'],
     ['JSON-string rows with escaped quotes in value cells', '| SecretAccessKey |\\n| \\"x\\" |\\n'],
+    ['header and value rows with other borders', '|| SecretAccessKey | SessionToken ||\n| v1 | v2 |\n'],
     ['JSON strings closed before a column name', '{"a":"| SecretAccessKey"} SecretAccessKey" ']
   ] as const) {
     it(`1 MiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
@@ -222,6 +223,8 @@ describe('one huge cell is read once', () => {
     ['a header and a rule row of blanks and bars', `| SecretAccessKey | x |\n${' ─'.repeat(N / 2)}x`],
     ['a JSON key with a backslash run before 32 hex', `{"md5${'\\'.repeat(N)}":"${HEX32}:a`],
     ['many named columns over a row with other borders', `${'| SecretAccessKey '.repeat(N / 18)}|\n${'| x '.repeat(N / 18 + 5)}`],
+    ['many named columns over a row of as many cells with other borders', `${'|| SecretAccessKey '.repeat(N / 19)}||\n${'| x '.repeat(N / 19)}|`],
+    ['many named columns over a short row with other borders', `${'| SecretAccessKey '.repeat(N / 18)}|\n|| x || y ||`],
     ['many escaped quotes in a JSON-string value row', `{"o":"| SecretAccessKey | x |\\n| ${'\\"'.repeat(N / 2)} |"}`],
     ['tabs and escaped tabs before 32 hex', `md5${'\t\\t'.repeat(N / 3)}${HEX32}:a`]
   ] as const) {

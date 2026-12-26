@@ -258,6 +258,18 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'aws-table-json-session-short', input: `{"o":"| ${nm('Session', 'Token')} | TKshortval |"}`, expected: `{"o":"| ${nm('Session', 'Token')} | [REDACTED:named] |"}`, secrets: ['TKshortval'] },
   // An escaped quote in an earlier cell of a table in a JSON string.
   { id: 'aws-table-json-escaped-quote-cell', input: `{"o":"| AccessKeyId | Note | ${nm('Secret', 'AccessKey')} |\\n| AKIDEXAMPLE01 | say \\"hi\\" | ${ASK} |"}`, expected: `{"o":"| AccessKeyId | Note | ${nm('Secret', 'AccessKey')} |\\n| AKIDEXAMPLE01 | say \\"hi\\" | [REDACTED:named] |"}`, secrets: [ASK] },
+  // A header and a value row with the same cells but other borders: matched
+  // by cell, not by position.
+  { id: 'aws-table-misaligned-border', input: `|| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} ||\n| ${ASK} | ${STS} |`, expected: `|| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} ||\n| [REDACTED:named] | [REDACTED:named] |`, secrets: [ASK, STS] },
+  { id: 'aws-table-doubled-border', input: `| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} |\n|| ${ASK} || ${STS} ||`, expected: `| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} |\n|| [REDACTED:named] || [REDACTED:named] ||`, secrets: [ASK, STS] },
+  // As many filled cells but an empty cell in the value row: the cell by order
+  // and the cell under the column both go.
+  { id: 'aws-table-empty-cell-shift', input: `| A | ${nm('Secret', 'AccessKey')} |\n| ${ASK} | | x |`, expected: `| A | ${nm('Secret', 'AccessKey')} |\n| [REDACTED:named] | | [REDACTED:named] |`, secrets: [ASK] },
+  { id: 'aws-table-empty-cell-shift-json-l1', input: `{"o":"{\\"p\\":\\"| A | ${nm('Secret', 'AccessKey')} |\\\\n| ${ASK} | | x |\\"}"}`, expected: `{"o":"{\\"p\\":\\"| A | ${nm('Secret', 'AccessKey')} |\\\\n| [REDACTED:named] | | [REDACTED:named] |\\"}"}`, secrets: [ASK] },
+  { id: 'aws-table-empty-cell-before-value', input: `|| A | ${nm('Session', 'Token')} ||\n| | x | ${STS} |`, expected: `|| A | ${nm('Session', 'Token')} ||\n| | x | [REDACTED:named] |`, secrets: [STS] },
+  // Other cell counts and a named column with no cell under it: every value
+  // cell of the row goes (when unsure, mask).
+  { id: 'aws-table-misaligned-other-count', input: `|| AccessKeyId | ${nm('Session', 'Token')} ||\n| AKIDEXAMPLE01 | ${STS} | x |`, expected: `|| AccessKeyId | ${nm('Session', 'Token')} ||\n| [REDACTED:named] | [REDACTED:named] | [REDACTED:named] |`, secrets: [STS] },
   // A blank row between the header and the values.
   { id: 'aws-table-blank-row', input: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\n| AKIDEXAMPLE01 | ${ASK} |`, expected: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\n| AKIDEXAMPLE01 | [REDACTED:named] |`, secrets: [ASK] },
   // A doc table: the description of a secret column goes (when unsure, mask),
@@ -315,6 +327,9 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   { id: 'md5-json-key', input: '{"md5":"d41d8cd98f00b204e9800998ecf8427e:/etc/passwd"}' },
   // A paragraph after a blank line is not the value row.
   { id: 'aws-table-then-paragraph', input: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\nRotate the key every ninety days.` },
+  // A doc table with other borders: the rows under the secret columns name
+  // other columns, and stay.
+  { id: 'aws-doc-table-misaligned', input: `|| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} ||\n| Status | Expiration |` },
   // File-hash listings with real paths stay.
   { id: 'md5-json-key-dot-path', input: `{"md5":"d41d8cd98f00b204e9800998ecf8427e:./src/app.js"}` },
   { id: 'sha1-json-key-windows-path', input: `{"sha1":"d41d8cd98f00b204e9800998ecf8427e:C:/Windows/System32/x.dll"}` },
