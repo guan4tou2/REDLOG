@@ -418,6 +418,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 2,
     why: 'Quotes a pref name and value into the isolated Firefox profile\'s user.js; proxy settings, no events.'
   },
+  'src/main/services/system-ca-installer.ts': {
+    notEvents: 1,
+    why: 'The ledger of system CA installs RedLog made: a fingerprint, a store and a time.'
+  },
   'src/main/services/hook-config.ts': {
     notEvents: 1,
     why: 'Writes the hook configuration file.'

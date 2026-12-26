@@ -1763,7 +1763,7 @@ app.whenReady().then(() => {
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
-  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
+  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config'), userDataDir: app.getPath('userData') })
   // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
   registerCaptureIpc(ipcMain, {
     hasProject: () => !!projectRuntime.project(),

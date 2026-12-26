@@ -9,6 +9,9 @@ import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp }
 import { compileClassPolicy, knownProfiles } from '../../core/terminal-class'
 import { readContributedProfiles } from '../../core/terminal-profiles'
 import { readHookConfig, saveHookConfig } from '../services/hook-config'
+import { CaInstallLedger, installSystemCa, removeSystemCa, storeFor } from '../services/system-ca-installer'
+import { readMitmproxyCa } from '../../core/hooks-manager'
+import { copyFileSync } from 'node:fs'
 
 export interface HooksIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -17,6 +20,8 @@ export interface HooksIpcDeps {
   currentProject: () => ProjectContext | null
   /** Live-reconfigures the open project after the hook exclusions changed. */
   reapplyHookConfig: () => void
+  /** Where the record of RedLog's system CA installs lives (userData). */
+  userDataDir: string
 }
 
 // #179: moved out of src/main/index.ts unchanged: shell hook detection,
@@ -105,12 +110,41 @@ export function registerHooksIpc(ipcMain: IpcMain, deps: HooksIpcDeps): void {
   })
   // #175: what RedLog changed on this machine, and the one click that takes
   // the hook lines back out. Each removal is audited as an uninstall is.
-  ipcMain.handle('local:footprint', () => localFootprint())
+  // Path B: the system CA installs RedLog made are part of the footprint,
+  // read from their ledger, each with its one-click removal.
+  const caLedger = new CaInstallLedger(deps.userDataDir)
+  const withSystemCa = <T extends object>(fp: T): T & { systemCa: ReturnType<CaInstallLedger['list']>; systemCaStore: ReturnType<typeof storeFor> } =>
+    ({ ...fp, systemCa: caLedger.list(), systemCaStore: storeFor(process.platform) })
+  ipcMain.handle('local:footprint', () => withSystemCa(localFootprint()))
   ipcMain.handle('local:restore', () => {
     invalidateHooksCache(); invalidateHooksDetectCache()
     const r = restoreLocalFootprint()
     for (const id of r.removed) auditHookChange(id, false, { success: true, message: 'removed by Restore in Settings' })
+    return { ...r, footprint: withSystemCa(r.footprint) }
+  })
+  ipcMain.handle('local:caInstall', async (_e, sha1: unknown) => {
+    if (typeof sha1 !== 'string') return { ok: false, reason: 'changed' }
+    const r = await installSystemCa(caLedger, sha1)
+    debugLog('host-changes', `system CA install ${sha1}: ${r.ok ? 'installed' : r.reason}`)
     return r
+  })
+  ipcMain.handle('local:caRemove', async (_e, sha1: unknown) => {
+    if (typeof sha1 !== 'string') return { ok: false, reason: 'not-recorded' }
+    const r = await removeSystemCa(caLedger, sha1)
+    debugLog('host-changes', `system CA remove ${sha1}: ${r.ok ? 'removed' : r.reason}`)
+    return r
+  })
+  // The CA as a .pem, for a browser that keeps its own trust store (Firefox)
+  // or a machine where RedLog does not install it (Linux).
+  ipcMain.handle('local:caExport', async () => {
+    const ca = readMitmproxyCa()
+    if (!ca) return { ok: false, reason: 'no-ca' }
+    const win = deps.getMainWindow()
+    const options = { defaultPath: 'redlog-capture-ca.pem', filters: [{ name: 'PEM certificate', extensions: ['pem'] }] }
+    const chosen = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    if (chosen.canceled || !chosen.filePath) return { ok: false, reason: 'cancelled' }
+    try { copyFileSync(ca.path, chosen.filePath); return { ok: true, path: chosen.filePath } }
+    catch (e) { return { ok: false, reason: 'failed', error: e instanceof Error ? e.message : String(e) } }
   })
   // #879. Recorded when a file was rewritten: the copy the line names may
   // still be on disk and loading, and then this ends what it was sending.
