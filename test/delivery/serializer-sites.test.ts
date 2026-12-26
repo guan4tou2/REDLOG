@@ -414,6 +414,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'Chrome DevTools Protocol commands written to the browser pipe; protocol messages, no events.'
   },
+  'src/main/services/firefox-profile.ts': {
+    notEvents: 2,
+    why: 'Quotes a pref name and value into the isolated Firefox profile\'s user.js; proxy settings, no events.'
+  },
   'src/main/services/hook-config.ts': {
     notEvents: 1,
     why: 'Writes the hook configuration file.'

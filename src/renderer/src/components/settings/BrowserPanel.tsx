@@ -9,12 +9,69 @@ import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
 import { captureLimits, MAX_BODY_LIMIT_BYTES, MIN_BODY_LIMIT_BYTES } from '../../../../core/capture-limits'
 import { CaCommand, caTrustCommand, caUntrustCommand, thisOs } from '../HttpCaptureStep'
 import { CopyButton } from '../CopyButton'
+import { Button } from '../Button'
 import { UpstreamChainCheck } from '../UpstreamChainCheck'
 import { proxyErrorText } from '../../lib/httpCaptureState'
 import { useReadState } from '../../lib/readState'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
+import { launchedToast } from '../../lib/browserLaunchOutcome'
+import { resolveBrowser, type DetectedBrowser } from '../../../../core/browser-catalog'
 
 const listenerOf = (url: string): string => { try { return new URL(url).host } catch { return url } }
+
+/** Which browser RedLog starts: every catalogued browser found here, the
+ *  unsupported ones listed with their reason rather than hidden. */
+function BrowserChoice({ t, choice, onChange }: {
+  t: (key: string, vars?: Record<string, string | number>) => string
+  choice: string
+  onChange: (choice: string) => void
+}): JSX.Element {
+  const id = useId()
+  const list = useReadState(() => window.redlog.browser.list())
+  const found: DetectedBrowser[] = list.state.value ?? []
+  const auto = resolveBrowser({ binary: '' }, found)
+  const selected = found.find((b) => b.id === choice)
+  const missing = choice !== '' && list.state.phase === 'loaded' && !selected
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs text-redlog-text-dim">{t('settings.browserChoice')}</label>
+      <select
+        id={id}
+        data-testid="browser-choice"
+        value={choice}
+        disabled={list.state.phase !== 'loaded'}
+        onChange={(e) => onChange(e.target.value)}
+        className="min-h-8 rounded border border-redlog-border bg-redlog-surface px-2 text-xs"
+      >
+        <option value="">
+          {'path' in auto ? t('settings.browserChoiceAuto', { name: found.find((b) => b.id === auto.id)?.name ?? auto.path }) : t('settings.browserChoiceAutoNone')}
+        </option>
+        {found.map((b) => (
+          <option key={b.id} value={b.id} disabled={!!b.unsupported}>
+            {b.unsupported ? t('settings.browserChoiceUnsupported', { name: b.name }) : b.name}
+          </option>
+        ))}
+        {missing && <option value={choice}>{t('settings.browserChoiceMissing', { name: choice })}</option>}
+      </select>
+      <p role="status" data-testid="browser-choice-status" className={`text-xs ${list.state.phase === 'failed' || missing ? 'text-redlog-danger' : 'text-redlog-text-faint'}`}>
+        {list.state.phase === 'loading' ? t('settings.browserChoiceLoading')
+          : list.state.phase === 'failed' ? t('settings.browserChoiceFailed', { error: list.state.error ?? '' })
+            : found.length === 0 ? t('settings.browserNotFound')
+              : missing ? t('settings.browserChoiceMissingHint')
+                : selected?.family === 'firefox' ? t('settings.browserFirefoxNote')
+                  : t('settings.browserChromiumNote')}
+      </p>
+      {list.state.phase === 'failed' && (
+        <Button size="compact" level="quiet" onClick={list.retry}>{t('common.retry')}</Button>
+      )}
+      {found.filter((b) => b.unsupported).map((b) => (
+        <p key={b.id} data-testid={`browser-unsupported-${b.id}`} className="text-xs text-redlog-text-faint">
+          {t(`settings.browserUnsupported.${b.unsupported}`, { name: b.name })}
+        </p>
+      ))}
+    </div>
+  )
+}
 
 /** `afterState` is drawn at the end of the capture group (the page's
  *  verification step) and `afterListener` between the listener settings and
@@ -271,17 +328,21 @@ export default function BrowserPanel({
         <button
           onClick={async () => {
             const r = await window.redlog.browser.launch()
-            if (r.ok && r.unrecorded) toast(t('browser.launchedUnrecorded'), 'warning')
-            else toast(r.ok ? t('browser.launched') : (r.error || t('browser.failed')), r.ok ? 'success' : 'error')
+            if (!r.ok) { toast(r.error || t('browser.failed'), 'error'); return }
+            const said = launchedToast(r)
+            toast(t(said.key), said.level)
           }}
           className="px-3 py-1.5 bg-redlog-elevated text-redlog-text text-xs rounded hover:bg-redlog-elevated-hover"
         >
           {t('browser.launch')}
         </button>
+        <BrowserChoice t={t} choice={b.choice ?? ''} onChange={(choice) => patch({ choice })} />
         <Field label={t('settings.browserBinary')} value={b.binary} onChange={(v) => patch({ binary: v })} />
-        <p className="text-xs text-redlog-text-faint font-mono break-all">
-          {detected ? t('settings.browserDetected', { path: detected }) : t('settings.browserNotFound')}
-        </p>
+        {!b.binary && !b.choice && (
+          <p className="text-xs text-redlog-text-faint font-mono break-all">
+            {detected ? t('settings.browserDetected', { path: detected }) : t('settings.browserNotFound')}
+          </p>
+        )}
         <Field label={t('settings.browserStartUrl')} value={b.startUrl} onChange={(v) => patch({ startUrl: v })} />
         <div>
           <CheckRow

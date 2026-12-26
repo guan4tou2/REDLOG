@@ -1106,18 +1106,6 @@
       "class": "project-legacy",
       "reason": "Adapters loaded for the open project agent sources."
     },
-    "src/main/services/browser-launcher.ts#MAC_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
-    "src/main/services/browser-launcher.ts#WIN_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
-    "src/main/services/browser-launcher.ts#LINUX_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
     "src/main/services/browser-launcher.ts#QUIET_ARGS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

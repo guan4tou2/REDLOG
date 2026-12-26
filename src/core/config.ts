@@ -113,6 +113,8 @@ export interface RedLogConfig {
   }
   browser: {
     binary: string
+    /** browser-catalog id; '' = the first supported browser found. */
+    choice?: string
     proxy: string
     cdpPort: number
     isolateProfile: boolean

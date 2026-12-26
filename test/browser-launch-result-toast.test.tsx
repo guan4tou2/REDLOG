@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const bridge = (launch: () => Promise<unknown>): void => {
   ;(window as unknown as { redlog: unknown }).redlog = {
-    browser: { status: async () => ({ running: false }), onExited: () => () => {}, detect: async () => null, launch, stop: vi.fn() },
+    browser: { status: async () => ({ running: false }), onExited: () => () => {}, detect: async () => null, list: async () => [], launch, stop: vi.fn() },
     httpCapture: { status: async () => ({ state: 'stopped', url: null }) }
   }
 }
@@ -78,5 +78,20 @@ describe('settings launch button', () => {
   it('shows the reason a launch failed', async () => {
     await press(async () => ({ ok: false, error: 'The browser ended before RedLog could read it.' }))
     expect(await screen.findByText('The browser ended before RedLog could read it.')).toBeTruthy()
+  })
+})
+
+describe('a Firefox launch says what is recorded (browser choice)', () => {
+  it('names HTTP only, and warns when Firefox cannot trust the capture CA', async () => {
+    render(<I18nProvider><LaunchBrowserButton onNavigate={() => {}} /><ToastContainer /></I18nProvider>)
+    bridge(async () => ({ ok: true, transport: 'none', reason: 'not_chromium', family: 'firefox', caTrust: 'imported' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Launch capture browser' }))
+    expect(await screen.findByText('Firefox launched through the proxy. RedLog records its HTTP traffic only.')).toBeTruthy()
+    cleanup()
+    render(<I18nProvider><LaunchBrowserButton onNavigate={() => {}} /><ToastContainer /></I18nProvider>)
+    bridge(async () => ({ ok: true, transport: 'none', reason: 'not_chromium', family: 'firefox', caTrust: 'no-certutil' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Launch capture browser' }))
+    expect(await screen.findByText(/does not trust RedLog's certificate: NSS certutil is not installed/)).toBeTruthy()
+    expect(screen.queryByText(SAYS_STARTED)).toBeNull()
   })
 })

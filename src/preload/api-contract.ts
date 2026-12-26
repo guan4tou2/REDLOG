@@ -523,6 +523,8 @@ export interface RedLogAPI {
   }
   browser: {
     detect: () => Promise<string | null>
+    /** Every catalogued browser installed here (core/browser-catalog.ts). */
+    list: () => Promise<import('../core/browser-catalog').DetectedBrowser[]>
     status: () => Promise<{ running: boolean }>
     launch: () => Promise<BrowserLaunchResult>
     stop: () => Promise<{ stopped: boolean }>
@@ -842,6 +844,11 @@ export interface BrowserLaunchResult {
   product?: string
   /** Started, but RedLog cannot read it and is not recording it. */
   unrecorded?: boolean
+  /** Why nothing is read over a pipe; 'not_chromium' for a Firefox. */
+  reason?: 'no_answer' | 'disabled' | 'not_chromium'
+  family?: 'chromium' | 'firefox'
+  /** Firefox: whether the capture CA was imported into its profile. */
+  caTrust?: 'imported' | 'no-certutil' | 'failed' | 'no-ca'
 }
 
 export interface ManagedProxyStatus {

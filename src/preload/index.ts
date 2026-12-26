@@ -308,6 +308,7 @@ const api: RedLogAPI = {
   },
   browser: {
     detect: () => ipcRenderer.invoke('browser:detect'),
+    list: () => ipcRenderer.invoke('browser:list'),
     status: () => ipcRenderer.invoke('browser:status'),
     launch: () => ipcRenderer.invoke('browser:launch'),
     stop: () => ipcRenderer.invoke('browser:stop'),

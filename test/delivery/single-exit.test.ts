@@ -1387,6 +1387,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'app:updateStatus': 'no-event-content:the app update\'s state, no rows',
   'artifacts:reveal': 'no-event-content:opens the file manager on an evidence file; the response is a boolean',
   'browser:detect': 'no-event-content:the detected browser\'s name, or null',
+  'browser:list': 'no-event-content:the browsers installed here, with their paths and whether RedLog can run them',
   'browser:launch': 'no-event-content:launches the capture browser; the response is its state',
   'browser:status': 'no-event-content:a boolean: whether the capture browser is running',
   'browser:stop': 'no-event-content:stops the capture browser; the response is whether it stopped',
