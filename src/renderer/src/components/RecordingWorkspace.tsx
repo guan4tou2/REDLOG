@@ -170,7 +170,9 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const searching = reading === 'activities' || reading === 'events'
   const readingControls = <div data-testid="feed-reading" className={`flex items-center gap-x-3 gap-y-1 ${short ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}>
     {reading !== 'ai' && <>
-      <TabBar label={t('activity.view')} idPrefix="reading-tab" wrap={!short} selected={reading === 'io' ? listReading : reading} onSelect={choose}
+      {/* Short, the tabs are compact: py-2 made them 38px, and the one-line
+          row's 42px less its 6px scrollbar cut the selected underline (#398). */}
+      <TabBar label={t('activity.view')} idPrefix="reading-tab" wrap={!short} className={short ? '[&>button]:py-1' : ''} selected={reading === 'io' ? listReading : reading} onSelect={choose}
         tabs={LIST_READINGS.map((mode) => ({ id: mode, label: t(`workspace.reading.${mode}`), controls: 'reading-panel-search' }))} />
       {/* 呈現: the commands' input and output, each command with what it printed. */}
       <Button id="reading-tab-io" level="quiet" size="compact" aria-pressed={reading === 'io'} aria-controls="reading-panel-io"

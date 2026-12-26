@@ -372,6 +372,8 @@ describe('the Feed header in a short window (#360)', () => {
       expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
       expect(screen.queryByTestId('activity-tab-row')).toBeNull()
       expect(screen.getByRole('heading', { level: 1 }).classList.contains('sr-only')).toBe(true)
+      // The reading tabs are compact, so the row's 36px above its scrollbar holds them whole.
+      expect(screen.getByRole('tablist', { name: /./ }).className).toContain('[&>button]:py-1')
     } finally {
       act(() => { setFeedSlot(null) })
       slot.remove()
