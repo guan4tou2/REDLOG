@@ -26,10 +26,11 @@ import { classifyScope, isPersonalDomain } from '../../core/scope-evaluator'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
 import { getPinnedIds, setPinned } from '../../core/db/event-pins'
-import { dbReadOnly } from '../../core/db/index'
+import { dbReadOnly, getProjectDir } from '../../core/db/index'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
 import { httpBodyIndexProgress } from '../../core/http-body-index'
+import { sendDerivedOp } from '../../core/derived-ops'
 import type { GatedIpc } from './gate'
 
 export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
@@ -99,8 +100,14 @@ export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
     if(result.bodyCoverage)result.bodyCoverage.projectId=projectId
     return result
   })
-  ipc.handle('events:bodyIndexStatus', () =>
-    ctx.getActiveProject() ? httpBodyIndexProgress() : { rows: 0, total: 0 })
+  ipc.handle('events:bodyIndexStatus', () => {
+    if (!ctx.getActiveProject()) return { rows: 0, total: 0 }
+    const progress = httpBodyIndexProgress()
+    // Rows wait above the writer's watermark: the Search footer asks until
+    // they are gone, so make sure the heavy worker is catching up.
+    if (progress.rows > 0) sendDerivedOp({ op: 'wake', projectDir: getProjectDir() })
+    return progress
+  })
 
   // A delayed renderer request must not run against a newly opened database:
   // each of these names its project, and `handle` answers PROJECT_CHANGED

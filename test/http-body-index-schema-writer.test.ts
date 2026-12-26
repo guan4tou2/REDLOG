@@ -1,11 +1,10 @@
-// The body index has one schema writer: the connection whose source
-// (timeline.db) it may write, which today is main's. A reader whose source
-// is read-only — the query worker since #366, the export worker, a
-// read-only project — opened the index file writable through getIndex() and,
-// when its user_version was not this build's, dropped and recreated every
-// table: at an upgrade, two writers on one file, one of them in a worker.
-// Such a reader must leave the file as it is (or absent), and still answer
-// what main answers.
+// The body index has one schema writer: since Spec 074 T045, the heavy
+// query worker. Every other connection is a reader (main, the export worker,
+// a read-only project). Before, a reader opened the file writable through
+// getIndex() and, when its user_version was not this build's, dropped and
+// recreated every table: at an upgrade, two writers on one file. A reader
+// leaves the file as it is (or absent), and still answers what the writer's
+// index answers.
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
@@ -13,7 +12,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
 import { bindDBEngagement, closeDB, initDB } from '../src/core/db/index'
-import { closeHttpBodyIndex } from '../src/core/http-body-index'
+import { closeHttpBodyIndex, setHttpBodyIndexWriter } from '../src/core/http-body-index'
+import { caughtUp, until } from './helpers/heavy-writer'
 import { executeEventQuery, type EventQueryRequest, type EventQueryResult } from '../src/core/db/event-queries'
 import { parseQuery } from '../src/core/query/contract'
 import { ProjectQueryService } from '../src/main/services/query-service'
@@ -50,58 +50,53 @@ requires('better-sqlite3').describe('the body index schema has one writer', () =
     initDB(dir)
     bindDBEngagement('project')
     seedBodySearchProject(SHAPE)
+    // This thread is main: a reader.
+    setHttpBodyIndexWriter(false)
     service = new ProjectQueryService()
-    service.start({ projectDir: dir, engagementId: 'project', generation: 1 }, new AbortController().signal)
   })
+  const startWriter = () => service.start({ projectDir: dir, engagementId: 'project', generation: 1 }, new AbortController().signal)
   afterEach(async () => {
     await service.stop()
+    setHttpBodyIndexWriter(null)
     closeHttpBodyIndex()
     closeDB()
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  it('a worker search leaves an index of an older version as it is', async () => {
+  it('a reader leaves an index of an older version as it is; the heavy worker upgrades it', async () => {
     const old = new Database(indexFile())
     try { old.exec("CREATE TABLE body_event_refs(event_id TEXT); INSERT INTO body_event_refs VALUES ('junk'); PRAGMA user_version=6;") } finally { old.close() }
 
-    const remote = await viaWorker('RAREBODYWORD')
+    const direct = executeEventQuery(request('RAREBODYWORD'))
     expect(onDisk()).toEqual({ version: 6, tables: ['body_event_refs'] })
-    // The answer is main's all the same: rows the index does not vouch for are read from their source.
-    const direct = executeEventQuery(request('RAREBODYWORD'))
-    expect(ids(remote)).toEqual(ids(direct))
     expect(ids(direct).length).toBeGreaterThan(0)
-    // Main is the writer: its search upgraded the file.
+    startWriter()
+    await until(() => caughtUp(dir), 30_000, 'the heavy worker to catch up')
     expect(onDisk().version).toBeGreaterThan(6)
+    expect(ids(await viaWorker('RAREBODYWORD'))).toEqual(ids(direct))
   })
 
-  it('a worker search does not create the index file', async () => {
+  it('a reader does not create the index file', () => {
     expect(fs.existsSync(indexFile())).toBe(false)
+    expect(ids(executeEventQuery(request('RAREBODYWORD'))).length).toBeGreaterThan(0)
+    expect(fs.existsSync(indexFile())).toBe(false)
+  })
+
+  // Main's first read (the Activity page at open) can come before the heavy
+  // worker's first slice. Once the worker has written the file, main reads
+  // it: it does not stay on its empty index for the rest of the session.
+  it('a reader that read before the writer wrote the index reads the index once it is there', async () => {
+    const early = executeEventQuery(request('RAREBODYWORD'))
+    expect(fs.existsSync(indexFile())).toBe(false)
+    startWriter()
+    await until(() => caughtUp(dir), 30_000, 'the heavy worker to catch up')
+    const later = executeEventQuery(request('RAREBODYWORD'))
     const remote = await viaWorker('RAREBODYWORD')
-    expect(fs.existsSync(indexFile())).toBe(false)
-    expect(ids(remote)).toEqual(ids(executeEventQuery(request('RAREBODYWORD'))))
-  })
-
-  // The worker's first read can come before main's first catch-up slice (the
-  // Activity page loads at open). Once main has written the file, the worker
-  // reads it: it does not stay on its empty index for the rest of the session.
-  it('a worker that read before main wrote the index reads the index once it is there', async () => {
-    const early = await viaWorker('RAREBODYWORD')
-    expect(fs.existsSync(indexFile())).toBe(false)
-    const direct = executeEventQuery(request('RAREBODYWORD'))
-    const later = await viaWorker('RAREBODYWORD')
-    expect(ids(early)).toEqual(ids(direct))
-    expect(ids(later)).toEqual(ids(direct))
-    // Coverage is the same from either index; only how much the worker reads
+    expect(ids(later)).toEqual(ids(early))
+    expect(ids(remote)).toEqual(ids(early))
+    // Coverage is the same from either index; only how much the reader reads
     // from its source differs, which this does not see.
     const untimed = (page: EventQueryResult) => JSON.parse(JSON.stringify(page.bodyCoverage, (k, v) => k === 'takenAt' ? undefined : v))
-    expect(untimed(later)).toEqual(untimed(direct))
-  })
-
-  it('a worker search reads a current index main wrote', async () => {
-    const direct = executeEventQuery(request('RAREBODYWORD'))
-    const before = onDisk()
-    const remote = await viaWorker('RAREBODYWORD')
-    expect(ids(remote)).toEqual(ids(direct))
-    expect(onDisk()).toEqual(before)
+    expect(untimed(later)).toEqual(untimed(remote))
   })
 })

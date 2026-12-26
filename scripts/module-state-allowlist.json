@@ -586,6 +586,14 @@
       "class": "project-legacy",
       "reason": "Body index connection, directory, last sync's budget status, and scheduled slices for the open project. Cleared together on close."
     },
+    "src/core/http-body-index.ts#writerRole": {
+      "class": "app",
+      "reason": "Which process writes the body index (Spec 074 FR-040): set once per process at startup, main false and the heavy query worker true; holds no project data."
+    },
+    "src/core/derived-ops.ts#sink": {
+      "class": "app",
+      "reason": "Set once at startup to the query service, which resolves the open project per op; holds no project data."
+    },
     "src/core/http-body-index.ts#TIERS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

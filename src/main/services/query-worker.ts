@@ -5,6 +5,8 @@ import { browserOwnHostCandidates } from '../../core/http-browser-own'
 import { queryActivityMatchingIds, queryActivityMembers, queryActivityPage } from '../../core/db/activity-queries'
 import { executeEventQuery } from '../../core/db/event-queries'
 import { querySourceSessions } from '../../core/source-sessions'
+import { closeHttpBodyIndex, setHttpBodyIndexWriter, startHttpBodyIndexCatchUp } from '../../core/http-body-index'
+import { applyDerivedOp } from '../../core/derived-ops'
 import type { ReadRequest } from '../../core/read-contract'
 import { readFailure, wellFormed, type QueryCommand, type QueryKind, type QueryParams, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
 
@@ -36,11 +38,22 @@ function start(port: NonNullable<typeof parentPort>): void {
 
   port.on('message', (command: QueryCommand) => {
     switch (command.t) {
-      case 'open':
+      case 'open': {
         openReadonlyProjectDB(command.context.projectDir, command.context.engagementId)
         open = command
-        reply({ t: 'ready', generation: open.context.generation })
+        const { projectDir, generation } = command.context
+        // Spec 074 FR-040 (T045): the heavy lane is the one writer of the body
+        // index. It catches up in slices between its requests, and applies
+        // what main sends as derived ops; the interactive lane only reads.
+        const writer = command.lane === 'heavy' && !command.context.readOnly
+        setHttpBodyIndexWriter(writer)
+        if (writer) startHttpBodyIndexCatchUp(projectDir, {
+          isCurrent: () => open?.context.generation === generation,
+          onError: error => reply({ t: 'derived-error', generation, message: error instanceof Error ? error.message : String(error) })
+        })
+        reply({ t: 'ready', generation })
         break
+      }
       case 'req': {
         const { request } = command
         let result: QueryResult
@@ -48,7 +61,16 @@ function start(port: NonNullable<typeof parentPort>): void {
         reply({ t: 'res', id: request.id, generation: request.generation, result })
         break
       }
+      case 'derived-op': {
+        if (command.generation !== open?.context.generation || open.lane !== 'heavy' || open.context.readOnly) break
+        try { applyDerivedOp(command.op) } catch (error) {
+          reply({ t: 'derived-error', generation: command.generation, message: error instanceof Error ? error.message : String(error) })
+        }
+        reply({ t: 'derived-done', generation: command.generation, seq: command.seq })
+        break
+      }
       case 'close':
+        closeHttpBodyIndex()
         closeDB()
         port.close()
         break
