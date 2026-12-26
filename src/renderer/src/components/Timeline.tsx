@@ -73,6 +73,7 @@ import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { TimelineTunnelBands } from './timeline/TimelineTunnelBands'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
+import { useProjectReadOnly } from '../lib/shellStore'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
@@ -508,6 +509,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
   })
   const admitLiveRef = publishLive.admit
+  const readOnly = useProjectReadOnly()
+  // When the rows on screen were last read (§14 "last known"): a later page or
+  // live read that fails says how old what is shown is. A ref, set after each
+  // publish, so it costs no render of its own.
+  const lastReadAt = useRef<number | null>(null)
+  useEffect(() => { if (rawEvents.length > 0) lastReadAt.current = Date.now() }, [rawEvents])
 
   const { timeStart, timeEnd, ticks } = useMemo(() => {
     const tracks = timelineMode === 'standard' ? intervalSet.tracks : []
@@ -933,40 +940,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [wantedFocusId, loading, loadBackTo])
 
   const trackGestures = useTrackGestures(scrollRef, {
-    timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, t
+    timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, readOnly, t
   })
-
-  if (loading && events.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <LoadingSpinner label={t('common.loading')} />
-      </div>
-    )
-  }
-
-  // A read that failed is a failure, never an empty timeline (FR-010).
-  if (loadError && rawEvents.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />
-      </div>
-    )
-  }
-
-  // Rows are held but the agent-turn collapse hides every one (FR-015): they
-  // are events, folded out of view, not a project that recorded nothing.
-  if (rawEvents.length > 0 && events.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />
-      </div>
-    )
-  }
 
   // The toolbar renders what it is given; the follow badge and the panel's
   // own view toggles close over panel state, so they come in as slots.
-  // It is drawn above an empty filtered page too, so the page does not lose
-  // its controls when the filter admits nothing.
+  // It is drawn above every state (see `framed` below).
   const toolbar = (
     <TimelineToolbar
       t={t}
@@ -1020,36 +999,17 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     />
   )
 
-  // Nothing admitted by the filter is not the same as an empty project: say
-  // which conditions are narrowing it. Personal traffic is one of them once
-  // personal domains are set, though FilterContext's badge count leaves it
-  // out (Constitution II).
-  const activeConditions = describeActiveConditions(sharedFilter, t, { personalDomains })
-  if (events.length === 0 && activeConditions.length > 0) {
-    return (
-      <div className="flex flex-col h-full">
-        <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
-        {toolbar}
-        <div className="flex-1 flex items-center justify-center">
-          <TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />
-        </div>
-      </div>
-    )
-  }
-
-  if (events.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <TimelineNoEvents t={t} />
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className="flex flex-col h-full relative"
-      onScrollCapture={keepVerticalOffset}
-    >
+  // Every state draws the toolbar above it (UI v2 §14, P1-4): the range, the
+  // zoom and the mode stay where the operator left them, and the page does not
+  // jump when the rows arrive, a read fails or the filter admits nothing. Only
+  // the area under the toolbar changes.
+  //
+  // The head of the page (banner, help, focus badge, toolbar) is the same
+  // elements in the same order as the page with rows below, so React keeps
+  // the toolbar mounted across the change: a "More" panel opened while the
+  // first page loads is still open when the rows land.
+  const head = (
+    <>
       {/* v0.6.89.5 feature 5: broken-chain top banner. Sticks above the header
           so it can't be missed. Dismiss hides for the current mount only —
           the module cache still holds the result, so re-opening Timeline (or
@@ -1061,6 +1021,45 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           above the minimap without shifting layout. */}
       <FocusChainBadge size={focusChain?.size ?? 0} active={!!focusChain} meta={focusMeta} onExit={() => focusStore.setAnchor(null)} t={t} />
       {toolbar}
+    </>
+  )
+  const framed = (body: JSX.Element, testId: string): JSX.Element => (
+    <div className="flex flex-col h-full relative" onScrollCapture={keepVerticalOffset}>
+      {head}
+      <div data-testid={testId} className="flex-1 min-h-0 flex items-center justify-center">{body}</div>
+    </div>
+  )
+
+  if (loading && events.length === 0) return framed(<LoadingSpinner label={t('common.loading')} />, 'timeline-state-loading')
+
+  // A read that failed is a failure, never an empty timeline (FR-010).
+  if (loadError && rawEvents.length === 0) {
+    return framed(<TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />, 'timeline-state-failed')
+  }
+
+  // Rows are held but the agent-turn collapse hides every one (FR-015): they
+  // are events, folded out of view, not a project that recorded nothing.
+  if (rawEvents.length > 0 && events.length === 0) {
+    return framed(<TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />, 'timeline-state-folded')
+  }
+
+  // Nothing admitted by the filter is not the same as an empty project: say
+  // which conditions are narrowing it. Personal traffic is one of them once
+  // personal domains are set, though FilterContext's badge count leaves it
+  // out (Constitution II).
+  const activeConditions = describeActiveConditions(sharedFilter, t, { personalDomains })
+  if (events.length === 0 && activeConditions.length > 0) {
+    return framed(<TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />, 'timeline-state-filtered')
+  }
+
+  if (events.length === 0) return framed(<TimelineNoEvents t={t} />, 'timeline-state-empty')
+
+  return (
+    <div
+      className="flex flex-col h-full relative"
+      onScrollCapture={keepVerticalOffset}
+    >
+      {head}
 
       {/* Spec 038: what the panel could not do, said where the operator is
           looking. A failed read is never shown as fewer rows (FR-010), and a
@@ -1069,6 +1068,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         parseOutcome={parseOutcome} queried={!!parsedQuery} boxState={boxState} matchCount={matchedIds?.size ?? 0}
         hiddenByCollapse={boxLit?.hiddenByCollapse ?? 0} earlier={earlier} loadBack={loadBack}
         pageFailed={!!loadError && rawEvents.length > 0} liveFailed={!!liveError} outsideFilter={outsideFilter}
+        lastReadAt={lastReadAt.current}
         onRetryQuery={matchStore.retry}
         onLoadEarlier={() => { if (earlier.state === 'ok' && earlier.nearestId) void loadBackTo(earlier.nearestId) }}
         onRetryEarlier={retryEarlier}

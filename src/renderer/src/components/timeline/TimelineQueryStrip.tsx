@@ -1,6 +1,7 @@
 import type { ParseOutcome } from '../../../../core/query/contract'
 import { QueryReadout } from '../QueryReadout'
 import { StripAlert } from './TimelineStatusStrips'
+import { formatTime } from '../../lib/time'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 
@@ -15,7 +16,7 @@ export type LoadBack =
  *  (US3) says how its input was read, whether it is still being checked,
  *  whether the check failed, and how many matches lie past what is drawn. */
 export function TimelineQueryStrip({
-  parseOutcome, queried, boxState, matchCount, hiddenByCollapse, earlier, loadBack, pageFailed, liveFailed, outsideFilter,
+  parseOutcome, queried, boxState, matchCount, hiddenByCollapse, earlier, loadBack, pageFailed, liveFailed, outsideFilter, lastReadAt = null,
   onRetryQuery, onLoadEarlier, onRetryEarlier, onDismissLoadBack, onRetryLoadBack, onRetryPage, onRetryLive, onDismissOutside, t
 }: {
   parseOutcome: ParseOutcome | null
@@ -29,6 +30,9 @@ export function TimelineQueryStrip({
   /** A later page failed to load while earlier rows are drawn. */
   pageFailed: boolean
   liveFailed: boolean
+  /** When the rows on screen were last read; said beside a failed read
+   *  (UI v2 §14 "last known"). */
+  lastReadAt?: number | null
   outsideFilter: boolean
   onRetryQuery: () => void
   onLoadEarlier: () => void
@@ -94,6 +98,11 @@ export function TimelineQueryStrip({
       {liveFailed && (
         <StripAlert testId="timeline-live-failed" tone="warn" message={t('timeline.liveAdmissionFailed')} t={t}
           onRetry={onRetryLive} />
+      )}
+      {(pageFailed || liveFailed) && lastReadAt !== null && (
+        <span data-testid="timeline-last-read" className="text-redlog-text-faint">
+          {t('timeline.lastRead', { time: formatTime(lastReadAt, { seconds: true }) })}
+        </span>
       )}
       {outsideFilter && (
         <div role="status" data-testid="timeline-outside-filter" className="text-redlog-text-dim flex items-center gap-2">

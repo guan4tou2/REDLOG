@@ -2770,6 +2770,7 @@
   "timeline.lanes.rowCount": "({{count}} 筆)",
   "timeline.lanes.rowCountPartial": "({{count}}+ 筆)",
   "timeline.lanes.title": "多軌並行泳道",
+  "timeline.lastRead": "畫面上的事件最後讀取於 {{time}}。",
   "timeline.layoutToBottom": "詳情改放下方（內容橫跨整個寬度）",
   "timeline.layoutToRight": "詳情改放右側（清單保有完整高度）",
   "timeline.legend.button": "圖例",

@@ -2770,6 +2770,7 @@
   "timeline.lanes.rowCount": "({{count}})",
   "timeline.lanes.rowCountPartial": "({{count}}+)",
   "timeline.lanes.title": "Parallel swim lanes",
+  "timeline.lastRead": "The events shown were last read at {{time}}.",
   "timeline.layoutToBottom": "Move the detail below (content spans the full width)",
   "timeline.layoutToRight": "Move the detail beside the list (the list keeps its height)",
   "timeline.legend.button": "Legend",
