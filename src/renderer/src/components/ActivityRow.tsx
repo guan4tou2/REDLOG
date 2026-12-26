@@ -1,3 +1,4 @@
+import { Pin } from 'lucide-react'
 import { DeliveryExcludedIcon } from './DeliveryExcludedIcon'
 import type { ActivityKind, ActivitySummary } from '../../../core/activity-contract'
 import { useI18n } from '../i18n'
@@ -50,7 +51,7 @@ const IDS: Record<RowPlace, { kind?: string; content?: string; target?: string; 
 /** The six cells of one activity row, for the grid that holds them. Module
  *  scope on purpose: the list row and the Reader draw the same cells, and a
  *  component declared inside another would remount on every render. */
-export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo }: { item: ActivitySummary; filtering: boolean; place: RowPlace; excluded?: boolean; cleanupTodo?: boolean }): JSX.Element {
+export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo, pinned }: { item: ActivitySummary; filtering: boolean; place: RowPlace; excluded?: boolean; cleanupTodo?: boolean; pinned?: boolean }): JSX.Element {
   const { t } = useI18n()
   const ids = IDS[place]
   const r = activityResultLabel(item, t)
@@ -64,6 +65,8 @@ export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo
     <span data-testid={ids.content} className={listRow.content}>
       {excluded && <DeliveryExcludedIcon testId="activity-delivery-excluded" />}
       {cleanupTodo && <span data-testid="cleanup-todo-label" className="shrink-0 text-redlog-text-dim">{t('marker.cleanupTag')}</span>}
+      {/* UI v2 §13.1: in the evidence basket. Quiet, like the cleanup word. */}
+      {pinned && <span role="img" aria-label={t('pins.pinned')} title={t('pins.pinned')} data-testid="activity-pinned" className="shrink-0 text-redlog-text-dim"><Pin size={13} aria-hidden /></span>}
       <span className={listRow.primary} title={title}>{title}</span>
       {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
     </span>

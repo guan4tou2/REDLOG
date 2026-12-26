@@ -26,6 +26,7 @@ import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
+import { usePinBasket } from '../lib/pinBasket'
 import { useShell } from '../lib/shellStore'
 
 const PAGE_SIZE = 50
@@ -70,7 +71,12 @@ function ActivityReadError({ error, retry }: { error: string; retry: () => void 
   </div>
 }
 
-export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
+const selectPinSet = (s: { set: ReadonlySet<string> }): ReadonlySet<string> => s.set
+
+export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, refreshKey = '', ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void
+  /** Reads the list again when it changes, for what the request cannot carry:
+   *  the evidence basket's rows while the list is filtered to it. */
+  refreshKey?: string } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   const project = useReadState(async () => {
     const config = await window.redlog.config.get() as { engagement?: unknown }
@@ -80,12 +86,13 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
   })
   if (project.state.phase === 'failed') return <ActivityReadError error={project.state.error} retry={project.retry} />
   if (!project.state.value) return <span role="status">{t('search.loading')}</span>
-  return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
+  return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}:${refreshKey}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
 }
 function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions, onSelectEvent }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   // An archived project has no setup to show again (§10.2).
   const readOnly = useShell((s) => s.readOnly)
+  const pinned = usePinBasket(selectPinSet)
   const readPage = (cursor?: string): Promise<ActivityPage> =>
     window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE }).then(unlessProjectChanged)
   // A catch-up read replaces the cursor chain and invalidates any pending load-more.
@@ -455,7 +462,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
               if (index >= 0) listNav.setIndex(index)
               setExpanded(expanded === item.id ? null : item.id)
             }}>
-            <ActivityRowCells item={item} filtering={filtering} place="list" excluded={excludedIds.has(item.anchor.id)} cleanupTodo={cleanupIds.has(item.anchor.id)} />
+            <ActivityRowCells item={item} filtering={filtering} place="list" excluded={excludedIds.has(item.anchor.id)} cleanupTodo={cleanupIds.has(item.anchor.id)} pinned={pinned.has(item.anchor.id)} />
           </button>
           {expanded === item.id && <div data-testid="activity-summary" className="pb-3 space-y-2">
             <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
