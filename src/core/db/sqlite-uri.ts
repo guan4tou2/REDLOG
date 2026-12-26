@@ -6,8 +6,11 @@ import path from 'node:path'
 // A plain read-only open of a WAL database creates `-shm` and an empty `-wal`
 // beside it, and both stay after close. `immutable=1` tells SQLite the file
 // cannot change, so it takes no lock and opens neither. That is only true of an
-// archived project: no writer opens one (initDB refuses it), so nothing writes
-// the file while it is read.
+// archived project: no writer opens one (initDB refuses it), and a project is
+// not archived while its open-time check or repair still runs
+// (src/main/ipc/project.ts), so nothing writes the file while it is read. The
+// export worker's frozen open is not one of these: it stays the normal
+// read-only open (openReadonlyProjectDB).
 //
 // The one known exception: a `-wal` that still holds frames (a writer that
 // crashed before its checkpoint). Its rows are only in the WAL, and an

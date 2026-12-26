@@ -618,12 +618,15 @@ export function openReadOnlyDB(): Database.Database {
 }
 
 /** A worker may inspect an existing project but cannot migrate or append to it.
- *  An archived project's open creates no file (FR-032, sqlite-uri.ts); a live
- *  one's is the normal read-only open, since main writes it meanwhile. */
-export function openReadonlyProjectDB(projectDir: string, engagementId: string): void {
+ *  `archived`: main opened the project as an archived session. With the marker
+ *  as well, the open creates no file (FR-032, sqlite-uri.ts). Otherwise it is
+ *  the normal read-only open: main may be writing the file meanwhile, and the
+ *  marker alone does not say it is not. The export worker's open
+ *  (openFrozenProjectDB) passes no flag, so it is always the normal one. */
+export function openReadonlyProjectDB(projectDir: string, engagementId: string, options: { archived?: boolean } = {}): void {
   closeDB()
   const dbPath = path.join(projectDir, 'timeline.db')
-  const archived = isProjectArchived(projectDir)
+  const archived = options.archived === true && isProjectArchived(projectDir)
   db = new Database(archived ? archivedOpenTarget(dbPath) : dbPath, { readonly: true, fileMustExist: true })
   registerCleanupTodoFunction(db)
   roDb = db

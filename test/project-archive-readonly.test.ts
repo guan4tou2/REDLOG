@@ -259,9 +259,9 @@ describe.each(['redlog-archive-clean-', 'redlog archive #1 % 封存 '])('an arch
     expect(listing()).toEqual(before)
   })
 
-  sqlite.it('the query worker\'s open (openReadonlyProjectDB) adds no file and changes no byte or time', () => {
+  sqlite.it('the query worker\'s open (openReadonlyProjectDB), told by main it is archived, adds no file and changes no byte or time', () => {
     const before = listing()
-    db.openReadonlyProjectDB(project, ENG)
+    db.openReadonlyProjectDB(project, ENG, { archived: true })
     expect(db.dbReadOnly()).toBe(true)
     expect(markers()).toBe(5)
     expect(db.getReadonlyDB()).toBe(db.getDB())
@@ -270,14 +270,23 @@ describe.each(['redlog-archive-clean-', 'redlog archive #1 % 封存 '])('an arch
     expect(listing()).toEqual(before)
   })
 
-  sqlite.it('the export worker\'s frozen open (openFrozenProjectDB) adds no file and changes no byte or time', () => {
+  // The marker alone is not enough: main has to say so too, since a writer
+  // may have the file. The export worker's frozen open says nothing, so it is
+  // the normal read-only open; the database keeps its bytes all the same.
+  sqlite.it('the marker without main\'s flag, and the export worker\'s frozen open, are the normal read-only open', () => {
     const before = listing()
+    const kept = (): unknown => listing()['timeline.db']
+    db.openReadonlyProjectDB(project, ENG)
+    expect(markers()).toBe(5)
+    expect(fs.existsSync(path.join(project, 'timeline.db-shm'))).toBe(true)
+    db.closeDB()
+    expect(kept()).toEqual(before['timeline.db'])
     db.openFrozenProjectDB(project, ENG)
     expect(markers()).toBe(5)
-    expect(Object.keys(listing())).toEqual(Object.keys(before))
+    expect(fs.existsSync(path.join(project, 'timeline.db-shm'))).toBe(true)
     db.getDB().exec('ROLLBACK')
     db.closeDB()
-    expect(listing()).toEqual(before)
+    expect(kept()).toEqual(before['timeline.db'])
   })
 
   sqlite.it('a -wal without a frame (header only, or empty) is left as it is and no -shm is made', () => {
@@ -315,13 +324,13 @@ describe('a live project\'s read-only opens stay the normal ones (a writer has t
     reader.close()
   })
 
-  sqlite.it('openReadonlyProjectDB on a project that is not archived sees a later commit too', async () => {
+  sqlite.it('openReadonlyProjectDB told it is archived, on a project with no marker, sees a later commit too', async () => {
     db.getDB().exec('CREATE TABLE probe (a INTEGER)')
     db.closeDB()
     const Database = (await import('better-sqlite3')).default
     const writer = new Database(path.join(project, 'timeline.db'))
     try {
-      db.openReadonlyProjectDB(project, ENG)
+      db.openReadonlyProjectDB(project, ENG, { archived: true })
       const count = (): number => (db.getDB().prepare('SELECT COUNT(*) AS n FROM probe').get() as { n: number }).n
       expect(count()).toBe(0)
       writer.prepare('INSERT INTO probe (a) VALUES (1)').run()
