@@ -21,16 +21,19 @@ type T = (key: string, vars?: Record<string, string | number>) => string
  *  The ID and the name are set in Scope and project; the key belongs to this
  *  machine, so its fingerprint is shown here, to compare out of band. A
  *  machine that holds no key for the ID says so; nothing creates one here. */
-function SigningKeyBlock({ t }: { t: T }): JSX.Element {
+function SigningKeyBlock({ t }: { t: T }): JSX.Element | null {
   const [key, setKey] = useState<{ operatorId: string | null; fingerprint: string | null } | null>(null)
   const [failed, setFailed] = useState(false)
+  // A window whose preload predates the channel has nothing to read; it shows
+  // no block rather than an error the operator cannot act on.
+  const bridged = typeof window.redlog.operator?.signingKey === 'function'
   useEffect(() => {
+    if (!bridged) return
     let live = true
-    const request = window.redlog.operator?.signingKey?.()
-    if (!request) { setFailed(true); return }
-    request.then((k) => { if (live) setKey(k) }, () => { if (live) setFailed(true) })
+    window.redlog.operator.signingKey().then((k) => { if (live) setKey(k) }, () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [])
+  }, [bridged])
+  if (!bridged) return null
   return (
     <div data-testid="signing-key" className="mt-3 border-t border-redlog-border pt-2 text-xs">
       <p className="font-semibold text-redlog-text">{t('settings.signingKey')}</p>
