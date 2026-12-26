@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test'
-import { test, expect, resetProject } from './fixtures'
+import { test, expect, resetProject, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openView, resizeMainWindow, timelineMode } from './helpers'
@@ -56,6 +56,8 @@ function eventSeeder(tmpHome: string): (agent_type: string, data: Record<string,
     expect(r.ok, `${agent_type} ${String(data.subtype ?? '')}`).toBe(true)
   }
 }
+
+test.afterEach(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
 test('timeline-density: the list keeps its rows at 800x500, the toolbar is one row, the attribution status shows', async ({ sharedApp }) => {
   test.setTimeout(180_000)

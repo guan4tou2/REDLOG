@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test'
-import { test, expect, resetProject } from './fixtures'
+import { test, expect, resetProject, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openView, resizeMainWindow, resetTimelineZoom } from './helpers'
@@ -67,6 +67,8 @@ async function rulerEnds(page: Page): Promise<{ pane: Box; first: Box; last: Box
     return { pane: box(pane), first: box(labels[0]), last: box(labels[labels.length - 1]), count: labels.length }
   })
 }
+
+test.afterEach(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
 test('layout leftovers: activity rows at 800x500, ruler end labels, targets header edge', async ({ sharedApp }) => {
   test.setTimeout(240_000)
