@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, Info, Pause, Play, TriangleAlert } from 'lucide-react'
 import type { CaptureHealthInfo, CaptureSourceInfo } from '../../../../preload/api-contract'
 import { useI18n } from '../../i18n'
@@ -111,15 +111,31 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
     return () => window.removeEventListener(OPEN_RECORDING_STATUS, show)
   }, [])
 
-  useEffect(() => {
+  const close = (): void => { setOpen(false); button.current?.focus() }
+
+  // Focus moves into the panel in the commit that opens it, before the next
+  // key can arrive. And Escape closes it wherever focus is: ⌘1 opens it from
+  // the keyboard, and an Escape that lands before focus has moved (a busy
+  // renderer) is outside the wrapper's onKeyDown and was lost (app-shell e2e,
+  // "the number shortcuts keep their meaning").
+  useLayoutEffect(() => {
     if (!open) return
     panel.current?.focus()
     const onDown = (e: MouseEvent): void => { if (!wrap.current?.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent): void => {
+      // Inside the wrapper, its own onKeyDown has it; a layer that already
+      // took this Escape (a dialog above) keeps it.
+      if (e.key !== 'Escape' || e.defaultPrevented || wrap.current?.contains(e.target as Node)) return
+      e.preventDefault()
+      close()
+    }
     document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [open])
-
-  const close = (): void => { setOpen(false); button.current?.focus() }
   const paused = !readOnly && recording === false
   const act = (fn: () => void): void => { setOpen(false); fn() }
 
