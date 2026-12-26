@@ -407,7 +407,10 @@ jobs:
         # Playwright trace and last window screenshots of every Electron launch
         # in a failing spec file (e2e/helpers.ts traceElectronApp); open a trace
         # with `npx playwright show-trace <zip>` or at trace.playwright.dev.
-        if: failure()
+        # Also on a green run that kept traces: the trace reporter deletes
+        # those of passing files, so any left belong to a test that passed only
+        # on the retry, which is the trace most worth having.
+        if: ${{ failure() || hashFiles('test-results/e2e-traces/**') != '' }}
         uses: actions/upload-artifact@v7
         with:
           # Per-shard name: the shards would otherwise overwrite each other.
