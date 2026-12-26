@@ -351,3 +351,36 @@ export function secretForms(secret: string): string[] {
   const json = JSON.stringify(secret).slice(1, -1)
   return [...new Set([secret, json, JSON.stringify(json).slice(1, -1)])]
 }
+
+/** The fields whose values are random encoded bytes RedLog writes itself: a
+ *  row's Ed25519 signature, and the public keys of a bundle manifest and of a
+ *  signing-key record. No recorded text goes into them. */
+export const ENCODED_FIELDS = ['signature', 'signerPubKey', 'publicKey', 'previousPublicKey', 'endorsement'] as const
+
+const ENCODED_VALUE = new RegExp(String.raw`(\\*")(${ENCODED_FIELDS.join('|')})\1(\s*:\s*)\1[A-Za-z0-9+/=_-]*\1`, 'g')
+
+/** The text with the value of each encoded field emptied, raw or JSON-escaped
+ *  once or twice (events.jsonl holds a row's `data` as a JSON string). A
+ *  short secret of the corpus, `gzip` among them, can turn up by chance
+ *  inside random base64; it was never recorded text that the mask let out. */
+export function withoutEncodedFields(text: string): string {
+  return text.replace(ENCODED_VALUE, '$1$2$1$3$1$1')
+}
+
+/** The corpus secrets a surface's text still carries, outside the encoded
+ *  fields: each as `case id: form`. Empty is the pass. */
+export function leakedSecrets(text: string, extra: readonly string[] = []): string[] {
+  const searched = withoutEncodedFields(text)
+  const named = [...MUST_MASK.flatMap((c) => c.secrets.map((s) => [c.id, s] as const)), ...extra.map((s) => ['extra', s] as const)]
+  return named.flatMap(([id, s]) => secretForms(s).filter((form) => searched.includes(form)).map((form) => `${id}: ${JSON.stringify(form)}`))
+}
+
+/** A secret made only of base64 or hex characters can turn up by chance in
+ *  random encoded text, so the corpus keeps such secrets at 12 characters or
+ *  more. These are shorter on purpose: each case is about a short value, and
+ *  is searched for outside the encoded fields only. */
+export const SHORT_ENCODED_SECRETS: Readonly<Record<string, string>> = {
+  'pot-etag-key-word': 'gzip',
+  'pot-hash-key-slash-word': '/Zq7pw',
+  'aws-table-json-session-short': 'TKshortval'
+}
