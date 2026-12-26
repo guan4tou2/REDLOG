@@ -14,6 +14,7 @@ import { isInProcessStamp } from './signer-keys'
 import type { TargetVia } from './ingest/stamp'
 import type { RedLogEvent } from './db/events'
 import type { ExportSnapshot } from './export-plan'
+import type Database from 'better-sqlite3'
 
 export const MARKER_CATEGORIES = ['cleanup'] as const
 /** How an in-process marker can have got its target (markers.ts markerTarget). */
@@ -39,6 +40,32 @@ export function isCleanupTodo(row: { agentType: string; data?: Record<string, un
   // The whole stamp ingestEvent writes for an in-process row, not only its
   // producer: a forged `_ingest` cannot pass by naming the producer.
   return isInProcessStamp(data._ingest, TARGET_VIAS)
+}
+
+/** The SQL name of isCleanupTodo on a project connection (db/index.ts). The
+ *  query layer filters and labels to-dos with this function, so SQL never
+ *  holds a second copy of the stamp rule, and the answer is only ever worked
+ *  out here, in the main process, from the stored row. */
+export const CLEANUP_TODO_SQL_FN = 'redlog_cleanup_todo_v1'
+
+/** Registers CLEANUP_TODO_SQL_FN on a connection: 1 for a to-do, else 0. A
+ *  payload that does not parse is not a to-do. */
+export function registerCleanupTodoFunction(db: Database.Database): void {
+  db.function(CLEANUP_TODO_SQL_FN, { deterministic: true }, (agent: unknown, raw: unknown) => {
+    let data: unknown
+    try { data = JSON.parse(String(raw)) } catch { return 0 }
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) return 0
+    return isCleanupTodo({ agentType: String(agent), data: data as Record<string, unknown> }) ? 1 : 0
+  })
+}
+
+/** The predicate on a row: the bound category first, which SQLite checks
+ *  cheaply on every row, then the whole rule on the few that pass. */
+export function cleanupTodoPredicate(col: (name: string) => string): { sql: string; params: unknown[] } {
+  return {
+    sql: `json_extract(${col('data')}, '$.category') = ? AND ${CLEANUP_TODO_SQL_FN}(${col('agent_type')}, ${col('data')}) = 1`,
+    params: [MARKER_CATEGORIES[0]]
+  }
 }
 
 /** The cleanup export's rows (Spec 081 FR-008): the project's to-dos, then

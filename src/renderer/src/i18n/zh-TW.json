@@ -1122,6 +1122,8 @@
   "marker.category.lateral_movement": "橫向移動",
   "marker.category.persistence": "持久化",
   "marker.category.privilege_escalation": "權限提升",
+  "marker.cleanupTag": "事後清理",
+  "marker.cleanupTitle": "事後清理：{{title}}",
   "marker.field.category": "類別",
   "marker.field.notes": "備註",
   "marker.field.severity": "嚴重度",
