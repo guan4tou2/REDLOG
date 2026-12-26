@@ -10,9 +10,14 @@ import { eventTitle } from './eventTitle'
 import { evidenceToMarkdown, httpSnippet, timelineSnippet } from './evidenceSnippet'
 import { recordedRawRequest, recordedRequestCurl, type RecordedRequestError } from './recordedRequestCurl'
 import { LANE_LABEL_KEYS, toLane } from './timelineDomain'
+import { kindTagOf } from '../../../core/kinds/tag'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 type Anchor = ActivitySummary['anchor']
+
+// Kinds are asked of the registry's tag, not compared field by field (Spec 072).
+const tagOf = (row: Pick<Anchor, 'agentType' | 'data'>): string => kindTagOf(row.agentType, row.data ?? {})
+const isRequest = (row: Pick<Anchor, 'agentType' | 'data'>): boolean => tagOf(row) === 'scanner:http_request_start'
 
 const flowId = (anchor: Anchor): string => typeof anchor.data?.flow_id === 'string' ? anchor.data.flow_id : ''
 
@@ -25,7 +30,7 @@ async function flowRows(anchor: Anchor): Promise<RedLogEvent[]> {
 /** The command as typed, for a command row; null for anything else. */
 export function activityCommand(item: ActivitySummary): string | null {
   const command = item.anchor.data?.command
-  return item.kind === 'command' && item.anchor.agentType === 'shell' && typeof command === 'string' && command ? command : null
+  return item.kind === 'command' && tagOf(item.anchor).startsWith('shell:') && typeof command === 'string' && command ? command : null
 }
 
 /** The row as a Markdown snippet. An HTTP row is its exchange (request line
@@ -45,9 +50,9 @@ export async function activityMarkdown(item: ActivitySummary, t: Translate): Pro
 /** The request row of an HTTP exchange: the anchor when it is the request,
  *  else the request row of its flow. */
 async function requestRow(anchor: Anchor): Promise<Anchor | null> {
-  if (anchor.data?.subtype === 'http_request_start') return anchor
+  if (isRequest(anchor)) return anchor
   const rows = await flowRows(anchor).catch(() => [])
-  return rows.find((row) => row.data?.subtype === 'http_request_start') ?? null
+  return rows.find(isRequest) ?? null
 }
 
 /** The exchange's request as raw HTTP (`.req`) or as a curl command. It
