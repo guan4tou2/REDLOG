@@ -1182,7 +1182,8 @@ function tableCells(text: string, start: number, end: number): Array<{ start: nu
  *  columns, and the next row that is not a rule holds the values: the cell
  *  under `SecretAccessKey` or `SessionToken` goes. Cells are matched by their
  *  place among the bars, empty cells included; a value row with other borders
- *  is matched by its filled cells when it holds as many as the header, and
+ *  is matched by its filled cells and by column when it holds as many filled
+ *  cells as the header (both go), and
  *  otherwise by column, every cell going when a named column has none. Blank and rule rows are stepped over; a row with no
  *  bar ends the table. A row of two cells keyed `SecretAccessKey`,
  *  `SessionToken` or `AccessKeyId` is a key and its value: the value goes,
@@ -1249,14 +1250,20 @@ function awsTableSpans(text: string, out: Span[]): void {
       } else {
         // A row with other borders (`|| a | b ||` over `| v1 | v2 |`): when the
         // header and the row hold as many filled cells, the value is the
-        // filled cell at the named cell's place among them.
+        // filled cell at the named cell's place among them, and the cell under
+        // the named cell's column goes too (an empty cell can shift the
+        // order): when unsure, mask both.
         const headerFilled = cells.filter((c) => c.end > c.start)
         const valueFilled = values.filter((c) => c.end > c.start)
         if (headerFilled.length === valueFilled.length) {
           let p = 0
+          let q = 0
           for (const k of named) {
             while (headerFilled[p] !== cells[k]) p++
             take(valueFilled[p])
+            const column = cells[k].start - start
+            while (q < values.length && values[q].end - next + 1 <= column) q++
+            if (q < values.length && values[q].start - next <= column) take(values[q])
           }
         } else {
           // Otherwise the value cell is the one under the header cell's first
@@ -1485,7 +1492,7 @@ function builtInRulesDescription(): string {
     detector: credentialRulesDescription(),
     // Behaviour that lives in code rather than in a pattern above: each tag
     // changes the policy version when it is added.
-    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1', 'escape-level-pop-1', 'hex-pot-json-label-1', 'hex-pot-real-tab-1', 'escape-parity-1', 'aws-ini-quoted-2', 'aws-table-rows-6', 'hex-pot-listing-labels-3']
+    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1', 'escape-level-pop-1', 'hex-pot-json-label-1', 'hex-pot-real-tab-1', 'escape-parity-1', 'aws-ini-quoted-2', 'aws-table-rows-7', 'hex-pot-listing-labels-3']
   })
 }
 

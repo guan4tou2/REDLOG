@@ -262,6 +262,11 @@ export const MUST_MASK: readonly MaskCase[] = [
   // by cell, not by position.
   { id: 'aws-table-misaligned-border', input: `|| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} ||\n| ${ASK} | ${STS} |`, expected: `|| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} ||\n| [REDACTED:named] | [REDACTED:named] |`, secrets: [ASK, STS] },
   { id: 'aws-table-doubled-border', input: `| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} |\n|| ${ASK} || ${STS} ||`, expected: `| ${nm('Secret', 'AccessKey')} | ${nm('Session', 'Token')} |\n|| [REDACTED:named] || [REDACTED:named] ||`, secrets: [ASK, STS] },
+  // As many filled cells but an empty cell in the value row: the cell by order
+  // and the cell under the column both go.
+  { id: 'aws-table-empty-cell-shift', input: `| A | ${nm('Secret', 'AccessKey')} |\n| ${ASK} | | x |`, expected: `| A | ${nm('Secret', 'AccessKey')} |\n| [REDACTED:named] | | [REDACTED:named] |`, secrets: [ASK] },
+  { id: 'aws-table-empty-cell-shift-json-l1', input: `{"o":"{\\"p\\":\\"| A | ${nm('Secret', 'AccessKey')} |\\\\n| ${ASK} | | x |\\"}"}`, expected: `{"o":"{\\"p\\":\\"| A | ${nm('Secret', 'AccessKey')} |\\\\n| [REDACTED:named] | | [REDACTED:named] |\\"}"}`, secrets: [ASK] },
+  { id: 'aws-table-empty-cell-before-value', input: `|| A | ${nm('Session', 'Token')} ||\n| | x | ${STS} |`, expected: `|| A | ${nm('Session', 'Token')} ||\n| | x | [REDACTED:named] |`, secrets: [STS] },
   // Other cell counts and a named column with no cell under it: every value
   // cell of the row goes (when unsure, mask).
   { id: 'aws-table-misaligned-other-count', input: `|| AccessKeyId | ${nm('Session', 'Token')} ||\n| AKIDEXAMPLE01 | ${STS} | x |`, expected: `|| AccessKeyId | ${nm('Session', 'Token')} ||\n| [REDACTED:named] | [REDACTED:named] | [REDACTED:named] |`, secrets: [STS] },
