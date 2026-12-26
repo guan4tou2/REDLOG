@@ -71,7 +71,7 @@ describe('the HTTP card separates capture from CA trust', () => {
     await screen.findByTestId('first-run-http-status')
 
     const status = await deliverUntilApplied(deliver, 'unproven')
-    expect(status.textContent).toBe('◐ 已擷取 · CA 未驗證')
+    expect(status.textContent).toBe('◐ 已擷取，CA 未驗證')
     expect(status.textContent).not.toContain('已驗證')
   })
 

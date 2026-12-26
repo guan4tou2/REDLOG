@@ -14,6 +14,7 @@ import type { ContentAnchor } from '../../../core/content-contract'
 import { useState, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
+import { useProjectReadOnly } from '../lib/shellStore'
 import { formatWhen, formatDateTime } from '../lib/time'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import {
@@ -42,6 +43,8 @@ const d = (e: RedLogEvent): Record<string, unknown> => (e.data ?? {}) as Record<
 export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
   const { event, fold } = props
   const { t } = useI18n()
+  // An archived project amends nothing (UI v2 §10.2): disabled, with the reason.
+  const readOnly = useProjectReadOnly()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<AmendableValues>({ title: '', notes: '' })
   const titleRef = useRef<HTMLInputElement>(null)
@@ -135,14 +138,15 @@ export function MarkerDetail(props: MarkerDetailProps): JSX.Element {
               {[
                 effective.severity !== undefined ? t(`marker.severity.${effective.severity}`) : null,
                 typeof data.category === 'string' ? t(`marker.category.${data.category}`) : null
-              ].filter((x) => x !== null).join(' · ')}
+              ].filter((x) => x !== null).join(', ')}
             </p>
           )}
           {effective.notes && (
             <p className="text-xs text-redlog-text-dim font-mono whitespace-pre-wrap leading-relaxed">{effective.notes}</p>
           )}
           <div className="flex items-center gap-2">
-            <Button level="quiet" data-testid="marker-amend" onClick={startEdit} className="!h-7 !px-2 !text-xs">
+            <Button level="quiet" data-testid="marker-amend" onClick={startEdit} className="!h-7 !px-2 !text-xs"
+              disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined}>
               {t('marker.amend')}
             </Button>
             <ReplayAtTime atMs={typeof data.atTimestamp === 'number' ? data.atTimestamp : event.timestamp} />
@@ -202,7 +206,7 @@ function changeText(changes: MarkerFold['history'][number]['changes'], t: Transl
       : c.from === undefined
         ? t('marker.amendDiffSet', { field: t(`marker.field.${c.field}`), to: String(c.to) })
         : t('marker.amendDiff', { field: t(`marker.field.${c.field}`), from: String(c.from), to: String(c.to) })
-  )).join(' · ')
+  )).join(', ')
 }
 
 /** The context a migrated bookmark captured, one entry per field that is there
@@ -227,7 +231,7 @@ function bookmarkContextFields(bookmark: unknown): Array<{ label: string; value:
     if (typeof address === 'string' && address !== '') {
       out.push({
         label: 'marker.readonly.bookmarkLastKnownIp',
-        value: typeof readAt === 'number' && readAt > 0 ? `${address} · ${formatDateTime(readAt, { seconds: true })}` : address
+        value: typeof readAt === 'number' && readAt > 0 ? `${address}, ${formatDateTime(readAt, { seconds: true })}` : address
       })
     }
   }

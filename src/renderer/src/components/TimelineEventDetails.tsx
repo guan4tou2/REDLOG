@@ -48,9 +48,9 @@ function LateOutput({ commandId }: { commandId: string }): JSX.Element {
     <div className="space-y-1.5" data-testid="late-output">
       {read.state.phase === 'failed' && <div role="alert" className="text-xs text-redlog-warn">{t('content.status.failed')} <Button level="quiet" size="compact" onClick={read.retry}>{t('common.retry')}</Button></div>}
       <p className="text-xs text-redlog-text-dim font-mono">
-        {t('timeline.detail.lateHeading')} · {status}
-        {last && lateBytes > 0 ? ` · ${formatBytes(lateBytes)}` : ''}
-        {last && lost > 0 ? ` · ${t('timeline.detail.lateLost', { bytes: formatBytes(lost) })}` : ''}
+        {t('timeline.detail.lateHeading')}, {status}
+        {last && lateBytes > 0 ? `, ${formatBytes(lateBytes)}` : ''}
+        {last && lost > 0 ? `, ${t('timeline.detail.lateLost', { bytes: formatBytes(lost) })}` : ''}
       </p>
       {stdout !== '' && (
         <CollapsibleStream label={merged ? t('content.terminalOutput') : t('timeline.detail.stdout')} content={stdout} accent="emerald" startOpen />
@@ -426,7 +426,7 @@ export function GenericEventDetail({ data, kind }: { data: Record<string, unknow
   if (entries.length === 0) return <></>
   return (
     <div className="mt-2" data-testid="generic-event-detail">
-      <p className="mb-1 text-xs text-redlog-text-dim">{t('timeline.detail.genericFields')}{kind && <> · <span className="font-mono">{kind}</span></>}</p>
+      <p className="mb-1 text-xs text-redlog-text-dim">{t('timeline.detail.genericFields')}{kind && <>, <span className="font-mono">{kind}</span></>}</p>
       <MetadataGrid entries={entries.slice(0, GENERIC_MAX_FIELDS).map(([k, v]): [string, unknown] => [k, genericValue(v)])} />
       {entries.length > GENERIC_MAX_FIELDS && <p className="mt-1 text-xs text-redlog-text-dim">{t('timeline.detail.genericMore', { count: entries.length - GENERIC_MAX_FIELDS })}</p>}
     </div>

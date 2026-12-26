@@ -60,6 +60,12 @@ export interface CaptureOptions {
   /** A frame from somewhere other than the screen (a pasted image). Internal:
    *  the IPC never passes one. */
   frame?: Frame
+  /** When the operator pasted it: the row says so as `captured_at`, since it
+   *  is written once the Undo window has closed. */
+  pastedAt?: number
+  /** The database `frame` was taken in (dbGeneration). A capture whose frame
+   *  is from another one (a project switched during the read) writes nothing. */
+  generation?: number
 }
 
 /** A pasted image larger than this, encoded, is refused rather than stored. */
@@ -77,7 +83,23 @@ async function readClipboardImage(): Promise<NativeImage | null> {
   return null
 }
 
-export type PasteResult = { ok: true; filePath: string } | { ok: false; reason: 'no-image' | 'too-large' | 'failed' }
+/** `token` and a positive `undoMs` when the paste waits for its Undo window;
+ *  `undoMs: 0` and no token when it was saved at once (one image over the
+ *  waiting cap on its own). */
+export type PasteResult = { ok: true; token?: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'project-changed' | 'failed' }
+export type DiscardPasteResult = { ok: true } | { ok: false; reason: 'unknown' }
+
+/** C3.4 (UI v2 spec §3.3e): a pasted image waits this long, in main's memory
+ *  only, before it is written; Undo inside it means it never was. */
+export const PASTE_UNDO_MS = 5000
+/** At most this many pastes wait per project, and this many bytes in all;
+ *  past either, the oldest is written at once. */
+const PASTE_PENDING_MAX = 3
+const PASTE_PENDING_BYTES = 20 * 1024 * 1024
+
+/** A paste inside its Undo window. `generation` is the database it was made
+ *  in (dbGeneration): a switch, a close or a reopen is another one. */
+interface PendingPaste { token: string; frame: Frame; targetId?: string; generation: number; timer: ReturnType<typeof setTimeout> | null }
 
 export class ScreenshotAgent {
   // Held by reference and read when an event is written: the operator can be
@@ -90,7 +112,7 @@ export class ScreenshotAgent {
   // the one behind it. So the shortcut holds a frame before anything is
   // raised, and in-app captures hide RedLog's windows for the moment of the
   // grab. A held frame is never written unless a marker claims it.
-  private held: { token: string; frame: Frame } | null = null
+  private held: { token: string; frame: Frame; generation: number } | null = null
   private hider: WindowHider | null = null
   private periodic: PeriodicCapture = { enabled: false, intervalSec: 60, diffThreshold: 5 }
   private timer: ReturnType<typeof setInterval> | null = null
@@ -99,6 +121,8 @@ export class ScreenshotAgent {
   private periodicRunning = false
   private afterPeriodic: ((cap: ScreenshotStoreCap) => void) | null = null
   private storeCap: ScreenshotStoreCap = { retention: undefined }
+  /** Pastes inside their Undo window, oldest first. */
+  private pending = new Map<string, PendingPaste>()
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
@@ -106,20 +130,129 @@ export class ScreenshotAgent {
   ) {}
 
   /** A2: the image on the system clipboard, stored as a screenshot of this
-   *  project — written into its screenshots folder, hashed (SHA-256) and
-   *  recorded as a `screenshot` event like any capture, so it is in the
-   *  chain. Main reads the clipboard itself: no image bytes cross from the
-   *  renderer. Encoded as JPEG at the capture quality, because everything
-   *  that serves, exports and retains screenshots reads JPEG. */
+   *  project, written into its screenshots folder, hashed (SHA-256) and
+   *  recorded as a `screenshot` event like any capture. Main reads the
+   *  clipboard itself: no image bytes cross from the renderer. Encoded as
+   *  JPEG at the capture quality, because everything that serves, exports and
+   *  retains screenshots reads JPEG.
+   *
+   *  C3.4: not written yet. The image waits PASTE_UNDO_MS in this process's
+   *  memory, and the reply's token takes it back (discardPaste). Nothing of a
+   *  paste taken back reaches the disk, the chain, the API or an export. The
+   *  timer is here, not in the renderer: the toast only shows it. */
   async importClipboardImage(targetId?: string): Promise<PasteResult> {
+    if (!this.identity?.operatorId || dbReadOnly()) return { ok: false, reason: 'failed' }
+    // The paste belongs to the project open when it was made. The clipboard
+    // read waits; a project switched meanwhile must not receive it.
+    const generation = dbGeneration()
     const image = await this.clipboardImage().catch(() => null)
     if (!image || image.isEmpty()) return { ok: false, reason: 'no-image' }
     const { width, height } = image.getSize()
     const jpeg = image.toJPEG(this.quality)
     if (jpeg.length === 0 || width === 0 || height === 0) return { ok: false, reason: 'no-image' }
     if (jpeg.length > PASTE_MAX_BYTES) return { ok: false, reason: 'too-large' }
-    const filePath = await this.captureNow('paste', undefined, { frame: { jpeg, width, height, displayId: null, at: Date.now() }, ...(targetId ? { targetId } : {}) })
-    return filePath ? { ok: true, filePath } : { ok: false, reason: 'failed' }
+    if (dbGeneration() !== generation) { jpeg.fill(0); return { ok: false, reason: 'project-changed' } }
+    if (!this.identity?.operatorId || dbReadOnly()) { jpeg.fill(0); return { ok: false, reason: 'failed' } }
+    const frame: Frame = { jpeg, width, height, displayId: null, at: Date.now() }
+    // One image over the waiting cap on its own would be written at once by the
+    // cap below while the reply offered an Undo that could only come too late.
+    // It is saved now, and the reply says so.
+    if (jpeg.length > PASTE_PENDING_BYTES) {
+      try {
+        const saved = await this.captureNow('paste', undefined, { frame, generation, pastedAt: frame.at, ...(targetId ? { targetId } : {}) })
+        if (saved) return { ok: true, undoMs: 0 }
+        return { ok: false, reason: dbGeneration() !== generation ? 'project-changed' : 'failed' }
+      } finally { jpeg.fill(0) }
+    }
+    const token = crypto.randomBytes(16).toString('hex')
+    const paste: PendingPaste = { token, frame, ...(targetId ? { targetId } : {}), generation, timer: null }
+    this.pending.set(token, paste)
+    paste.timer = setTimeout(() => { void this.commitPaste(token) }, PASTE_UNDO_MS)
+    // Over the cap, the oldest is written now rather than held longer.
+    for (const [oldest] of this.pending) {
+      if (!this.overPasteCap()) break
+      void this.commitPaste(oldest)
+    }
+    return { ok: true, token, undoMs: PASTE_UNDO_MS }
+  }
+
+  /** Undo of a paste in its window. Only a token of a paste made in the
+   *  database open now: one from another project, or already written, or never
+   *  given out, is refused. The image's bytes are zeroed. */
+  discardPaste(token: unknown): DiscardPasteResult {
+    const paste = typeof token === 'string' ? this.pending.get(token) : undefined
+    if (!paste || paste.generation !== dbGeneration()) return { ok: false, reason: 'unknown' }
+    this.takePaste(paste.token)
+    paste.frame.jpeg.fill(0)
+    return { ok: true }
+  }
+
+  /** Before the database closes (project close, switch, quit): every paste
+   *  still waiting is written now, synchronously, since no Undo came. One that
+   *  cannot be (the project went read-only, or the write fails) is dropped; only
+   *  how many is logged. */
+  commitPendingPastesSync(): void {
+    let dropped = 0
+    for (const token of [...this.pending.keys()]) {
+      const paste = this.takePaste(token)
+      if (!paste) continue
+      try {
+        if (paste.generation !== dbGeneration() || !this.storePasteSync(paste)) dropped++
+      } catch { dropped++ } finally { paste.frame.jpeg.fill(0) }
+    }
+    if (dropped > 0) console.error(`[screenshot] ${dropped} pasted image(s) were not written before the project closed`)
+  }
+
+  /** How many pastes wait, for tests and diagnostics. */
+  pendingPasteCount(): number { return this.pending.size }
+
+  private overPasteCap(): boolean {
+    let bytes = 0
+    for (const p of this.pending.values()) bytes += p.frame.jpeg.length
+    return this.pending.size > PASTE_PENDING_MAX || bytes > PASTE_PENDING_BYTES
+  }
+
+  private takePaste(token: string): PendingPaste | null {
+    const paste = this.pending.get(token)
+    if (!paste) return null
+    this.pending.delete(token)
+    if (paste.timer) clearTimeout(paste.timer)
+    return paste
+  }
+
+  /** The window closed with no Undo: write it, in the database it was pasted
+   *  in. A failure is reported as any capture's is (capture health). */
+  private async commitPaste(token: string): Promise<string | null> {
+    const paste = this.takePaste(token)
+    if (!paste) return null
+    try {
+      return await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
+    } finally {
+      paste.frame.jpeg.fill(0)
+    }
+  }
+
+  /** commitPaste's write, synchronous, for the moment before the database
+   *  closes. False when nothing was written. */
+  private storePasteSync(paste: PendingPaste): boolean {
+    const identity = this.identity
+    if (!identity?.operatorId || dbReadOnly()) return false
+    const { jpeg } = paste.frame
+    const sha256 = crypto.createHash('sha256').update(jpeg).digest('hex')
+    const { filename, filepath } = this.newScreenshotFile('paste')
+    fs.writeFileSync(filepath, jpeg)
+    let evt: ReturnType<typeof ingestEvent> = null
+    try {
+      evt = ingestEvent('screenshot', this.screenshotData('paste', filepath, filename, paste.frame, sha256, { captured_at: paste.frame.at }), {
+        engagementId: identity.engagementId,
+        operatorId: identity.operatorId,
+        bypassPause: true,
+        ...(paste.targetId ? { targetId: paste.targetId, targetVia: 'operator-selected' as const } : {})
+      })
+    } finally {
+      if (!evt) fs.rmSync(filepath, { force: true })
+    }
+    return evt !== null
   }
 
   setWindowHider(hider: WindowHider | null): void { this.hider = hider }
@@ -133,10 +266,11 @@ export class ScreenshotAgent {
    *  later capture can claim it with. Null when nothing could be grabbed. */
   async holdFrame(): Promise<string | null> {
     if (!this.identity?.operatorId) return null
+    const generation = dbGeneration()
     const frame = await this.grabFrame().catch((e) => { noteCaptureError('screenshot', e); return null })
     if (!frame) { this.held = null; return null }
     const token = crypto.randomBytes(8).toString('hex')
-    this.held = { token, frame }
+    this.held = { token, frame, generation }
     return token
   }
 
@@ -144,6 +278,8 @@ export class ScreenshotAgent {
     const h = this.held
     if (!token || !h || h.token !== token) return null
     this.held = null
+    // A frame held in another project's session is not this one's.
+    if (h.generation !== dbGeneration()) return null
     return Date.now() - h.frame.at <= HELD_FRAME_TTL_MS ? h.frame : null
   }
 
@@ -269,8 +405,47 @@ export class ScreenshotAgent {
    *  claimed by the next one, and the timer stops with it. */
   stop(): void {
     this.held = null
+    // stopProject wrote every waiting paste first; whatever is left (a stop
+    // without it) is dropped, its bytes zeroed.
+    for (const token of [...this.pending.keys()]) this.takePaste(token)?.frame.jpeg.fill(0)
     if (this.timer) { clearInterval(this.timer); this.timer = null }
     this.lastPeriodic = null
+  }
+
+  /** A new file in this project's screenshots folder. The name carries
+   *  milliseconds, which is not enough: two deliberate captures inside the
+   *  same millisecond produced the same name and the second silently
+   *  overwrote the first. A burst - the operator hitting the shortcut twice,
+   *  or an agent posting to /api/screenshot in a loop - lost frames while every
+   *  call reported success and every event pointed at a file that by then held
+   *  a different picture. */
+  private newScreenshotFile(trigger: string): { filename: string; filepath: string } {
+    const dir = path.join(getProjectDir(), 'screenshots')
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const ts = new Date().toISOString().replace(/[:.]/g, '-')
+    let filename = `${ts}_${trigger}.jpg`
+    let filepath = path.join(dir, filename)
+    for (let n = 2; fs.existsSync(filepath); n++) {
+      filename = `${ts}_${trigger}-${n}.jpg`
+      filepath = path.join(dir, filename)
+    }
+    return { filename, filepath }
+  }
+
+  /** The `screenshot` row's data. */
+  private screenshotData(trigger: string, filepath: string, filename: string, frame: Frame, sha256: string, extra: Record<string, unknown>): Record<string, unknown> {
+    return {
+      trigger,
+      filePath: filepath,
+      filename,
+      size: frame.jpeg.length,
+      width: frame.width,
+      height: frame.height,
+      sha256,
+      hash: sha256.slice(0, 16),
+      ...(frame.displayId ? { display_id: frame.displayId } : {}),
+      ...extra
+    }
   }
 
   async captureNow(trigger: string, causeEventId?: string, opts: CaptureOptions = {}): Promise<string | null> {
@@ -289,7 +464,10 @@ export class ScreenshotAgent {
     // get a frame the operator took in the previous one, linked by
     // `_causes` to an event that is not in it — or an event pointing at a
     // file in the previous project's folder.
-    const opened = dbGeneration()
+    // A frame handed in was taken in `opts.generation`; one from another
+    // database is refused here, before anything is written.
+    const opened = opts.generation ?? dbGeneration()
+    if (dbGeneration() !== opened) return null
     try {
       let frame = opts.frame ?? this.takeHeld(opts.heldFrame)
       const heldAt = frame && !opts.frame ? frame.at : null
@@ -302,9 +480,8 @@ export class ScreenshotAgent {
         }
       }
       if (!frame || dbGeneration() !== opened) return null
-      const { jpeg, width, height } = frame
+      const { jpeg } = frame
       const sha256 = crypto.createHash('sha256').update(jpeg).digest('hex')
-      const dedupKey = sha256.slice(0, 16)
       if (periodic) {
         const last = this.lastPeriodic
         if (last && last.sha256 === sha256) return null
@@ -312,21 +489,7 @@ export class ScreenshotAgent {
           && hammingDistance(last.dHash, frame.dHash) < this.periodic.diffThreshold) return null
       }
 
-      const dir = path.join(getProjectDir(), 'screenshots')
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const ts = new Date().toISOString().replace(/[:.]/g, '-')
-      // The name carries milliseconds, which is not enough: two deliberate
-      // captures inside the same millisecond produced the same name and the
-      // second silently overwrote the first. A burst - the operator hitting
-      // the shortcut twice, or an agent posting to /api/screenshot in a loop -
-      // lost frames while every call reported success and every event pointed
-      // at a file that by then held a different picture.
-      let filename = `${ts}_${trigger}.jpg`
-      let filepath = path.join(dir, filename)
-      for (let n = 2; fs.existsSync(filepath); n++) {
-        filename = `${ts}_${trigger}-${n}.jpg`
-        filepath = path.join(dir, filename)
-      }
+      const { filename, filepath } = this.newScreenshotFile(trigger)
       // v0.6.97 D: 4K JPEGs at quality=80 land 800KB-1.5MB — writeFileSync
       // blocks the main thread for 5-15ms per shot (measured on APFS SSD).
       // With the 10s periodic timer that's not visible, but a burst (idle
@@ -342,18 +505,11 @@ export class ScreenshotAgent {
       }
 
       let evt: ReturnType<typeof ingestEvent> = null
-      try { evt = ingestEvent('screenshot', {
-        trigger,
-        filePath: filepath,
-        filename,
-        size: jpeg.length,
-        width,
-        height,
-        sha256,
-        hash: dedupKey,
-        ...(frame.displayId ? { display_id: frame.displayId } : {}),
-        // A frame held at the shortcut predates this event; say when it was taken.
+      try { evt = ingestEvent('screenshot', this.screenshotData(trigger, filepath, filename, frame, sha256, {
+        // A frame held at the shortcut predates this event; say when it was
+        // taken. So does a paste written once its Undo window closed.
         ...(heldAt ? { captured_at: heldAt, held_for_marker: true } : {}),
+        ...(opts.pastedAt ? { captured_at: opts.pastedAt } : {}),
         // v0.6.89 `_causes`: EventMarker (⌘⇧M) passes the marker event id so
         // focus chain walks link marker→screenshot→(later screenshot_deleted).
         ...(causeEventId ? { _causes: [causeEventId] } : {})
@@ -361,7 +517,7 @@ export class ScreenshotAgent {
         // ambient-vs-manual check above needs to carry through to it —
         // otherwise a manual capture while paused writes the JPEG to disk and
         // then silently drops its event row, leaving an orphan file.
-      }, {
+      }), {
         engagementId: identity.engagementId,
         operatorId: identity.operatorId,
         // A periodic frame obeys the pause gate in ingest as well: a pause that

@@ -241,12 +241,12 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                       <div className="text-redlog-text-dim text-xs">
                         <span className="text-redlog-text-dim tabular-nums">{formatDateTime(le.timestamp, { seconds: true })}</span>
                         {le.source && (
-                          <span> · {t('loot.from')} <span className="text-redlog-text font-mono">{le.source}</span></span>
+                          <span>, {t('loot.from')} <span className="text-redlog-text font-mono">{le.source}</span></span>
                         )}
                         {le.targetId && (
-                          <span> · {t('loot.target')} <span className="text-redlog-text font-mono">{le.targetId}</span></span>
+                          <span>, {t('loot.target')} <span className="text-redlog-text font-mono">{le.targetId}</span></span>
                         )}
-                        <span data-testid="loot-items"> · {le.found !== null
+                        <span data-testid="loot-items">, {le.found !== null
                           ? t('loot.itemsOfTotal', { count: le.stored, total: le.found })
                           : t('loot.items', { count: le.matches.length })}</span>
                       </div>

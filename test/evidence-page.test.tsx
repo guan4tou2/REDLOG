@@ -89,9 +89,9 @@ describe('count line', () => {
     install({ files: 4, marks: 5, shots: 7, casts: 3 })
     mount()
     await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording 3'))
-    expect(text('evidence-count-files')).toBe('Files 4›')
-    expect(text('evidence-count-marks')).toBe('Markers 5›')
-    expect(text('evidence-count-screens')).toBe('Screens 7›')
+    expect(text('evidence-count-files')).toBe('Files 4')
+    expect(text('evidence-count-marks')).toBe('Markers 5')
+    expect(text('evidence-count-screens')).toBe('Screens 7')
     for (const agentType of ['file_transfer', 'screenshot', 'marker']) {
       expect(window.redlog.events.count).toHaveBeenCalledWith({ filter: { agentType } })
     }
@@ -101,7 +101,7 @@ describe('count line', () => {
   it('opens Activity on files or on marks, and the Screens view on screens', async () => {
     install()
     const { onNavigate, onOpenActivityKind } = mount()
-    await waitFor(() => expect(text('evidence-count-screens')).toBe('Screens 7›'))
+    await waitFor(() => expect(text('evidence-count-screens')).toBe('Screens 7'))
     fireEvent.click(screen.getByTestId('evidence-count-files'))
     expect(onOpenActivityKind).toHaveBeenLastCalledWith('file_transfer')
     fireEvent.click(screen.getByTestId('evidence-count-marks'))
@@ -127,8 +127,8 @@ describe('count line', () => {
     mount()
     await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording —'))
     // The files count is a read of its own, not settled by the one above: on a
-    // windows runner it was still pending here and read 'Files —›'.
-    await waitFor(() => expect(text('evidence-count-files')).toBe('Files 4›'))
+    // windows runner it was still pending here and read 'Files —'.
+    await waitFor(() => expect(text('evidence-count-files')).toBe('Files 4'))
   })
 
   it('keeps the add-a-file action beside it', async () => {

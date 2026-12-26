@@ -276,7 +276,8 @@ const api: RedLogAPI = {
     },
     deleteFile: (eventId: string, filePath: string) => ipcRenderer.invoke('screenshot:deleteFile', eventId, filePath),
     /** A2: store the system clipboard's image as a screenshot of this project. */
-    paste: () => ipcRenderer.invoke('screenshot:paste') as Promise<import('../main/services/screenshot-agent').PasteResult>
+    paste: () => ipcRenderer.invoke('screenshot:paste') as Promise<import('../main/services/screenshot-agent').PasteResult>,
+    discardPaste: (token: string) => ipcRenderer.invoke('screenshot:discardPaste', token) as Promise<import('../main/services/screenshot-agent').DiscardPasteResult>
     // v0.6.98 B: `read` IPC dropped. v0.6.97 B moved every renderer call site
     // onto the `redlog-screenshot://` custom protocol (streamed direct from
     // disk, no base64 round-trip). Nothing in-tree references screenshot.read

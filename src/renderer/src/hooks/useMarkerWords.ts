@@ -62,7 +62,7 @@ export function useMarkerWords({ events, rawEvents, standard, eventsMapRef, unfi
     }
     const fold = foldById.get(e.id)
     if (!fold) {
-      const title = unfinishedIds.has(e.id) ? `${eventTitle(e, t)} · ${t('timeline.command.unfinished')}` : eventTitle(e, t)
+      const title = unfinishedIds.has(e.id) ? `${eventTitle(e, t)}, ${t('timeline.command.unfinished')}` : eventTitle(e, t)
       return cleanupIds.has(e.id) ? t('marker.cleanupTitle', { title }) : title
     }
     const headline = markerHeadline(fold.effective.severity, fold.effective.title)
@@ -73,7 +73,7 @@ export function useMarkerWords({ events, rawEvents, standard, eventsMapRef, unfi
   // everything else, so it composes into an existing title without a branch.
   const amendSuffix = useCallback((e: RedLogEvent): string => {
     const fold = foldById.get(e.id)
-    return fold ? ` · ${t('marker.amendedTimes', { count: fold.amendCount })}` : ''
+    return fold ? `, ${t('marker.amendedTimes', { count: fold.amendCount })}` : ''
   }, [foldById, t])
   const amendCountOf = useCallback((id: string) => foldById.get(id)?.amendCount, [foldById])
 

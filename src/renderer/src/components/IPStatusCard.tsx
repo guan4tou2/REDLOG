@@ -132,7 +132,7 @@ export default function IPStatusCard(): JSX.Element {
   const tag = offline ? <Tag tone="neutral" testid="ip-state">{t('ip.lookupOffline')}</Tag>
     : lookupFailed ? <Tag tone="err" testid="ip-state">{t('ip.lookupFailed')}</Tag>
     : safety === 'safe' ? <Tag tone="ok" testid="ip-state">{t('ip.safeIp')}</Tag>
-      : safety === 'exposed' ? <Tag tone="err" testid="ip-state"><span className="h-2 w-2 rounded-full bg-redlog-danger animate-pulse" />{t('ip.exposedIp')}</Tag>
+      : safety === 'exposed' ? <Tag tone="err" testid="ip-state"><span className="h-2 w-2 rounded-full bg-redlog-danger ring-2 ring-redlog-danger/30" />{t('ip.exposedIp')}</Tag>
         : <Tag tone="warn" testid="ip-state">{t('ip.unknownIp')}</Tag>
 
   return (

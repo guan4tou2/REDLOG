@@ -91,21 +91,15 @@ export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
           <Button level="quiet" data-testid="evidence-count-files" onClick={() => onOpenActivityKind('file_transfer')}
             className="gap-2 text-redlog-text-dim">
             <Count label={t('timeline.files')} read={files.state} t={t} />
-            <span aria-hidden>›</span>
           </Button>
-          <span aria-hidden>·</span>
           <Button level="quiet" data-testid="evidence-count-marks" onClick={() => onOpenActivityKind('marker')}
             className="gap-2 text-redlog-text-dim">
             <Count label={t('timeline.markers')} read={marks.state} t={t} />
-            <span aria-hidden>›</span>
           </Button>
-          <span aria-hidden>·</span>
           <Button level="quiet" data-testid="evidence-count-screens" onClick={() => onNavigate('screenshots')}
             className="gap-2 text-redlog-text-dim">
             <Count label={t('sidebar.screens')} read={shots.state} t={t} />
-            <span aria-hidden>›</span>
           </Button>
-          <span aria-hidden>·</span>
           <span data-testid="evidence-count-casts">
             <Count label={t('export.attachments.kind.cast')} read={casts.state} t={t} />
           </span>

@@ -179,7 +179,7 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
       if (!reads.capture) return null
       const { state, listener } = reads.capture
       const said = t(`httpCapture.state.${state}`)
-      return { text: state === 'running' && listener ? `${said} · ${listener}` : said, attention: state === 'failed' || state === 'unavailable' }
+      return { text: state === 'running' && listener ? `${said}, ${listener}` : said, attention: state === 'failed' || state === 'unavailable' }
     }
     case 'agents': {
       // What this project has switched on, from its own file. Whether a tool's
@@ -191,7 +191,7 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
     case 'scope': return { text: t('settings.home.scope.status', { n: config.scope?.targets?.length ?? 0, m: config.scope?.excludeTargets?.length ?? 0 }) }
     case 'network': {
       const lists = t('settings.home.value.ipLists', { n: config.network?.whitelist?.length ?? 0, m: config.network?.blacklist?.length ?? 0 })
-      return { text: config.network?.offline === true ? `${lists} · ${t('settings.offline')}` : lists }
+      return { text: config.network?.offline === true ? `${lists}, ${t('settings.offline')}` : lists }
     }
     case 'plugins': return reads.plugins === null ? null : { text: t('settings.home.value.plugins', { n: reads.plugins }) }
     case 'retention': {
@@ -202,7 +202,7 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
       const days = config.retention?.loggedTier?.keepDays
       const kept = typeof days === 'number' && days > 0 && t('settings.home.value.days', { n: days })
       const said = [rules, kept].filter((part): part is string => !!part)
-      return said.length ? { text: said.join(' · ') } : null
+      return said.length ? { text: said.join(', ') } : null
     }
     case 'about': return { text: `v${__APP_VERSION__}` }
     default: return null
