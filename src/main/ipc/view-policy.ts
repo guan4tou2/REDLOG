@@ -9,17 +9,18 @@
  * and a channel that is unclear is `deny`.
  *
  *   allow  read-only queries of the open database, navigation (open, close,
- *          list projects), window and app chrome, the context menu, and the
- *          clipboard for text the operator selected.
+ *          list projects), window and app chrome that saves nothing, the
+ *          context menu, and the clipboard for text the operator selected.
  *   deny   writes of any kind: export plans and re-export, approvals and
  *          delivery marks, notes, pins, markers, screenshots, scope edits,
  *          signing and anchoring, config and prefs saves, hooks, plugins,
  *          capture, the browser, terminals and cast replay, reveal and
  *          open-folder, and links out of the app.
  *
- * Cast replay (`terminal:replay*`, `casts:*`) is `deny` here because it reads
- * cast files off disk, not rows of the database; view PR 1 opens it through
- * the bundle's SHA-256 resolver.
+ * Cast replay (`terminal:replay*`, `casts:*`) and the content readers
+ * (`content:*`, `httpBody:read`) are `deny` here because they read sidecar
+ * files off disk, not rows of the database; view PR 1 opens them through the
+ * bundle's SHA-256 resolver.
  *
  * The gate (gate.ts) reads this table on every call. Outside a view both kinds
  * run unchanged. A channel missing from it cannot be registered, and is refused
@@ -44,7 +45,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   // --- app chrome: updates, quit and tray wording, the CLI path ---
   'app:autoCheckForUpdates': allow,
   'app:cancelUpdate': allow,
-  'app:checkForUpdates': allow,
+  'app:checkForUpdates': allow, // the operator's press in About; the download is the app's own, not the view's
   'app:cliPath': allow,
   'app:installUpdate': deny, // replaces the installed app
   'app:openExternal': deny, // a link from a bundle opens the operator's browser
@@ -96,7 +97,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   // --- clipboard and the context menu (ruling: operator-selected text only) ---
   'clipboard:readText': allow,
   'clipboard:writeText': allow,
-  'content:copySaved': allow, // the operator's copy of one field, to the clipboard
+  'content:copySaved': deny, // reads a sidecar file, like content:* below
   'ui:contextMenu': allow, // a click only returns the item's id; see context-menu.ts
 
   // --- config, profiles, redaction ---
@@ -109,15 +110,16 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'redaction:stopped': allow,
   'redaction:testWords': allow,
 
-  // --- event content readers ---
-  'content:anchor': allow,
-  'content:find': allow,
-  'content:list': allow,
-  'content:read': allow,
-  'content:resolveAnchor': allow,
+  // --- event content readers: they read sidecar files, not database rows, so
+  //     like cast replay they wait for view PR 1's resolver ---
+  'content:anchor': deny,
+  'content:find': deny,
+  'content:list': deny,
+  'content:read': deny,
+  'content:resolveAnchor': deny,
   'content:save': deny, // writes a file
-  'content:scanPreview': allow,
-  'httpBody:read': allow,
+  'content:scanPreview': deny,
+  'httpBody:read': deny,
 
   // --- export and delivery ---
   'data:approveRawTranscripts': deny,
@@ -206,10 +208,10 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'overlay:isVisible': allow,
   'overlay:mouseEnter': allow,
   'overlay:mouseLeave': allow,
-  'overlay:moveToCorner': allow, // moves the window and remembers where
+  'overlay:moveToCorner': deny, // saves the HUD position to prefs
   'overlay:quickMark': deny,
   'overlay:releaseFocus': allow,
-  'overlay:setPassThrough': allow,
+  'overlay:setPassThrough': deny, // saves the pass-through pref
   'overlay:toggle': allow,
 
   // --- status ---

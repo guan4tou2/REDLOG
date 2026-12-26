@@ -69,8 +69,29 @@ function classified(channel: string): void {
 
 export function createGatedIpc(real: Pick<IpcMain, 'handle' | 'handleOnce' | 'removeHandler' | 'on' | 'once' | 'removeListener'>, opts: GateOptions): GatedIpc {
   const log = opts.log ?? ((line: string) => console.warn(line))
-  // The wrapper registered for each listener, so removeListener can find it.
-  const wrapped = new Map<string, Map<MessageListener, MessageListener>>()
+  // The wrappers registered for each listener, in registration order, so
+  // removeListener finds one even when the same listener was added twice (it
+  // removes the latest, as an EventEmitter does). A `once` wrapper leaves the
+  // list when it fires.
+  const wrapped = new Map<string, Map<MessageListener, MessageListener[]>>()
+  const track = (channel: string, listener: MessageListener, wrapper: MessageListener): void => {
+    let forChannel = wrapped.get(channel)
+    if (!forChannel) wrapped.set(channel, forChannel = new Map())
+    const list = forChannel.get(listener)
+    if (list) list.push(wrapper)
+    else forChannel.set(listener, [wrapper])
+  }
+  const untrack = (channel: string, listener: MessageListener, wrapper?: MessageListener): MessageListener | undefined => {
+    const forChannel = wrapped.get(channel)
+    const list = forChannel?.get(listener)
+    if (!forChannel || !list) return undefined
+    const i = wrapper ? list.lastIndexOf(wrapper) : list.length - 1
+    if (i < 0) return undefined
+    const [gone] = list.splice(i, 1)
+    if (!list.length) forChannel.delete(listener)
+    if (!forChannel.size) wrapped.delete(channel)
+    return gone
+  }
 
   const invoke = (channel: string, listener: InvokeListener): InvokeListener => (event, ...args) => {
     const verdict = decide(channel, opts.mode())
@@ -78,15 +99,14 @@ export function createGatedIpc(real: Pick<IpcMain, 'handle' | 'handleOnce' | 're
     return verdict === 'view-read-only' ? VIEW_READ_ONLY : UNCLASSIFIED_CHANNEL
   }
 
-  const message = (channel: string, listener: MessageListener): MessageListener => {
+  const message = (channel: string, listener: MessageListener, once: boolean): MessageListener => {
     const wrapper: MessageListener = (event, ...args) => {
+      if (once) untrack(channel, listener, wrapper)
       const verdict = decide(channel, opts.mode())
       if (verdict === 'run') { listener(event, ...args); return }
       log(`[ipc] dropped ${channel}: ${verdict}`)
     }
-    let forChannel = wrapped.get(channel)
-    if (!forChannel) wrapped.set(channel, forChannel = new Map())
-    forChannel.set(listener, wrapper)
+    track(channel, listener, wrapper)
     return wrapper
   }
 
@@ -94,11 +114,11 @@ export function createGatedIpc(real: Pick<IpcMain, 'handle' | 'handleOnce' | 're
     handle(channel, listener) { classified(channel); real.handle(channel, invoke(channel, listener)) },
     handleOnce(channel, listener) { classified(channel); real.handleOnce(channel, invoke(channel, listener)) },
     removeHandler(channel) { real.removeHandler(channel) },
-    on(channel, listener) { classified(channel); real.on(channel, message(channel, listener)); return gated },
-    once(channel, listener) { classified(channel); real.once(channel, message(channel, listener)); return gated },
+    on(channel, listener) { classified(channel); real.on(channel, message(channel, listener, false)); return gated },
+    once(channel, listener) { classified(channel); real.once(channel, message(channel, listener, true)); return gated },
     removeListener(channel, listener) {
-      const wrapper = wrapped.get(channel)?.get(listener)
-      if (wrapper) { real.removeListener(channel, wrapper); wrapped.get(channel)!.delete(listener) }
+      const wrapper = untrack(channel, listener)
+      if (wrapper) real.removeListener(channel, wrapper)
       return gated
     }
   }

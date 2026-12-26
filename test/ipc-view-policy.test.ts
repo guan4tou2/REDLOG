@@ -113,9 +113,13 @@ async function registerAll(mode: 'live' | 'view') {
 }
 
 function sourceChannels(): Set<string> {
+  // Any receiver, not only `ipc`: a registration through a renamed handle is
+  // still read here (and the ratchet requires the GatedIpc to be named ipc).
+  // Only channel-shaped literals (`area:name`), and only in src/main: the
+  // preload's `ipcRenderer.on` listeners are the other end, not registrations.
   const out = new Set<string>()
-  const re = /(?:\bipc(?:Main)?\.(?:handle|handleOnce|on|once)\(|(?<![.\w])handle\(\s*ipc\s*,)\s*'([^']+)'/g
-  for (const file of walk(path.join(ROOT, 'src'))) {
+  const re = /(?:\.(?:handle|handleOnce|on|once)\(|(?<![.\w])handle\(\s*[\w.]+\s*,)\s*'([A-Za-z]+:[^']+)'/g
+  for (const file of walk(MAIN)) {
     for (const m of stripComments(fs.readFileSync(file, 'utf8')).matchAll(re)) out.add(m[1])
   }
   return out
@@ -138,7 +142,7 @@ describe('IPC_VIEW_POLICY classifies every channel (#315 gap 3)', () => {
     expect(registered.length).toBeGreaterThanOrEqual(200)
   })
 
-  it('the channel literals in the source text are the table, both ways', () => {
+  it('the channel literals in src/main, on any receiver, are the table, both ways', () => {
     const literals = [...sourceChannels()].sort()
     const table = Object.keys(IPC_VIEW_POLICY).sort()
     expect(literals.filter((c) => !table.includes(c)), 'unclassified literal').toEqual([])

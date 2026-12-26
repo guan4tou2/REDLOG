@@ -11,6 +11,7 @@ type Fn = (...args: unknown[]) => unknown
 function fakeIpcMain() {
   const handlers = new Map<string, Fn>()
   const listeners = new Map<string, Set<Fn>>()
+  const onceOf = new Map<Fn, Fn>()
   return {
     handlers,
     listeners,
@@ -19,8 +20,15 @@ function fakeIpcMain() {
       handleOnce: (c: string, f: Fn) => { handlers.set(c, f) },
       removeHandler: (c: string) => { handlers.delete(c) },
       on(c: string, f: Fn) { (listeners.get(c) ?? listeners.set(c, new Set()).get(c)!).add(f); return this },
-      once(c: string, f: Fn) { (listeners.get(c) ?? listeners.set(c, new Set()).get(c)!).add(f); return this },
-      removeListener(c: string, f: Fn) { listeners.get(c)?.delete(f); return this }
+      // As an EventEmitter does: the listener leaves after it fires once.
+      once(c: string, f: Fn) {
+        const set = listeners.get(c) ?? listeners.set(c, new Set()).get(c)!
+        const fire: Fn = (...a) => { set.delete(fire); return f(...a) }
+        onceOf.set(f, fire)
+        set.add(fire)
+        return this
+      },
+      removeListener(c: string, f: Fn) { listeners.get(c)?.delete(onceOf.get(f) ?? f); return this }
     }
   }
 }
@@ -106,6 +114,42 @@ describe('the IPC gate', () => {
     const a = vi.fn()
     g.ipc.on(ALLOW_MESSAGE, a)
     expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(1)
+    g.ipc.removeListener(ALLOW_MESSAGE, a)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(0)
+  })
+
+  it('the same listener added twice is two wrappers, and two removals remove both', () => {
+    const g = setup('live')
+    const a = vi.fn()
+    g.ipc.on(ALLOW_MESSAGE, a)
+    g.ipc.on(ALLOW_MESSAGE, a)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(2)
+    g.ipc.removeListener(ALLOW_MESSAGE, a)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(1)
+    g.ipc.removeListener(ALLOW_MESSAGE, a)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(0)
+    g.ipc.removeListener(ALLOW_MESSAGE, a) // nothing left: a no-op
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(0)
+  })
+
+  it('a once wrapper is forgotten when it fires, so a later removal finds the live one', () => {
+    const g = setup('live')
+    const a = vi.fn()
+    g.ipc.on(ALLOW_MESSAGE, a)
+    g.ipc.once(ALLOW_MESSAGE, a)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(2)
+    for (const f of [...g.listeners.get(ALLOW_MESSAGE)!]) f({}, 1)
+    expect(a).toHaveBeenCalledTimes(2)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(1) // the once one is gone
+    // A stale once wrapper would be the one "removed" here, leaving `on` behind.
+    g.ipc.removeListener(ALLOW_MESSAGE, a)
+    expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(0)
+  })
+
+  it('a once listener removed before it fires is removed', () => {
+    const g = setup('live')
+    const a = vi.fn()
+    g.ipc.once(ALLOW_MESSAGE, a)
     g.ipc.removeListener(ALLOW_MESSAGE, a)
     expect(g.listeners.get(ALLOW_MESSAGE)!.size).toBe(0)
   })
