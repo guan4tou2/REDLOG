@@ -66,7 +66,7 @@ export interface BodyIndexCatchUp {
   isCurrent: () => boolean
   schedule?: (run: () => void) => void   // 預設 setImmediate
   now?: () => number                      // 預設 performance.now
-  sliceMs?: number                        // 背景一片，預設 50
+  sliceMs?: number                        // 背景一片，預設 30（2026-12-26 前為 50）
   inlineMs?: number                       // 搜尋呼叫內，預設 100
   onError?: (error: unknown) => void
 }
