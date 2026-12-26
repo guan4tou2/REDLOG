@@ -149,10 +149,21 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
   }, [pane, narrow]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const detailActive = active && showDetail
+  /** The least height a page under the detail's headers keeps (spec §8.5's
+   *  800 x 500 floor, at 200% zoom): below it the detail scrolls. */
+  const PAGE_FLOOR = 'min-h-[12rem]'
+  const backButton = (
+    <Button level="quiet" size="compact" data-testid="targets-back" onClick={back} aria-keyshortcuts="Escape" className="mb-1 shrink-0 gap-1">
+      <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />{t('targetsView.back')}
+    </Button>
+  )
+
   const facts = (
     <div className="flex h-full min-h-0 flex-col">
       <EvidenceHeader page={SECTION_VIEW[section]} onNavigate={chooseSection} />
-      <div className="min-h-0 flex-1">
+      {/* A floor, not min-h-0: on a short window (200% zoom) the header would
+          squeeze the page to nothing; with a floor, the detail scrolls instead. */}
+      <div className={`${PAGE_FLOOR} flex-1`}>
         {section === 'files' && <EvidencePage onNavigate={evidenceNavigate} onOpenActivityKind={onOpenActivityKind} onOpenEvent={onOpenEvent} />}
         {section === 'screenshots' && <ScreenshotsView />}
         {section === 'loot' && <LootPanel projectId={projectId} active={detailActive} onOpenInTimeline={onOpenInTimeline} />}
@@ -162,27 +173,32 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
 
   return (
     <div data-testid="targets-view" data-row={row} data-tab={tab ?? ''} data-pane={narrow ? pane : 'both'} className="flex h-full min-h-0 flex-col">
-      <TargetsRulesStrip rules={rules} onOpenSettings={() => onOpenScopeSettings()} />
       <div className="flex min-h-0 flex-1">
         {/* Kept mounted while the detail fills a narrow view: its search, filter
-            and the open target's reads are its state. */}
-        <div ref={masterRef} data-testid="targets-master" hidden={!showMaster}
-          className={`min-h-0 overflow-auto p-pad ${SCROLL_GUTTER} ${narrow ? 'min-w-0 flex-1' : 'w-[320px] shrink-0 border-r border-redlog-border'}`}>
+            and the open target's reads are its state. The rules strip heads this
+            column, above the targets (spec §10.1), not the whole view: HTTP and
+            Facts & Loot keep the height they had as pages. */}
+        <div data-testid="targets-master-column" hidden={!showMaster}
+          className={`flex min-h-0 flex-col ${narrow ? 'min-w-0 flex-1' : 'w-[320px] shrink-0 border-r border-redlog-border'}`}>
+        <TargetsRulesStrip rules={rules} onOpenSettings={() => onOpenScopeSettings()} />
+        <div ref={masterRef} data-testid="targets-master"
+          className={`min-h-0 flex-1 overflow-auto p-pad ${SCROLL_GUTTER}`}>
           <TargetsFixedRows row={row} rulesKnown={!rulesFailed && configured} onAll={chooseAll} onObservations={chooseObservations} />
           <TargetView embedded selected={target} onSelect={chooseTarget} slots={{ summary: summaryEl, activity: activityEl }}
             onOpenInTimeline={(ts, id?: string) => onOpenInTimeline(id ?? '', ts)} onOpenActivity={onOpenActivity} />
         </div>
+        </div>
         <section data-testid="targets-detail" hidden={!showDetail} aria-label={t('targetsView.detail', { name: row === 'target' && target ? target : t(row === 'all' ? 'targetsView.all' : 'scope.observationsTitle') })}
           className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {narrow && <div className="shrink-0 border-b border-redlog-border px-pad">
-            <Button level="quiet" size="compact" data-testid="targets-back" onClick={back} aria-keyshortcuts="Escape" className="my-1 gap-1">
-              <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />{t('targetsView.back')}
-            </Button>
-          </div>}
+          {/* Narrow, the back button shares the tabs' row (one row, not two,
+              at the 800 x 500 floor, spec §8.5); a target's summary sits
+              between them, so there the back button keeps its own row. */}
+          {narrow && row === 'target' && <div className="shrink-0 border-b border-redlog-border px-pad">{backButton}</div>}
           {row === 'target' && <div ref={setSummaryEl} className="shrink-0 px-pad pt-3" />}
-          {tab && <div className="shrink-0 px-pad pt-2">
-            <TabBar<TargetsTab> label={t('shell.targets')} idPrefix="targets-detail-tab" className="border-b border-redlog-border"
-              selected={tab} onSelect={chooseTab} tabs={tabs.map((id) => ({ id, label: t(TAB_LABEL[id]) }))} />
+          {(tab || (narrow && row !== 'target')) && <div className="flex shrink-0 flex-wrap items-end gap-x-4 border-b border-redlog-border px-pad pt-2">
+            {narrow && row !== 'target' && backButton}
+            {tab && <TabBar<TargetsTab> label={t('shell.targets')} idPrefix="targets-detail-tab" className="min-w-0"
+              selected={tab} onSelect={chooseTab} tabs={tabs.map((id) => ({ id, label: t(TAB_LABEL[id]) }))} />}
           </div>}
           {/* Scrolls when a short window leaves the content less room than its
               headers need (800x500 with the terminal drawer open; 200% zoom):
@@ -190,7 +206,7 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
           <div className="min-h-0 flex-1 overflow-y-auto">
             {row === 'observations' && <ScopeStatus onOpenInTimeline={onOpenInTimeline} onOpenSettings={onOpenScopeSettings} />}
             {row === 'target' && <div ref={setActivityEl} hidden={tab !== 'activity'} className={`h-full overflow-auto p-pad ${SCROLL_GUTTER}`} />}
-            {tab === 'http' && renderHttp(detailActive)}
+            {tab === 'http' && <div className={`h-full ${PAGE_FLOOR}`}>{renderHttp(detailActive)}</div>}
             {tab === 'facts' && facts}
           </div>
         </section>

@@ -64,7 +64,7 @@ describe('a fixed header keeps the scrolling body\'s right edge', () => {
   const COMPONENTS = path.join(__dirname, '..', 'src', 'renderer', 'src', 'components')
   it.each([
     ['TargetView.tsx', 'p-pad h-full overflow-auto ${SCROLL_GUTTER}'],
-    ['targets/TargetsView.tsx', 'min-h-0 overflow-auto p-pad ${SCROLL_GUTTER}'],
+    ['targets/TargetsView.tsx', 'min-h-0 flex-1 overflow-auto p-pad ${SCROLL_GUTTER}'],
     ['ScopeStatus.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['ScreenshotsView.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['LootPanel.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],

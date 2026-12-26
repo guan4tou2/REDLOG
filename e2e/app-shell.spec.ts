@@ -304,12 +304,15 @@ test.describe.serial('view-reachability', () => {
       for (const [w, h] of [[1440, 900], [800, 500]] as const) {
         await resizeMainWindow(app, w, h)
         await openView(page, 'targets')
-        const box = page.getByTestId('context-row').getByTestId('context-tabs')
-        // UI v2 PR 3a: the Targets pages are places in its view, not context-row tabs.
-        if (w === 1440) { await expect(box).toHaveCount(0); continue }
-        await expect(box).toBeVisible()
+        // UI v2 PR 3a: the Targets pages are places in its view, not context-row
+        // tabs; the context row carries the views only when the shell is compact.
+        if (w === 1440) { await expect(page.getByTestId('context-row').getByTestId('context-tabs')).toHaveCount(0); continue }
+        // The three views, wherever the shell puts them at this size (the top
+        // bar, or the context row when compact), are whole and unscrolled.
+        const box = page.locator('[data-testid="view-nav"]:visible')
+        await expect(box).toHaveCount(1)
         const geo = await box.evaluate((el) => {
-          const row = el.closest('[data-testid="context-row"]') as HTMLElement
+          const row = (el.closest('[data-testid="context-row"]') ?? el.parentElement) as HTMLElement
           const r = row.getBoundingClientRect()
           const tabs = [...el.querySelectorAll('[data-view-btn]')].map((tab) => tab.getBoundingClientRect())
           return {

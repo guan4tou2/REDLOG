@@ -35,6 +35,7 @@ const resizeTo = (width: number): void => {
 const view = (): HTMLElement => screen.getByTestId('targets-view')
 const detail = (): HTMLElement => screen.getByTestId('targets-detail')
 const master = (): HTMLElement => screen.getByTestId('targets-master')
+const masterColumn = (): HTMLElement => screen.getByTestId('targets-master-column')
 
 beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en'); install(); resizeTo(1440) })
 afterEach(() => { act(() => { closeInspector() }); cleanup(); window.localStorage.clear(); vi.restoreAllMocks() })
@@ -146,12 +147,12 @@ describe('below 960px, one pane at a time', () => {
     resizeTo(800)
     renderTargetsView('targets')
     expect(view().dataset.pane).toBe('list')
-    expect(master().hidden).toBe(false)
+    expect(masterColumn().hidden).toBe(false)
     expect(detail().hidden).toBe(true)
     cleanup()
     renderTargetsView('scope')
     expect(view().dataset.pane).toBe('detail')
-    expect(master().hidden).toBe(true)
+    expect(masterColumn().hidden).toBe(true)
     expect(screen.getByTestId('targets-back')).toBeTruthy()
   })
 
@@ -160,7 +161,7 @@ describe('below 960px, one pane at a time', () => {
     renderTargetsView('targets')
     fireEvent.click(await screen.findByText('10.0.0.1'))
     expect(view().dataset.pane).toBe('detail')
-    expect(master().hidden).toBe(true)
+    expect(masterColumn().hidden).toBe(true)
     expect(within(detail()).getByTestId('target-summary')).toBeTruthy()
     fireEvent.click(screen.getByTestId('targets-back'))
     expect(view().dataset.pane).toBe('list')
@@ -224,8 +225,36 @@ describe('below 960px, one pane at a time', () => {
   it('wide, both panes show and there is no way back to draw', () => {
     renderTargetsView('scope')
     expect(view().dataset.pane).toBe('both')
-    expect(master().hidden).toBe(false)
+    expect(masterColumn().hidden).toBe(false)
     expect(detail().hidden).toBe(false)
     expect(screen.queryByTestId('targets-back')).toBeNull()
+  })
+})
+
+describe('the scope rules strip heads the list, not the view', () => {
+  it('wide, the strip is in the left column above the list, and nothing of it is in the detail', () => {
+    renderTargetsView('http_history')
+    const strip = screen.getByTestId('targets-rules-strip')
+    expect(masterColumn().contains(strip)).toBe(true)
+    expect(masterColumn().firstElementChild).toBe(strip)
+    expect(detail().contains(strip)).toBe(false)
+  })
+
+  it('narrow, the HTTP detail gets the height: the strip goes with the list, and back shares the tabs row', () => {
+    resizeTo(800)
+    renderTargetsView('http_history')
+    expect(view().dataset.pane).toBe('detail')
+    expect(masterColumn().hidden).toBe(true)
+    expect(masterColumn().contains(screen.getByTestId('targets-rules-strip'))).toBe(true)
+    const back = screen.getByTestId('targets-back')
+    expect(back.parentElement?.querySelector('[role="tablist"]')).not.toBeNull()
+  })
+
+  it('narrow, an out-of-scope target keeps Add to scope in its detail (spec §10.1)', async () => {
+    resizeTo(800)
+    renderTargetsView('targets')
+    fireEvent.click(await screen.findByText('app.example.test'))
+    expect(masterColumn().hidden).toBe(true)
+    expect(await within(detail()).findByTestId('target-add-to-scope')).toBeTruthy()
   })
 })
