@@ -152,7 +152,11 @@ it('applies P and the folder menu to the selected range', async () => {
   await waitFor(() => expect(change).toHaveBeenCalledWith('p', ['a', 'b'], 'toggle'))
   fireEvent.contextMenu(rows()[0])
   await waitFor(() => expect(change).toHaveBeenCalledWith('p', ['a', 'b'], 'project'))
-  expect(contextMenu).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: 'machine' })]))
+  // UI v2 §3: the delivery choices sit under one "Do not deliver" entry; a
+  // range copies nothing, so the menu has Pin and that group.
+  const menu = contextMenu.mock.calls[0][0] as Array<{ id?: string; submenu?: Array<{ id?: string }> }>
+  expect(menu.map(i => i.id ?? (i.submenu ? 'submenu' : 'separator'))).toEqual(['separator', 'pin', 'separator', 'submenu'])
+  expect(menu[3].submenu?.map(i => i.id)).toEqual(['toggle', 'project', 'machine'])
 })
 
 it('shows the rule-controlled status when a selection cannot be cleared', async () => {
@@ -169,7 +173,13 @@ it('shows the rule-controlled status when a selection cannot be cleared', async 
   expect(change).not.toHaveBeenCalled()
   fireEvent.contextMenu(rows()[0])
   await waitFor(() => expect(contextMenu).toHaveBeenCalledWith([
-    { id: 'toggle', label: 'timeline.doNotExportRuleLocked', enabled: false }
+    { id: 'markdown', label: 'snippet.copy' },
+    { id: 'copyCommand', label: 'activity.menu.copyCommand' },
+    { id: 'around', label: 'filter.around' },
+    { type: 'separator' },
+    { id: 'pin', label: 'pins.pin', enabled: true },
+    { type: 'separator' },
+    { label: 'activity.menu.delivery', submenu: [{ id: 'toggle', label: 'timeline.doNotExportRuleLocked', enabled: false }] }
   ]))
 })
 

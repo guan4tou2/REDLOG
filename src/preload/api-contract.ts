@@ -267,7 +267,7 @@ export interface RedLogAPI {
   }
   ui: {
     contextMenu: (
-      items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>
+      items: import('../main/context-menu').RendererMenuItem[]
     ) => Promise<string | null>
   }
   clipboard: {
