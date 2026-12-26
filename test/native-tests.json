@@ -32,6 +32,7 @@
     "test/build-source-status.test.ts",
     "test/bundle-export.test.ts",
     "test/bundle-import-native.test.ts",
+    "test/bundle-import-service.test.ts",
     "test/bundle-readme-rows.test.ts",
     "test/bundle-roundtrip-readonly.test.ts",
     "test/c2-tailers.test.ts",

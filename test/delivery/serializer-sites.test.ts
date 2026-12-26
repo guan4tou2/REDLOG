@@ -182,6 +182,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'C3.2(a): the view\'s completion file (a version, a time and the verdict category); no event content.'
   },
+  'src/main/services/bundle-import-protocol.ts': {
+    internal: 1,
+    why: 'C3.2(a): measures a message from the bundle import process (which can quote sanitized bundle text in a refusal) against the size cap, and drops the text.'
+  },
   'src/core/bundle-verify.ts': {
     internal: 1, notEvents: 1,
     why: 'Re-serializes each logged-tier row of a bundle under test to compare its digest with the one the manifest declares; the text is hashed and dropped. The `notEvents` site quotes an unknown v5 `evidence.kind` value in the verdict line.'
