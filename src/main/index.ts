@@ -40,7 +40,7 @@ import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
 import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
-import { gateMainIpc } from './ipc/gate'
+import { allContents, gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
@@ -1609,7 +1609,20 @@ app.whenReady().then(() => {
   // #315: every channel is registered through the one gate (ipc/gate.ts).
   // Nothing opens a bundle view yet, so the mode is always 'live' and every
   // channel runs as before; view PR 1 supplies the view's mode here.
-  const ipc = gateMainIpc({ mode: () => 'live' })
+  // The runtime audit (gate.ts) catches a channel registered around the gate.
+  // In dev and CI it stops the app (fail closed); a packaged build logs it,
+  // keeps running live, and will refuse to open a view.
+  const ipcStrict = !app.isPackaged || !!process.env.CI
+  const ipc = gateMainIpc({
+    mode: () => 'live',
+    onBreach: (problems) => {
+      if (!ipcStrict) return
+      console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)
+      app.exit(70)
+    }
+  })
+  app.on('web-contents-created', (_event, contents) => { ipc.watchContents(contents) })
+  for (const contents of allContents()) ipc.watchContents(contents)
   registerCapturePrerequisitesIpc(ipc)
 
   // Renderer-requested native menus (the terminal's right-click — xterm owns
@@ -1827,6 +1840,8 @@ app.whenReady().then(() => {
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
   registerAppIpc(ipc, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  // Every channel is registered by now: nothing may sit on ipcMain beside them.
+  ipc.audit(allContents())
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
