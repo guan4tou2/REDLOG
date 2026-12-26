@@ -26,9 +26,9 @@ export type SidebarViewId =
 //   ⌘1 dashboard     opens the recording status popover (the overview's job)
 //   ⌘2 search        Feed
 //   ⌘3 timeline      Timeline
-//   ⌘4 http_history  Targets, HTTP page
+//   ⌘4 http_history  Targets, All targets, HTTP tab
 //   ⌘5 targets       Targets
-//   ⌘6 evidence      Targets, Evidence page
+//   ⌘6 evidence      Targets, All targets, Facts & Loot tab
 //   ⌘7 terminal      opens or closes the terminal drawer
 // ⌘9 and ⌘, are Settings (lib/shortcuts.ts).
 export const DEFAULT_ORDER: SidebarViewId[] = [
@@ -51,13 +51,6 @@ export function shellViewFor(view: string): 'search' | 'targets' | 'timeline' | 
   if (view === 'timeline') return 'timeline'
   if (['targets', 'scope', 'http_history', 'evidence', 'screenshots', 'loot'].includes(view)) return 'targets'
   return null
-}
-
-export function primaryViewFor(view: string): string {
-  if(view==='transcript')return 'search'
-  if(view==='scope')return 'targets'
-  if(view==='screenshots'||view==='loot')return 'evidence'
-  return view
 }
 
 export function primaryLabelKey(view: string): string {

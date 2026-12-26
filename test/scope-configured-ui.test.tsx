@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
-import { TargetsScopeHeader } from '../src/renderer/src/components/TargetsScopeHeader'
+import { renderTargetsView } from './helpers/renderTargetsView'
 import { DashboardView } from '../src/renderer/src/components/DashboardView'
 import { TargetView } from '../src/renderer/src/components/TargetView'
 import { FilterProvider } from '../src/renderer/src/lib/FilterContext'
@@ -56,10 +56,11 @@ describe('the one predicate', () => {
   })
 })
 
-describe('the Targets & Scope header', () => {
+// UI v2 PR 3a: the rules strip and the observations row of the Targets view.
+describe('the Targets view\'s rules strip and observations row', () => {
   it.each(CASES)('$name', async ({ rules, configured }) => {
     install(rules)
-    render(<I18nProvider><TargetsScopeHeader page="targets" onNavigate={noop} onOpenSettings={noop} /></I18nProvider>)
+    renderTargetsView()
     const title = configured ? 'Scope rules are set' : 'Scope is not set'
     expect(await screen.findByText(title)).toBeTruthy()
     // The rules are listed; exclusions are reported as a fact whenever there
@@ -68,7 +69,7 @@ describe('the Targets & Scope header', () => {
     expect(listed.filter((r) => r.dataset.kind === 'allow').map((r) => r.dataset.rule)).toEqual(rules.targets)
     expect(listed.filter((r) => r.dataset.kind === 'exclude').map((r) => r.dataset.rule)).toEqual(rules.excludeTargets)
     // Not configured has no observation count to give.
-    await waitFor(() => expect(screen.getByTestId('tab-count-scope').textContent).toBe(configured ? '0' : '—'))
+    await waitFor(() => expect(screen.getByTestId('targets-observations-count').textContent).toBe(configured ? '0' : '—'))
   })
 })
 

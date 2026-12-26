@@ -107,11 +107,13 @@ describe('the view tabs in a narrow layout', () => {
     expect(row.textContent).toContain('紀錄')
   })
 
-  it('keeps Targets\' pages beside the views when narrow', () => {
+  // UI v2 PR 3a: Targets' old pages are places inside its view, so the
+  // context row carries the views alone, with Targets current.
+  it('shows the views, and no Targets page tabs, when narrow on a Targets place', () => {
     resizeTo(NARROW)
     draw('http_history')
     const row = screen.getByTestId('context-row')
-    expect(row.querySelector('[role="tab"][data-view-btn="http_history"]')).not.toBeNull()
+    expect(row.querySelector('[role="tab"]')).toBeNull()
     expect(row.querySelector('nav [data-view-btn="targets"]')?.getAttribute('aria-current')).toBe('page')
   })
 })
