@@ -8,9 +8,10 @@ import { clearIcacls, icaclsCalls, installIcaclsRecorder } from './helpers/icacl
 // How many icacls processes each lifecycle step starts on Windows, and for
 // which paths. Each one blocks the main process (the one that ingests) for as
 // long as Windows takes to start it, up to a 5 s timeout. Project open used to
-// restrict the mirrored ~/.redlog/api-token every time although it is rewritten
-// in place and keeps its ACL; it now does that once per file identity
-// (src/core/fs-acl.ts restrictToOwnerOnce). The lists are exact, so a new call
+// restrict the mirrored ~/.redlog/api-token every time. It is now replaced
+// atomically inside ~/.redlog, which is owner-only and inheritable once per
+// process, and narrowed only when the file there is not the one this process
+// last wrote (src/core/fs-acl.ts isOwnWrite). The lists are exact, so a new call
 // on these paths has to be added here on purpose, and a protected path that
 // stops being restricted fails here too.
 
@@ -25,6 +26,7 @@ process.env.HOME = HOME
 process.env.USERPROFILE = HOME
 const TOKEN = path.join(HOME, '.redlog', 'api-token')
 const PORT = path.join(HOME, '.redlog', 'api-port')
+const RC_DIR = path.join(HOME, '.redlog')
 const CRED_DIR = path.join(HOME, '.redlog', 'credentials')
 const KEYS = process.env.REDLOG_KEYS_DIR!
 
@@ -89,8 +91,11 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     // FR-078 (Spec 071 T043): the operator credential's mirror sits in a
     // directory made owner-only and inheritable once per process; the mirror
     // inherits it.
+    // ~/.redlog is made owner-only and inheritable once per process; the
+    // mirrored token is replaced atomically inside it, and narrowed itself
+    // only when the file there is not one this process wrote (here, the first).
     expect(spawned(() => open(a))).toEqual([
-      ownerGrant(path.join(a, 'api-token')), ownerGrant(TOKEN), inheritableGrant(CRED_DIR),
+      ownerGrant(path.join(a, 'api-token')), inheritableGrant(RC_DIR), ownerGrant(TOKEN), inheritableGrant(CRED_DIR),
       ownerGrant(KEYS), ownerGrant(path.join(KEYS, 'op.key'))
     ])
     // A second project: only its own new token.
@@ -105,6 +110,32 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     const a = project('op')
     open(a)
     expect(spawned(() => api.setPrimaryOperator('op-2', 'Op Two'))).toEqual([path.join(KEYS, 'op-2.key')].map(ownerGrant))
+  })
+
+  // The token is replaced on every open, each time by a new file. One this
+  // process wrote inherits ~/.redlog's owner-only entry and starts no icacls,
+  // however many switches.
+  it('the token files this process wrote start no icacls across switches', () => {
+    const a = project('own-a'), b = project('own-b')
+    open(a); open(b)
+    for (let i = 0; i < 3; i++) {
+      const before = fs.statSync(TOKEN, { bigint: true }).ino
+      expect(spawned(() => open(a))).toEqual([])
+      expect(fs.statSync(TOKEN, { bigint: true }).ino).not.toBe(before)
+      expect(spawned(() => open(b))).toEqual([])
+    }
+  })
+
+  // On NTFS a file moved in from elsewhere on the same volume keeps its own
+  // ACL instead of inheriting. One this process did not write is narrowed.
+  it('a token file moved in from elsewhere is restricted after the next replace', () => {
+    const a = project('moved')
+    open(a)
+    const elsewhere = path.join(project('elsewhere'), 'api-token')
+    fs.writeFileSync(elsewhere, 'moved in')
+    fs.renameSync(elsewhere, TOKEN)
+    expect(spawned(() => open(a))).toEqual([TOKEN].map(ownerGrant))
+    expect(spawned(() => open(a))).toEqual([])
   })
 
   it('a mirrored token file replaced since is restricted again on the next open', () => {
@@ -122,7 +153,7 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     clearIcacls()
     await api.startApiServer(0)
     try {
-      expect(icaclsCalls()).toEqual([ownerGrant(TOKEN), inheritableGrant(CRED_DIR), ownerGrant(PORT)])
+      expect(icaclsCalls()).toEqual([inheritableGrant(RC_DIR), ownerGrant(TOKEN), inheritableGrant(CRED_DIR), ownerGrant(PORT)])
       expect(spawned(() => open(a))).toEqual([])
     } finally {
       api.stopApiServer()

@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
-import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
+import { isOwnWrite, markOwnWrite, restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
@@ -221,27 +221,58 @@ function mirrorOperatorToken(token: string): void {
   try { writeOperatorMirror(token) } catch (e) { console.error('[api] the operator credential was not mirrored:', (e as Error).message) }
 }
 
-/** ~/.redlog/api-token, which the hooks and the CLI read on every call.
- *
- *  POSIX: replaced whole (a reader sees the old token or the new one, never
- *  part of one) and 0600 every time. The mode of the old in-place write
- *  applied only when the file was created, so a file that started 0644
- *  stayed 0644.
- *
- *  Windows: rewritten in place, which keeps the file's ACL. A replacement
- *  would be a new file each open, and icacls, which blocks the main process
- *  for as long as Windows takes to start it, would run on every project
- *  switch (test/acl-lifecycle-count.test.ts). restrictToOwnerOnce restricts
- *  the file the first time this process writes it, so a file that started
- *  with a wider ACL is narrowed on the first open. */
-function writeMachineToken(token: string): void {
-  mkdirPrivate(path.dirname(TOKEN_PATH))
+/** ~/.redlog itself, before a token goes into it. Windows: owner-only and
+ *  inheritable, once per process (restrictToOwnerOnce), so a file created in
+ *  it, the token's temp file included, carries only the owner's entry. POSIX:
+ *  a folder made before mkdirPrivate set 0700, or widened since, goes back to
+ *  0700; a link or a folder of another user is left alone. */
+function prepareMachineDir(): void {
+  const dir = path.dirname(TOKEN_PATH)
+  mkdirPrivate(dir)
   if (process.platform === 'win32') {
-    fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-  } else {
-    writePrivateFileAtomic(TOKEN_PATH, token)
+    try { restrictToOwnerOnce(dir, 'inheritable') } catch (e) { console.error('[api] ~/.redlog was not narrowed to the owner:', (e as Error).message) }
+    return
   }
-  try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  try {
+    const st = fs.lstatSync(dir)
+    const mine = typeof process.getuid !== 'function' || st.uid === process.getuid()
+    if (st.isDirectory() && mine && (st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
+  } catch (e) { console.error('[api] ~/.redlog was not set to 0700:', (e as Error).message) }
+}
+
+/** ~/.redlog/api-token, which the hooks and the CLI read on every call.
+ *  Replaced whole on every OS (a reader sees the old token or the new one,
+ *  never part of one); on POSIX it is 0600 every time.
+ *
+ *  Windows: the temp file is made in ~/.redlog and inherits its owner-only
+ *  ACL, and the rename keeps it, so a token this process wrote needs no
+ *  icacls and a project switch starts none (test/acl-lifecycle-count.test.ts).
+ *  A file at that path that is not the one this process last wrote (the first
+ *  write of a run, or a file moved in from elsewhere on the volume, which keeps
+ *  its own ACL instead of inheriting) is narrowed once more after the replace. */
+function writeMachineToken(token: string): void {
+  prepareMachineDir()
+  const ours = isOwnWrite(TOKEN_PATH)
+  writePrivateFileAtomic(TOKEN_PATH, token)
+  if (!ours) { try { restrictToOwner(TOKEN_PATH) } catch { /* best-effort on win32 */ } }
+  markOwnWrite(TOKEN_PATH)
+}
+
+/** Temp files a write of ~/.redlog/api-token left when the app was killed
+ *  between the write and the rename. Each holds a token. Older than a minute,
+ *  so a write another RedLog process is making right now is not touched. */
+function removeStaleTokenTemps(now = Date.now()): void {
+  const dir = path.dirname(TOKEN_PATH)
+  let names: string[]
+  try { names = fs.readdirSync(dir) } catch { return }
+  for (const name of names) {
+    if (!name.startsWith('.api-token.') || !name.endsWith('.tmp')) continue
+    const file = path.join(dir, name)
+    try {
+      const st = fs.lstatSync(file)
+      if (st.isFile() && now - st.mtimeMs > 60_000) fs.rmSync(file, { force: true })
+    } catch { /* gone already, or not ours to remove */ }
+  }
 }
 
 /** FR-078, once per project: the project's token from before the upgrade
@@ -1585,6 +1616,7 @@ function boundPort(s: http.Server, fallback: number): number {
  *  127.0.0.1 and nothing else (test/api-cross-site.test.ts reads every listen). */
 export function startApiServer(port = DEFAULT_API_PORT): Promise<number> {
   return new Promise((resolve, reject) => {
+    removeStaleTokenTemps()
     writePrimaryToken()
 
     server = createApiHttpServer()
