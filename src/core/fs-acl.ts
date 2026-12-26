@@ -86,3 +86,28 @@ export function restrictToOwnerOnce(target: string, grant: 'target' | 'inheritab
   restrictToOwner(target, grant)
   if (id !== null) restricted.set(key, id)
 }
+
+function writtenFingerprint(target: string): string | null {
+  const id = identity(target)
+  if (id === null) return null
+  try { return `${id}:${fs.statSync(target, { bigint: true }).mtimeNs}` } catch { return null }
+}
+
+/** Windows: true when the file at `target` is the one this process last
+ *  recorded with markOwnWrite, same identity and same mtime. Such a file was
+ *  made in a directory restricted with the inheritable grant and carries its
+ *  owner-only entry, so it needs no icacls. A file moved in from elsewhere on
+ *  the volume keeps its own ACL and does not match. False elsewhere and on a
+ *  file system that cannot tell files apart. */
+export function isOwnWrite(target: string): boolean {
+  if (process.platform !== 'win32') return false
+  const fp = writtenFingerprint(target)
+  return fp !== null && restricted.get(`written:${path.resolve(target)}`) === fp
+}
+
+/** Windows: remember the file now at `target` as this process's own write. */
+export function markOwnWrite(target: string): void {
+  if (process.platform !== 'win32') return
+  const fp = writtenFingerprint(target)
+  if (fp !== null) restricted.set(`written:${path.resolve(target)}`, fp)
+}
