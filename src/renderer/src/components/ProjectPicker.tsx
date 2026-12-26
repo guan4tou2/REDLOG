@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { Ellipsis, Plus, Search } from 'lucide-react'
 import { matchesQuery } from '../lib/textQuery'
@@ -621,7 +622,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
         </div>}
         {hasRecent && <div className="relative mb-3">
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
-          <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => { const t = performance.now(); while (performance.now() - t < 6) { /* PROOF ONLY: injected slowdown, reverted next commit */ } setSearch(e.target.value) }} onKeyDown={onSearchKeyDown}
+          <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => { /* PROOF ONLY: 3× the natural work, reverted next commit */ const t = performance.now(); flushSync(() => setSearch(e.target.value)); void document.querySelector('[role=listbox]')?.scrollHeight; const natural = performance.now() - t; const u = performance.now(); while (performance.now() - u < 2 * natural) { /* spin */ } }} onKeyDown={onSearchKeyDown}
             className={`w-full bg-redlog-elevated border border-redlog-border rounded pl-9 pr-3.5 h-[var(--control-h)] font-mono text-xs text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
         </div>}
         <div ref={listRef} role="listbox" hidden={listStatus === 'empty'} aria-label={t('project.recent')} data-testid="project-list"
