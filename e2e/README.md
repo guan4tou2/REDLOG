@@ -48,8 +48,10 @@ in quiet mode; give such a spec `show: '1'` rather than loosening it.
 Specs shown for that reason (drag, real OS focus for a keyboard shortcut, or
 Playwright's stability check): `app-shell`, `capture-settings-interaction`
 (the settings journey), `timeline-track`, `ui-closeout`. Each launch says why beside its `show: '1'`.
-`timeline-density`'s drag passed on CI with a hidden window, so it stays on
-the shared app below.
+`timeline-density`'s drag test stays on the shared app below. It passed with
+a hidden window on Linux (CI run 51894019574, before Linux was exempted);
+under quiet mode on macOS or Windows it is unverified, since no e2e has run
+there.
 
 ## One app per worker
 
