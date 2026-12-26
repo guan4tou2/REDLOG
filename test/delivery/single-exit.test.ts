@@ -1493,6 +1493,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',
   'recording:toggle': 'no-event-content:a boolean: whether recording is paused',
+  'redaction:testWords': 'no-event-content:runs the mask words the caller supplies over text the caller supplies; the response is that text masked',
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
   'runtime:install': 'no-event-content:installs a dependency; the response is its progress',
   'runtime:preflight': 'no-event-content:which dependencies are installed and their versions, no rows',
