@@ -98,7 +98,7 @@ export const CONFIG_SCHEMA: Node = obj({
     ipMode: { t: 'enum', of: ['dns', 'http', 'auto'] }, offline: bool, showWifiName: bool,
     vpnAdapters: { t: 'array', of: obj({ name: str, pattern: str, enabled: bool }) }
   }),
-  scope: obj({ warnOnViolation: bool, targets: strs, excludeTargets: strs, personalDomains: strs, scopeFile: { t: 'nullable', of: str } }),
+  scope: obj({ warnOnViolation: bool, targets: strs, excludeTargets: strs, personalDomains: strs, backgroundRulesAdded: strs, scopeFile: { t: 'nullable', of: str } }),
   screenshot: obj({ quality: num, periodic: obj({ enabled: bool, intervalSec: num, diffThreshold: num }) }),
   terminal: obj({ maxCastBytes: num }),
   browser: obj({ binary: str, choice: str, proxy: str, cdpPort: num, isolateProfile: bool, ignoreCertErrors: bool, startUrl: str, extraArgs: strs }),

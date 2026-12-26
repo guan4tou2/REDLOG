@@ -79,11 +79,17 @@ export function hasBackgroundRules(personal: readonly string[] | undefined): boo
   return BROWSER_BACKGROUND_RULES.every((r) => (personal ?? []).includes(r))
 }
 
-/** Turn the filter on (append the rules not already there) or off (take
- *  exactly these rules out, and nothing the operator added). */
-export function withBackgroundRules(personal: readonly string[] | undefined, on: boolean): string[] {
+/** Turn the filter on or off. On appends only the rules not already in the
+ *  list and remembers which ones it appended; off takes out only those. A
+ *  host the operator put in the list stays, whichever way it is switched. */
+export function withBackgroundRules(
+  personal: readonly string[] | undefined,
+  added: readonly string[] | undefined,
+  on: boolean
+): { personalDomains: string[]; backgroundRulesAdded: string[] } {
   const list = [...(personal ?? [])]
-  if (!on) return list.filter((r) => !BROWSER_BACKGROUND_RULES.includes(r))
-  for (const r of BROWSER_BACKGROUND_RULES) if (!list.includes(r)) list.push(r)
-  return list
+  const ours = (added ?? []).filter((r) => BROWSER_BACKGROUND_RULES.includes(r))
+  if (!on) return { personalDomains: list.filter((r) => !ours.includes(r)), backgroundRulesAdded: [] }
+  const missing = BROWSER_BACKGROUND_RULES.filter((r) => !list.includes(r))
+  return { personalDomains: [...list, ...missing], backgroundRulesAdded: [...ours.filter((r) => list.includes(r)), ...missing] }
 }

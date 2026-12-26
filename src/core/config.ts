@@ -76,6 +76,10 @@ export interface RedLogConfig {
      *  the effective scope are hidden by default and dropped on export.
      *  Explicit scope exclusions take precedence over inclusion. */
     personalDomains: string[]
+    /** The browser background hosts (core/own-browser-setup.ts) that RedLog
+     *  itself added to `personalDomains`, so turning the filter off takes out
+     *  those and never one the operator added. Absent: none. */
+    backgroundRulesAdded?: string[]
     scopeFile: string | null
   }
   delivery?: { rules: DeliveryRule[] }

@@ -14,9 +14,9 @@ const FP = (systemCa: unknown[], store: string | null = 'macos-system') => ({ ho
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-function Section(props: { url: string | null; caSha1: string | null; setConfig?: (c: unknown) => void; personal?: string[] }): JSX.Element {
+function Section(props: { url: string | null; caSha1: string | null; setConfig?: (c: unknown) => void; personal?: string[]; added?: string[] }): JSX.Element {
   const { t } = useI18n()
-  const config = { scope: { targets: [], excludeTargets: [], scopeFile: '', personalDomains: props.personal ?? ['localhost'] } }
+  const config = { scope: { targets: [], excludeTargets: [], scopeFile: '', personalDomains: props.personal ?? ['localhost'], backgroundRulesAdded: props.added } }
   return <OwnBrowserSection t={t} url={props.url} caSha1={props.caSha1} config={config as never} setConfig={(props.setConfig ?? (() => {})) as never} />
 }
 function mount(hooks: Record<string, unknown>, props: Parameters<typeof Section>[0], locale = 'en'): void {
@@ -81,13 +81,20 @@ describe('Settings: use your own browser', () => {
     expect(await screen.findByText('CA saved to /Users/op/redlog-capture-ca.pem')).toBeTruthy()
   })
 
-  it('turns the background-traffic filter on as personal rules, keeping the operator\'s own', async () => {
+  it('turns the background-traffic filter on as personal rules, and off without touching a host the operator had added', async () => {
     const setConfig = vi.fn()
-    mount({ footprint: async () => FP([]) }, { url: null, caSha1: null, setConfig, personal: ['mail.example'] })
+    mount({ footprint: async () => FP([]) }, { url: null, caSha1: null, setConfig, personal: ['mail.example', 'update.googleapis.com'] })
     fireEvent.click(screen.getByTestId('own-browser-noise').querySelector('input')!)
-    const personal = setConfig.mock.calls[0][0].scope.personalDomains as string[]
-    expect(personal[0]).toBe('mail.example')
-    expect(personal).toContain('content-autofill.googleapis.com')
+    const scope = setConfig.mock.calls[0][0].scope as { personalDomains: string[]; backgroundRulesAdded: string[] }
+    expect(scope.personalDomains.slice(0, 2)).toEqual(['mail.example', 'update.googleapis.com'])
+    expect(scope.personalDomains).toContain('content-autofill.googleapis.com')
+    expect(scope.backgroundRulesAdded).not.toContain('update.googleapis.com')
+    cleanup()
+    mount({ footprint: async () => FP([]) }, { url: null, caSha1: null, setConfig, personal: scope.personalDomains, added: scope.backgroundRulesAdded })
+    const box = screen.getByTestId('own-browser-noise').querySelector('input')!
+    expect(box.checked).toBe(true)
+    fireEvent.click(box)
+    expect(setConfig.mock.calls[1][0].scope).toMatchObject({ personalDomains: ['mail.example', 'update.googleapis.com'], backgroundRulesAdded: [] })
   })
 })
 

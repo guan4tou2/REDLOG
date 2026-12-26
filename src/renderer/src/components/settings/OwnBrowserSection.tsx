@@ -141,7 +141,7 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
       <CheckRow
         testId="own-browser-noise"
         checked={filterOn}
-        onChange={(on) => setConfig({ ...config, scope: { ...config.scope, personalDomains: withBackgroundRules(personal, on) } })}
+        onChange={(on) => setConfig({ ...config, scope: { ...config.scope, ...withBackgroundRules(personal, config.scope?.backgroundRulesAdded, on) } })}
         label={t('settings.ownBrowser.noiseFilter')}
       />
       <p className="text-redlog-text-faint">{t('settings.ownBrowser.noiseFilterHint')}</p>
