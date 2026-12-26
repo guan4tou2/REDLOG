@@ -73,14 +73,18 @@ export async function traceElectronApp(app: ElectronApplication): Promise<void> 
   if (process.env.REDLOG_E2E_TRACE === '0') return
   let dir: string
   let title: string
+  let worker: number
   try {
     const info = test.info()
     dir = traceDirFor(info.file)
     title = info.titlePath.slice(1).join(' > ') || basename(info.file)
+    worker = info.workerIndex
   } catch {
     return // launched outside a test or hook: nothing to name it after
   }
-  const n = ++traceCount
+  // The worker in the name: a retry runs on a new worker whose count starts
+  // again at 1, and must not overwrite the failed attempt's trace.
+  const n = `w${worker}-${++traceCount}`
   const tracing = app.context().tracing
   await tracing.start({ screenshots: true, snapshots: true, title })
   const close = app.close.bind(app)

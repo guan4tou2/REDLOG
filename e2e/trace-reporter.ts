@@ -8,8 +8,9 @@ import { REPO_ROOT, TRACE_ROOT, traceDirFor } from './trace-paths'
 // most files share one app across their tests (launched in beforeAll), so a
 // trace covers every test that ran in that app.
 //
-// No retry: playwright.config.ts keeps `retries: 0`, so a result is the first
-// attempt's result.
+// Every attempt counts: in CI a failed test is retried once, and a file whose
+// test failed the first attempt and passed the retry keeps its traces too
+// (both attempts, named by worker).
 export default class TraceReporter implements Reporter {
   private readonly failed = new Set<string>()
 

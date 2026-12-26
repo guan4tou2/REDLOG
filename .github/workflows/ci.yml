@@ -419,6 +419,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # The tests that failed the first attempt and passed the one retry CI
+      # allows (e2e/flaky-reporter.ts). Every run, so a run with flaky tests is
+      # visible beside the green check, and an empty list is a record too.
+      - name: Upload the flaky-test list
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-flaky-${{ matrix.shard }}
+          path: test-results/e2e-flaky.json
+          if-no-files-found: warn
+          retention-days: 30
+
       # e2e/visual-reference.spec.ts writes the main pages at desktop, narrow
       # and large-text sizes for a person to compare with the Stitch
       # prototypes. Kept on every run: a green run is the one worth looking at.
