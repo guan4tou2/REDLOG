@@ -273,6 +273,10 @@ export default function Settings({ request = null, onClose }: {
   const section = sectionOf(group)
   // Bumped by every move, so a move to the group already chosen scrolls again.
   const [moved, setMoved] = useState(0)
+  // How many times each group has been moved to. A group is drawn afresh when
+  // it is moved to, as a page was when it was opened: what it read (the AI
+  // tools a moment after one was installed beside it) is read again.
+  const [visits, setVisits] = useState<Partial<Record<SettingsPage, number>>>({})
   // Spec 066: a link between an integration's plugin detail and its Capture
   // sources row. View-only; each side clears it once it has landed.
   const [pluginFocus, setPluginFocus] = useState<{ pluginId: string } | null>(null)
@@ -293,6 +297,7 @@ export default function Settings({ request = null, onClose }: {
     setFindText(hit ?? null)
     setGroup(page)
     setMoved((n) => n + 1)
+    setVisits((was) => ({ ...was, [page]: (was[page] ?? 0) + 1 }))
   }
   useEffect(() => {
     if (!request) return
@@ -814,7 +819,7 @@ export default function Settings({ request = null, onClose }: {
                   each where it is (spec §10.2). */}
               <fieldset disabled={locked} className="m-0 p-0 border-0 min-w-0 space-y-section">
                 {groups.map((page) => (
-                  <section key={page} data-settings-group={page} aria-labelledby={`settings-group-${page}`} className="space-y-4">
+                  <section key={`${page}:${visits[page] ?? 0}`} data-settings-group={page} aria-labelledby={`settings-group-${page}`} className="space-y-4">
                     <h3 id={`settings-group-${page}`} data-group-heading tabIndex={-1} className="text-sm font-semibold text-redlog-text outline-none">{groupLabel(page)}</h3>
                     {groupBody(page)}
                   </section>

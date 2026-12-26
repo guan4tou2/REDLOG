@@ -121,6 +121,20 @@ describe('the Settings rail', () => {
     expect(content.querySelector('[data-settings-group="scope"]')).toBeNull()
   })
 
+  // Two groups share a section. A move to one draws it afresh, as opening its
+  // page did, so the AI tools installed from Plugins a moment ago are listed.
+  it('draws a group afresh when it is moved to, and leaves the others', async () => {
+    await sheet()
+    fireEvent.click(row('plugins'))
+    const content = screen.getByTestId('settings-content')
+    const agents = content.querySelector('[data-settings-group="agents"]')
+    const plugins = content.querySelector('[data-settings-group="plugins"]')
+    expect(agents).not.toBeNull()
+    fireEvent.click(row('agents'))
+    expect(content.querySelector('[data-settings-group="agents"]')).not.toBe(agents)
+    expect(content.querySelector('[data-settings-group="plugins"]')).toBe(plugins)
+  })
+
   it('has no subtitle, no per-row description and no action word', async () => {
     const el = await sheet()
     expect(el.textContent).not.toMatch(/Manage RedLog|Manage|Go to scope settings|Shell hooks and PTY/)
