@@ -6,11 +6,10 @@ import { ProjectSwitcher } from './components/shell/ProjectSwitcher'
 import { ContextRow } from './components/shell/ViewNav'
 import { ShellBanner } from './components/shell/IpStatus'
 import { InspectorColumn } from './components/shell/Inspector'
-import { TerminalDrawer } from './components/shell/TerminalDrawer'
+import { BottomDock } from './components/shell/BottomDock'
 import { isProjectReadOnly, openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
 import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
-import { ReplayDrawer } from './components/ReplayDrawer'
 import TimelinePanel, { type TimelineFilterRequest } from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
@@ -607,12 +606,11 @@ export default function App(): JSX.Element {
         <InspectorColumn />
       </div>
 
-      {/* An archived project spawns no shell (UI v2 P0-5): the drawer is not drawn. */}
-      {!project.readOnly && <TerminalDrawer />}
-
-      {/* Above the status bar and outside the view-root: a session replay keeps
-          playing here when the operator switches views (§14). */}
-      <ReplayDrawer />
+      {/* Above the status bar and outside the view-root: the terminal and a
+          session replay keep running here when the operator switches views
+          (§14, UI v2 P1-6). An archived project spawns no shell (P0-5): the
+          dock draws its Terminal tab disabled and opens only for a replay. */}
+      <BottomDock />
       <ProjectStorageStatus />
       <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard'} />
       <CommandPalette
