@@ -13,13 +13,28 @@ import type { RedLogConfig } from '../../core/config'
 
 /** The shortest interval a periodic capture runs at, whatever the file says. */
 const PERIODIC_MIN_INTERVAL_SEC = 10
+/** C3.4: under this much free space on the project's volume the periodic
+ *  timer stops itself, with a capture-health error (lead decision; the owner
+ *  may change it). A capture someone asks for is not held by it. */
+const PERIODIC_MIN_FREE_BYTES = 1024 * 1024 * 1024
+
+/** Free bytes on the volume holding the open project, or null when it cannot
+ *  be read (which holds nothing back). */
+function freeProjectBytes(): number | null {
+  try {
+    const { bavail, bsize } = fs.statfsSync(getProjectDir())
+    const bytes = bavail * bsize
+    return bsize > 0 && bytes >= 0 && Number.isSafeInteger(bytes) ? bytes : null
+  } catch { return null }
+}
 
 /** `screenshot.periodic` as config-apply hands it over (owner ruling
  *  2026-12-25 §3). `enabled` is the switch: an old file's top-level
  *  `screenshot.intervalSec` is not read, so an upgrade never starts the timer. */
-/** What `sweepArtifactStore('screenshot', …)` reads: the store's size cap and
- *  the scope that pins in-scope frames. */
-export type ScreenshotStoreCap = Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] } }
+/** What `sweepArtifactStore('screenshot', …)` reads: the store's size cap,
+ *  the scope that pins in-scope frames, and the unpicked periodic frames' own
+ *  budget. */
+export type ScreenshotStoreCap = Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] }; periodicMaxBytes?: number }
 
 interface PeriodicCapture {
   enabled: boolean
@@ -149,7 +164,8 @@ export class ScreenshotAgent {
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
-    private readonly clipboardImage: () => Promise<NativeImage | null> = readClipboardImage
+    private readonly clipboardImage: () => Promise<NativeImage | null> = readClipboardImage,
+    private readonly freeBytes: () => number | null = freeProjectBytes
   ) {}
 
   /** A2: the image on the system clipboard, stored as a screenshot of this
@@ -437,6 +453,17 @@ export class ScreenshotAgent {
    *  a slow grab does not let a second tick start beside it. */
   private async capturePeriodic(): Promise<void> {
     if (this.periodicRunning || eventBus.paused || this.suspendedFor.size > 0) return
+    // The disk is nearly full: stop, and say so. A change in Settings or the
+    // next project open starts the timer again, and this check runs again.
+    let free: number | null = null
+    try { free = this.freeBytes() } catch { /* unreadable: hold nothing back */ }
+    if (free !== null && free < PERIODIC_MIN_FREE_BYTES) {
+      if (this.timer) { clearInterval(this.timer); this.timer = null }
+      const err = new Error('Periodic screenshots stopped: less than 1 GB of disk space is free')
+      this.periodicError = { at: Date.now(), message: err.message }
+      noteCaptureError('screenshot', err)
+      return
+    }
     this.periodicRunning = true
     const skippedBefore = this.periodicSkipped
     try {
