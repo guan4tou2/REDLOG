@@ -1444,8 +1444,19 @@ const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
     .then((wsl) => {
-      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
-      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+      const { removed, causeBridge } = removeInstalledHooks()
+      debugLog('hooks', 'removed on uninstall', [...removed, ...wsl].join(',') || 'none')
+      const { unreadable, failed } = causeBridge
+      if (unreadable.length > 0) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; not JSON, left as it was', unreadable.join(','))
+      }
+      for (const f of failed) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; could not write', `${f.file}: ${f.reason}`)
+      }
+      // While its hooks may survive, the bridge's scripts and its record stay,
+      // so those hooks find their script and stay quiet.
+      const keepCauseBridge = unreadable.length > 0 || failed.length > 0
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog'), { keepCauseBridge }).join(',') || 'none')
     })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
