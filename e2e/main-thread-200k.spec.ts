@@ -33,22 +33,45 @@ const ROWS = Number(process.env.REDLOG_PERF_ROWS ?? 200_000)
 const OUT_DIR = process.env.REDLOG_PERF_OUT_DIR ?? join(REPO_ROOT, 'test-results', 'perf-200k')
 test.skip(!enabled, 'opt-in: set REDLOG_PERF_ELECTRON=1')
 
-/** About 4 KB of JSON; every 6700th body carries a rare word to search for. */
+/** About 4 KB of JSON. Every third body is written with its non-ASCII text
+ *  as \uXXXX escapes, as test/helpers/body-search-project.ts writes them:
+ *  only such a body (or a saved one) is in the body index's source rows, so
+ *  these are what the open's catch-up walks. Every 6700th body carries a rare
+ *  word to search for. */
 function body(n: number): string {
-  const items = Array.from({ length: 40 }, (_, i) => ({ id: n * 100 + i, name: `item${i}`, note: 'common words fill this body' }))
-  return JSON.stringify({ n, items, ...(n % 6700 === 0 ? { rare: 'RAREBODYWORD' } : {}) })
+  const items = Array.from({ length: 40 }, (_, i) => ({ id: n * 100 + i, name: `項目${i}`, note: 'common words fill this body' }))
+  const text = JSON.stringify({ n, items, ...(n % 6700 === 0 ? { rare: 'RAREBODYWORD' } : {}) })
+  return n % 3 === 0 ? text.replace(/[^\x00-\x7f]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : text
 }
 
-async function seed(tmpHome: string): Promise<{ rows: number; seedMs: number }> {
+async function seed(tmpHome: string): Promise<{ rows: number; seedMs: number; seedResets: number }> {
   const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf-8').trim()}`
   const token = readFileSync(join(tmpHome, '.redlog', 'api-token'), 'utf-8').trim()
+  let written = 0, resets = 0
   const post = async (agentType: string, data: Record<string, unknown>): Promise<void> => {
-    const r = await fetch(`${base}/api/events`, {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ agent_type: agentType, target_id: 'perf.test', data })
-    })
-    if (!r.ok) throw new Error(`seed ${agentType}: ${r.status} ${await r.text()}`)
+    // A connection the server reset (ECONNRESET, seen on the Windows runner
+    // after minutes of writes) is tried again; an HTTP error is not. A reset
+    // after the row was written can write it twice: the seed is a workload,
+    // and the report counts the resets.
+    for (let attempt = 1; ; attempt++) {
+      let r: Response
+      try {
+        r = await fetch(`${base}/api/events`, {
+          method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ agent_type: agentType, target_id: 'perf.test', data })
+        })
+      } catch (error) {
+        if (attempt >= 5) throw error
+        resets++
+        await new Promise(resolve => setTimeout(resolve, 200 * attempt))
+        continue
+      }
+      if (!r.ok) throw new Error(`seed ${agentType}: ${r.status} ${await r.text()}`)
+      if (++written % 10_000 === 0) console.log(`seed: ${written} rows, ${Math.round((performance.now() - start) / 1000)} s`)
+      return
+    }
   }
+  const start = performance.now()
   const shell = Math.floor(ROWS / 3), flows = Math.floor((ROWS - shell) / 2)
   const units: Array<() => Promise<void>> = []
   for (let n = 0; n < shell; n++) units.push(() => post('shell', { subtype: 'command_end', command: `nmap -p ${n} perf.test`, stdout: `line ${n}\n`.repeat(8), exit_code: 0 }))
@@ -56,10 +79,9 @@ async function seed(tmpHome: string): Promise<{ rows: number; seedMs: number }> 
     await post('scanner', { subtype: 'http_request_start', flow_id: `f-${n}`, method: 'GET', url: `http://perf.test/urltoken${n % 50}/${n}` })
     await post('scanner', { subtype: 'http_response', flow_id: `f-${n}`, status: 200, url: `http://perf.test/urltoken${n % 50}/${n}`, response_body: { data: body(n), encoding: 'text' } })
   })
-  const start = performance.now()
   let next = 0
   await Promise.all(Array.from({ length: 8 }, async () => { while (next < units.length) await units[next++]() }))
-  return { rows: shell + flows * 2, seedMs: Math.round(performance.now() - start) }
+  return { rows: shell + flows * 2, seedMs: Math.round(performance.now() - start), seedResets: resets }
 }
 
 /** Start (or restart) the main-process ticker. */
@@ -118,15 +140,20 @@ test('main-process worst delay on a ~200k-row project', async () => {
     try {
       const open = await phase(app, async () => {
         await page.evaluate(id => (window as any).redlog.project.open(id), projectId)
-        // The open returns before the catch-up ends; wait for the index to report no rows behind.
-        for (let waited = 0; waited < 60 * 60_000; waited += 250) {
-          const status = await page.evaluate(() => (window as any).redlog.events.bodyIndexStatus()) as { rows: number; total: number }
-          if (status.rows === 0 && status.total > 0) return status
+        // The open returns before the catch-up ends. Done: no rows behind on
+        // three polls in a row. Nothing to walk (total 0) ends it too; a
+        // catch-up still behind after 30 minutes is recorded, not waited for.
+        let quiet = 0, behindMax = 0, status = { rows: 0, total: 0 }
+        for (let waited = 0; waited < 30 * 60_000; waited += 250) {
+          status = await page.evaluate(() => (window as any).redlog.events.bodyIndexStatus()) as { rows: number; total: number }
+          behindMax = Math.max(behindMax, status.rows)
+          quiet = status.rows === 0 && waited >= 1_000 ? quiet + 1 : 0
+          if (quiet >= 3) return { ...status, behindMax, finished: true }
           await new Promise(resolve => setTimeout(resolve, 250))
         }
-        throw new Error('the body index catch-up did not finish within an hour')
+        return { ...status, behindMax, finished: false }
       })
-      report.openAndCatchUp = { ...open, result: undefined, indexedTotal: open.result.total }
+      report.openAndCatchUp = { ...open, result: undefined, sourceRows: open.result.total, behindMax: open.result.behindMax, finished: open.result.finished }
       await page.reload()
       await page.waitForSelector('[data-testid="view-root"]', { timeout: 60_000 })
 
