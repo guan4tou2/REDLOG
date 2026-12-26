@@ -340,7 +340,7 @@ export interface RedLogAPI {
   }
   targetContext: {
     get: () => Promise<string | null>
-    set: (target: string | null) => Promise<{ ok: boolean; target: string | null }>
+    set: (target: string | null) => Promise<{ ok: boolean; target: string | null; error?: 'project-archived' }>
     onChange: (cb: (target: string | null) => void) => () => void
   }
   /** #221: copy operator-picked local files into the project as evidence. */

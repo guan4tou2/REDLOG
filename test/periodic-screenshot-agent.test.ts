@@ -20,7 +20,9 @@ const h = vi.hoisted(() => ({
   bitmap: Buffer.alloc(288, 1),
   jpegByte: 7,
   /** Pause recording while the next grab is in flight. */
-  pauseDuringGrab: false
+  pauseDuringGrab: false,
+  /** The open database is an archived project's read-only handle. */
+  readOnly: false
 }))
 const image = (): Record<string, unknown> => {
   const self: Record<string, unknown> = {
@@ -45,7 +47,7 @@ vi.mock('../src/core/ingest', () => ({
   }
 }))
 vi.mock('../src/core/event-bus', () => ({ eventBus: { get paused() { return h.paused } } }))
-vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0, dbReadOnly: () => false }))
+vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0, dbReadOnly: () => h.readOnly }))
 vi.mock('../src/core/capture-health', () => ({ noteCaptureError: () => {}, clearCaptureError: () => {}, noteDbError: () => {} }))
 vi.mock('../src/main/services/capture-prerequisites', () => ({ currentScreenRecording: () => ({ state: 'granted' }) }))
 
@@ -83,10 +85,20 @@ describe('periodic screenshots', () => {
   beforeEach(() => {
     // The interval only: the capture's own awaits and file writes run for real.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    h.events = []; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
+    h.events = []; h.readOnly = false; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
     h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-'))
   })
   afterEach(() => { vi.useRealTimers(); fs.rmSync(h.dir, { recursive: true, force: true }) })
+
+  it('an archived project takes no screenshot someone asks for: no grab, no file, no row (UI v2 §10.2)', async () => {
+    h.readOnly = true
+    const agent = await agentWith()
+    expect(await agent.captureNow('manual')).toBeNull()
+    expect(h.grabs).toBe(0)
+    expect(h.events).toEqual([])
+    expect(fs.existsSync(path.join(h.dir, 'screenshots')) ? fs.readdirSync(path.join(h.dir, 'screenshots')) : []).toEqual([])
+    agent.stop()
+  })
 
   it('are off by default: no switch, no timer', async () => {
     const agent = await agentWith()
