@@ -45,6 +45,12 @@ Playwright's stability checks, a timeline drag and a `Ctrl+,` shortcut in CI
 run 51894019574. A spec that passes on CI can therefore still fail on a Mac
 in quiet mode; give such a spec `show: '1'` rather than loosening it.
 
+Specs shown for that reason (drag, real OS focus for a keyboard shortcut, or
+Playwright's stability check): `app-shell`, `capture-settings-interaction`
+(the settings journey), `timeline-track`, `ui-closeout`. Each launch says why beside its `show: '1'`.
+`timeline-density`'s drag passed on CI with a hidden window, so it stays on
+the shared app below.
+
 ## One app per worker
 
 A spec that only needs a project of its own imports `test`, `expect` and
