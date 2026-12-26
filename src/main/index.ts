@@ -3,6 +3,7 @@ import '../core/db/sqlite-uri-env'
 // Next, before every other app module: what each webContents holds when
 // Electron creates it (#315 gap 3, ipc/first-sight.ts).
 import { firstSight } from './ipc/first-sight'
+import { enforceFirstSight } from './first-sight-guard'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
@@ -1535,6 +1536,26 @@ protocol.registerSchemesAsPrivileged([...PRIVILEGED_SCHEMES])
 
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return
+  // #315: the gate audit's strict mode, also first-sight-guard.ts's. In dev
+  // and CI a failure stops the app (fail closed); a packaged build keeps
+  // running live after an audit finding and will refuse to open a view.
+  const ipcStrict = !app.isPackaged || !!process.env.CI
+  // Before any window: the gate's first-sight listener must still be first
+  // on web-contents-created (first-sight-guard.ts).
+  const firstSightOk = enforceFirstSight({
+    isFirst: () => firstSight.isFirst(),
+    listenerCount: () => firstSight.listenerCount(),
+    strict: ipcStrict,
+    locale: app.getLocale(),
+    log: (line) => {
+      console.error(`[ipc] first-sight check failed: ${line}`)
+      debugLog('ipc', 'first-sight-check-failed', line)
+    },
+    exit: (code) => { app.exit(code) },
+    errorBox: (title, message) => { dialog.showErrorBox(title, message) },
+    quit: () => { forceQuit = true; app.quit() }
+  })
+  if (!firstSightOk) return
   electronApp.setAppUserModelId('com.redlog')
   debugLog('app', 'start', `version=${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'} platform=${process.platform}-${process.arch} packaged=${app.isPackaged}`)
   setAppVersion(typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev')
@@ -1655,10 +1676,8 @@ app.whenReady().then(() => {
   // #315: every channel is registered through the one gate (ipc/gate.ts).
   // Nothing opens a bundle view yet, so the mode is always 'live' and every
   // channel runs as before; view PR 1 supplies the view's mode here.
-  // The runtime audit (gate.ts) catches a channel registered around the gate.
-  // In dev and CI it stops the app (fail closed); a packaged build logs it,
-  // keeps running live, and will refuse to open a view.
-  const ipcStrict = !app.isPackaged || !!process.env.CI
+  // The runtime audit (gate.ts) catches a channel registered around the gate
+  // (ipcStrict above says what a finding does).
   const ipc = gateMainIpc({
     mode: () => 'live',
     // The audit asks which of these schemes are served; only the allowlisted
