@@ -97,7 +97,9 @@ export interface GateOptions {
   schemes?: readonly string[]
   /** What a webContents held when Electron created it, recorded by
    *  ipc/first-sight.ts from web-contents-created before any other code's
-   *  listener. Without it, watchContents records that itself. */
+   *  listener. index.ts always passes it; a webContents it has no record of
+   *  is a finding (fail closed). Without the option (unit tests of other
+   *  rules), watchContents records first sight itself. */
   firstSight?: (contents: object) => ReadonlyMap<string, ReadonlySet<unknown>> | undefined
   /** Runs a function after the current task: when watchContents records what
    *  the window and the app added as the contents was created. Defaults to
@@ -253,6 +255,16 @@ function invokeHandlers(target: unknown): Map<string, unknown> | null {
   return handlers instanceof Map ? handlers : null
 }
 
+/** What the audit knows of a webContents' listeners. */
+interface Sight {
+  /** At first sight. */
+  first: ReadonlyMap<string, ReadonlySet<unknown>>
+  /** Added by the window and the app in the creating task; null until it ends. */
+  creation: Map<string, Set<unknown>> | null
+  /** First sight had no record of it: every audit reports that. */
+  unseen: boolean
+}
+
 export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateControl {
   const log = opts.log ?? ((line: string) => console.warn(line))
   let breached = false
@@ -268,7 +280,7 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   }
   // Per webContents: the listeners it held at first sight, and those the
   // window and the app added in the task that created it (null until then).
-  const sight = new WeakMap<object, { first: ReadonlyMap<string, ReadonlySet<unknown>>; creation: Map<string, Set<unknown>> | null }>()
+  const sight = new WeakMap<object, Sight>()
   const defer = opts.defer ?? ((fn: () => void) => { setImmediate(fn) })
   // Per contents or frame `ipc`: Electron's own listeners, from first sight.
   const ipcOwn = new WeakMap<object, Set<unknown>>()
@@ -385,10 +397,13 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
 
   /** First sight: from ipc/first-sight.ts when it saw the contents created,
    *  else what it holds now. */
-  const sightOf = (wc: AuditableContents): { first: ReadonlyMap<string, ReadonlySet<unknown>>; creation: Map<string, Set<unknown>> | null } => {
+  const sightOf = (wc: AuditableContents): Sight => {
     let seen = sight.get(wc)
     if (!seen) {
-      seen = { first: opts.firstSight?.(wc) ?? listenersByEvent(wc), creation: null }
+      const recorded = opts.firstSight ? opts.firstSight(wc) : listenersByEvent(wc)
+      // No record means the contents was created where first sight could not
+      // see it: what it holds now is not trusted, and the audit reports it.
+      seen = { first: recorded ?? listenersByEvent(wc), creation: null, unseen: !recorded }
       sight.set(wc, seen)
     }
     return seen
@@ -410,6 +425,7 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     if (wc.isDestroyed()) return []
     const problems: string[] = []
     const seen = sightOf(wc)
+    if (seen.unseen) problems.push(`webContents ${wc.id}: first sight has no record of it being created; its listeners are not trusted`)
     for (const name of wc.eventNames()) {
       const event = String(name)
       const now = wc.listeners(event).filter((l) => !ours.has(l as object))
