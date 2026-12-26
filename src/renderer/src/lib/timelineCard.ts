@@ -91,7 +91,7 @@ function detailOf(evt: RedLogEvent): string | undefined {
     case 'loot': {
       const matches = Array.isArray(d.matches) ? (d.matches as Array<{ type?: unknown }>) : []
       const types = [...new Set(matches.map((m) => str(m?.type).replace(/_/g, ' ')).filter(Boolean))]
-      return types.length ? types.join(' · ') : undefined
+      return types.length ? types.join(', ') : undefined
     }
     default:
       return undefined

@@ -20,7 +20,7 @@ function boundedQuery(text: string): string {
 /** Time, source and a stored-event count — what a person recognises a
  *  conversation by. The raw ids are the second line of an option, not this. */
 function sessionLabel(item: SourceSession, t: Translate): string {
-  return `${formatDateTime(item.lastAt)} · ${agentSourceName(item.source)} · ${t('targets.events', { count: item.eventCount })}`
+  return `${formatDateTime(item.lastAt)}, ${agentSourceName(item.source)}, ${t('targets.events', { count: item.eventCount })}`
 }
 
 export default function SourceSessionPicker({kind,provider,value,onChange,onSources}: {
@@ -151,7 +151,7 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
             className={`cursor-pointer px-3 py-1.5 text-xs ${index===active?'bg-redlog-elevated-hover':''} ${(entry?.token ?? '')===(value?.token ?? '')?'text-redlog-text':'text-redlog-text-dim'}`}>
             {entry
               ? <><div className="truncate" title={sessionLabel(entry,t)}>{sessionLabel(entry,t)}</div>
-                <div className="truncate font-mono text-xs text-redlog-text-faint" title={`${entry.sessionId} · ${entry.captureSessionId}`}>{entry.sessionId} · {entry.captureSessionId.slice(-8)}</div></>
+                <div className="truncate font-mono text-xs text-redlog-text-faint" title={`${entry.sessionId}, ${entry.captureSessionId}`}>{entry.sessionId}, {entry.captureSessionId.slice(-8)}</div></>
               : t('workspace.allSessions')}
           </li>)}
         </ul>

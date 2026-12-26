@@ -224,8 +224,8 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
   it('1 dashboard card: a problem headline, commands "ready" but unfinished, HTTPS not verified, screenshot failing, AI row not listed', async () => {
     await card()
     expect(said['card.headline']).toBe('▲Some sources report problems')
-    expect(said['card.commands']).toBe('CommandsHook installed (shell)RunningShell hook installed · open a new terminal and run a command to finish setupready')
-    expect(said['card.ownShell']).toBe('Shell hook installed · open a new terminal and run a command to finish setup')
+    expect(said['card.commands']).toBe('CommandsHook installed (shell)RunningShell hook installed; open a new terminal and run a command to finish setupready')
+    expect(said['card.ownShell']).toBe('Shell hook installed; open a new terminal and run a command to finish setup')
     expect(said['card.https']).toBe('HTTPS not verified with a client')
     expect(said['card.screenshot']).toBe('failing')
     expect(said['card.claudeCodeRow']).toBe('not listed')

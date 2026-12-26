@@ -37,12 +37,12 @@ export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCove
     const states=describe(source)
     if(!states.length)return []
     const label=source.kind==='ai-raw'?t('content.field.ai_raw'):source.kind==='artifact'?t('content.field.artifact'):t('activity.coverage.body')
-    return [`${label}: ${states.join(' · ')}`]
+    return [`${label}: ${states.join(', ')}`]
   })??(coverage ? describe(coverage) : [])
   if (!behind && !issues.length) return null
   return <>
     {behind && <p role="status" className="mb-2 text-xs text-redlog-warn">{t('activity.coverage.behind', { done: Math.max(0, behind.total - behind.rows), total: behind.total })}</p>}
-    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(' · ')}</p>}
+    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(', ')}</p>}
   </>
 }
 

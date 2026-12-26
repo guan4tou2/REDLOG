@@ -78,7 +78,7 @@ type View = SidebarViewId | 'settings'
  *  is a few hundred milliseconds in a packaged build, and a spinner that
  *  flashes is worse than a surface that is simply not filled in yet. */
 function PaneLoading(): JSX.Element {
-  return <div className="h-full w-full bg-redlog-surface/30 animate-pulse" aria-hidden />
+  return <div className="h-full w-full bg-redlog-surface/30" aria-hidden />
 }
 
 export default function App(): JSX.Element {

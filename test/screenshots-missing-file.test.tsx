@@ -71,5 +71,5 @@ it('says so with the error toast when a delete cannot proceed', async () => {
   fireEvent.click(within(openPreview('s1.png')).getByTestId('screenshot-delete'))
   await waitFor(() => expect(deleteFile).toHaveBeenCalled())
   await waitFor(() => expect(toastSpy).toHaveBeenCalledWith('Could not delete the image file', expect.objectContaining({ type: 'error' })))
-  expect(screen.queryByText('File deleted · event record kept')).toBeNull()
+  expect(screen.queryByText('File deleted, event record kept')).toBeNull()
 })

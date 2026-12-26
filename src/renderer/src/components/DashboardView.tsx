@@ -265,7 +265,7 @@ export function DashboardView({ onNavigate, onOpenEvent }: { onNavigate: (v: str
     return (
       <div role="status" aria-label={t('common.loading')} data-testid="dashboard-loading" className="p-pad overflow-auto scroll-p-1 h-full"><div className={`${PAGE_BODY} space-y-section`}>
         {[40, 32, 20].map((height) => (
-          <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad animate-pulse" style={{ minHeight: `${height / 4}rem` }}>
+          <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad" style={{ minHeight: `${height / 4}rem` }}>
             <div className="h-3 w-32 max-w-full bg-redlog-elevated rounded mb-3" />
             <div className="h-5 w-1/2 bg-redlog-elevated rounded" />
           </div>

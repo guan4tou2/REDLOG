@@ -111,7 +111,7 @@ function ShotMeta({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
       {typeof diff === 'number' && <span className="rounded border border-redlog-border px-1.5 text-xs text-redlog-text-faint">{a.t('screenshots.diff', { pct: diff.toFixed(1) })}</span>}
     </div>
     {/* The recorded hash, as recorded; the note says it is not a check. Only
-        an abnormal row is marked, by its thumbnail box ("File deleted · event
+        an abnormal row is marked, by its thumbnail box ("File deleted, event
         record kept", "Image unavailable"). */}
     {sha && <span data-testid="screenshot-hash" className="font-mono text-xs text-redlog-text-faint" title={`${a.t('screenshots.hashNote')} SHA-256: ${sha}`}>{sha.slice(0, 12)}…</span>}
   </div>
@@ -126,7 +126,7 @@ function openProps(shot: RedLogEvent, a: ShotActions): HTMLAttributes<HTMLDivEle
   const label = a.t('screenshots.itemLabel', { time: formatWhen(shot.timestamp, { seconds: true }) })
   return {
     role: 'button', tabIndex: 0,
-    'aria-label': state ? `${label} · ${state}` : label,
+    'aria-label': state ? `${label}, ${state}` : label,
     onClick: () => a.open(shot.id),
     onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); a.open(shot.id) } }
   }

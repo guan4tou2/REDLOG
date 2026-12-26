@@ -46,7 +46,7 @@ export function ReplayDrawer(): JSX.Element | null {
       <div className="px-3 pb-2">
         {/* Key on the open id: a new replay is a fresh terminal, not the last
             session's frames left on screen. */}
-        <Suspense fallback={<div className="h-32 animate-pulse rounded bg-redlog-elevated/30" aria-hidden />}>
+        <Suspense fallback={<div className="h-32 rounded bg-redlog-elevated/30" aria-hidden />}>
           <SessionReplayPlayer key={session.id} events={session.events} truncated={session.truncated} initialSeekMs={session.initialSeekMs} />
         </Suspense>
       </div>

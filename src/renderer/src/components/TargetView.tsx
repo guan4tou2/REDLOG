@@ -410,7 +410,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
                     </span>
                     {(() => {
                       // The words once, for a pointer and a screen reader; the row shows the times alone.
-                      const full = `${t('targets.first', { time: formatDateTime(tgt.firstSeen, { seconds: true }) })} · ${t('targets.last', { time: formatDateTime(tgt.lastSeen, { seconds: true }) })}`
+                      const full = `${t('targets.first', { time: formatDateTime(tgt.firstSeen, { seconds: true }) })}, ${t('targets.last', { time: formatDateTime(tgt.lastSeen, { seconds: true }) })}`
                       return <span data-testid="target-seen" title={full} className="hidden @min-[640px]:block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs text-redlog-text-dim">
                         <span aria-hidden="true">{formatSeenRange(tgt.firstSeen, tgt.lastSeen)}</span><span className="sr-only">{full}</span>
                       </span>

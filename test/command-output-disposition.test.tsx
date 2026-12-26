@@ -92,7 +92,7 @@ describe('the swim-lane dot says the shell convention for a signal exit', () => 
   const t = (key: string, vars?: Record<string, string | number>) => `${key}${vars ? JSON.stringify(vars) : ''}`
   const end = (data: Record<string, unknown>) => ({ id: 'e', timestamp: 1, agentType: 'shell', data: { subtype: 'command_end', ...data } }) as unknown as RedLogEvent
   it('adds the hint with its separator for bash and zsh, and nothing for any other shell', () => {
-    expect(exitHintTitle(end({ exit_code: 130, shell: 'zsh' }), t)).toBe(' · activity.result.signalNamed{"n":2,"name":"SIGINT"}')
+    expect(exitHintTitle(end({ exit_code: 130, shell: 'zsh' }), t)).toBe(', activity.result.signalNamed{"n":2,"name":"SIGINT"}')
     for (const shell of ['powershell', 'unknown', undefined]) {
       expect(exitHintTitle(end({ exit_code: 130, shell }), t), String(shell)).toBe('')
     }

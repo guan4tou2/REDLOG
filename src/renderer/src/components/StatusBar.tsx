@@ -325,7 +325,7 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
           title={attention.map((i) => `${i.title}${i.detail ? ` — ${i.detail}` : ''}`).join('\n')}
           className="flex items-center gap-1.5 px-1.5 py-0.5 rounded text-redlog-danger hover:bg-redlog-danger/10"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-redlog-danger animate-pulse-slow shrink-0" aria-hidden />
+          <span className="w-1.5 h-1.5 rounded-full bg-redlog-danger ring-2 ring-redlog-danger/30 shrink-0" aria-hidden />
           {t('issues.attention', { count: attention.length })}
         </button>
       )}
@@ -354,15 +354,15 @@ export default function StatusBar({ onDashboard = false, dashboardIssuesVisible 
         // Recording ON + capture dark → amber non-pulsing (nothing has fed events).
         const pauseWarn = !recording && pauseElapsed >= PAUSE_WARN_SECS
         const dotColor = recording === null ? 'bg-redlog-text-faint' : !recording
-          ? pauseWarn ? 'bg-redlog-warn animate-pulse-slow' : 'bg-redlog-text-dim'
+          ? pauseWarn ? 'bg-redlog-warn ring-2 ring-redlog-warn/30' : 'bg-redlog-text-dim'
           // Capture could not be read: neither the old colour nor a warning.
           : captureUnknown
             ? 'bg-redlog-text-faint'
           : captureVerdict === 'dark'
             ? 'bg-redlog-warn'
             : captureVerdict === 'partial'
-              ? 'bg-redlog-warn animate-pulse-slow'
-              : 'bg-redlog-danger animate-pulse-slow'
+              ? 'bg-redlog-warn ring-2 ring-redlog-warn/30'
+              : 'bg-redlog-danger ring-2 ring-redlog-danger/30'
         const labelColor = recording === null ? 'text-redlog-text-dim' : !recording
           ? pauseWarn ? 'text-redlog-warn' : 'text-redlog-text-dim'
           : captureUnknown

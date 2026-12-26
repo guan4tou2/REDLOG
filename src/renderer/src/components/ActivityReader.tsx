@@ -30,7 +30,7 @@ export function sourceLabel(event: RedLogEvent, t: T): string {
       : subtype === 'tool_call' ? t('content.field.tool_input')
         : subtype === 'tool_result' ? t(isAgentEvent(event) ? 'content.field.output_agent' : 'content.field.output')
           : subtype === SCOPE_VIOLATION_SUBTYPE ? eventTitle(event, t) : subtype
-  return `${what} · ${formatWhen(event.timestamp, { seconds: true })}`
+  return `${what}, ${formatWhen(event.timestamp, { seconds: true })}`
 }
 
 export function readActivitySources(request: ActivityRequest, ref: ActivitySummary, snapshot: ActivityPage['snapshot'], limit: number, cursor?: string): Promise<ActivityMembersPage> {
@@ -145,7 +145,7 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
             return <button key={r.event.id} type="button" role="tab" aria-selected={on} data-testid="reader-source-tab" data-event-id={r.event.id}
               onClick={() => setSelected(r.event.id)}
               className={`px-2 py-1 rounded text-xs whitespace-nowrap ${on ? 'bg-redlog-elevated text-redlog-text' : 'text-redlog-text-dim hover:text-redlog-text'}`}>
-              {filtering && <span className="text-redlog-text-faint">{r.matched ? t('activity.matchLabel') : t('activity.contextLabel')} · </span>}{sourceLabel(r.event, t)}
+              {filtering && <span className="text-redlog-text-faint">{r.matched ? t('activity.matchLabel') : t('activity.contextLabel')}, </span>}{sourceLabel(r.event, t)}
             </button>
           })}
         </div>
