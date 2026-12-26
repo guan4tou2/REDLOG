@@ -416,12 +416,13 @@ export default function App(): JSX.Element {
   // effects, after the render that brought the signals.
   const landingHeld = landingCandidate && (visSignals === null || visibility.firstRun || day0Active)
   const landingWaiting = landingCandidate && visSignals === null
+  // Keyed by the id, so a rename during the hold does not restart the bound.
   useEffect(() => {
-    if (!landingWaiting || !project) return
-    const id = project.id
+    if (!landingWaiting || !projectId) return
+    const id = projectId
     const timer = setTimeout(() => { day0LandedFor.current = id; setLandingTimedOutFor(id) }, LANDING_HOLD_MS)
     return () => clearTimeout(timer)
-  }, [landingWaiting, project])
+  }, [landingWaiting, projectId])
   // The last card put off (or verified) swaps the cards for the list; the
   // control that had the focus is gone, so it goes to the Feed's search
   // rather than to <body> (#397 review). After the list has mounted.

@@ -115,19 +115,29 @@ describe('App decides the landing before the dashboard paints', () => {
   })
 
   it('a signals call slower than the bound lands on the dashboard, and stays there when it answers', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // Fake timers only, no real clock: each step advances the fake clock and
+    // flushes the promises and effects it releases.
+    vi.useFakeTimers()
+    const step = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
     let answer: (s: unknown) => void = () => {}
     installBridge(() => new Promise((resolve) => { answer = resolve }))
-    await mountApp()
+    render(<I18nProvider><App /></I18nProvider>)
+    await step(0)
+    expect(view()).toBe('dashboard')
     expect(screen.getByTestId('landing-held')).toBeTruthy()
-    await act(async () => { vi.advanceTimersByTime(1900) })
+    // LANDING_HOLD_MS in App.tsx.
+    await step(1999)
     expect(screen.getByTestId('landing-held')).toBeTruthy()
-    await act(async () => { vi.advanceTimersByTime(200) })
+    expect(h.dashboardRenders).toBe(0)
+    await step(1)
+    expect(screen.queryByTestId('landing-held')).toBeNull()
     expect(screen.getByTestId('dashboard-standin')).toBeTruthy()
     // The late answer does not move the operator off the page they now see.
     await act(async () => { answer(EMPTY) })
+    await step(0)
     expect(view()).toBe('dashboard')
     expect(screen.getByTestId('dashboard-standin')).toBeTruthy()
+    expect(screen.queryByTestId('day0-standin')).toBeNull()
   })
 
   it('a project with evidence lands on the dashboard', async () => {
