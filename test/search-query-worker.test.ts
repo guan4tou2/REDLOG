@@ -123,7 +123,28 @@ requires('better-sqlite3').describe('the search and the source Session catalogue
     expect(await service.query({ ...EVENT_QUERY, generation: 1, params: badSearch, minSeq: 0 })).toEqual({ ok: false, error: 'failed' })
     const badSessions = { projectId: 'project', kind: 'nothing' } as unknown as SourceSessionRequest
     expect(() => querySourceSessions(badSessions)).toThrow()
-    expect(await service.query({ ...SOURCE_SESSIONS, generation: 1, params: badSessions, minSeq: 0 })).toEqual({ ok: false, error: 'failed' })
+    expect(await service.query({ ...SOURCE_SESSIONS, generation: 1, params: badSessions, minSeq: 0 })).toEqual({ ok: false, error: 'failed', message: 'Invalid source Session request' })
     expect(await service.query({ ...EVENT_QUERY, generation: 1, params: null as never, minSeq: 0 })).toEqual({ ok: false, error: 'bad-request' })
+  })
+
+  it('passes through the refusals Search shows, and nothing else', async () => {
+    const first = await ask({ parsed: parsed('nmap'), filter: {}, limit: 5 })
+    expect(first.nextCursor).toBeTruthy()
+    const refused = async (request: EventQueryRequest) => {
+      let direct = ''
+      try { executeEventQuery(request) } catch (error) { direct = (error as Error).message }
+      expect(direct).not.toBe('')
+      return { direct, remote: await service.query({ ...EVENT_QUERY, generation: 1, params: request, minSeq: 0 }) }
+    }
+    // A cursor from another query, and one that cannot be read: the messages main threw before.
+    for (const request of [
+      { parsed: parsed('urltoken3'), filter: {}, limit: 5, cursor: first.nextCursor },
+      { parsed: parsed('nmap'), filter: {}, limit: 5, cursor: '!!' }
+    ]) {
+      const { direct, remote } = await refused(request)
+      expect(remote).toEqual({ ok: false, error: 'failed', message: direct })
+    }
+    // A TypeError from a malformed request is not on the list: no message.
+    expect(await service.query({ ...EVENT_QUERY, generation: 1, params: { parsed: {}, filter: {}, limit: 1 } as never, minSeq: 0 })).toEqual({ ok: false, error: 'failed' })
   })
 })

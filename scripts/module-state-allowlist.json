@@ -1106,6 +1106,14 @@
       "class": "project-legacy",
       "reason": "Adapters loaded for the open project agent sources."
     },
+    "src/main/services/query-protocol.ts#READ_MESSAGES": {
+      "class": "constant",
+      "reason": "The fixed refusals a worker read may pass through; never changes."
+    },
+    "src/main/services/query-protocol.ts#READ_MESSAGE_PATTERNS": {
+      "class": "constant",
+      "reason": "The fixed refusal patterns a worker read may pass through; never changes."
+    },
     "src/main/services/browser-launcher.ts#MAC_CANDIDATES": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

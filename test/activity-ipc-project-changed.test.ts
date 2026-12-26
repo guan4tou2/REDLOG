@@ -70,6 +70,25 @@ describe('Activity IPC when the project changed', () => {
     expect(call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toEqual(PROJECT_CHANGED)
   })
 
+  it('answers PROJECT_CHANGED for a search whose project closed or was switched during the read', async () => {
+    const parsed = parseQuery('nmap'); if (!parsed.ok) throw new Error('fixture')
+    const ctx = { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null,
+      readQuery: async () => { active = { ...active!, id: 'eng-2' }; throw new Error('project-changed') } } as unknown as IpcContext
+    const own = new Map<string, Handler>()
+    registerEventsIpc({ handle: (name: string, fn: Handler) => { own.set(name, fn) } } as never, ctx)
+    expect(await own.get('events:runQuery')!({}, { parsed: parsed.parsed, limit: 5 })).toEqual(PROJECT_CHANGED)
+    // The same project, reopened (the worker's generation moved on): still PROJECT_CHANGED.
+    const reopened = { ...ctx, readQuery: async () => { throw new Error('project-changed') } } as unknown as IpcContext
+    const again = new Map<string, Handler>()
+    registerEventsIpc({ handle: (name: string, fn: Handler) => { again.set(name, fn) } } as never, reopened)
+    expect(await again.get('events:runQuery')!({}, { parsed: parsed.parsed, limit: 5 })).toEqual(PROJECT_CHANGED)
+    // Any other failure rejects with its message, never an empty page.
+    const failing = { ...ctx, readQuery: async () => { throw new Error('Search query changed; refresh the query') } } as unknown as IpcContext
+    const third = new Map<string, Handler>()
+    registerEventsIpc({ handle: (name: string, fn: Handler) => { third.set(name, fn) } } as never, failing)
+    await expect(third.get('events:runQuery')!({}, { parsed: parsed.parsed, limit: 5 })).rejects.toThrow('Search query changed; refresh the query')
+  })
+
   it('keeps false for the refusals that are not a project change', async () => {
     operator = null
     expect(await call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 'cmd:nmap')).toBe(false)

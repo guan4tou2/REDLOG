@@ -11,7 +11,7 @@ import { writeAnswerMarks } from '../../core/delivery/marks'
 import type { IpcMain } from 'electron'
 import type { WorkerReadKind, IpcContext } from './types'
 import { handle, projectGate, type ProjectCall } from './handle'
-import { PROJECT_CHANGED } from '../../core/ipc-outcome'
+import { PROJECT_CHANGED, isProjectChanged } from '../../core/ipc-outcome'
 import type { QueryParams } from '../services/query-protocol'
 import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, cleanupTodoIds, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
@@ -78,13 +78,24 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // query was read without a round trip and a parse failure never becomes a
   // query. Scope is still attached here: a renderer-supplied predicate narrows,
   // it never widens past the active project's scope snapshot.
+  // A read in the query worker that fails because its project closed or
+  // was switched meanwhile answers PROJECT_CHANGED; any other failure rejects
+  // with the worker's message, so it is never an empty answer.
+  const workerRead = <K extends WorkerReadKind>(call: Pick<ProjectCall, 'isCurrent'>, kind: K, params: QueryParams[K]) =>
+    ctx.readQuery(kind, params).catch((error: unknown) => {
+      if (!call.isCurrent() || (error instanceof Error && error.message === 'project-changed')) return PROJECT_CHANGED
+      throw error
+    })
   // The search runs in the query worker (#19): the first text search held
-  // the main thread for 216 ms at 200k rows. A failed read rejects, and so
-  // does one whose project closed meanwhile (`project-changed`).
+  // the main thread for 452 ms at 200k rows. A failed read rejects with the
+  // worker's message; one whose project closed or was switched meanwhile
+  // answers PROJECT_CHANGED.
   ipcMain.handle('events:runQuery', async (_e, req: EventQueryRequest) => {
-    if(!ctx.getActiveProject())return {items:[],hasMore:false,nextCursor:null}
+    const project=ctx.getActiveProject()
+    if(!project)return {items:[],hasMore:false,nextCursor:null}
     const projectId=ctx.getCurrentEngagementId()
-    const result=await ctx.readQuery('eventQuery',{...req,filter:withActiveScope(req.filter??{})})
+    const result=await workerRead({isCurrent:()=>ctx.getActiveProject()?.id===project.id},'eventQuery',{...req,filter:withActiveScope(req.filter??{})})
+    if(isProjectChanged(result))return result
     if(result.bodyCoverage)result.bodyCoverage.projectId=projectId
     return result
   })
@@ -104,11 +115,6 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // does the source Session catalogue (#19). A read that fails there rejects,
   // and the renderer shows a failed read; a project that changed meanwhile
   // answers PROJECT_CHANGED as before.
-  const workerRead = <K extends WorkerReadKind>(call: ProjectCall, kind: K, params: QueryParams[K]) =>
-    ctx.readQuery(kind, params).catch((error: unknown) => {
-      if (!call.isCurrent()) return PROJECT_CHANGED
-      throw error
-    })
   handle(ipcMain, 'events:sourceSessions', owned, (call, req: SourceSessionRequest) => workerRead(call, 'sourceSessions', req))
   handle(ipcMain, 'events:activityPage', owned, (call, req: ActivityRequest) => workerRead(call, 'activityPage', activityRequest(req)))
   handle(ipcMain, 'events:activityMembers', owned, (call, req: ActivityMembersRequest) => workerRead(call, 'activityMembers', activityRequest(req)))
