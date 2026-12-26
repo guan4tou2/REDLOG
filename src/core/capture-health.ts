@@ -59,7 +59,7 @@ export interface CaptureSource {
   /** Most recent capture failure from this source, while it is still live
    *  (`CAPTURE_ERROR_TTL_MS`). Set by `noteCaptureError`; drives `state:
    *  'error'` and gives the panel something to say beyond the colour. */
-  lastError?: { at: number; message: string }
+  lastError?: { at: number; message: string; kind?: CaptureErrorKind }
   /** E3: a plugin-contributed capture producer, enumerated from the registry
    *  rather than the hardcoded core list. Informational sources are DISPLAY
    *  ONLY — they are appended after the verdict is computed and never feed
@@ -258,17 +258,22 @@ export function notePipelineWarning(source: string, err: unknown): void {
 // that way teaches the operator to ignore the one signal that must never be
 // ignored. It tips the owning source to `error` and the verdict to `partial`.
 const CAPTURE_ERROR_TTL_MS = 10 * 60 * 1000
-const _captureErrors = new Map<string, { at: number; message: string }>()
+const _captureErrors = new Map<string, { at: number; message: string; kind?: CaptureErrorKind }>()
 
-export function noteCaptureError(sourceId: string, err: unknown): void {
+/** What failed, when the renderer has to tell it apart from the source's
+ *  other failures. `paste`: a pasted screenshot whose Undo window closed was
+ *  not saved, after the operator had seen "Image pasted". */
+export type CaptureErrorKind = 'paste'
+
+export function noteCaptureError(sourceId: string, err: unknown, opts: { kind?: CaptureErrorKind } = {}): void {
   const msg = err instanceof Error ? err.message : String(err ?? '')
-  _captureErrors.set(sourceId, { at: Date.now(), message: msg.slice(0, 200) })
+  _captureErrors.set(sourceId, { at: Date.now(), message: msg.slice(0, 200), ...(opts.kind ? { kind: opts.kind } : {}) })
   healthCache = null
 }
 
 /** The live failure for one source, for callers that need to say WHY right
  *  now rather than wait for the next health read. */
-export function getCaptureError(sourceId: string): { at: number; message: string } | undefined {
+export function getCaptureError(sourceId: string): { at: number; message: string; kind?: CaptureErrorKind } | undefined {
   return getLiveCaptureError(sourceId, Date.now())
 }
 
@@ -278,7 +283,7 @@ export function clearCaptureError(sourceId: string): void {
   if (_captureErrors.delete(sourceId)) healthCache = null
 }
 
-function getLiveCaptureError(sourceId: string, now: number): { at: number; message: string } | undefined {
+function getLiveCaptureError(sourceId: string, now: number): { at: number; message: string; kind?: CaptureErrorKind } | undefined {
   const e = _captureErrors.get(sourceId)
   if (!e) return undefined
   if (now - e.at > CAPTURE_ERROR_TTL_MS) { _captureErrors.delete(sourceId); return undefined }

@@ -13,14 +13,19 @@ const h = vi.hoisted(() => ({
   events: [] as Array<{ type: string; data: Record<string, unknown>; opts: Record<string, unknown> }>,
   dir: '',
   gen: 0,
-  ro: false
+  ro: false,
+  notes: [] as Array<{ source: string; message: string; kind?: string }>
 }))
 vi.mock('electron', () => ({ screen: {}, desktopCapturer: {}, clipboard: {}, nativeImage: {} }))
 vi.mock('../src/core/ingest', () => ({
   ingestEvent: (type: string, data: Record<string, unknown>, opts: Record<string, unknown>) => { h.events.push({ type, data, opts }); return { id: 'e1' } }
 }))
 vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => h.gen, dbReadOnly: () => h.ro }))
-vi.mock('../src/core/capture-health', () => ({ noteCaptureError: () => {}, clearCaptureError: () => {} }))
+vi.mock('../src/core/capture-health', () => ({
+  noteCaptureError: (source: string, err: unknown, opts: { kind?: string } = {}) => { h.notes.push({ source, message: err instanceof Error ? err.message : String(err), ...(opts.kind ? { kind: opts.kind } : {}) }) },
+  clearCaptureError: () => {},
+  getCaptureError: () => undefined
+}))
 
 type Img = { isEmpty: () => boolean; getSize: () => { width: number; height: number }; toJPEG: (q: number) => Buffer }
 // Each image a new buffer, so a test can see it zeroed.
@@ -35,7 +40,7 @@ async function agent(img: Img | null): Promise<InstanceType<typeof import('../sr
 }
 
 beforeEach(() => {
-  h.events = []; h.gen = 0; h.ro = false; made.length = 0
+  h.events = []; h.gen = 0; h.ro = false; h.notes = []; made.length = 0
   h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-paste-'))
   // Only the Undo window's timer is faked; file writes and vi.waitFor run as usual.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -198,6 +203,50 @@ describe('pasting an image', () => {
     expect(h.events[0].data.captured_at).toEqual(expect.any(Number))
     expect(a.pendingPasteCount()).toBe(0)
     expect(made[0].every((b) => b === 0)).toBe(true)
+  })
+
+  // Follow-up to #424: the operator saw "Image pasted". A timed save that
+  // fails is said through capture health, marked as a paste, for the toast.
+  it('marks a timed save that failed as a paste failure, and a saved one not', async () => {
+    const a = await agent(image(2048))
+    token(await a.importClipboardImage())
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    await vi.waitFor(() => expect(h.events).toHaveLength(1))
+    expect(h.notes.filter((n) => n.kind === 'paste')).toEqual([])
+
+    token(await a.importClipboardImage())
+    h.ro = true // archived inside the window
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    await vi.waitFor(() => expect(h.notes.filter((n) => n.kind === 'paste')).toHaveLength(1))
+    expect(h.notes.at(-1)).toEqual({ source: 'screenshot', kind: 'paste', message: 'A pasted screenshot was not saved: the project became read-only' })
+    expect(h.events).toHaveLength(1)
+  })
+
+  it('a paste cut by a project switch is not reported as a save failure', async () => {
+    const a = await agent(image(2048))
+    token(await a.importClipboardImage())
+    h.gen++
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    expect(h.events).toHaveLength(0)
+    expect(h.notes.filter((n) => n.kind === 'paste')).toEqual([])
+  })
+
+  // Follow-up to #424: a timed save still writing when the project closes is
+  // cut by captureNow's generation check. It is in the dropped count now.
+  it('counts a timed save still writing at close among the dropped', async () => {
+    const a = await agent(image(2048))
+    token(await a.importClipboardImage())
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // The window closes and the write starts; the file write has not
+    // returned when the project closes.
+    vi.advanceTimersByTime(UNDO_MS)
+    expect(a.pendingPasteCount()).toBe(0)
+    a.commitPendingPastesSync()
+    h.gen++ // the database closes
+    expect(log).toHaveBeenCalledWith('[screenshot] 1 pasted image(s) were not written before the project closed')
+    await vi.waitFor(() => expect(files()).toEqual([]))
+    expect(h.events).toHaveLength(0)
+    log.mockRestore()
   })
 
   it('holds at most three per project; a fourth writes the oldest at once', async () => {

@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import path from 'path'
 import fs from 'fs'
 import { ingestEvent } from '../../core/ingest'
-import { noteCaptureError, clearCaptureError, type CapturePrerequisite } from '../../core/capture-health'
+import { noteCaptureError, clearCaptureError, getCaptureError, type CapturePrerequisite } from '../../core/capture-health'
 import { currentScreenRecording } from './capture-prerequisites'
 import { getProjectDir, dbGeneration, dbReadOnly } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
@@ -123,6 +123,9 @@ export class ScreenshotAgent {
   private storeCap: ScreenshotStoreCap = { retention: undefined }
   /** Pastes inside their Undo window, oldest first. */
   private pending = new Map<string, PendingPaste>()
+  /** Timed paste writes started and not finished. One still writing when the
+   *  project closes is cut by captureNow's generation check: lost, counted. */
+  private pasteWritesInFlight = 0
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
@@ -192,7 +195,8 @@ export class ScreenshotAgent {
    *  cannot be (the project went read-only, or the write fails) is dropped; only
    *  how many is logged. */
   commitPendingPastesSync(): void {
-    let dropped = 0
+    // A timed write still in flight is cut when the database closes.
+    let dropped = this.pasteWritesInFlight
     for (const token of [...this.pending.keys()]) {
       const paste = this.takePaste(token)
       if (!paste) continue
@@ -225,11 +229,24 @@ export class ScreenshotAgent {
   private async commitPaste(token: string): Promise<string | null> {
     const paste = this.takePaste(token)
     if (!paste) return null
+    const started = Date.now()
+    let saved: string | null = null
+    this.pasteWritesInFlight++
     try {
-      return await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
+      saved = await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
     } finally {
+      this.pasteWritesInFlight--
       paste.frame.jpeg.fill(0)
     }
+    // The operator saw "Image pasted" and may think it is kept. Said through
+    // capture health, marked as a paste, so the renderer can say it in a
+    // toast. Not after a project close: that is the dropped count's.
+    if (!saved && paste.generation === dbGeneration()) {
+      const cause = getCaptureError('screenshot')
+      const why = cause && cause.at >= started ? `: ${cause.message}` : dbReadOnly() ? ': the project became read-only' : ''
+      noteCaptureError('screenshot', new Error(`A pasted screenshot was not saved${why}`), { kind: 'paste' })
+    }
+    return saved
   }
 
   /** commitPaste's write, synchronous, for the moment before the database

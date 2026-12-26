@@ -1721,6 +1721,7 @@
   "screenshots.noMatchReason": "搜尋或來源篩選隱藏了所有已載入的截圖，沒有任何東西被移除。",
   "screenshots.pasteFailed": "貼上的圖片沒有存下",
   "screenshots.pasteHint": "按 {{keys}} 貼上圖片，就會存成截圖。",
+  "screenshots.pasteSaveFailed": "貼上的截圖沒有存下",
   "screenshots.pasteUndoLate": "已經儲存。請到「截圖」刪除。",
   "screenshots.pasteUndone": "已復原貼上，未儲存任何內容",
   "screenshots.pasteWhy.failed": "寫入或記錄失敗；擷取健康度會說明原因。",
