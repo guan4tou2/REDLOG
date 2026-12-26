@@ -85,18 +85,25 @@ describe('opening a bundle view', () => {
     ['without its completed marker', (dir: string) => fs.rmSync(path.join(dir, VIEW_COMPLETE))],
     ['with staging left behind', (dir: string) => fs.mkdirSync(path.join(dir, 'staging'))],
     ['without a database', (dir: string) => fs.rmSync(path.join(dir, 'project', 'timeline.db'))],
+    // A junction: a directory link that needs no privilege on Windows, so this runs everywhere.
     ['whose project folder is a link', (dir: string) => {
       fs.renameSync(path.join(dir, 'project'), path.join(dir, 'elsewhere'))
-      fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(dir, 'project'))
-    }],
-    ['whose database is a link', (dir: string) => {
-      const db = path.join(dir, 'project', 'timeline.db')
-      fs.rmSync(db)
-      fs.symlinkSync(path.join(dir, VIEW_COMPLETE), db)
+      fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(dir, 'project'), 'junction')
     }]
   ])('an import that did not finish (%s): not-found', (_label, spoil) => {
     const { root, id } = viewsRoot()
     spoil(path.join(root, id))
+    const { s, calls } = session(root)
+    expect(s.open(id)).toEqual({ ok: false, error: 'not-found' })
+    expect(calls).toEqual([])
+  })
+
+  // A file link needs a privilege a Windows runner does not have (skip-baseline.json).
+  it.skipIf(process.platform === 'win32')('a view whose database is a link: not-found', () => {
+    const { root, id } = viewsRoot()
+    const db = path.join(root, id, 'project', 'timeline.db')
+    fs.rmSync(db)
+    fs.symlinkSync(path.join(root, id, VIEW_COMPLETE), db)
     const { s, calls } = session(root)
     expect(s.open(id)).toEqual({ ok: false, error: 'not-found' })
     expect(calls).toEqual([])
@@ -275,14 +282,17 @@ describe('the view resolver follows no link at any component', () => {
     fs.writeFileSync(path.join(dir, 'bundle', 'manifest.json'), JSON.stringify({ files: [{ path: 'attachments/a.bin', sha256: sha }] }))
     return { dir, sha, body }
   }
-  /** Replace `rel` under `dir` with a link to a copy of it elsewhere. */
+  /** Replace `rel` under `dir` with a link to a copy of it elsewhere: a
+   *  junction for a directory (no privilege needed on Windows), a symbolic
+   *  link for a file. */
   function linkInstead(dir: string, rel: string): void {
     const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-elsewhere-'))
     roots.push(elsewhere)
     const target = path.join(elsewhere, path.basename(rel))
+    const isDir = fs.lstatSync(path.join(dir, rel)).isDirectory()
     fs.cpSync(path.join(dir, rel), target, { recursive: true })
     fs.rmSync(path.join(dir, rel), { recursive: true })
-    fs.symlinkSync(target, path.join(dir, rel))
+    fs.symlinkSync(target, path.join(dir, rel), isDir ? 'junction' : 'file')
   }
 
   it('resolves the listed file when every component is plain', () => {
@@ -290,9 +300,17 @@ describe('the view resolver follows no link at any component', () => {
     expect(resolveViewFile(v.dir, v.sha)?.equals(v.body)).toBe(true)
   })
 
-  it.skipIf(process.platform === 'win32').each([
+  it.each([
     ['a directory on the way', 'bundle/attachments'],
-    ['the bundle folder', 'bundle'],
+    ['the bundle folder', 'bundle']
+  ])('%s replaced by a junction: not in this bundle', (_label, rel) => {
+    const v = view()
+    linkInstead(v.dir, rel)
+    expect(resolveViewFile(v.dir, v.sha)).toBeNull()
+  })
+
+  // A file link needs a privilege a Windows runner does not have (skip-baseline.json).
+  it.skipIf(process.platform === 'win32').each([
     ['the manifest', 'bundle/manifest.json'],
     ['the file itself', 'bundle/attachments/a.bin']
   ])('%s replaced by a link: not in this bundle', (_label, rel) => {
