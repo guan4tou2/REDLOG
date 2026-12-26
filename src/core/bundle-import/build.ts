@@ -142,7 +142,8 @@ const VIEW_TABLES = `
  *  deletes what was made. */
 export function buildView(staging: string, projectDir: string, limits: ImportLimits,
   /** Test seam: runs on the built database before the recheck. */
-  _beforeRecheck?: (db: import('better-sqlite3').Database) => void): BuiltView {
+  _beforeRecheck?: (db: import('better-sqlite3').Database) => void,
+  onRecheck?: () => void): BuiltView {
   checkManifest(staging, limits)
   checkEventBytes(staging, limits)
   if (fs.existsSync(path.join(projectDir, 'timeline.db'))) throw new Error('buildView: the view already has a database')
@@ -207,6 +208,7 @@ export function buildView(staging: string, projectDir: string, limits: ImportLim
       throw e
     }
     _beforeRecheck?.(db)
+    onRecheck?.()
     recheck(staging, lines)
     writeArchiveMarker(projectDir, 'bundle-view')
     return { verdict, lines, inexact }

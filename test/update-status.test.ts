@@ -216,7 +216,9 @@ describe('the quit that an update ends with', () => {
     const stop = index.slice(index.indexOf('function stopProject'))
     expect(stop.indexOf('clean(detachTerminalRecordings)')).toBeGreaterThan(-1)
     expect(stop.indexOf('clean(detachTerminalRecordings)')).toBeLessThan(stop.indexOf('clean(closeDB)'))
-    const willQuit = index.slice(index.indexOf("app.on('will-quit'"))
+    // The top-level handler, at the start of a line: an indented one inside
+    // whenReady (the bundle importer's shutdown) is not the quit's own.
+    const willQuit = index.slice(index.search(/^app\.on\('will-quit'/m))
     expect(willQuit.slice(0, 400)).toContain('stopProject()')
   })
 

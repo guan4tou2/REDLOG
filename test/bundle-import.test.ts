@@ -254,6 +254,29 @@ describeDB('the verify and build stages refuse (B1)', () => {
     expect(r.detail).toContain('duplicate event identity')
   })
 
+  it('a malformed logged line: verify-failed, and the problem quotes none of the line', () => {
+    const dir = copyBundle(bundle)
+    const abs = path.join(dir, 'events_logged.jsonl')
+    fs.appendFileSync(abs, '{"id":"x","note":"SECRET-FROM-BUNDLE" oops}\n')
+    // The manifest digest no longer matches either; the problem text is what is checked.
+    const r = refusal(() => importOf(dir))
+    expect(r.reason).toBe('verify-failed')
+    expect(r.detail).not.toContain('SECRET-FROM-BUNDLE')
+  })
+
+  it('a refusal from the build on a logged line keeps its own reason', () => {
+    const dir = copyBundle(bundle)
+    const abs = path.join(dir, 'events_logged.jsonl')
+    const lines = fs.readFileSync(abs, 'utf8').split('\n')
+    const n = lines.findIndex((l) => l.length > 0)
+    expect(n, 'the corpus export has a logged row').toBeGreaterThanOrEqual(0)
+    lines[n] = JSON.stringify(JSON.parse(lines[n]), null, 1).replace(/\n/g, '')
+    fs.writeFileSync(abs, lines.join('\n'))
+    const r = refusal(() => importOf(dir))
+    expect([r.stage, r.reason]).toEqual(['build', 'not-canonical'])
+    expect(r.detail).toContain(`events_logged.jsonl line ${n + 1}`)
+  })
+
   it('a key written twice in a line: verify-failed', () => {
     const dir = copyBundle(bundle)
     const n = lineOf(dir, 'events.jsonl', (row) => row.id === markerId)
@@ -397,15 +420,27 @@ describeDB('the view and its files (R1, B3, gap 6)', () => {
     expect(resolveViewFile(view.dir, kinds.sha256)).toBeNull()
   })
 
-  it('a startup sweep deletes unfinished views and keeps finished ones', () => {
+  it('a startup sweep deletes unfinished views, keeps finished ones, and touches nothing not named as a view', () => {
     const sweepRoot = path.join(root, 'sweep')
     const done = importBundleFolder(bundle, sweepRoot, { projectsRoot: projects })
-    fs.mkdirSync(path.join(sweepRoot, 'crashed', 'staging'), { recursive: true })
-    fs.mkdirSync(path.join(sweepRoot, 'half'))
-    fs.writeFileSync(path.join(sweepRoot, 'half', VIEW_COMPLETE), '{}')
-    fs.mkdirSync(path.join(sweepRoot, 'half', 'staging'))
-    expect(sweepUnfinishedViews(sweepRoot).sort()).toEqual(['crashed', 'half'])
-    expect(fs.readdirSync(sweepRoot)).toEqual([done.id])
+    const crashed = crypto.randomUUID(), half = crypto.randomUUID()
+    fs.mkdirSync(path.join(sweepRoot, crashed, 'staging'), { recursive: true })
+    fs.mkdirSync(path.join(sweepRoot, half))
+    fs.writeFileSync(path.join(sweepRoot, half, VIEW_COMPLETE), '{}')
+    fs.mkdirSync(path.join(sweepRoot, half, 'staging'))
+    // Not a view's name: left alone, complete or not.
+    fs.mkdirSync(path.join(sweepRoot, 'notes', 'staging'), { recursive: true })
+    const upper = crypto.randomUUID().toUpperCase()
+    fs.mkdirSync(path.join(sweepRoot, upper), { recursive: true })
+    expect(sweepUnfinishedViews(sweepRoot).sort()).toEqual([crashed, half].sort())
+    expect(fs.readdirSync(sweepRoot).sort()).toEqual([done.id, upper, 'notes'].sort())
+  })
+
+  it('takes the id the caller chose, and refuses one that is not a UUID', () => {
+    const id = crypto.randomUUID()
+    expect(importBundleFolder(bundle, path.join(root, 'chosen'), { projectsRoot: projects, id }).id).toBe(id)
+    expect(() => importBundleFolder(bundle, path.join(root, 'chosen'), { projectsRoot: projects, id: '../escape' })).toThrow(/not a UUID/)
+    expect(fs.readdirSync(path.join(root, 'chosen'))).toEqual([id])
   })
 })
 

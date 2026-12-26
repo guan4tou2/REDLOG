@@ -64,6 +64,10 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'artifacts:addDropped': deny,
   'artifacts:reveal': deny,
 
+  // --- bundle views (C3.2(a)): importing writes the app's views folder ---
+  'bundleView:cancel': deny,
+  'bundleView:pickAndImport': deny,
+
   // --- capture browser and proxy ---
   'browser:detect': allow,
   'browser:launch': deny,

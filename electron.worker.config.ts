@@ -16,6 +16,7 @@ export default defineConfig({
       emptyOutDir: false,
       rollupOptions: {
         input: {
+          'bundle-import-worker': resolve('src/main/services/bundle-import-worker.ts'),
           'export-worker': resolve('src/main/services/export-worker.ts'),
           'integrity-worker': resolve('src/main/services/integrity-worker.ts'),
           'query-worker': resolve('src/main/services/query-worker.ts')

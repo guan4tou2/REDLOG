@@ -59,7 +59,8 @@ export interface ExportRequest {
   /** Attachments the operator left out, by bundle-relative path (#222). */
   excludeAttachments?: string[]
   includeAttachments?: string[]
-  /** Markdown only, and required there: the transcript reading to write (C3.3a). */
+  /** Markdown of a session only, and required there: the transcript reading
+   *  to write (C3.3a). The other Markdown subsets have no reading. */
   transcriptMode?: SessionMarkdownMode
 }
 
@@ -486,7 +487,7 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     if (typeof subset.projectId !== 'string' || !subset.projectId || !Array.isArray(subset.eventIds)) throw new Error('Invalid picked export')
     const ids = [...new Set(subset.eventIds)]
     if (ids.length === 0 || ids.length > PICKED_EXPORT_LIMIT || !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)) throw new Error('Invalid picked export')
-    if (!['json','ndjson','bundle'].includes(request.format)) throw new Error('Unsupported picked export format')
+    if (!['json','ndjson','bundle','markdown'].includes(request.format)) throw new Error('Unsupported picked export format')
     subset.eventIds = Object.freeze(ids.sort())
   }
   if (subset.kind === 'activity' || subset.kind === 'session') {
@@ -526,10 +527,11 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     }
     Object.freeze(subset.filter)
   }
-  // Markdown is one AI session in one reading, or the cleanup list, which has
-  // no reading. Only a session has a reading.
+  // Markdown is one AI session in one reading; or, with no reading, the
+  // cleanup list, the events picked by hand, or a selection of events (the
+  // report page, UI v2 C3.4). Only a session has a reading.
   if (request.format === 'markdown' && !(subset.kind === 'session' ? isSessionMarkdownMode(request.transcriptMode)
-    : subset.kind === 'cleanup' && request.transcriptMode === undefined)) throw new Error('Invalid Markdown export')
+    : (subset.kind === 'cleanup' || subset.kind === 'picked' || subset.kind === 'selection') && request.transcriptMode === undefined)) throw new Error('Invalid Markdown export')
   if (request.format !== 'markdown' && request.transcriptMode !== undefined) throw new Error('Invalid export reading')
   if (subset.kind === 'time-range' && (!Number.isFinite(subset.since) || !Number.isFinite(subset.before) || subset.since >= subset.before)) {
     throw new Error('Invalid export time range')

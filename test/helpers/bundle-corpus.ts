@@ -18,7 +18,7 @@ import { DELIVERED_TARGET } from './delivered-fixtures'
 const ENG = 'eng-import'
 
 /** A project exported as a real v5 bundle: a withheld row (a stub), a masked
- *  bearer value (a redaction row), the seal, and two values accepted on
+ *  bearer value (a redaction row), the seal, a logged-tier DNS row, and two values accepted on
  *  purpose and flagged (an integer beyond 2^53, a lone surrogate). Closes the
  *  project's database before it returns. */
 export function exportRealBundle(root: string): { bundle: string; project: string; markerId: string } {
@@ -37,6 +37,8 @@ export function exportRealBundle(root: string): { bundle: string; project: strin
   ins('shell', { subtype: 'command_end', command: 'ping -c1 198.51.100.7', exit_code: 0, stdout: '1 packet' }, '198.51.100.7')
   // B1: kept as the writer wrote them, and flagged.
   ins('marker', { subtype: 'marker', title: 'odd values', big: 2 ** 60 + 1, text: 'half \ud800 pair' })
+  // The logged tier: a DNS lookup, so events_logged.jsonl has a row.
+  ins('dns', { subtype: 'dns_query', qname: DELIVERED_TARGET, qtype: 'A' })
   // B1, kind: a chain row claiming to be the seal is a row.
   const marker = ins('marker', { subtype: 'seal', title: 'claims to be the seal' })
   const meta = { id: ENG, name: 'import', path: project, createdAt: 1, lastOpened: 1 }
