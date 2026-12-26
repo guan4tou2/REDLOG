@@ -242,7 +242,7 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('httpBody:read', ref) as Promise<string | null>
   },
   marker: {
-    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => ipcRenderer.invoke('marker:create', data),
+    create: (data: { title: string; notes?: string; category?: 'cleanup'; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => ipcRenderer.invoke('marker:create', data),
     amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       ipcRenderer.invoke('marker:amend', markerId, changes),
     amendments: (ids: string[]) => ipcRenderer.invoke('marker:amendments', ids) as Promise<RedLogEvent[]>,

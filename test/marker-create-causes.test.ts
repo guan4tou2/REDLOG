@@ -1,5 +1,6 @@
 // #225: a mark that cites a step carries the step's events and target. The
-// cited events are not touched. A new mark carries no severity and no category.
+// cited events are not touched. A new mark carries no severity, and a category
+// only when the operator chose the cleanup type (Spec 081).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
@@ -50,9 +51,12 @@ describe('marker:create with causes', () => {
     expect(marker.data._causes).toBeUndefined()
   })
 
-  it('writes a row with neither severity nor category, and ignores both when a caller sends them', () => {
+  it('writes a row with neither severity nor category, and ignores a severity a caller sends', () => {
     const create = handlers.get('marker:create')!
-    for (const input of [{ title: 'plain' }, { title: 'sent', severity: 'critical', category: 'key_step' }]) {
+    // A category other than Spec 081's one value is refused, not dropped
+    // (test/cleanup-marker.test.ts).
+    expect(() => create({}, { title: 'sent', category: 'key_step' })).toThrow('invalid-category')
+    for (const input of [{ title: 'plain' }, { title: 'sent', severity: 'critical' }]) {
       const marker = create({}, input) as { id: string; data: Record<string, unknown> }
       const stored = queryEventById(marker.id)!.data
       expect(Object.keys(marker.data)).not.toContain('severity')

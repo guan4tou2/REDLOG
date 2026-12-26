@@ -670,6 +670,7 @@
   "export.preview.scopeNone": "未設定",
   "export.preview.subset": "選取範圍",
   "export.preview.subsetAll": "整份已核准快照",
+  "export.preview.subsetCleanup": "事後清理待辦",
   "export.preview.subsetTarget": "目標：{{target}}",
   "export.preview.total": "事件總數",
   "export.preview.truncatedOutputs": "擷取時被截斷的輸出",

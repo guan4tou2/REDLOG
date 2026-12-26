@@ -670,6 +670,7 @@
   "export.preview.scopeNone": "not set",
   "export.preview.subset": "Selection",
   "export.preview.subsetAll": "Entire approved snapshot",
+  "export.preview.subsetCleanup": "Cleanup to-dos",
   "export.preview.subsetTarget": "target: {{target}}",
   "export.preview.total": "Total events",
   "export.preview.truncatedOutputs": "Outputs cut short at capture",
