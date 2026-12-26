@@ -13,6 +13,7 @@ const DIRTY = {
   hookDir: '~/.redlog',
   causeScripts: null,
   causeBridgeUnreadable: [] as string[],
+  causeBridgeFailed: [] as Array<{ file: string; reason: string }>,
   ca: { sha1: 'AB12', untrust: 'sudo security delete-certificate -Z AB12 /Library/Keychains/System.keychain' }
 }
 const CLEAN = { ...DIRTY, hooks: [] }
@@ -47,8 +48,15 @@ describe('Changes on this machine', () => {
 
   // Security review of #354, lows 4 and 5.
   it('says where the cause bridge may still be on, and lists its scripts', async () => {
-    mount({ footprint: async () => ({ ...CLEAN, causeScripts: '~/.redlog/agent-cause', causeBridgeUnreadable: ['~/.claude/settings.json'] }) })
+    mount({ footprint: async () => ({
+      ...CLEAN, causeScripts: '~/.redlog/agent-cause', causeBridgeUnreadable: ['~/.claude/settings.json'],
+      causeBridgeFailed: [{ file: '~/cfg/settings.json', reason: 'EACCES: permission denied' }]
+    }) })
     expect((await screen.findByTestId('local-footprint-bridge-unreadable')).textContent).toContain('~/.claude/settings.json')
+    const failed = screen.getByTestId('local-footprint-bridge-failed').textContent ?? ''
+    expect(failed).toContain('~/cfg/settings.json')
+    expect(failed).toContain('EACCES: permission denied')
+    expect(failed).not.toContain('JSON')
     expect(screen.getByTestId('local-footprint').textContent).toContain('~/.redlog/agent-cause')
   })
 

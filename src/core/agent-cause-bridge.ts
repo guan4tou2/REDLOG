@@ -228,10 +228,19 @@ function markerFile(paths: BridgePaths): string {
 
 /** Every settings file the bridge may be in: the recorded one, the one
  *  CLAUDE_CONFIG_DIR names now, and the home default. */
+/** The recorded settings file, if the record names one: an absolute path to
+ *  a file called settings.json. Anything else in the record is ignored, so it
+ *  can never point removal at another file. */
+function recordedSettings(paths: BridgePaths): string | null {
+  let text: string
+  try { text = fs.readFileSync(markerFile(paths), 'utf-8').trim() } catch { return null }
+  return path.isAbsolute(text) && path.basename(text) === 'settings.json' ? text : null
+}
+
 function settingsCandidates(paths: BridgePaths): string[] {
   const out: string[] = []
-  const add = (p: string | undefined): void => { if (p && path.isAbsolute(p) && !out.includes(p)) out.push(p) }
-  try { add(fs.readFileSync(markerFile(paths), 'utf-8').trim()) } catch { /* never written, or removed */ }
+  const add = (p: string | null | undefined): void => { if (p && path.isAbsolute(p) && !out.includes(p)) out.push(p) }
+  add(recordedSettings(paths))
   add(paths.settingsPath)
   add(paths.homeSettingsPath)
   return out
@@ -293,15 +302,32 @@ export const CAUSE_BRIDGE_ID = 'agent-cause-bridge'
 /** What the bridge has left on this machine: the settings files that hold
  *  its entries, the ones that may (see mayHold), and the directory of its
  *  scripts. */
-export interface CauseBridgeFootprint { files: string[]; unreadable: string[]; scripts: string | null }
+export interface CauseBridgeFootprint {
+  files: string[]
+  /** Not JSON: left as it was. */
+  unreadable: string[]
+  /** RedLog could not read or write it (permission denied, or it kept
+   *  changing while RedLog wrote it), with the reason. */
+  failed: CauseBridgeFailure[]
+  scripts: string | null
+}
+
+export interface CauseBridgeFailure { file: string; reason: string }
+
+function isNotJson(e: unknown): boolean {
+  return e instanceof SyntaxError || (e instanceof Error && e.message.endsWith('is not a JSON object'))
+}
+
+function reasonOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
 
 /** Whether a settings file RedLog cannot read may hold the bridge: it is the
  *  file the record names, or, with no record (the bridge was turned on before
  *  RedLog kept one), the scripts are installed and it is one the bridge may
  *  be in. A file the bridge was never written to is not named. */
 function mayHold(paths: BridgePaths): (file: string) => boolean {
-  let recorded: string | null = null
-  try { recorded = fs.readFileSync(markerFile(paths), 'utf-8').trim() } catch { /* none */ }
+  const recorded = recordedSettings(paths)
   const installed = fs.existsSync(path.join(paths.installDir, CAUSE_SCRIPT))
   return (file) => recorded !== null ? file === recorded : installed
 }
@@ -309,37 +335,53 @@ function mayHold(paths: BridgePaths): (file: string) => boolean {
 export function causeBridgeFootprint(paths: BridgePaths = defaultPaths()): CauseBridgeFootprint {
   const script = path.join(paths.installDir, CAUSE_SCRIPT)
   const may = mayHold(paths)
-  const files: string[] = [], unreadable: string[] = []
+  const files: string[] = [], unreadable: string[] = [], failed: CauseBridgeFailure[] = []
   for (const file of settingsCandidates(paths)) {
     try {
       if (causeBridgeState(readSettings(file), script) !== 'off') files.push(file)
-    } catch {
-      if (may(file)) unreadable.push(file)
+    } catch (e) {
+      if (!may(file)) continue
+      if (isNotJson(e)) unreadable.push(file)
+      else failed.push({ file, reason: reasonOf(e) })
     }
   }
-  return { files, unreadable, scripts: fs.existsSync(paths.installDir) ? paths.installDir : null }
+  return { files, unreadable, failed, scripts: fs.existsSync(paths.installDir) ? paths.installDir : null }
 }
 
 /** Restore and the uninstaller's `--remove-hooks` run: take the bridge's
  *  entries out of every settings file it may be in, as turning it off does,
  *  and only those (an entry is RedLog's when its command is exactly one this
  *  module writes). A file that is not JSON is left as it was and returned in
- *  `unreadable`: the bridge may still be on there. The record of where the
- *  bridge was written goes once no file holds it; the scripts stay, as they
+ *  `unreadable`; one RedLog could not read or write goes in `failed`, with
+ *  the reason. The bridge may still be on in either. The record of where the
+ *  bridge was written goes once every file is dealt with; the scripts stay, as they
  *  do when it is turned off (the uninstaller removes them, uninstall-cleanup). */
-export function removeCauseBridgeHooks(paths: BridgePaths = defaultPaths()): { removed: string[]; unreadable: string[] } {
+export interface CauseBridgeRemoval { removed: string[]; unreadable: string[]; failed: CauseBridgeFailure[] }
+
+export function removeCauseBridgeHooks(paths: BridgePaths = defaultPaths()): CauseBridgeRemoval {
   const script = path.join(paths.installDir, CAUSE_SCRIPT)
   const may = mayHold(paths)
-  const removed: string[] = [], unreadable: string[] = []
+  const removed: string[] = [], unreadable: string[] = [], failed: CauseBridgeFailure[] = []
   for (const file of settingsCandidates(paths)) {
+    let holds: boolean
     try {
-      if (causeBridgeState(readSettings(file), script) === 'off') continue
+      holds = causeBridgeState(readSettings(file), script) !== 'off'
+    } catch (e) {
+      if (!may(file)) continue
+      if (isNotJson(e)) unreadable.push(file)
+      else failed.push({ file, reason: reasonOf(e) })
+      continue
+    }
+    if (!holds) continue
+    // The file holds the bridge, so a write that fails is always reported.
+    try {
       updateSettings(file, (settings) => withoutCauseHooks(settings, script))
       removed.push(file)
-    } catch {
-      if (may(file)) unreadable.push(file)
+    } catch (e) {
+      if (isNotJson(e)) unreadable.push(file)
+      else failed.push({ file, reason: reasonOf(e) })
     }
   }
-  if (unreadable.length === 0) fs.rmSync(markerFile(paths), { force: true })
-  return { removed, unreadable }
+  if (unreadable.length === 0 && failed.length === 0) fs.rmSync(markerFile(paths), { force: true })
+  return { removed, unreadable, failed }
 }

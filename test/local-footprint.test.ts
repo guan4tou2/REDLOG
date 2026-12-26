@@ -31,7 +31,7 @@ describe.skipIf(process.platform === 'win32')('the local footprint', () => {
   afterEach(() => { restoreEnv(); fs.rmSync(home, { recursive: true, force: true }) })
 
   it('is empty on a machine RedLog has not touched', () => {
-    expect(hooks.localFootprint()).toEqual({ hooks: [], hookDir: null, ca: null, causeScripts: null, causeBridgeUnreadable: [] })
+    expect(hooks.localFootprint()).toEqual({ hooks: [], hookDir: null, ca: null, causeScripts: null, causeBridgeUnreadable: [], causeBridgeFailed: [] })
   })
 
   it('names each file that carries a hook line, and the hook copies', () => {

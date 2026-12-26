@@ -58,7 +58,7 @@ describe('removing every enrolled hook on uninstall', () => {
     expect(hooks.installHook('shell-powershell').success).toBe(true)
     expect(fs.readFileSync(wps, 'utf8')).toContain('.redlog\\shell-hook.ps1')
 
-    expect(hooks.removeInstalledHooks()).toEqual(['shell-powershell'])
+    expect(hooks.removeInstalledHooks().removed).toEqual(['shell-powershell'])
 
     const after = fs.readFileSync(wps, 'utf8')
     expect(after).toContain('Set-Alias ll Get-ChildItem')
@@ -70,7 +70,7 @@ describe('removing every enrolled hook on uninstall', () => {
     expect(hooks.installHook('shell-powershell').success).toBe(true)
     expect(fs.existsSync(profiles().wps)).toBe(true)
 
-    expect(hooks.removeInstalledHooks()).toEqual(['shell-powershell'])
+    expect(hooks.removeInstalledHooks().removed).toEqual(['shell-powershell'])
     expect(fs.existsSync(profiles().wps)).toBe(false)
   })
 
@@ -84,7 +84,7 @@ describe('removing every enrolled hook on uninstall', () => {
     expect(hooks.installHook('shell-powershell').success).toBe(true)
     fs.rmSync(path.join(home, '.redlog'), { recursive: true, force: true })
 
-    expect(hooks.removeInstalledHooks()).toEqual(['shell-powershell'])
+    expect(hooks.removeInstalledHooks().removed).toEqual(['shell-powershell'])
     expect(fs.readFileSync(wps, 'utf8')).not.toContain('shell-hook.ps1')
   })
 
@@ -94,7 +94,7 @@ describe('removing every enrolled hook on uninstall', () => {
     fs.writeFileSync(wps, 'Set-Alias ll Get-ChildItem\r\n')
     const before = fs.statSync(wps).mtimeMs
 
-    expect(hooks.removeInstalledHooks()).toEqual([])
+    expect(hooks.removeInstalledHooks().removed).toEqual([])
     expect(fs.readFileSync(wps, 'utf8')).toBe('Set-Alias ll Get-ChildItem\r\n')
     expect(fs.statSync(wps).mtimeMs).toBe(before)
   })
@@ -110,7 +110,7 @@ describe('removing every enrolled hook on uninstall', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify(bridge.withCauseHooks(own, script), null, 2))
 
-    expect(hooks.removeInstalledHooks()).toEqual(['agent-cause-bridge'])
+    expect(hooks.removeInstalledHooks().removed).toEqual(['agent-cause-bridge'])
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(own)
   })
 })

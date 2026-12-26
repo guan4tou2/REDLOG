@@ -172,7 +172,7 @@ describe('turning it on and off', () => {
     const other = path.join(dir, 'config-dir', 'settings.json')
     const script = path.join(paths.installDir, 'redlog-agent-cause.sh')
     setCauseBridge(true, { ...paths, settingsPath: other })
-    expect(removeCauseBridgeHooks(paths)).toEqual({ removed: [other], unreadable: [] })
+    expect(removeCauseBridgeHooks(paths)).toEqual({ removed: [other], unreadable: [], failed: [] })
     expect(causeBridgeState(JSON.parse(fs.readFileSync(other, 'utf-8')), script)).toBe('off')
   })
 
@@ -180,7 +180,7 @@ describe('turning it on and off', () => {
     const home = path.join(dir, 'home', '.claude', 'settings.json')
     setCauseBridge(true, { ...paths, settingsPath: home })
     fs.rmSync(path.join(paths.installDir, 'settings-path'))
-    expect(removeCauseBridgeHooks({ ...paths, homeSettingsPath: home })).toEqual({ removed: [home], unreadable: [] })
+    expect(removeCauseBridgeHooks({ ...paths, homeSettingsPath: home })).toEqual({ removed: [home], unreadable: [], failed: [] })
   })
 
   // Low 4: a settings file that is not JSON is left as it was, and the caller
@@ -188,7 +188,7 @@ describe('turning it on and off', () => {
   it('says where the bridge may still be on when its settings file is not JSON', () => {
     setCauseBridge(true, paths)
     fs.writeFileSync(paths.settingsPath, '{ broken')
-    expect(removeCauseBridgeHooks(paths)).toEqual({ removed: [], unreadable: [paths.settingsPath] })
+    expect(removeCauseBridgeHooks(paths)).toEqual({ removed: [], unreadable: [paths.settingsPath], failed: [] })
     expect(fs.readFileSync(paths.settingsPath, 'utf-8')).toBe('{ broken')
     expect(causeBridgeFootprint(paths)).toMatchObject({ files: [], unreadable: [paths.settingsPath] })
   })
@@ -200,11 +200,45 @@ describe('turning it on and off', () => {
     const withHome = { ...paths, homeSettingsPath: home }
     setCauseBridge(true, paths)
     expect(causeBridgeFootprint(withHome)).toMatchObject({ files: [paths.settingsPath], unreadable: [] })
-    expect(removeCauseBridgeHooks(withHome)).toEqual({ removed: [paths.settingsPath], unreadable: [] })
+    expect(removeCauseBridgeHooks(withHome)).toEqual({ removed: [paths.settingsPath], unreadable: [], failed: [] })
     // Turned on before RedLog kept a record: any file it may be in is named.
     setCauseBridge(true, paths)
     fs.rmSync(path.join(paths.installDir, 'settings-path'))
     expect(causeBridgeFootprint(withHome).unreadable).toEqual([home])
+  })
+
+  // Re-review of #354, fix 2: a write that fails is its own reason, not "not
+  // JSON", and the record stays so a later Restore finds the file.
+  it('reports a settings file it could not write apart from one that is not JSON', () => {
+    setCauseBridge(true, paths)
+    const rename = fs.renameSync
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(to)) === 'settings.json') throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+      rename(from, to)
+    })
+    let result
+    try { result = removeCauseBridgeHooks(paths) } finally { spy.mockRestore() }
+    expect(result).toEqual({ removed: [], unreadable: [], failed: [{ file: paths.settingsPath, reason: 'EACCES: permission denied' }] })
+    expect(fs.existsSync(path.join(paths.installDir, 'settings-path'))).toBe(true)
+  })
+
+  // Re-review of #354, fix 3: the record is trusted only as an absolute path
+  // to a file called settings.json.
+  it('ignores a record that names anything but an absolute settings.json', () => {
+    const script = path.join(paths.installDir, 'redlog-agent-cause.sh')
+    setCauseBridge(true, paths)
+    setCauseBridge(false, paths)
+    const decoy = path.join(dir, 'elsewhere', 'other.json')
+    fs.mkdirSync(path.dirname(decoy), { recursive: true })
+    const held = JSON.stringify(withCauseHooks(OPERATOR, script))
+    fs.writeFileSync(decoy, held)
+    const marker = path.join(paths.installDir, 'settings-path')
+    for (const text of [decoy, 'claude/settings.json', path.join(dir, 'settings.json.bak')]) {
+      fs.writeFileSync(marker, `${text}\n`)
+      expect(causeBridgeFootprint(paths).files).toEqual([])
+      expect(removeCauseBridgeHooks(paths).removed).toEqual([])
+    }
+    expect(fs.readFileSync(decoy, 'utf-8')).toBe(held)
   })
 
   it('is not offered on Windows', () => {
