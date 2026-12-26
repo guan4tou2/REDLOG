@@ -227,10 +227,11 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'aws-table-box-drawing', input: `│ AccessKeyId │ ${nm('Secret', 'AccessKey')} │\n├────┼────┤\n│ AKIDEXAMPLE01 │ ${ASK} │`, expected: `│ AccessKeyId │ ${nm('Secret', 'AccessKey')} │\n├────┼────┤\n│ AKIDEXAMPLE01 │ [REDACTED:named] │`, secrets: [ASK] },
   // Quotes in a plain-text table are cell text, not row ends.
   { id: 'aws-table-quoted-note-before', input: `| Note | ${nm('Secret', 'AccessKey')} |\n| say "hi" | ${ASK} |`, expected: `| Note | ${nm('Secret', 'AccessKey')} |\n| say "hi" | [REDACTED:named] |`, secrets: [ASK] },
-  { id: 'aws-table-quoted-note-after', input: `| ${nm('Secret', 'AccessKey')} | Note |\n| ${ASK} | say "hi" |`, expected: `| ${nm('Secret', 'AccessKey')} | Note |\n| [REDACTED:named] | say "hi" |`, secrets: [ASK] },
+  { id: 'aws-table-quoted-note-after', input: `| ${nm('Secret', 'AccessKey')} | Note |\n| ${ASK} | say "hi" |`, expected: `| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |\n| [REDACTED:named] | say "hi" |`, secrets: [ASK] },
   { id: 'aws-table-quoted-header', input: `| "AccessKeyId" | ${nm('Secret', 'AccessKey')} |\n| AKIDEXAMPLE01 | ${ASK} |`, expected: `| "AccessKeyId" | ${nm('Secret', 'AccessKey')} |\n| AKIDEXAMPLE01 | [REDACTED:named] |`, secrets: [ASK] },
-  // A header whose other column is not an AWS column: the value row goes.
-  { id: 'aws-table-other-second-column', input: `| ${nm('Secret', 'AccessKey')} | KeyAlias |\n| ${ASK} | deploy |`, expected: `| ${nm('Secret', 'AccessKey')} | KeyAlias |\n| [REDACTED:named] | deploy |`, secrets: [ASK] },
+  // A header whose other column is not an AWS column: the value row goes, and
+  // so does the other header word (it could be a short value: when unsure, mask).
+  { id: 'aws-table-other-second-column', input: `| ${nm('Secret', 'AccessKey')} | KeyAlias |\n| ${ASK} | deploy |`, expected: `| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |\n| [REDACTED:named] | deploy |`, secrets: [ASK] },
   // Escaped quotes around the value after `= ` in JSON text.
   { id: 'aws-ini-escaped-quoted-after-eq', input: String.raw`{"cmd":"aws_${nm('secret', '_access_key')}= \"${ASK}\""}`, expected: String.raw`{"cmd":"aws_${nm('secret', '_access_key')}= \"[REDACTED:named]\""}`, secrets: [ASK] },
   // `hash`, `id` and `sum` keys with a cleartext stay masked.
@@ -240,6 +241,26 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'aws-table-double-rule', input: `║ AccessKeyId ║ ${nm('Secret', 'AccessKey')} ║\n╠═══════╬═══════╣\n╟───────╫───────╢\n║ AKIDEXAMPLE01 ║ ${ASK} ║`, expected: `║ AccessKeyId ║ ${nm('Secret', 'AccessKey')} ║\n╠═══════╬═══════╣\n╟───────╫───────╢\n║ AKIDEXAMPLE01 ║ [REDACTED:named] ║`, secrets: [ASK] },
   // An escaped backslash and `n` in a cell (`C:\\new`) is cell text.
   { id: 'aws-table-backslash-n-cell', input: String.raw`{"o":"| Path | ${nm('Secret', 'AccessKey')} |\n| C:\\new | ${ASK} |"}`, expected: String.raw`{"o":"| Path | ${nm('Secret', 'AccessKey')} |\n| C:\\new | [REDACTED:named] |"}`, secrets: [ASK] },
+  // A file-hash label with a cleartext that is not a path: masked.
+  { id: 'pot-md5-key-cleartext', input: `{"md5":"d41d8cd98f00b204e9800998ecf8427e:${CLEAR}"}`, expected: '{"md5":"[REDACTED:hex-key]"}', secrets: [CLEAR] },
+  { id: 'pot-checksum-key-cleartext', input: `{"checksum":"d41d8cd98f00b204e9800998ecf8427e:${CLEAR}"}`, expected: '{"checksum":"[REDACTED:hex-key]"}', secrets: [CLEAR] },
+  { id: 'pot-etag-key-word', input: `{"etag":"d41d8cd98f00b204e9800998ecf8427e:gzip"}`, expected: '{"etag":"[REDACTED:hex-key]"}', secrets: ['gzip'] },
+  { id: 'pot-md5-tab-cleartext', input: `md5\td41d8cd98f00b204e9800998ecf8427e:${CLEAR}`, expected: 'md5\t[REDACTED:hex-key]', secrets: [CLEAR] },
+  { id: 'pot-user-md5-tab-cleartext', input: `user_md5\td41d8cd98f00b204e9800998ecf8427e:${CLEAR}`, expected: 'user_md5\t[REDACTED:hex-key]', secrets: [CLEAR] },
+  { id: 'pot-md5-escaped-tab-cleartext', input: `{"o":"md5\\td41d8cd98f00b204e9800998ecf8427e:${CLEAR}"}`, expected: '{"o":"md5\\t[REDACTED:hex-key]"}', secrets: [CLEAR] },
+  // A cleartext that starts like a path but is one segment, or a drive and one segment.
+  { id: 'pot-hash-key-slash-word', input: `{"hash":"d41d8cd98f00b204e9800998ecf8427e:/Zq7pw"}`, expected: '{"hash":"[REDACTED:hex-key]"}', secrets: ['/Zq7pw'] },
+  { id: 'pot-id-key-dot-slash', input: `{"id":"d41d8cd98f00b204e9800998ecf8427e:./x"}`, expected: '{"id":"[REDACTED:hex-key]"}', secrets: ['./x'] },
+  { id: 'pot-sum-key-drive', input: `{"sum":"d41d8cd98f00b204e9800998ecf8427e:C:/pw"}`, expected: '{"sum":"[REDACTED:hex-key]"}', secrets: ['C:/pw'] },
+  // A known secret column with any value: short, with blanks, in JSON.
+  { id: 'aws-table-short-value', input: `| ${nm('Secret', 'AccessKey')} | Zq7shortval0001 |`, expected: `| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |`, secrets: ['Zq7shortval0001'] },
+  { id: 'aws-table-value-with-blanks', input: `| ${nm('Secret', 'AccessKey')} | Zq7 short val |`, expected: `| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |`, secrets: ['Zq7 short val'] },
+  { id: 'aws-table-json-session-short', input: `{"o":"| ${nm('Session', 'Token')} | TKshortval |"}`, expected: `{"o":"| ${nm('Session', 'Token')} | [REDACTED:named] |"}`, secrets: ['TKshortval'] },
+  // A blank row between the header and the values.
+  { id: 'aws-table-blank-row', input: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\n| AKIDEXAMPLE01 | ${ASK} |`, expected: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\n| AKIDEXAMPLE01 | [REDACTED:named] |`, secrets: [ASK] },
+  // A doc table: the description of a secret column goes (when unsure, mask),
+  // and the next row's key name stays.
+  { id: 'aws-doc-table', input: `| Column | Description |\n|---|---|\n| ${nm('Secret', 'AccessKey')} | The secret half of the key pair |\n| Status | Active or Inactive |`, expected: `| Column | Description |\n|---|---|\n| ${nm('Secret', 'AccessKey')} | [REDACTED:named] |\n| Status | Active or Inactive |`, secrets: ['The secret half'] },
   // A quoted value after `= `.
   { id: 'aws-ini-quoted-after-eq', input: `aws_${nm('secret', '_access_key')}= "${ASK}"`, expected: `aws_${nm('secret', '_access_key')}= "[REDACTED:named]"`, secrets: [ASK] },
   { id: 'aws-cli-table-vertical', input: `|  ${nm('Secret', 'AccessKey')} |  ${ASK} |\n|  Status          |  Active |`, expected: `|  ${nm('Secret', 'AccessKey')} |  [REDACTED:named] |\n|  Status          |  Active |`, secrets: [ASK] },
@@ -290,11 +311,11 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   { id: 'aws-table-other-columns', input: awsTable('example-description').replace(nm('Secret', 'AccessKey'), 'Description    ') },
   // A file-hash label as a JSON key: `<hash>:<path>` there is a listing.
   { id: 'md5-json-key', input: '{"md5":"d41d8cd98f00b204e9800998ecf8427e:/etc/passwd"}' },
-  { id: 'etag-json-key', input: '{"etag":"0cc175b9c0f1b6a831c399e269772661:gzip"}' },
-  // A two-column doc table: the description is prose, not a value.
-  { id: 'aws-doc-table', input: `| Column | Description |\n|---|---|\n| ${nm('Secret', 'AccessKey')} | The secret half of the key pair |` },
   // A paragraph after a blank line is not the value row.
   { id: 'aws-table-then-paragraph', input: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\nRotate the key every ninety days.` },
+  // File-hash listings with real paths stay.
+  { id: 'md5-json-key-dot-path', input: `{"md5":"d41d8cd98f00b204e9800998ecf8427e:./src/app.js"}` },
+  { id: 'sha1-json-key-windows-path', input: `{"sha1":"d41d8cd98f00b204e9800998ecf8427e:C:/Windows/System32/x.dll"}` },
   // A hash label before a tab: a listing.
   { id: 'md5-tab-listing', input: 'md5\td41d8cd98f00b204e9800998ecf8427e:/etc/passwd' },
   // An escaped backslash and `t` is not an escaped tab: `t<hex>` is one word.

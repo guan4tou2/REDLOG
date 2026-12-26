@@ -95,6 +95,9 @@ const INPUTS: Array<[string, string]> = [
   ['a hash label, a tab, 32 hex and a path', `md5\t${HEX32}:/`],
   ['backslash runs and n in a table row', '| SecretAccessKey | \\\\\\\\n'],
   ['an AWS name, = and an escaped quote', 'aws_session_token= \\"'],
+  ['a hash key, 32 hex and path segments', `{"md5":"${HEX32}:./a/`],
+  ['a hash key, 32 hex and slashes', `{"md5":"${HEX32}:////`],
+  ['an AWS key row and blank rows', '| AccessKeyId | x |\n\n'],
   ['a broken percent run', '%e6%'],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
@@ -171,6 +174,31 @@ describe('an AWS CLI table is read once per row', () => {
     it(`1 MiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
       const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
       const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
+      const t0 = performance.now()
+      redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+      const ms = performance.now() - t0
+      expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+    }, 120_000)
+  }
+})
+
+// One table cell that is a long backslash run, after or before the column
+// name: a cell's quotes are stripped by hand, so a run is read once (a regex
+// with an unanchored `\\*"$` read it once per position). The same for a rule
+// row of a long run of blanks and box characters, and for the 64-character
+// window the JSON-key and tab-label checks read.
+describe('one huge cell is read once', () => {
+  const N = 1024 * 1024
+  for (const [name, text] of [
+    ['a column name and a backslash run', `| SecretAccessKey ${'\\'.repeat(N)}`],
+    ['a backslash run and a column name', `| ${'\\'.repeat(N)} SecretAccessKey |`],
+    ['a column name, a backslash run and a quote', `| SecretAccessKey ${'\\'.repeat(N)}x`],
+    ['a header and a rule row of blanks and bars', `| SecretAccessKey | x |\n${' ─'.repeat(N / 2)}x`],
+    ['a JSON key with a backslash run before 32 hex', `{"md5${'\\'.repeat(N)}":"${HEX32}:a`],
+    ['tabs and escaped tabs before 32 hex', `md5${'\t\\t'.repeat(N / 3)}${HEX32}:a`]
+  ] as const) {
+    it(`1 MiB: ${name} finishes within ${BOUND_MS / 1000} s`, () => {
+      const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
       const t0 = performance.now()
       redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
       const ms = performance.now() - t0
