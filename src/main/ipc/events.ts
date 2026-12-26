@@ -1,4 +1,4 @@
-import { querySourceSessions, type SourceSessionRequest } from '../../core/source-sessions'
+import type { SourceSessionRequest } from '../../core/source-sessions'
 import { prepareEventContent, describeEventContent, readEventContent, findEventContent, createContentAnchor, resolveContentAnchor, readContentForClipboard, previewSavedScan } from '../../core/evidence-content'
 import { commandsNamingArtifact } from '../../core/scan-output-flags'
 import type { ScanArtifactPreview } from '../../core/scan-preview'
@@ -9,13 +9,13 @@ import type { ContentReadRequest, ContentFindRequest } from '../../core/content-
 import type { ActivityRequest, ActivityMembersRequest } from '../../core/activity-contract'
 import { writeAnswerMarks } from '../../core/delivery/marks'
 import type { IpcMain } from 'electron'
-import type { ActivityReadKind, IpcContext } from './types'
+import type { WorkerReadKind, IpcContext } from './types'
 import { handle, projectGate, type ProjectCall } from './handle'
 import { PROJECT_CHANGED } from '../../core/ipc-outcome'
 import type { QueryParams } from '../services/query-protocol'
 import {
   queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
-  executeEventQuery, fetchToolCounterparts, fetchToolCauseEvidence, fetchToolTargets, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
+  fetchToolCounterparts, fetchToolCauseEvidence, fetchToolTargets, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
   countEvents, spanEvents, matchEventIds, type EventCountRequest, type EventMatchRequest,
   getEventCount, getLootCount, lootCountIsPartial, distinctAgentTypes,
   queryScreenshotPage,
@@ -78,10 +78,14 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // query was read without a round trip and a parse failure never becomes a
   // query. Scope is still attached here: a renderer-supplied predicate narrows,
   // it never widens past the active project's scope snapshot.
-  ipcMain.handle('events:runQuery', (_e, req: EventQueryRequest) => {
+  // The search runs in the query worker (#19): the first text search held
+  // the main thread for 216 ms at 200k rows. A failed read rejects, and so
+  // does one whose project closed meanwhile (`project-changed`).
+  ipcMain.handle('events:runQuery', async (_e, req: EventQueryRequest) => {
     if(!ctx.getActiveProject())return {items:[],hasMore:false,nextCursor:null}
-    const result=executeEventQuery({...req,filter:withActiveScope(req.filter??{})})
-    if(result.bodyCoverage)result.bodyCoverage.projectId=ctx.getCurrentEngagementId()
+    const projectId=ctx.getCurrentEngagementId()
+    const result=await ctx.readQuery('eventQuery',{...req,filter:withActiveScope(req.filter??{})})
+    if(result.bodyCoverage)result.bodyCoverage.projectId=projectId
     return result
   })
   ipcMain.handle('events:bodyIndexStatus', () =>
@@ -95,24 +99,25 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   const owned = { needsProject: true, gate, claimedProject: claimed } as const
   const activityRequest = <T extends ActivityRequest>(req: T): T => ({ ...req, filter: withActiveScope(req.filter ?? {}) })
   const contentAllowed = (projectId: unknown): boolean => Boolean(ctx.getActiveProject() && typeof projectId === 'string' && projectId === ctx.getCurrentEngagementId())
-  handle(ipcMain, 'events:sourceSessions', owned, (_call, req: SourceSessionRequest) => querySourceSessions(req))
   // The Activity reads run in the query worker (Spec 074 T031): building and
-  // catching up the projection took 13 s on the main thread at 200k rows. A
-  // read that fails there rejects, and the renderer shows a failed read; a
-  // project that changed meanwhile answers PROJECT_CHANGED as before.
-  const activityRead = <K extends ActivityReadKind>(call: ProjectCall, kind: K, params: QueryParams[K]) =>
-    ctx.readActivity(kind, params).catch((error: unknown) => {
+  // catching up the projection took 13 s on the main thread at 200k rows. So
+  // does the source Session catalogue (#19). A read that fails there rejects,
+  // and the renderer shows a failed read; a project that changed meanwhile
+  // answers PROJECT_CHANGED as before.
+  const workerRead = <K extends WorkerReadKind>(call: ProjectCall, kind: K, params: QueryParams[K]) =>
+    ctx.readQuery(kind, params).catch((error: unknown) => {
       if (!call.isCurrent()) return PROJECT_CHANGED
       throw error
     })
-  handle(ipcMain, 'events:activityPage', owned, (call, req: ActivityRequest) => activityRead(call, 'activityPage', activityRequest(req)))
-  handle(ipcMain, 'events:activityMembers', owned, (call, req: ActivityMembersRequest) => activityRead(call, 'activityMembers', activityRequest(req)))
+  handle(ipcMain, 'events:sourceSessions', owned, (call, req: SourceSessionRequest) => workerRead(call, 'sourceSessions', req))
+  handle(ipcMain, 'events:activityPage', owned, (call, req: ActivityRequest) => workerRead(call, 'activityPage', activityRequest(req)))
+  handle(ipcMain, 'events:activityMembers', owned, (call, req: ActivityMembersRequest) => workerRead(call, 'activityMembers', activityRequest(req)))
 
   handle(ipcMain, 'events:excludeActivityMatches', owned, async (call, req: ActivityRequest, matchKey: unknown) => {
     const operatorId = ctx.getCurrentOperatorId()
     if (!operatorId || typeof matchKey !== 'string') return false
     try {
-      const ids = await ctx.readActivity('activityMatchingIds', { request: activityRequest(req), matchKey })
+      const ids = await ctx.readQuery('activityMatchingIds', { request: activityRequest(req), matchKey })
       // The ids are the project the read was asked about; one opened since
       // then gets no marks (`handle` answers PROJECT_CHANGED).
       if (!call.isCurrent()) return false

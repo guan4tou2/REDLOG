@@ -14,7 +14,7 @@ import type { ActivityPage } from '../src/core/activity-contract'
 import { PROJECT_CHANGED } from '../src/core/ipc-outcome'
 import { seedTimelineFixture } from './helpers/timeline-query-fixture'
 import { parseQuery } from '../src/core/query/contract'
-import { directActivityRead } from './helpers/direct-activity-read'
+import { directWorkerRead } from './helpers/direct-worker-read'
 
 type Handler = (_event: unknown, ...args: unknown[]) => unknown
 
@@ -35,7 +35,7 @@ describe('Activity IPC when the project changed', () => {
       getActiveProject: () => active,
       getCurrentEngagementId: () => active?.id ?? null,
       getCurrentOperatorId: () => operator,
-      readActivity: directActivityRead
+      readQuery: directWorkerRead
     } as unknown as IpcContext
     registerEventsIpc(ipcMain as never, ctx)
     seedTimelineFixture({ total: 20, newestShell: 5 })
@@ -53,7 +53,7 @@ describe('Activity IPC when the project changed', () => {
     const parsed = parseQuery(''); if (!parsed.ok) throw new Error('fixture')
     const page = await call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, limit: 10 }) as ActivityPage
     expect(page.items.length).toBeGreaterThan(0)
-    expect(call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toHaveProperty('items')
+    expect(await call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toHaveProperty('items')
   })
 
   it('answers PROJECT_CHANGED for a request named for another project', () => {

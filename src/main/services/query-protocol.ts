@@ -1,6 +1,8 @@
 import type { TargetAggregate } from '../../core/db/event-aggregates'
 import type { ActivityMembersPage, ActivityMembersRequest, ActivityPage, ActivityRequest } from '../../core/activity-contract'
 import type { QueryLane, ReadParam, ReadRequest, ReadResult } from '../../core/read-contract'
+import type { EventQueryRequest, EventQueryResult } from '../../core/db/event-queries'
+import type { SourceSessionPage, SourceSessionRequest } from '../../core/source-sessions'
 
 export const AGGREGATE_TARGETS = { kind: 'aggregateTargets', lane: 'heavy' } as const
 export const BROWSER_OWN_HOSTS = { kind: 'browserOwnHosts', lane: 'heavy' } as const
@@ -9,6 +11,12 @@ export const BROWSER_OWN_HOSTS = { kind: 'browserOwnHosts', lane: 'heavy' } as c
 export const ACTIVITY_PAGE = { kind: 'activityPage', lane: 'heavy' } as const
 export const ACTIVITY_MEMBERS = { kind: 'activityMembers', lane: 'heavy' } as const
 export const ACTIVITY_MATCHING_IDS = { kind: 'activityMatchingIds', lane: 'heavy' } as const
+// #19 (Spec 074 T030, T031): the search (`events:runQuery`) and the source
+// Session catalogue, on the heavy lane with the Activity reads. A text search
+// links the rows the body index has not reached into TEMP on the connection
+// that reads them, the one the Activity text search reads too.
+export const EVENT_QUERY = { kind: 'eventQuery', lane: 'heavy' } as const
+export const SOURCE_SESSIONS = { kind: 'sourceSessions', lane: 'heavy' } as const
 
 /** What each request kind answers with. */
 export interface QueryValues {
@@ -17,6 +25,8 @@ export interface QueryValues {
   activityPage: ActivityPage
   activityMembers: ActivityMembersPage
   activityMatchingIds: string[]
+  eventQuery: EventQueryResult
+  sourceSessions: SourceSessionPage
 }
 export type QueryKind = keyof QueryValues
 export type QueryResult = ReadResult<QueryValues[QueryKind]>
@@ -29,6 +39,8 @@ export interface QueryParams {
   activityPage: ActivityRequest
   activityMembers: ActivityMembersRequest
   activityMatchingIds: { request: ActivityRequest; matchKey: string }
+  eventQuery: EventQueryRequest
+  sourceSessions: SourceSessionRequest
 }
 
 /** The lane each kind runs on; a request naming another lane is refused. */
@@ -37,11 +49,14 @@ export const QUERY_LANE: Record<QueryKind, QueryLane> = {
   [BROWSER_OWN_HOSTS.kind]: BROWSER_OWN_HOSTS.lane,
   [ACTIVITY_PAGE.kind]: ACTIVITY_PAGE.lane,
   [ACTIVITY_MEMBERS.kind]: ACTIVITY_MEMBERS.lane,
-  [ACTIVITY_MATCHING_IDS.kind]: ACTIVITY_MATCHING_IDS.lane
+  [ACTIVITY_MATCHING_IDS.kind]: ACTIVITY_MATCHING_IDS.lane,
+  [EVENT_QUERY.kind]: EVENT_QUERY.lane,
+  [SOURCE_SESSIONS.kind]: SOURCE_SESSIONS.lane
 }
 
 const TAKES_PARAMS: Record<QueryKind, boolean> = {
-  aggregateTargets: false, browserOwnHosts: false, activityPage: true, activityMembers: true, activityMatchingIds: true
+  aggregateTargets: false, browserOwnHosts: false, activityPage: true, activityMembers: true, activityMatchingIds: true,
+  eventQuery: true, sourceSessions: true
 }
 
 /** A request the service and the worker both take: a known kind, on its lane,
