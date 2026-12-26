@@ -60,7 +60,7 @@ const api: RedLogAPI = {
     // (null if dismissed). Only the renderer knows what a right-click means
     // inside xterm, so it names the entries; the main process owns the actual
     // menu and validates the payload.
-    contextMenu: (items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>) =>
+    contextMenu: (items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator'; submenu?: unknown[] }>) =>
       ipcRenderer.invoke('ui:contextMenu', items) as Promise<string | null>
   },
   // `navigator.clipboard` is denied by the renderer's permission handler —
