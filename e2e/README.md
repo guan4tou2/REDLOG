@@ -125,7 +125,9 @@ failing spec file, plus a PNG of each window it had open at close
 (`traceElectronApp` in `helpers.ts`, kept or deleted by `trace-reporter.ts`).
 Open one with `npx playwright show-trace <zip>`. Playwright's own `use.trace`
 does not reach `_electron.launch()`, so the helper starts the trace; a launch
-that is never closed leaves none. `REDLOG_E2E_TRACE=0` turns it off. There are
+that is never closed leaves none. `REDLOG_E2E_TRACE=0` turns it off, and a
+run whose `--reporter` replaces the configured ones (the install smokes) records
+no trace, because nothing would delete the passing files' traces. There are
 one retry in CI and none locally (`retries: process.env.CI ? 1 : 0`). A test
 that passes only on the retry is green but is listed by `flaky-reporter.ts`:
 a warning annotation, a table in the job summary, and

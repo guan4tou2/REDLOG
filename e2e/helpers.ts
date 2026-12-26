@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { traceDirFor } from './trace-paths'
+import { TRACE_ACTIVE_ENV, traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
 // renderer source (src/renderer/src/env.d.ts) but that isn't imported here.
@@ -63,14 +63,16 @@ let traceCount = 0
  * Record a Playwright trace (DOM snapshots and screenshots) of one Electron
  * launch, written when the app is closed, plus a screenshot of every window
  * it still has open. e2e/trace-reporter.ts deletes them when the spec file
- * passed. `REDLOG_E2E_TRACE=0` turns it off.
+ * passed. `REDLOG_E2E_TRACE=0` turns it off, and so does a run whose
+ * `--reporter` replaces the configured ones (the install smokes).
  *
  * Here and not in playwright.config.ts: `use.trace` and `use.screenshot`
  * reach only the contexts Playwright's own fixtures open (see e2e/trace-paths.ts).
  * A spec that never closes its app leaves no trace.
  */
 export async function traceElectronApp(app: ElectronApplication): Promise<void> {
-  if (process.env.REDLOG_E2E_TRACE === '0') return
+  // Only with the trace reporter, which deletes the traces of passing files.
+  if (process.env.REDLOG_E2E_TRACE === '0' || process.env[TRACE_ACTIVE_ENV] !== '1') return
   let dir: string
   let title: string
   let worker: number

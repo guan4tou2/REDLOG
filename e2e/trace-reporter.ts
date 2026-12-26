@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter'
-import { REPO_ROOT, TRACE_ROOT, traceDirFor } from './trace-paths'
+import { REPO_ROOT, TRACE_ACTIVE_ENV, TRACE_ROOT, traceDirFor } from './trace-paths'
 
 // Keeps the Electron traces of a spec file with a failing test and deletes the
 // rest (`retain-on-failure`, per spec file). Per file and not per test because
@@ -13,6 +13,15 @@ import { REPO_ROOT, TRACE_ROOT, traceDirFor } from './trace-paths'
 // (both attempts, named by worker).
 export default class TraceReporter implements Reporter {
   private readonly failed = new Set<string>()
+
+  // Tracing is on only while this reporter runs. A run that replaces the
+  // configured reporters (`--reporter=list,json`, as both install-smoke
+  // workflows do) has nothing to delete the traces of passing files, and
+  // uploaded them: one carried the runner's real egress address. The runner
+  // creates reporters before it forks the workers, which inherit this.
+  constructor() {
+    process.env[TRACE_ACTIVE_ENV] = '1'
+  }
 
   onTestEnd(test: TestCase, result: TestResult): void {
     if (result.status !== 'passed' && result.status !== 'skipped') this.failed.add(traceDirFor(test.location.file))
