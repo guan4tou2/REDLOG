@@ -841,8 +841,11 @@ function hexKeySpans(text: string, policy: DeliveryRedactionPolicy, out: Span[])
     const pot = text[end] === ':' && after !== undefined && !/[\s]/.test(after) && (colonBefore || window.endsWith('$NT$') || potLineStart(text, start))
     if (pot) {
       const lv = level(start)
-      const { end: plainEnd } = valueRange(text, end + 1, lv >= 0 ? '"' : '', Math.max(lv, 0), lv)
+      const { end: plainEnd, stop } = valueRange(text, end + 1, lv >= 0 ? '"' : '', Math.max(lv, 0), lv)
       out.push({ start, end: Math.max(end, plainEnd), rule: 'hex-key' })
+      // The cleartext is read once: the scan resumes after it, so a run of
+      // `<hash>:<hash>:…` is one span and not one read to the line end each.
+      re.lastIndex = Math.max(re.lastIndex, stop)
     } else if (keyed || colonBefore) out.push({ start, end, rule: 'hex-key' })
   }
 }

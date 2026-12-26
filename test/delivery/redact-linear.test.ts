@@ -117,6 +117,23 @@ describe('redactForDelivery is linear on 128 KiB of adversarial input', () => {
   }
 })
 
+// A run of `<hash>:<hash>:…` on one line: every hash after the first follows a
+// colon and is followed by one, so each is a cracked-hash line whose cleartext
+// runs to the line's end. Read once, 1 MiB takes well under a second; read
+// again from each hash, it took about 0.8 s at 128 KiB and four times longer per
+// doubling, which the 128 KiB bound above did not catch.
+describe('a cracked-hash cleartext is read once', () => {
+  it(`1 MiB of 32 hex and a colon finishes within ${BOUND_MS / 1000} s`, () => {
+    const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
+    const unit = `${HEX32}:`
+    const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
+    const t0 = performance.now()
+    redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+    const ms = performance.now() - t0
+    expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+  }, 120_000)
+})
+
 // Round 2, item 1: the name rule is tested where a name is introduced, once.
 describe('redactForDelivery walks a structure in time linear in its size (round 2)', () => {
   const LONG_KEY = 'k'.repeat(96 * 1024)
