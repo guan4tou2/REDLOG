@@ -109,7 +109,7 @@ export const CONFIG_SCHEMA: Node = obj({
   scope: obj({ warnOnViolation: bool, targets: strs, excludeTargets: strs, personalDomains: strs, scopeFile: { t: 'nullable', of: str } }),
   screenshot: obj({ quality: num, periodic: obj({ enabled: bool, intervalSec: num, diffThreshold: num }) }),
   terminal: obj({ maxCastBytes: num }),
-  browser: obj({ binary: str, proxy: str, cdpPort: num, isolateProfile: bool, ignoreCertErrors: bool, startUrl: str, extraArgs: strs }),
+  browser: obj({ binary: str, choice: str, proxy: str, cdpPort: num, isolateProfile: bool, ignoreCertErrors: bool, startUrl: str, extraArgs: strs }),
   httpCapture: obj({ port: num, listenHost: str, routeTerminals: bool, maxBodyBytes: num, skipBinaryMinBytes: num }),
   redaction: obj({ allowlist: strs, denylist: strs, entropyThreshold: num, minLength: num }),
   fileWatcher: obj({ watchPaths: strs, ignorePatterns: strs }),

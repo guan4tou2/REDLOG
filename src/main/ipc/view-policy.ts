@@ -63,6 +63,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   // --- capture browser and proxy ---
   'browser:detect': allow,
   'browser:launch': deny,
+  'browser:list': allow,
   'browser:status': allow,
   'browser:stop': deny,
   'cdp:getTab': deny,

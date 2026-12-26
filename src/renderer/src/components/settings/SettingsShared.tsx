@@ -26,6 +26,7 @@ export interface ConfigState {
   optionalCapture?: import('../../../../core/optional-capture').OptionalCaptureConfig['optionalCapture']
   browser?: {
     binary: string
+    choice?: string
     proxy: string
     cdpPort: number
     isolateProfile: boolean
