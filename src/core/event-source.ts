@@ -26,3 +26,10 @@ export function sourceAgentTypes(source: EventSource): { in: readonly string[] }
   if (source === 'other') return { notIn: Object.values(SOURCE_AGENT_TYPES).flat() }
   return { in: SOURCE_AGENT_TYPES[source] }
 }
+
+/** Whether `source` keeps rows of `agentType`; an unknown source keeps none. */
+export function sourceHoldsAgentType(source: string, agentType: string): boolean {
+  if (!isEventSource(source)) return false
+  const types = sourceAgentTypes(source)
+  return 'in' in types ? types.in.includes(agentType) : !types.notIn.includes(agentType)
+}

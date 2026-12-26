@@ -3,9 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { initDB, closeDB } from '../src/core/db/index'
-import { queryEvents } from '../src/core/db/events'
+import { queryEvents, queryHttpFlowPage } from '../src/core/db/events'
 import { addExportEvent } from './helpers/export-fixtures'
-import { EVENT_SOURCES, sourceAgentTypes } from '../src/core/event-source'
+import { EVENT_SOURCES, sourceAgentTypes, sourceHoldsAgentType } from '../src/core/event-source'
 
 // UI v2 source chips: an EventFilter's `source` is read by the one filter
 // evaluator (appendEventFilter), so every reader of a filter agrees on it.
@@ -42,5 +42,21 @@ describe('the source filter', () => {
 
   it('matches nothing for a value it does not know, rather than everything', () => {
     expect(queryEvents({ source: 'everything', limit: 1000 })).toEqual([])
+  })
+})
+
+describe('the source filter on the HTTP page (#346 review)', () => {
+  it('keeps the proxy\'s flows for Browser and none for a chip without `scanner`', () => {
+    addExportEvent('events_logged', 'h1', 5000, { agentType: 'scanner', subtype: 'http_request_start', data: { flow_id: 'f1', method: 'GET', url: 'https://in.test/', host: 'in.test' } })
+    expect(queryHttpFlowPage({ limit: 10 }).items.length).toBeGreaterThan(0)
+    expect(queryHttpFlowPage({ source: 'browser', limit: 10 }).items.length).toBeGreaterThan(0)
+    for (const source of ['command', 'ai', 'marker', 'other', 'nonsense']) expect(queryHttpFlowPage({ source, limit: 10 }).items, source).toEqual([])
+  })
+
+  it('says which chips hold a type', () => {
+    expect(sourceHoldsAgentType('browser', 'scanner')).toBe(true)
+    expect(sourceHoldsAgentType('other', 'dns')).toBe(true)
+    expect(sourceHoldsAgentType('other', 'scanner')).toBe(false)
+    expect(sourceHoldsAgentType('nonsense', 'scanner')).toBe(false)
   })
 })

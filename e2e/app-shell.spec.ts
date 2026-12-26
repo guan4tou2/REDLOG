@@ -299,6 +299,10 @@ test.describe.serial('view-reachability', () => {
         })
         expect(geo, view).toMatchObject({ scrolled: false, kids: 2, inside: true })
       }
+      // #346 review: in a window this short the Feed's reading controls stay
+      // in the page, not in the context row's scroll box, where they were cut.
+      expect(await page.getByTestId('context-row').locator('#reading-tab-io').count(), 'the presentation toggle is not in the context row').toBe(0)
+      await expect(page.locator('#reading-tab-io')).toBeVisible()
     } finally {
       await win.evaluate((w) => w.webContents.setZoomFactor(1))
       await resizeMainWindow(app, ...initialSize)

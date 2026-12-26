@@ -1,5 +1,5 @@
 import { readActivitySnapshot } from './dataset-snapshot'
-import { isEventSource, sourceAgentTypes } from '../event-source'
+import { isEventSource, sourceAgentTypes, sourceHoldsAgentType } from '../event-source'
 import { createHash } from 'node:crypto'
 import type { ActivitySnapshot } from '../activity-contract'
 import { decodeSourceSession } from '../source-sessions'
@@ -312,7 +312,9 @@ export interface HttpFlowQueryOptions extends EventFilter {
 }
 
 export function queryHttpFlowPage(opts: HttpFlowQueryOptions): HttpFlowPage {
-  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner')) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
+  // A source chip whose types leave out `scanner` (UI v2: Commands, AI,
+  // Markers, Other) holds no HTTP flow, as a type that is not `scanner` does.
+  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner') || (opts.source !== undefined && !sourceHoldsAgentType(opts.source, 'scanner'))) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
   const db = getReadonlyDB()
   const limit = Math.max(1, opts.limit ?? 200)
   const cursor = decodeHttpFlowCursor(opts.cursor)

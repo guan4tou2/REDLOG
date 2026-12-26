@@ -1004,7 +1004,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     <div className="h-full flex flex-col">
       <div className="flex flex-wrap items-center gap-2 gap-y-1 px-4 py-2 border-b border-redlog-border-subtle shrink-0">
         {!reading && <h1 className="text-sm font-semibold text-redlog-text">{t('transcript.title')}</h1>}
-        <span className="text-xs text-redlog-text-faint font-mono">{t('transcript.count', { n: shown.length })}</span>
+        <span className="text-xs text-redlog-text-faint font-mono">{t(reading === 'ai' ? 'transcript.countAi' : 'transcript.count', { n: shown.length })}</span>
         {!loading && (!loadError || events.length > 0) && (
           <span data-testid="transcript-completeness" className={`text-xs ${hasMore ? 'text-redlog-warn' : 'text-redlog-safe'}`}>
             {t(backendQuery
@@ -1132,8 +1132,10 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             : (
               <EmptyState
                 icon={AlignLeft}
-                title={t('transcript.empty')}
-                reason={t('transcript.emptyReason')}
+                // The AI reading is empty when no agent worked here, even in a
+                // project full of other activity: say that, not "nothing yet".
+                title={t(reading === 'ai' ? 'transcript.emptyAi' : 'transcript.empty')}
+                reason={t(reading === 'ai' ? 'transcript.emptyAiReason' : 'transcript.emptyReason')}
               />
             )
         )}

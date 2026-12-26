@@ -69,7 +69,11 @@ export function useAppShortcuts(
       if (hit.guardTyping) {
         const el = e.target as HTMLElement | null
         const tag = el?.tagName?.toLowerCase()
+        // A <select>, a combobox or a listbox takes a bare letter too (type-
+        // ahead), so `m` and `?` stay theirs; a chord such as ⌘K still works.
+        const chord = e.metaKey || e.ctrlKey
         const typing = tag === 'input' || tag === 'textarea' || el?.isContentEditable
+          || (!chord && (tag === 'select' || !!el?.closest?.('[role="combobox"], [role="listbox"]')))
         if (typing && !terminalPassesChord(el, e, hit.id)) return
       }
 

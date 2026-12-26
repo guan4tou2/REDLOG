@@ -8,6 +8,7 @@ import type { SourceSession } from '../../../core/source-sessions'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShell } from '../lib/shellStore'
+import { useLayoutBelow } from '../hooks/useNarrowViewport'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
 import { useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
@@ -55,6 +56,8 @@ const ALL_SESSIONS = 'all'
 const sessionKey = (session: SourceSession | null): string => session ? `s-${session.token.replace(/[^A-Za-z0-9_-]/g, '_')}` : ALL_SESSIONS
 type Reading = 'activities' | 'io' | 'ai' | 'events'
 const LIST_READINGS = ['activities', 'events'] as const
+/** Below this layout height the reading controls stay in the page. */
+const SHORT_BELOW_PX = 360
 
 /** Reading modes share a query; visited readers retain their own position. */
 export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading, requestedKind }: {
@@ -81,6 +84,9 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   // presentation is left (UI v2 §9.2).
   const [listReading, setListReading] = useState<'activities' | 'events'>('activities')
   const feedSlot = useShell((s) => s.feedSlot)
+  // A short window (800x500 at 200%) has no room for them in the context
+  // row's capped height: it scrolled and cut them in half. They stay here.
+  const short = useLayoutBelow(SHORT_BELOW_PX, 'height')
   const [query, setQuery] = useState('')
   const [provider,setProvider]=useState('')
   // The AI sources this project has a conversation from, as the Session
@@ -209,7 +215,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
         {/* The reading controls live in the context row (UI v2 §9.2); without
             the shell (a test, a detached page) they stay here. */}
-        {active && feedSlot ? createPortal(readingControls, feedSlot) : readingControls}
+        {active && feedSlot && !short ? createPortal(readingControls, feedSlot) : readingControls}
         {/* The activity count lands here (ActivityResults portals it in),
             beside the way to the Timeline, rather than on a row of its own. */}
         <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ml-auto self-center flex items-center" />

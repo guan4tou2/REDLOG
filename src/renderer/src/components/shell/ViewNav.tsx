@@ -116,7 +116,9 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
     // a short window at a large zoom the row scrolls, and the status is the one
     // thing on it that must stay whole (spec §8.5).
     <div className="relative flex shrink-0 items-start border-b border-redlog-border bg-redlog-bg">
-    <div data-testid="context-row" className="flex max-h-[40vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
+    {/* Half the window at most: at 800x500 and 200% the status column beside
+        the row narrows it, and 40% cut the filter's second line. */}
+    <div data-testid="context-row" className="flex max-h-[50vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
       {/* Grows rather than scrolls: a scroll box this short clipped the tabs'
           tops and drew a scrollbar over them. Sideways it clips (not a scroll
           container), and pr-3 holds the last tab's widened hit area. */}
@@ -133,7 +135,7 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
         />}
       </div>}
       {/* The Feed's reading controls (UI v2 §9.2) are portalled in here. */}
-      {view === 'search' && <div ref={setFeedSlot} data-testid="context-row-feed" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" />}
+      {view === 'search' && <div ref={setFeedSlot} data-testid="context-row-feed" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 empty:hidden" />}
       {filter ? <FilterBar inline /> : <div className="flex-1" />}
     </div>
     {status && <div data-testid="context-row-status" className="flex min-h-[34px] shrink-0 flex-wrap items-center justify-end gap-1.5 pr-pad">{status}</div>}
