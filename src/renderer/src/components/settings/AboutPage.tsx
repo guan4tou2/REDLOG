@@ -17,6 +17,39 @@ import type { UpdateStatus } from '../../../../main/services/update-status'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 
+/** This machine's signing key for the open project's operator ID, read only.
+ *  The ID and the name are set in Scope and project; the key belongs to this
+ *  machine, so its fingerprint is shown here, to compare out of band. A
+ *  machine that holds no key for the ID says so; nothing creates one here. */
+function SigningKeyBlock({ t }: { t: T }): JSX.Element | null {
+  const [key, setKey] = useState<{ operatorId: string | null; fingerprint: string | null } | null>(null)
+  const [failed, setFailed] = useState(false)
+  // A window whose preload predates the channel has nothing to read; it shows
+  // no block rather than an error the operator cannot act on.
+  const bridged = typeof window.redlog.operator?.signingKey === 'function'
+  useEffect(() => {
+    if (!bridged) return
+    let live = true
+    window.redlog.operator.signingKey().then((k) => { if (live) setKey(k) }, () => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [bridged])
+  if (!bridged) return null
+  return (
+    <div data-testid="signing-key" className="mt-3 border-t border-redlog-border pt-2 text-xs">
+      <p className="font-semibold text-redlog-text">{t('settings.signingKey')}</p>
+      {failed ? <p role="alert" className="text-redlog-danger">{t('settings.signingKeyFailed')}</p>
+        : !key ? <p className="text-redlog-text-faint">{t('common.loading')}</p>
+        : key.operatorId === null ? <p className="text-redlog-text-faint">{t('settings.signingKeyNoProject')}</p>
+        : <>
+            <p className="text-redlog-text-dim">{t('settings.signingKeyFor', { id: key.operatorId })}</p>
+            {key.fingerprint
+              ? <p data-testid="signing-key-fingerprint" className="font-mono text-redlog-text select-text cursor-text [overflow-wrap:anywhere]">{key.fingerprint}</p>
+              : <p data-testid="signing-key-none" className="text-redlog-warn">{t('settings.signingKeyNone')}</p>}
+          </>}
+    </div>
+  )
+}
+
 /** What the last check found, in one sentence. A failed or inapplicable check
  *  is never worded as "up to date". Module scope: a component declared inside
  *  another remounts on every render. */
@@ -291,6 +324,7 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
         <div className="min-h-[calc(1.25rem+1.6rem+0.75rem+var(--control-h))]">
           <UpdateBlock t={t} />
         </div>
+        <SigningKeyBlock t={t} />
       </FieldGroup>
       <CliGroup t={t} />
       <FieldGroup title={t('settings.debugLog')}>
