@@ -569,12 +569,22 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'update.readyHint',
     'update.checkedAt',
     'update.otherActions',
-    'settings.cli',
-    'settings.cliHint',
     'settings.debugLogReveal',
     'settings.aboutVersion',
     'settings.debugLog',
     'settings.debugLogToggle',
-    'settings.debugLogHint'
+    'settings.debugLogHint',
+    'settings.localApiPortInvalid',
+    'settings.localApiPortInUse',
+    'settings.localApiMoveFailed',
+    'settings.localApi',
+    'settings.localApiPort',
+    'settings.localApiPortHint',
+    'settings.localApiMove',
+    'settings.localApiMoved',
+    'settings.localApiMovedNotKept',
+    'settings.localApiStartFallback',
+    'settings.cli',
+    'settings.cliHint'
   ]
 }

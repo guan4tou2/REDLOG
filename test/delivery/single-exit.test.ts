@@ -287,7 +287,9 @@ const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/operators.ts': 'the operator table, not the event log',
   'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
   'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row',
-  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row'
+  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row',
+  'src/core/db/sqlite-uri-env.ts': 'turns on SQLite URI filenames before better-sqlite3 loads (Spec 073 FR-032); opens nothing',
+  'src/core/db/sqlite-uri.ts': 'the immutable `file:` URI of an archived project\'s read-only open (Spec 073 FR-032); reads no row'
 }
 
 /** Every read primitive, by the module that defines it. */
@@ -1451,6 +1453,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'local:caRemove': 'no-event-content:removes the system CA install RedLog recorded; the response is the entry or why not',
   'local:caExport': 'no-event-content:saves the capture CA as a .pem; the response is the path or why not',
   'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
+  'localApi:setPort': 'no-event-content:moves the local API to another port on 127.0.0.1; the response is where it listens',
+  'localApi:status': 'no-event-content:the local API\'s address, its port and the port it asks for at start',
   'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',

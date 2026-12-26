@@ -53,19 +53,23 @@ function home(port: number | null): string {
 /** Feed the given chunks through a LateOutput and wait for it to finish.
  *  Asynchronous on purpose: `spawnSync` would block the receiver living in
  *  this process, and every POST would time out. */
-function drive(h: string, cap: number, chunks: Array<[string, string]>): Promise<void> {
+function drive(h: string, cap: number, chunks: Array<[string, string]>, after: { token?: string; port?: number } = {}): Promise<void> {
   const script = `
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('relay', ${JSON.stringify(RELAY)})
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 opts = {'command_id': 'cmd-1', 'source': 'auto-relay', 'captured_by': 'auto-relay', 'max_bytes': ${cap}, 'home': ${JSON.stringify(h)}}
 late = m.LateOutput(opts)
+# Settings rotated the token or moved the API after the command started.
+after = json.loads(sys.argv[2])
+if 'token' in after: open(${JSON.stringify(path.join(h, '.redlog', 'api-token'))}, 'w').write(after['token'])
+if 'port' in after: open(${JSON.stringify(path.join(h, '.redlog', 'api-port'))}, 'w').write(str(after['port']))
 for name, text in json.loads(sys.argv[1]):
     late.feed(name, text.encode())
 late.finish()
 `
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', ['-c', script, JSON.stringify(chunks)], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const child = spawn('python3', ['-c', script, JSON.stringify(chunks), JSON.stringify(after)], { stdio: ['ignore', 'ignore', 'pipe'] })
     let err = ''
     child.stderr.on('data', (c) => { err += String(c) })
     child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(err))))
@@ -89,6 +93,33 @@ describe('LateOutput', () => {
     // The identity is pinned: the server can refuse a project that moved.
     expect(rx.headers[0]['x-redlog-engagement']).toBe('eng-A')
     expect(rx.headers[0].authorization).toBe('Bearer tok')
+  })
+
+  listen.it('reads the token and the port again when the old ones are refused (C3.2)', async () => {
+    // The old token is refused, as after a rotation; the old port answers
+    // nothing, as after a move.
+    const moved = await receiver(() => ({ status: 200, body: { ok: true } }))
+    const auths: string[] = []
+    const old = http.createServer((req, res) => { req.resume(); res.writeHead(401).end('{}') })
+    await new Promise<void>((r) => old.listen(0, '127.0.0.1', r))
+    servers.push(old)
+    const h = home((old.address() as { port: number }).port)
+    await drive(h, 1_000_000, [['stdout', 'one\n'], ['stdout', 'two\n']], { token: 'tok2', port: moved.port })
+    for (const hd of moved.headers) auths.push(String(hd.authorization))
+    expect(moved.bodies.map((b) => b.data).filter((d) => !d.final).map((d) => d.stdout).join('')).toBe('one\ntwo\n')
+    expect(finalOf(moved.bodies)).toMatchObject({ dropped_bytes: 0 })
+    expect(new Set(auths)).toEqual(new Set(['Bearer tok2']))
+  })
+
+  listen.it('does not hand the token to a process that took the freed old port (C3.2 review)', async () => {
+    // After a move something else binds the old port and answers 200 to
+    // anything. The port is read before every send, so nothing goes to it.
+    const squatter = await receiver(() => ({ status: 200, body: {} }))
+    const moved = await receiver(() => ({ status: 200, body: { ok: true } }))
+    const h = home(squatter.port)
+    await drive(h, 1_000_000, [['stdout', 'one\n'], ['stdout', 'two\n']], { port: moved.port })
+    expect(squatter.bodies).toEqual([])
+    expect(moved.bodies.map((b) => b.data).filter((d) => !d.final).map((d) => d.stdout).join('')).toBe('one\ntwo\n')
   })
 
   listen.it('segments beyond the old lifetime cap and preserves all output', async () => {

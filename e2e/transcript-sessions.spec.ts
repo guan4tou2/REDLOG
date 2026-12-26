@@ -61,6 +61,11 @@ test('AI sessions switch from the keyboard, keep their place, and filter by targ
     await expect(page.getByTestId('ai-session-tabs').getByRole('tab')).toHaveCount(2)
     const s1 = shownPanel(page)
     await expect(s1.getByText('second sweep')).toBeVisible()
+    // Loaded with its own query: none of session 2's rows. The tab used to load
+    // every session's rows first and reload 300 ms later, and the reload threw
+    // away the place taken below (scrollTop 0, expected 300).
+    await expect(s1.getByText('summarise the sweep')).toHaveCount(0)
+    await expect(s1.getByText('Two hosts answered.')).toHaveCount(0)
     // Its place: the older turn folded, and the list scrolled.
     const older = s1.getByTestId('transcript-turn').filter({ hasText: 'first sweep' }).getByTestId('transcript-turn-toggle')
     await older.click()
