@@ -45,7 +45,7 @@ import { HttpVerificationHistory } from './services/http-verification-history'
 import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcuts'
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
-import { ScreenshotAgent } from './services/screenshot-agent'
+import { ScreenshotAgent, watchPowerState } from './services/screenshot-agent'
 import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
 import { allContents, gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
@@ -1930,12 +1930,8 @@ app.whenReady().then(() => {
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Periodic screenshots stop while the screen is locked or the machine
-  // sleeps (C3.4). Lock events are macOS and Windows only; on Linux only
-  // sleep stops them.
-  powerMonitor.on('lock-screen', () => { screenshotAgent.suspendPeriodic('lock') })
-  powerMonitor.on('unlock-screen', () => { screenshotAgent.resumePeriodic('lock') })
-  powerMonitor.on('suspend', () => { screenshotAgent.suspendPeriodic('sleep') })
-  powerMonitor.on('resume', () => { screenshotAgent.resumePeriodic('sleep') })
+  // sleeps, and a launch while locked starts held (C3.4).
+  watchPowerState(screenshotAgent, powerMonitor)
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
   // window asks for a check at launch and at the project picker. There is still
   // no timer here and no switch for it. A `update-check-off` flag file an older

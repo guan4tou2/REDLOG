@@ -131,6 +131,11 @@ export class ScreenshotAgent {
    *  as the lock screen; nobody is at the machine. The machine's state, not
    *  the project's: a project switch keeps it. */
   private suspendedFor = new Set<'lock' | 'sleep'>()
+  /** A project is open to take periodic frames in: set when config-apply
+   *  hands over a project's identity, cleared by stop(). Without it a lock
+   *  and unlock at the project picker re-armed the timer with no project
+   *  open (review of #437). */
+  private projectOpen = false
   /** For capture health: since this project opened. */
   private periodicSkipped = 0
   private lastPeriodicAt: number | null = null
@@ -400,7 +405,7 @@ export class ScreenshotAgent {
     storeCap?: ScreenshotStoreCap
   }): void {
     let rearm = false
-    if (opts.identity && opts.identity !== this.identity) { this.identity = opts.identity; rearm = true }
+    if (opts.identity && (opts.identity !== this.identity || !this.projectOpen)) { this.identity = opts.identity; this.projectOpen = true; rearm = true }
     if (opts.quality) this.quality = opts.quality
     if (opts.storeCap) this.storeCap = opts.storeCap
     if (opts.periodic) {
@@ -422,7 +427,7 @@ export class ScreenshotAgent {
     // A read-only project (archived, or an imported bundle) stores nothing:
     // no timer to tick in it (UI v2 §10.2). Nor while the screen is locked or
     // the machine asleep.
-    if (!this.periodic.enabled || !this.identity?.operatorId || dbReadOnly() || this.suspendedFor.size > 0) return
+    if (!this.periodic.enabled || !this.projectOpen || !this.identity?.operatorId || dbReadOnly() || this.suspendedFor.size > 0) return
     this.timer = setInterval(() => { void this.capturePeriodic() }, this.periodic.intervalSec * 1000)
     this.timer.unref?.()
   }
@@ -433,17 +438,17 @@ export class ScreenshotAgent {
   private async capturePeriodic(): Promise<void> {
     if (this.periodicRunning || eventBus.paused || this.suspendedFor.size > 0) return
     this.periodicRunning = true
-    const started = Date.now()
+    const skippedBefore = this.periodicSkipped
     try {
       const stored = await this.captureNow('periodic')
       if (stored) {
         try { this.afterPeriodic?.(this.storeCap) } catch (e) { noteCaptureError('screenshot', e) }
-      } else {
-        // A failure this tick made, for the periodic status. A skip (paused,
-        // unchanged, switched) notes none.
-        const err = getCaptureError('screenshot')
-        if (err && err.at >= started) this.periodicError = { at: err.at, message: err.message }
       }
+      // A tick that worked clears the periodic error, a frame left out as
+      // unchanged included: a static screen must not stay in `error`. A
+      // failure is recorded by captureNow for the periodic grab only, never
+      // from another capture failing meanwhile.
+      if (stored || this.periodicSkipped > skippedBefore) this.periodicError = null
     } finally {
       this.periodicRunning = false
     }
@@ -459,6 +464,7 @@ export class ScreenshotAgent {
     if (this.timer) { clearInterval(this.timer); this.timer = null }
     this.lastPeriodic = null
     this.periodicSkipped = 0; this.lastPeriodicAt = null; this.periodicError = null
+    this.projectOpen = false
   }
 
   /** The screen locked (`lock`) or the machine went to sleep (`sleep`):
@@ -481,7 +487,7 @@ export class ScreenshotAgent {
   periodicStatus(): PeriodicScreenshotStatus {
     const counts = { skippedUnchanged: this.periodicSkipped, ...(this.lastPeriodicAt !== null ? { lastFrameAt: this.lastPeriodicAt } : {}) }
     if (!this.periodic.enabled) return { state: 'off', ...counts }
-    if (!this.identity?.operatorId) return { state: 'unavailable', reason: 'no-project', ...counts }
+    if (!this.projectOpen || !this.identity?.operatorId) return { state: 'unavailable', reason: 'no-project', ...counts }
     if (dbReadOnly()) return { state: 'unavailable', reason: 'read-only', ...counts }
     let access: CapturePrerequisite['state'] = 'unknown'
     try { access = this.screenAccess().state } catch { /* probe failed: say nothing */ }
@@ -617,7 +623,11 @@ export class ScreenshotAgent {
         await fs.promises.rm(filepath, { force: true }).catch(() => {})
         // A periodic frame dropped because recording was paused meanwhile is
         // the pause doing its job, not a failure.
-        if (!(periodic && eventBus.paused)) noteCaptureError('screenshot', new Error('The screenshot was captured but its event was not recorded'))
+        if (!(periodic && eventBus.paused)) {
+          const err = new Error('The screenshot was captured but its event was not recorded')
+          noteCaptureError('screenshot', err)
+          if (periodic) this.periodicError = { at: Date.now(), message: err.message }
+        }
         return null
       }
       if (periodic) { this.lastPeriodic = { sha256, dHash: frame.dHash }; this.lastPeriodicAt = Date.now(); this.periodicError = null }
@@ -630,7 +640,28 @@ export class ScreenshotAgent {
       // source `error`; it is not a `noteDbError`, which means evidence cannot
       // be written at all and takes the whole verdict dark.
       noteCaptureError('screenshot', e)
+      if (periodic) this.periodicError = { at: Date.now(), message: e instanceof Error ? e.message : String(e) }
       return null
     }
   }
+}
+
+/** The part of Electron's powerMonitor periodic capture listens to. */
+export interface PowerEvents {
+  on(event: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume', listener: () => void): unknown
+  getSystemIdleState(idleThreshold: number): 'active' | 'idle' | 'locked' | 'unknown'
+}
+
+/** Periodic screenshots stop while the screen is locked or the machine
+ *  sleeps (C3.4). A launch while locked starts held: the lock is read once
+ *  here, on macOS and Windows, where Electron reports it. Lock events are
+ *  macOS and Windows only; on Linux only sleep stops them. */
+export function watchPowerState(agent: Pick<ScreenshotAgent, 'suspendPeriodic' | 'resumePeriodic'>, power: PowerEvents, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'darwin' || platform === 'win32') {
+    try { if (power.getSystemIdleState(60) === 'locked') agent.suspendPeriodic('lock') } catch { /* unknown: hold nothing */ }
+  }
+  power.on('lock-screen', () => { agent.suspendPeriodic('lock') })
+  power.on('unlock-screen', () => { agent.resumePeriodic('lock') })
+  power.on('suspend', () => { agent.suspendPeriodic('sleep') })
+  power.on('resume', () => { agent.resumePeriodic('sleep') })
 }

@@ -353,6 +353,113 @@ describe('periodic screenshots: lock, sleep, read-only and status (C3.4)', () =>
     expect(agent.periodicStatus().state).toBe('running')
 
     agent.stop()
-    expect(agent.periodicStatus()).toEqual({ state: 'running', skippedUnchanged: 0 })
+    expect(agent.periodicStatus()).toEqual({ state: 'unavailable', reason: 'no-project', skippedUnchanged: 0 })
+  })
+
+  // Review of #437, finding 1: after a project closes, a lock and unlock (or
+  // a sleep and wake) re-armed the timer at the project picker.
+  it.each(['lock', 'sleep'] as const)('after the project closes, a %s and its end arm no timer', async (why) => {
+    const agent = await agentWith(ON)
+    expect(vi.getTimerCount()).toBe(1)
+    agent.stop()
+    agent.suspendPeriodic(why)
+    agent.resumePeriodic(why)
+    expect(vi.getTimerCount()).toBe(0)
+    await tick(120_000)
+    expect(h.grabs).toBe(0)
+  })
+
+  it('close, lock, unlock, then an archived project opens: no timer', async () => {
+    const agent = await agentWith(ON)
+    agent.stop()
+    agent.suspendPeriodic('lock')
+    agent.resumePeriodic('lock')
+    // An archived project opens read-only; its identity may be handed over.
+    h.readOnly = true
+    expect(vi.getTimerCount()).toBe(0)
+    agent.configure({ identity: { ...ID }, periodic: ON } as never)
+    expect(vi.getTimerCount()).toBe(0)
+    agent.suspendPeriodic('lock'); agent.resumePeriodic('lock')
+    expect(vi.getTimerCount()).toBe(0)
+    await tick(120_000)
+    expect(h.grabs).toBe(0)
+  })
+
+  it('a project opened again after a close arms the timer again', async () => {
+    const agent = await agentWith(ON)
+    agent.stop()
+    agent.configure({ identity: { ...ID }, periodic: ON } as never)
+    expect(vi.getTimerCount()).toBe(1)
+    agent.stop()
+  })
+
+  // Review of #437, finding 2: the error state stuck on a static screen, and
+  // another capture's failure during a tick was blamed on periodic capture.
+  it('error clears on the next tick that works, an unchanged screen included', async () => {
+    const agent = await agentWith({ ...ON, diffThreshold: 5 })
+    await tick(30_000)
+    expect(periodicEvents()).toHaveLength(1)
+    h.failGrab = true
+    await tick(30_000)
+    expect(agent.periodicStatus().state).toBe('error')
+    h.failGrab = false // the same screen as the stored frame
+    await tick(30_000)
+    expect(periodicEvents()).toHaveLength(1)
+    expect(agent.periodicStatus()).toMatchObject({ state: 'running', skippedUnchanged: 1 })
+    agent.stop()
+  })
+
+  it('a manual capture that fails is not a periodic error', async () => {
+    const agent = await agentWith(ON)
+    h.failGrab = true
+    expect(await agent.captureNow('manual')).toBeNull()
+    expect(h.captureError?.message).toBe('display asleep')
+    expect(agent.periodicStatus().state).toBe('running')
+    agent.stop()
+  })
+})
+
+// Review of #437, finding 3: a launch while the screen is locked starts held,
+// on the platforms where Electron reports the lock. The wiring main uses.
+describe('watchPowerState', () => {
+  const stub = (idle: string) => {
+    const on = new Map<string, () => void>()
+    return { on: (e: string, fn: () => void) => { on.set(e, fn) }, getSystemIdleState: vi.fn(() => idle), fire: (e: string) => on.get(e)?.(), events: () => [...on.keys()].sort() }
+  }
+  const agent = () => ({ suspendPeriodic: vi.fn(), resumePeriodic: vi.fn() })
+
+  it.each(['darwin', 'win32'] as const)('on %s, a launch while locked starts held', async (platform) => {
+    const { watchPowerState } = await import('../src/main/services/screenshot-agent')
+    const a = agent(); const power = stub('locked')
+    watchPowerState(a as never, power as never, platform)
+    expect(a.suspendPeriodic).toHaveBeenCalledWith('lock')
+    power.fire('unlock-screen')
+    expect(a.resumePeriodic).toHaveBeenCalledWith('lock')
+  })
+
+  it('a launch while unlocked holds nothing; on Linux the lock is not read', async () => {
+    const { watchPowerState } = await import('../src/main/services/screenshot-agent')
+    const a = agent(); watchPowerState(a as never, stub('active') as never, 'darwin')
+    expect(a.suspendPeriodic).not.toHaveBeenCalled()
+    const l = agent(); const linux = stub('locked'); watchPowerState(l as never, linux as never, 'linux')
+    expect(linux.getSystemIdleState).not.toHaveBeenCalled()
+    expect(l.suspendPeriodic).not.toHaveBeenCalled()
+  })
+
+  it('listens to lock, unlock, sleep and wake, and maps each one', async () => {
+    const { watchPowerState } = await import('../src/main/services/screenshot-agent')
+    const a = agent(); const power = stub('active')
+    watchPowerState(a as never, power as never, 'darwin')
+    expect(power.events()).toEqual(['lock-screen', 'resume', 'suspend', 'unlock-screen'])
+    power.fire('lock-screen'); power.fire('suspend'); power.fire('resume')
+    expect(a.suspendPeriodic.mock.calls).toEqual([['lock'], ['sleep']])
+    expect(a.resumePeriodic.mock.calls).toEqual([['sleep']])
+  })
+
+  it('an idle-state probe that throws holds nothing', async () => {
+    const { watchPowerState } = await import('../src/main/services/screenshot-agent')
+    const a = agent(); const power = { ...stub('locked'), getSystemIdleState: () => { throw new Error('no') } }
+    expect(() => watchPowerState(a as never, power as never, 'win32')).not.toThrow()
+    expect(a.suspendPeriodic).not.toHaveBeenCalled()
   })
 })
