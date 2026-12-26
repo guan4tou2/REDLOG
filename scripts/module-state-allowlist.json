@@ -190,6 +190,26 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/main/services/bundle-import-worker.ts#started": {
+      "class": "app",
+      "reason": "C3.2(a): the bundle import process takes one job and ignores any later message; the process is started for that one import and ended after it."
+    },
+    "src/main/services/bundle-import-protocol.ts#IMPORT_STAGES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-import-protocol.ts#OPEN_CATEGORIES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-import-protocol.ts#REASONS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-import-protocol.ts#STAGES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/capture-health.ts#managedProxyStatusProvider": {
       "class": "app",
       "reason": "Provider wired once at startup."

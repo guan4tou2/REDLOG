@@ -1269,6 +1269,44 @@ def _iter_lines(path: Path, malformed, unreadable):
         unreadable(f"{path.name}: {exc}")
 
 
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+# The name-surrogate bit of a reparse tag: the point stands for another name
+# (a symbolic link 0xA000000C, a junction 0xA0000003, other redirects). Cloud
+# placeholders (OneDrive), deduplicated files and app execution aliases are
+# reparse points without it, and are ordinary files to read.
+IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
+
+
+def _is_link(st: os.stat_result) -> bool:
+    """A symbolic link, or on Windows a reparse point that names another path."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    return (bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
+            and bool(getattr(st, "st_reparse_tag", 0) & IO_REPARSE_TAG_NAME_SURROGATE))
+
+
+def _link_free(bundle_dir: Path, path: Path) -> bool:
+    """False when `path` is not under `bundle_dir`, or when any component of it
+    below `bundle_dir` is a link. Each component is looked at with lstat, from
+    the bundle folder down, so no link is followed to find out. A component
+    that does not exist ends the walk: the caller then finds the path missing.
+    """
+    try:
+        rel = path.relative_to(bundle_dir)
+    except ValueError:
+        return False
+    cur = bundle_dir
+    for part in rel.parts:
+        cur = cur / part
+        try:
+            st = os.lstat(cur)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        if _is_link(st):
+            return False
+    return True
+
+
 _DRIVE_RE = re.compile(r"[A-Za-z]:")
 
 
@@ -1283,6 +1321,9 @@ def _in_bundle(bundle_dir: Path, rel: str) -> Optional[Path]:
         return None
     target = bundle_dir / rel
     try:
+        # Walked first, so resolve() below never follows a link.
+        if not _link_free(bundle_dir, target):
+            return None
         target.resolve().relative_to(bundle_dir.resolve())
     except (ValueError, OSError, RuntimeError):
         return None
@@ -1330,6 +1371,10 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         if path in unreadable_members:
             return None
         try:
+            # A path the bundle supplies is read only if no part of it is a
+            # link: a refused one reads as missing, as an absent file does.
+            if not _link_free(bundle_dir, path):
+                return missing
             if regular and not stat.S_ISREG(_file_mode(path)):
                 return missing
             return read(path, *args)
@@ -2226,11 +2271,19 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                     unlisted.append(rel)
     # A bundle is files. A symbolic link inside it makes a check read a file
     # the bundle does not hold; it is refused wherever it is.
+    # lstat, so a Windows junction counts and the walk does not descend into it.
     for top, dirs, names in os.walk(bundle_dir, followlinks=False):
+        linked = set()
         for name in sorted(dirs + names, key=_utf16_order):
             entry = Path(top) / name
-            if entry.is_symlink():
+            try:
+                is_link = _is_link(os.lstat(entry))
+            except OSError:
+                continue
+            if is_link:
+                linked.add(name)
                 failures.append(f"BUNDLE LINK: {entry.relative_to(bundle_dir).as_posix()} is a symbolic link")
+        dirs[:] = [d for d in dirs if d not in linked]
     for rel in mismatched:
         attachment_failures.insert(0, f"ATTACHMENT MISMATCH: {rel} differs from the sha256 its event recorded")
     files_bad_other = [r for r in files_bad if r not in file_mismatch_paths]
