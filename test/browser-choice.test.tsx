@@ -13,13 +13,13 @@ const CHROME: DetectedBrowser = { id: 'chrome', name: 'Google Chrome', family: '
 const ARC: DetectedBrowser = { id: 'arc', name: 'Arc', family: 'chromium', path: '/a', unsupported: 'arc-no-switches' }
 const FIREFOX: DetectedBrowser = { id: 'firefox', name: 'Firefox', family: 'firefox', path: '/f' }
 
-function draw(list: () => Promise<DetectedBrowser[]>, choice?: string): { setConfig: ReturnType<typeof vi.fn> } {
+function draw(list: () => Promise<DetectedBrowser[]>, choice?: string, over: Record<string, unknown> = {}): { setConfig: ReturnType<typeof vi.fn> } {
   ;(window as unknown as { redlog: unknown }).redlog = {
     browser: { detect: async () => null, list },
     httpCapture: { status: async () => ({ state: 'stopped', url: null }) }
   }
   const setConfig = vi.fn()
-  const browser = { binary: '', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [], ...(choice ? { choice } : {}) }
+  const browser = { binary: '', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [], ...(choice ? { choice } : {}), ...over }
   render(<I18nProvider><BrowserPanel t={t} config={{ browser } as never} setConfig={setConfig} /></I18nProvider>)
   return { setConfig }
 }
@@ -53,6 +53,41 @@ describe('settings: choosing the capture browser', () => {
     await waitFor(() => expect(screen.getByTestId('browser-choice-status').textContent).toBe('settings.browserChoiceMissingHint'))
     const select = screen.getByTestId('browser-choice') as HTMLSelectElement
     expect(select.value).toBe('brave')
+    expect(select.selectedOptions[0].textContent).toBe('settings.browserChoiceMissing:Brave')
+  })
+
+  it('says what Firefox records when the automatic pick or a custom binary is Firefox', async () => {
+    draw(async () => [ARC, FIREFOX])
+    await waitFor(() => expect(screen.getByTestId('browser-choice-status').textContent).toBe('settings.browserFirefoxNote'))
+    cleanup()
+    draw(async () => [CHROME], undefined, { binary: '/opt/ff/firefox' })
+    await waitFor(() => expect(screen.getByTestId('browser-choice-status').textContent).toBe('settings.browserFirefoxNote'))
+  })
+
+  it('says up front that Firefox needs the project profile', async () => {
+    draw(async () => [FIREFOX], 'firefox', { isolateProfile: false })
+    await waitFor(() => expect(screen.getByTestId('browser-choice-status').textContent).toBe('settings.browserFirefoxNeedsIsolation'))
+  })
+
+  it('treats a machine with only Arc as one with no browser', async () => {
+    draw(async () => [ARC])
+    await waitFor(() => expect(screen.getByTestId('browser-choice-status').textContent).toBe('settings.browserNotFound'))
+    expect(screen.getByRole('option', { name: 'settings.browserChoiceAutoNone' })).toBeTruthy()
+  })
+
+  it('announces the status and why an option is disabled', async () => {
+    draw(async () => [CHROME, ARC])
+    const select = await screen.findByTestId('browser-choice')
+    await waitFor(() => expect(screen.getByTestId('browser-unsupported-arc')).toBeTruthy())
+    const ids = (select.getAttribute('aria-describedby') ?? '').split(' ')
+    expect(ids.map((i) => document.getElementById(i)?.dataset.testid)).toEqual(['browser-choice-status', 'browser-unsupported-arc'])
+  })
+
+  it('comes before the launch button', async () => {
+    draw(async () => [CHROME])
+    const select = await screen.findByTestId('browser-choice')
+    const launch = screen.getByRole('button', { name: 'browser.launch' })
+    expect(select.compareDocumentPosition(launch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('shows loading, then an empty machine', async () => {
@@ -72,5 +107,6 @@ describe('settings: choosing the capture browser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
     await waitFor(() => expect(screen.getByTestId('browser-choice-status').textContent).toBe('settings.browserChromiumNote'))
     expect(list).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('browser-choice')))
   })
 })

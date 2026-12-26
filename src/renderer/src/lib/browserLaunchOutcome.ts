@@ -8,3 +8,10 @@ export function launchedToast(r: { unrecorded?: boolean; reason?: string; caTrus
   if (r.reason === 'not_chromium') return { key: 'browser.launchedFirefox', level: 'success' }
   return { key: 'browser.launched', level: 'success' }
 }
+
+/** What a launch that did not start says. A known reason is translated; any
+ *  other error is shown as it came. */
+export function launchErrorText(r: { error?: string; code?: string; name?: string }, t: (key: string, vars?: Record<string, string | number>) => string): string {
+  if (r.code) return t(`browser.launchError.${r.code}`, { name: r.name ?? '' })
+  return r.error || t('browser.failed')
+}

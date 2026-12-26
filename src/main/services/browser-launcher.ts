@@ -204,13 +204,20 @@ function announceExit(): void {
   }
 }
 
+export type LaunchErrorCode = 'already-running' | 'chosen-missing' | 'unsupported' | 'none-found' | 'binary-missing' | 'firefox-needs-isolation'
+
 export interface LaunchResult {
   ok: boolean
   pid?: number
   binary?: string
   args?: string[]
   profileDir?: string
+  /** English, for logs and the CLI. The UI shows `code` instead. */
   error?: string
+  /** Why a launch did not start, for the UI to say in the operator's language. */
+  code?: LaunchErrorCode
+  /** The browser `code` is about, by its catalogue name. */
+  name?: string
   /** Set by `settleLaunch` once the browser has answered (or not) on its pipe. */
   transport?: 'pipe' | 'none'
   /** The browser's own product string, from `Browser.getVersion`. */
@@ -231,26 +238,26 @@ export function isBrowserRunning(): boolean {
 
 export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { trustSpki?: string | null; caPath?: string | null; e2e?: boolean } = {}): LaunchResult {
   if (isBrowserRunning()) {
-    return { ok: false, error: 'A RedLog browser is already running', pid: child?.pid }
+    return { ok: false, code: 'already-running', error: 'A RedLog browser is already running', pid: child?.pid }
   }
 
   const resolved = resolveBrowser(cfg, detectBrowsers())
   if ('error' in resolved) {
     const name = BROWSER_CATALOG.find((b) => b.id === resolved.id)?.name ?? resolved.id
-    if (resolved.error === 'unsupported') return { ok: false, error: `${name} cannot be RedLog's capture browser: it takes no command-line switches for a profile or a proxy.` }
-    if (resolved.error === 'chosen-missing') return { ok: false, error: `${name} is not installed here. Choose another browser in Settings.` }
-    return { ok: false, error: 'No supported browser found. Choose one or set the binary path in Settings.' }
+    if (resolved.error === 'unsupported') return { ok: false, code: 'unsupported', name, error: `${name} cannot be RedLog's capture browser: it takes no command-line switches for a profile or a proxy.` }
+    if (resolved.error === 'chosen-missing') return { ok: false, code: 'chosen-missing', name, error: `${name} is not installed here. Choose another browser in Settings.` }
+    return { ok: false, code: 'none-found', error: 'No supported browser found. Choose one or set the binary path in Settings.' }
   }
   const binary = resolved.path
   if (!existsSync(binary)) {
-    return { ok: false, error: `Browser binary not found: ${binary}` }
+    return { ok: false, code: 'binary-missing', name: binary, error: `Browser binary not found: ${binary}` }
   }
   const family = resolved.family
 
   if (family === 'firefox') {
     // Path A only. The operator's own Firefox is theirs to point at the proxy
     // (path B); RedLog never starts or locks that profile.
-    if (!cfg.isolateProfile) return { ok: false, error: 'RedLog starts Firefox only with its own profile. Point your own Firefox at the proxy instead.' }
+    if (!cfg.isolateProfile) return { ok: false, code: 'firefox-needs-isolation', error: 'RedLog starts Firefox only with its own profile. Point your own Firefox at the proxy instead.' }
     const profileDir = path.join(projectDir, 'browser-profile-firefox')
     const caTrust = prepareFirefoxProfile(cfg, profileDir, opts.caPath ?? null)
     return spawnBrowser(binary, buildFirefoxArgs(cfg, profileDir), profileDir, { family, caTrust })

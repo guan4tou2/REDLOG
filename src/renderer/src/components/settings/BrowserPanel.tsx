@@ -1,4 +1,4 @@
-import { useState, useEffect, useId } from 'react'
+import { useState, useEffect, useId, useRef } from 'react'
 import { formatDateTime } from '../../lib/time'
 import { toast } from '../Toast'
 import { DEFAULT_CAPTURE_PORT, DEFAULT_CAPTURE_HOST } from '../../lib/defaults'
@@ -15,32 +15,62 @@ import { UpstreamChainCheck } from '../UpstreamChainCheck'
 import { proxyErrorText } from '../../lib/httpCaptureState'
 import { useReadState } from '../../lib/readState'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
-import { launchedToast } from '../../lib/browserLaunchOutcome'
-import { resolveBrowser, type DetectedBrowser } from '../../../../core/browser-catalog'
+import { launchedToast, launchErrorText } from '../../lib/browserLaunchOutcome'
+import { BROWSER_CATALOG, resolveBrowser, type DetectedBrowser } from '../../../../core/browser-catalog'
 
 const listenerOf = (url: string): string => { try { return new URL(url).host } catch { return url } }
 
 /** Which browser RedLog starts: every catalogued browser found here, the
- *  unsupported ones listed with their reason rather than hidden. */
-function BrowserChoice({ t, choice, onChange }: {
+ *  unsupported ones listed with their reason rather than hidden. The note
+ *  under it is for the browser a launch would start (`resolveBrowser`), so a
+ *  custom binary or an automatic pick that is Firefox says what Firefox
+ *  records. */
+function BrowserChoice({ t, cfg, onChange }: {
   t: (key: string, vars?: Record<string, string | number>) => string
-  choice: string
+  cfg: { binary: string; choice?: string; isolateProfile: boolean }
   onChange: (choice: string) => void
 }): JSX.Element {
   const id = useId()
+  const statusId = `${id}-status`
+  const choice = cfg.choice ?? ''
   const list = useReadState(() => window.redlog.browser.list())
   const found: DetectedBrowser[] = list.state.value ?? []
+  const supported = found.filter((b) => !b.unsupported)
   const auto = resolveBrowser({ binary: '' }, found)
+  const launch = resolveBrowser(cfg, found)
   const selected = found.find((b) => b.id === choice)
   const missing = choice !== '' && list.state.phase === 'loaded' && !selected
+  const missingName = BROWSER_CATALOG.find((b) => b.id === choice)?.name ?? choice
+  const firefoxBlocked = 'path' in launch && launch.family === 'firefox' && !cfg.isolateProfile
+  const unsupportedIds = found.filter((b) => b.unsupported).map((b) => `${id}-unsupported-${b.id}`)
+  // A retry that succeeds removes the retry button, which would drop focus
+  // to the page: move it to the select. One that fails again keeps the
+  // button, and focus stays on it.
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const [retried, setRetried] = useState(false)
+  useEffect(() => {
+    if (!retried || list.state.phase !== 'loaded') return
+    selectRef.current?.focus()
+    setRetried(false)
+  }, [retried, list.state.phase])
+  const status = list.state.phase === 'loading' ? t('settings.browserChoiceLoading')
+    : list.state.phase === 'failed' ? t('settings.browserChoiceFailed', { error: list.state.error ?? '' })
+      : missing ? t('settings.browserChoiceMissingHint')
+        : !cfg.binary && supported.length === 0 ? t('settings.browserNotFound')
+          : firefoxBlocked ? t('settings.browserFirefoxNeedsIsolation')
+            : 'path' in launch && launch.family === 'firefox' ? t('settings.browserFirefoxNote')
+              : t('settings.browserChromiumNote')
+  const alarming = list.state.phase === 'failed' || missing || firefoxBlocked
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="block text-xs text-redlog-text-dim">{t('settings.browserChoice')}</label>
       <select
         id={id}
+        ref={selectRef}
         data-testid="browser-choice"
         value={choice}
         disabled={list.state.phase !== 'loaded'}
+        aria-describedby={[statusId, ...unsupportedIds].join(' ')}
         onChange={(e) => onChange(e.target.value)}
         className="min-h-8 rounded border border-redlog-border bg-redlog-surface px-2 text-xs"
       >
@@ -52,21 +82,16 @@ function BrowserChoice({ t, choice, onChange }: {
             {b.unsupported ? t('settings.browserChoiceUnsupported', { name: b.name }) : b.name}
           </option>
         ))}
-        {missing && <option value={choice}>{t('settings.browserChoiceMissing', { name: choice })}</option>}
+        {missing && <option value={choice}>{t('settings.browserChoiceMissing', { name: missingName })}</option>}
       </select>
-      <p role="status" data-testid="browser-choice-status" className={`text-xs ${list.state.phase === 'failed' || missing ? 'text-redlog-danger' : 'text-redlog-text-faint'}`}>
-        {list.state.phase === 'loading' ? t('settings.browserChoiceLoading')
-          : list.state.phase === 'failed' ? t('settings.browserChoiceFailed', { error: list.state.error ?? '' })
-            : found.length === 0 ? t('settings.browserNotFound')
-              : missing ? t('settings.browserChoiceMissingHint')
-                : selected?.family === 'firefox' ? t('settings.browserFirefoxNote')
-                  : t('settings.browserChromiumNote')}
+      <p id={statusId} role="status" data-testid="browser-choice-status" className={`text-xs ${alarming ? 'text-redlog-danger' : 'text-redlog-text-faint'}`}>
+        {status}
       </p>
       {list.state.phase === 'failed' && (
-        <Button size="compact" level="quiet" onClick={list.retry}>{t('common.retry')}</Button>
+        <Button size="compact" level="quiet" onClick={() => { setRetried(true); list.retry() }}>{t('common.retry')}</Button>
       )}
       {found.filter((b) => b.unsupported).map((b) => (
-        <p key={b.id} data-testid={`browser-unsupported-${b.id}`} className="text-xs text-redlog-text-faint">
+        <p key={b.id} id={`${id}-unsupported-${b.id}`} data-testid={`browser-unsupported-${b.id}`} className="text-xs text-redlog-text-faint">
           {t(`settings.browserUnsupported.${b.unsupported}`, { name: b.name })}
         </p>
       ))}
@@ -333,10 +358,11 @@ export default function BrowserPanel({
       {afterListener}
       <FieldGroup title={t('settings.browser')}>
         <p className="text-xs text-redlog-text-faint">{t('settings.browserOwnTrafficHint')}</p>
+        <BrowserChoice t={t} cfg={b} onChange={(choice) => patch({ choice })} />
         <button
           onClick={async () => {
             const r = await window.redlog.browser.launch()
-            if (!r.ok) { toast(r.error || t('browser.failed'), 'error'); return }
+            if (!r.ok) { toast(launchErrorText(r, t), 'error'); return }
             const said = launchedToast(r)
             toast(t(said.key), said.level)
           }}
@@ -344,7 +370,6 @@ export default function BrowserPanel({
         >
           {t('browser.launch')}
         </button>
-        <BrowserChoice t={t} choice={b.choice ?? ''} onChange={(choice) => patch({ choice })} />
         <Field label={t('settings.browserBinary')} value={b.binary} onChange={(v) => patch({ binary: v })} />
         {!b.binary && !b.choice && (
           <p className="text-xs text-redlog-text-faint font-mono break-all">
