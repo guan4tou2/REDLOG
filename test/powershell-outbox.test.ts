@@ -102,20 +102,33 @@ describePowerShell.each(shells)('the %s hook\'s outbox (#25)', (ps) => {
   pwsh.it('does not hold the prompt for a RedLog that is slow to answer', async () => {
     // 300 ms per answer: with both sends on the prompt, the last line's
     // output came after seven prompts of 600 ms each, 4.2 s at the least.
+    //
+    // Each shell is timed twice, in turn, and the faster of each pair is
+    // compared. One start of the shell on a loaded CI runner can take a second
+    // or more longer than the next (macOS unit 3/3, #431: 2268 ms in one pair,
+    // while the test's time on that runner is 9-12 s on every branch); a
+    // blocking prompt is slow on both of its runs.
     const slow = await serve(300)
     try {
-      const h = home(slow.port)
-      const fast = await run(ps, home(null), lines, {}, 'step7')
-      const { markMs } = await run(ps, h, lines, {}, 'step7')
-      // Every event still arrives: what the exit wait does not cover is in
-      // pending/, for RedLog's own replay.
-      const all = [...slow.got, ...pending(h)].map((e) => `${e.subtype} ${e.command}`)
-      expect(new Set(all)).toEqual(new Set(lines.flatMap((l) => [`command_start ${l}`, `command_end ${l}`])))
-      expect(outbox(h)).toEqual([])
+      const fast: number[] = []
+      const slowed: number[] = []
+      for (let i = 0; i < 2; i++) {
+        fast.push((await run(ps, home(null), lines, {}, 'step7')).markMs)
+        const got = slow.got.length
+        const h = home(slow.port)
+        slowed.push((await run(ps, h, lines, {}, 'step7')).markMs)
+        // Every event still arrives: what the exit wait does not cover is in
+        // pending/, for RedLog's own replay.
+        const all = [...slow.got.slice(got), ...pending(h)].map((e) => `${e.subtype} ${e.command}`)
+        expect(new Set(all)).toEqual(new Set(lines.flatMap((l) => [`command_start ${l}`, `command_end ${l}`])))
+        expect(outbox(h)).toEqual([])
+      }
+      const timings = `no RedLog: ${fast.join(', ')} ms; slow RedLog: ${slowed.join(', ')} ms`
+      console.log(`[powershell-outbox ${ps}] step7 printed at ${timings}`)
       // Against the same shell with RedLog not running, where the sender
       // only spools: what the slow answers add is well under one of them.
-      expect(markMs, `with no RedLog the line printed at ${fast.markMs} ms`).toBeGreaterThan(0)
-      expect(markMs - fast.markMs).toBeLessThan(1_500)
+      for (const ms of [...fast, ...slowed]) expect(ms, timings).toBeGreaterThan(0)
+      expect(Math.min(...slowed) - Math.min(...fast), timings).toBeLessThan(1_500)
     } finally { slow.close() }
   }, 120_000)
 

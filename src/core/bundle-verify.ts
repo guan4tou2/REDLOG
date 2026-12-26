@@ -186,10 +186,33 @@ class BundleMalformed extends Error {
   constructor(message: string, readonly own: boolean) { super(message) }
 }
 
-/** `rel` under `dir`, or null when `confine` is on and it would leave it. */
+/** False when `file` is not under `dir`, or when any part of it below `dir`
+ *  is a link (lstat reports a Windows junction as one too). Each part is
+ *  looked at with lstat from `dir` down, so no link is followed to find out;
+ *  a part that does not exist ends the walk, and the caller finds the file
+ *  missing. As tools/redlog-verify.py's `_link_free`. */
+function linkFree(dir: string, file: string): boolean {
+  const rel = path.relative(dir, file)
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return false
+  let cur = dir
+  for (const part of rel.split(path.sep)) {
+    if (!part) continue
+    cur = path.join(cur, part)
+    const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+    if (!st) return true
+    if (st.isSymbolicLink()) return false
+  }
+  return true
+}
+/** `file` exists and can be reached without following a link. */
+const present = (dir: string, file: string): boolean => linkFree(dir, file) && fs.existsSync(file)
+
+/** `rel` under `dir`, or null when it would leave it: through a link always,
+ *  and by its name (absolute, a drive letter, `..`) when `confine` is on. */
 function inBundle(dir: string, rel: string, opts: BundleVerifyOptions): string | null {
   if (opts.confine && (path.isAbsolute(rel) || /^[a-z]:/i.test(rel) || rel.split(/[\\/]/).includes('..'))) return null
-  return path.join(dir, rel)
+  const file = path.join(dir, rel)
+  return linkFree(dir, file) ? file : null
 }
 
 function parsedData(row: Row): unknown {
@@ -213,14 +236,17 @@ export function verifyBundleDir(dir: string, opts: BundleVerifyOptions = {}): Bu
 function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdict['attachments'],
   verdict: (c: VerifyCategory, p: string[], s?: BundleVerdict['seal'], prov?: ProvenanceCounts, w?: BundleVerdict['withheld'], r?: BundleVerdict['redacted']) => BundleVerdict): BundleVerdict {
   const manifestPath = path.join(dir, 'manifest.json'), eventsPath = path.join(dir, 'events.jsonl')
-  if (!fs.existsSync(manifestPath)) return verdict('malformed', ['manifest.json missing'])
-  if (!fs.existsSync(eventsPath)) return verdict('malformed', ['events.jsonl missing'])
+  // A bundle's files are read only where no part of the path is a link.
+  if (!present(dir, manifestPath)) return verdict('malformed', ['manifest.json missing'])
+  if (!present(dir, eventsPath)) return verdict('malformed', ['events.jsonl missing'])
   let manifest: Record<string, unknown>
   let manifestText = ''
   try { manifestText = fs.readFileSync(manifestPath, 'utf8'); manifest = JSON.parse(manifestText) } catch { return verdict('malformed', ['manifest.json unreadable']) }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return verdict('malformed', ['manifest.json unreadable'])
   try {
-    const declared = fs.readFileSync(path.join(dir, 'manifest.sha256'), 'utf8').split(/\s+/)[0]
+    const checksumPath = path.join(dir, 'manifest.sha256')
+    if (!linkFree(dir, checksumPath)) throw new Error('a link')
+    const declared = fs.readFileSync(checksumPath, 'utf8').split(/\s+/)[0]
     if (!declared) throw new Error('empty')
     if (declared !== sha256Hex(fs.readFileSync(manifestPath))) return verdict('failed', ['manifest checksum mismatch'])
   } catch { return verdict('failed', ['manifest checksum missing or malformed']) }
@@ -507,7 +533,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const loggedPath = path.join(dir, 'events_logged.jsonl')
   let loggedRows: number | null = null
   const loggedList: Array<{ row: Row; data: unknown }> = []
-  if (fs.existsSync(loggedPath)) {
+  if (present(dir, loggedPath)) {
     loggedRows = 0
     let n = 0
     // What the caller's onLine threw: passed through as it is, not read as an
@@ -563,7 +589,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const fileEntries = Array.isArray(manifest.files) ? manifest.files as Array<Record<string, unknown>> : []
   if (projection) {
     const covered = new Set(fileEntries.filter((e) => e.sha256).map((e) => e.path))
-    const required = ['events.jsonl', ...(fs.existsSync(loggedPath) ? ['events_logged.jsonl'] : [])]
+    const required = ['events.jsonl', ...(present(dir, loggedPath) ? ['events_logged.jsonl'] : [])]
     if (required.some((p) => !covered.has(p))) return verdict('failed', ['projection event files are not covered by manifest digests'])
   }
   if (v4) {
@@ -616,7 +642,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     }
     const carried = new Set([...listed].filter((p) => p.startsWith('agent-transcripts/')))
     const transcriptDir = path.join(dir, 'agent-transcripts')
-    if (fs.statSync(transcriptDir, { throwIfNoEntry: false })?.isDirectory()) for (const name of fs.readdirSync(transcriptDir)) carried.add(`agent-transcripts/${name}`)
+    if (linkFree(dir, transcriptDir) && fs.statSync(transcriptDir, { throwIfNoEntry: false })?.isDirectory()) for (const name of fs.readdirSync(transcriptDir)) carried.add(`agent-transcripts/${name}`)
     for (const rel of [...carried].sort(compareCodeUnits)) {
       if (!approved.has(rel)) rawFail(`RAW TRANSCRIPT NOT APPROVED: ${rel} is in the bundle and no approval of this export names it`)
     }
@@ -715,7 +741,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const fileMismatchPaths = new Set<string>()
   for (const [rel, refs] of [...refsByPath].sort(([a], [b]) => compareCodeUnits(a, b))) {
     const file = path.join(dir, rel)
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    if (!present(dir, file) || !fs.statSync(file).isFile()) {
       const reason = declaredOmissions.get(rel)
       if (reason !== undefined) attachments.omittedDeclared.push({ path: rel, reason })
       else {
@@ -765,7 +791,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   }
   for (const d of ATTACHMENT_DIRS) {
     const abs = path.join(dir, d)
-    if (!fs.existsSync(abs)) continue
+    if (!present(dir, abs)) continue
     for (const name of fs.readdirSync(abs).sort()) {
       const rel = d + name
       if (!listed.has(rel) && !refsByPath.has(rel)) attachments.unlisted.push(rel)
@@ -806,7 +832,9 @@ function loadOperators(dir: string): { keys: Map<string, SignerKey[]>; readable:
   let rows: Array<Record<string, unknown>>
   let text: string
   try {
-    text = fs.readFileSync(path.join(dir, 'operators.json'), 'utf8')
+    const operatorsPath = path.join(dir, 'operators.json')
+    if (!linkFree(dir, operatorsPath)) return { keys: out, readable: false }
+    text = fs.readFileSync(operatorsPath, 'utf8')
     rows = JSON.parse(text) as Array<Record<string, unknown>>
     if (!Array.isArray(rows)) return { keys: out, readable: false }
   } catch { return { keys: out, readable: false } /* no operators: nothing to check signatures against */ }
@@ -824,7 +852,8 @@ function loadOperators(dir: string): { keys: Map<string, SignerKey[]>; readable:
   return { keys: out, readable: true }
 }
 
-/** Every symbolic link under `dir`, bundle-relative, links not followed. */
+/** Every symbolic link under `dir`, bundle-relative, links not followed: a
+ *  linked directory is reported and not descended into. */
 function bundleLinks(dir: string, sub = ''): string[] {
   const out: string[] = []
   let names: string[]

@@ -8,6 +8,7 @@ import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
 import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader } from './session-markdown'
 import { CleanupMarkdownList, cleanupMarkdownFooter } from './cleanup-markdown'
+import { eventMarkdown, eventsMarkdownFooter, eventsMarkdownHeader, type EventsMarkdownSource } from './events-markdown'
 import type { SessionMarkdownMode } from './transcript-reading'
 
 export type EventFileFormat = 'json' | 'ndjson' | 'timeline' | 'markdown'
@@ -21,6 +22,9 @@ export interface EventFileMetadata {
   transcriptMode?: SessionMarkdownMode
   /** Markdown only, instead of a reading: the cleanup list (Spec 081). */
   cleanup?: { project: string }
+  /** Markdown only, instead of a reading: the events picked by hand or a
+   *  selection, for a write-up (UI v2 C3.4). */
+  events?: { project: string; source: EventsMarkdownSource }
 }
 
 /** Writes one approved event file row by row. The JSON envelope, per-row
@@ -42,8 +46,10 @@ export class EventFileWriter {
     this.replacements = scrubPii ? operatorPiiReplacements() : []
     if (format === 'ndjson') return
     if (format === 'markdown') {
-      if (!metadata?.exportedAt || !metadata.transcriptMode === !metadata.cleanup) throw new Error('Invalid Markdown export metadata')
+      // Exactly one of a reading, the cleanup list and the events list.
+      if (!metadata?.exportedAt || [metadata.transcriptMode, metadata.cleanup, metadata.events].filter(Boolean).length !== 1) throw new Error('Invalid Markdown export metadata')
       if (metadata.cleanup) this.cleanup = new CleanupMarkdownList()
+      if (metadata.events) this.write(eventsMarkdownHeader({ ...metadata.events, exportedAt: metadata.exportedAt, exportPlan: metadata.exportPlan }))
       return
     }
     const document = JSON.stringify(format === 'timeline'
@@ -57,6 +63,7 @@ export class EventFileWriter {
   row(event: RedLogEvent): void {
     if (this.format === 'markdown') {
       if (this.cleanup) this.cleanup.add(event)
+      else if (this.metadata!.events) this.eventsRow(event)
       else this.markdownRow(event)
       this.count++
       return
@@ -77,6 +84,8 @@ export class EventFileWriter {
       const m = this.metadata!
       this.write(this.cleanup.render({ project: m.cleanup!.project, exportedAt: m.exportedAt!, exportPlan: m.exportPlan }), this.scrubRows)
       this.write(cleanupMarkdownFooter(this.cleanup.size, record))
+    } else if (this.format === 'markdown' && this.metadata!.events) {
+      this.write(eventsMarkdownFooter(this.count, record))
     } else if (this.format === 'markdown') {
       this.markdownHeader(null)
       this.write(sessionMarkdownFooter(this.count, this.shown, record))
@@ -102,6 +111,13 @@ export class EventFileWriter {
     this.markdownHeader(event)
     this.write(text + '\n', this.scrubRows)
     this.shown++
+  }
+
+  /** One row of the events list: an AI turn, a tool call or a finished
+   *  command in the session file's full reading, anything else as the events
+   *  file writes it. Each row is written as it is delivered. */
+  private eventsRow(event: RedLogEvent): void {
+    this.write(eventMarkdown(event, rowToMarkdown(event, 'full')) + '\n', this.scrubRows)
   }
 
   private write(text: string, scrub = true): void {

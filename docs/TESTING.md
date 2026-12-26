@@ -95,6 +95,16 @@ The suite is one Vitest run in two parts:
   spawned helpers. Outside a sandbox only.
 - `npm test` and `npm run verify` run both, as before. CI runs `npm test`, so
   its shards, the duration plan and the per-OS skip baseline are unchanged.
+- `node scripts/test-tracks.mjs platform` runs the files whose result can
+  depend on the OS: the native files, the unit files that read the platform
+  (`process.platform`, `path.sep`, `homedir()`, `requires(...)`), and every
+  file `test/skip-baseline.json` lists for this OS. On a pull request CI runs
+  the whole suite on ubuntu and this track on windows (one leg) and macos (two
+  legs). A push to main, a manual CI run, and a pull request that changes the
+  test machinery (ci.yml, the Vitest config and setup, `test/helpers/`, the
+  `test/*.json` lists, the dependencies) run the whole suite on every OS. A
+  unit-track failure that shows only on windows or macos therefore surfaces on
+  main's run; run the CI workflow by hand on the branch to see it first.
 
 Which track a file is in is not a naming convention. `test/setup.ts` records,
 in every file of every run, each child process started, each socket that

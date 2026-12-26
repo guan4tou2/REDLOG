@@ -266,6 +266,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'Spec 081: the cleanup list\'s closing section writes the delivery summary (counts and id-list hashes, FR-045). The to-dos themselves are written as text, after `deliver()` masked them, never as JSON.'
   },
+  'src/core/events-markdown.ts': {
+    notEvents: 1,
+    why: 'C3.4: the events list\'s closing section writes the delivery summary (counts and id-list hashes, FR-045). The rows themselves are written as text, after `deliver()` masked them, never as JSON; an AI turn or a command comes in as the session file\'s text, which `export-events-file.ts` asks `session-markdown.ts` for.'
+  },
   'src/core/session-markdown.ts': {
     exit: 1, notEvents: 1,
     why: 'C3.3a: a delivered tool call\'s input, already masked, written into the session Markdown file (exit); the `notEvents` site writes the delivery summary into its closing section (FR-045).'
@@ -646,6 +650,15 @@ describe('the cleanup list writer has one caller (Spec 081)', () => {
   it('only export-events-file.ts imports cleanup-markdown.ts', () => {
     const root = path.join(__dirname, '..', '..')
     const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/cleanup-markdown(?:\.[cm]?[jt]sx?)?['"]/
+    const importers = glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root }).filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+    expect(importers).toEqual(['src/core/export-events-file.ts'])
+  })
+})
+
+describe('the events list writer has one caller (C3.4)', () => {
+  it('only export-events-file.ts imports events-markdown.ts', () => {
+    const root = path.join(__dirname, '..', '..')
+    const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/events-markdown(?:\.[cm]?[jt]sx?)?['"]/
     const importers = glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root }).filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
     expect(importers).toEqual(['src/core/export-events-file.ts'])
   })

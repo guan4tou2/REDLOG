@@ -1701,11 +1701,6 @@ app.whenReady().then(() => {
     },
     testOverrides: testHooks.e2e
   })
-  // e2e specs replace a handler with a fixture through the gate, never on
-  // ipcMain itself (the audit would stop the app): e2e/helpers.ts IpcOverride.
-  if (testHooks.e2e) {
-    ;(globalThis as unknown as { redlogOverrideIpc?: typeof ipc.overrideForTest }).redlogOverrideIpc = (channel, listener) => { ipc.overrideForTest(channel, listener) }
-  }
   app.on('web-contents-created', (_event, contents) => { ipc.watchContents(contents) })
   for (const contents of allContents()) ipc.watchContents(contents)
   // While a view is open, the audit runs again on a timer and whenever a
@@ -1952,6 +1947,17 @@ app.whenReady().then(() => {
   })
   // Every channel is registered by now: nothing may sit on ipcMain beside them.
   ipc.audit(allContents())
+  // e2e specs replace a handler with a fixture through the gate, never on
+  // ipcMain itself (the audit would stop the app): e2e/helpers.ts IpcOverride.
+  // The hook appears only now, with every channel registered. A spec polls for
+  // it and overrides at once, and Playwright's evaluate can run in the middle
+  // of this handler (the inspector interrupts running JS): installed before
+  // the registrations, it let a spec find "runtime:preflight" not yet there.
+  // This is still the same turn that created the window, before the renderer
+  // can ask for anything.
+  if (testHooks.e2e) {
+    ;(globalThis as unknown as { redlogOverrideIpc?: typeof ipc.overrideForTest }).redlogOverrideIpc = (channel, listener) => { ipc.overrideForTest(channel, listener) }
+  }
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Periodic screenshots stop while the screen is locked or the machine
