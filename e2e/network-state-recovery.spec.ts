@@ -1,16 +1,14 @@
 import { test, expect } from '@playwright/test'
-import { launchWithTempHome, openTestProject, openSettingsPage, openView } from './helpers'
+import { launchWithTempHome, openTestProject, openSettingsPage, openView, type IpcOverride } from './helpers'
 
 test('a current HTTP start failure and retry outrank saved traffic on the dashboard', async () => {
   const { app, page } = await launchWithTempHome()
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     const setProxy = async (state: 'failed' | 'starting' | 'running' | 'stopped'): Promise<void> => {
-      await app.evaluate(({ ipcMain }, state) => {
-        ipcMain.removeHandler('visibility:signals')
-        ipcMain.handle('visibility:signals', () => ({ evidenceSeen: true, loggedEver: true }))
-        ipcMain.removeHandler('capture:health')
-        ipcMain.handle('capture:health', () => ({
+      await app.evaluate((_electron, state) => {
+        ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('visibility:signals', () => ({ evidenceSeen: true, loggedEver: true }))
+        ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('capture:health', () => ({
           verdict: 'partial', hasRecorded: true, checkedAt: Date.now(), lastEventAt: 1,
           dbErrorTotal: 0, dbErrorFirstAt: null,
           sources: [{ id: 'mitmproxy', installed: true, state: 'ready', lastEventAt: 1 }],
@@ -42,26 +40,24 @@ test('an IP read can recover with the Pivot list still visible, and a CDP retry 
   const { app, page } = await launchWithTempHome()
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
-    await app.evaluate(({ ipcMain, BrowserWindow }) => {
+    await app.evaluate(({ BrowserWindow }) => {
       for (const win of BrowserWindow.getAllWindows()) {
         const send = win.webContents.send.bind(win.webContents)
         win.webContents.send = (channel, ...args) => {
           if (!['ip:status', 'pivots:changed'].includes(channel)) send(channel, ...args)
         }
       }
-      for (const channel of ['visibility:signals', 'ip:getStatus', 'pivots:getActive', 'cdp:getTab']) ipcMain.removeHandler(channel)
-      ipcMain.handle('visibility:signals', () => ({ evidenceSeen: true, loggedEver: true }))
-      ipcMain.handle('ip:getStatus', () => { throw new Error('IP unavailable') })
-      ipcMain.handle('pivots:getActive', () => [{ via: 'audit-pivot', tool: 'ssh', ts: 1 }])
-      ipcMain.handle('cdp:getTab', () => ({ connected: false, timedOut: true }))
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('visibility:signals', () => ({ evidenceSeen: true, loggedEver: true }))
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('ip:getStatus', () => { throw new Error('IP unavailable') })
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('pivots:getActive', () => [{ via: 'audit-pivot', tool: 'ssh', ts: 1 }])
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('cdp:getTab', () => ({ connected: false, timedOut: true }))
     })
     await openTestProject(page, 'network-recovery')
     const ip = page.getByTestId('ip-status-card')
     await expect(ip).toContainText('Could not read the IP status.')
     await expect(page.getByText('audit-pivot', { exact: true })).toBeVisible()
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('ip:getStatus')
-      ipcMain.handle('ip:getStatus', () => ({ ipSafety: 'safe', internalIP: '192.0.2.1', lastCheck: 0 }))
+    await app.evaluate(() => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('ip:getStatus', () => ({ ipSafety: 'safe', internalIP: '192.0.2.1', lastCheck: 0 }))
     })
     await ip.getByRole('button', { name: 'Check again' }).click()
     await expect(ip).toContainText('192.0.2.1')
@@ -72,9 +68,8 @@ test('an IP read can recover with the Pivot list still visible, and a CDP retry 
     await page.getByRole('button', { name: 'Test Connection', exact: true }).click()
     const result = page.getByTestId('cdp-connection-result')
     await expect(result).toContainText('timed out')
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('cdp:getTab')
-      ipcMain.handle('cdp:getTab', () => ({ connected: true, title: 'Recovered tab', url: 'about:blank' }))
+    await app.evaluate(() => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('cdp:getTab', () => ({ connected: true, title: 'Recovered tab', url: 'about:blank' }))
     })
     await result.locator('..').getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(result).toContainText('Recovered tab')

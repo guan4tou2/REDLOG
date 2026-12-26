@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow, type IpcOverride } from './helpers'
 import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 
@@ -18,9 +18,8 @@ test('empty, pending and failed reads remain distinguishable and recoverable at 
       { view: 'http_history', channel: 'events:queryHttpFlowPage', empty: { items: [], flowCount: 0, hasMore: false, nextCursor: null }, key: 'httpHistory.empty', error: 'http-load-error' }
     ] as const
     async function answer(channel: string, value: unknown, fail = false, pending = false) {
-      await app.evaluate(({ ipcMain }, a) => {
-        ipcMain.removeHandler(a.channel)
-        ipcMain.handle(a.channel, () => {
+      await app.evaluate((_electron, a) => {
+        ;(globalThis as unknown as IpcOverride).redlogOverrideIpc(a.channel, () => {
           if (a.fail) throw new Error('Synthetic unavailable database: ' + 'long-path/'.repeat(45))
           if (a.pending) return new Promise(resolve => {
             ;(globalThis as unknown as { layoutRead: () => void }).layoutRead = () => resolve(a.value)
@@ -151,9 +150,8 @@ test('remaining views distinguish pending, empty, failed and partial reads', asy
         body: JSON.stringify({ agent_type: agentType, data })
       })
     async function answer(channel: string, value: unknown, fail = false, pending = false): Promise<void> {
-      await app.evaluate(({ ipcMain }, a) => {
-        ipcMain.removeHandler(a.channel)
-        ipcMain.handle(a.channel, () => {
+      await app.evaluate((_electron, a) => {
+        ;(globalThis as unknown as IpcOverride).redlogOverrideIpc(a.channel, () => {
           if (a.fail) throw new Error('Synthetic unavailable database: ' + 'long-path/'.repeat(45))
           if (a.pending) {
             // Every call to this handler while it is pending pushes its own
