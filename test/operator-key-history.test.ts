@@ -411,7 +411,7 @@ sqlite.describe('a chain signed by two keys of one operator', () => {
     const view = importBundleFolder(dir, views, { projectsRoot: projects })
     useKeys(keysC)
     signing.generateOperatorKeyPair('local-op')
-    const done = reexportView({ viewDir: path.join(views, view.id), outRoot: dest, forbidden: [views, projects], signer: { operatorId: 'local-op', operatorName: 'Local' }, denylist: [], verifierPath: VERIFIER })
+    const done = reexportView({ viewDir: path.join(views, view.id), outRoot: dest, forbidden: [views, projects], signer: { operatorId: 'local-op', operatorName: 'Local' }, denylist: [], lootValues: [], verifierPath: VERIFIER })
     expect(done.signed).toBe(true)
     const again = verify.verifyBundleDir(done.outDir)
     expect(again.category).toBe('keyChangeUnendorsed')

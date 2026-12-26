@@ -21,8 +21,11 @@ const ENG = 'eng-import'
  *  bearer value (a redaction row), the seal, a logged-tier DNS row, and two values accepted on
  *  purpose and flagged (an integer beyond 2^53, a lone surrogate). Closes the
  *  project's database before it returns. */
-/** `unsigned`: no operator is made, so no key signs a row (B2d-1). */
-export function exportRealBundle(root: string, opts: { unsigned?: boolean } = {}): { bundle: string; project: string; markerId: string } {
+/** B2d-1: `unsigned`, no operator is made, so no key signs a row;
+ *  `noSecret`, the row with a bearer token (which the export redacts) is left
+ *  out, so no row is redacted; `plant`, one more row with a bearer token,
+ *  written as if by that operator id (a source planting a row). */
+export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string } = {}): { bundle: string; project: string; markerId: string } {
   const project = path.join(root, 'project')
   fs.mkdirSync(project, { recursive: true })
   fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
@@ -33,7 +36,11 @@ export function exportRealBundle(root: string, opts: { unsigned?: boolean } = {}
   ins('shell', { subtype: 'command_start', command: 'nmap -sV 192.0.2.10', command_id: 'c1', cwd: '/home/op' })
   ins('shell', { subtype: 'command_end', command: 'nmap -sV 192.0.2.10', command_id: 'c1', exit_code: 0, stdout: '22/tcp open ssh\n' })
   const bearer = ['imp-bear', 'er-0123456789abcdef'].join('')
-  ins('shell', { subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}' https://${DELIVERED_TARGET}/`, command_id: 'c2', exit_code: 0, stdout: '{}' })
+  if (!opts.noSecret) ins('shell', { subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}' https://${DELIVERED_TARGET}/`, command_id: 'c2', exit_code: 0, stdout: '{}' })
+  if (opts.plant) {
+    events.insertEvent('shell', { _ingest: { target_via: 'explicit' }, subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}x' https://${DELIVERED_TARGET}/`, command_id: 'c3', exit_code: 0, stdout: 'planted' },
+      { operatorId: opts.plant, targetId: DELIVERED_TARGET })
+  }
   // Out of scope: withheld, so the bundle carries a stub.
   ins('shell', { subtype: 'command_end', command: 'ping -c1 198.51.100.7', exit_code: 0, stdout: '1 packet' }, '198.51.100.7')
   // B1: kept as the writer wrote them, and flagged.

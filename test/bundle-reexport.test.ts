@@ -9,7 +9,9 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { importBundleFolder } from '../src/core/bundle-import/import'
-import { reexportView, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE } from '../src/core/bundle-import/reexport'
+import { reexportView, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE, rewrittenNameProblem, viewLootValues } from '../src/core/bundle-import/reexport'
+import { ViewFiles } from '../src/core/bundle-import/resolver'
+import { openReadonlyProjectDB, closeDB } from '../src/core/db/index'
 import { verifyBundleDir } from '../src/core/bundle-verify'
 import { generateOperatorKeyPair, resetSigningCache } from '../src/core/signing'
 import { keyFingerprint } from '../src/core/signer-keys'
@@ -40,7 +42,7 @@ function snapshot(dir: string): Record<string, string> {
 const lines = (dir: string, file = 'events.jsonl') => fs.readFileSync(path.join(dir, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
 const dataOf = (row: Record<string, unknown>) => JSON.parse(String(row.data)) as Record<string, unknown>
 const reexport = (over: Partial<Parameters<typeof reexportView>[0]> = {}) => reexportView({
-  viewDir, outRoot: out, forbidden: [views, projects], signer: SIGNER, denylist: [], verifierPath: VERIFIER, ...over,
+  viewDir, outRoot: out, forbidden: [views, projects], signer: SIGNER, denylist: [], lootValues: [], verifierPath: VERIFIER, ...over,
 })
 function importView(src: string): string {
   const v = importBundleFolder(src, views, { projectsRoot: projects })
@@ -54,7 +56,8 @@ beforeAll(() => {
   process.env.REDLOG_KEYS_DIR = path.join(root, 'keys')
   views = path.join(root, 'views'); projects = path.join(root, 'projects'); out = path.join(root, 'out')
   fs.mkdirSync(projects); fs.mkdirSync(out)
-  bundle = exportRealBundle(path.join(root, 'src')).bundle
+  // No secret in it, so the source export redacts no row (a redacted source is refused).
+  bundle = exportRealBundle(path.join(root, 'src'), { noSecret: true }).bundle
   viewDir = importView(bundle)
   generateOperatorKeyPair(SIGNER.operatorId)
 })
@@ -102,6 +105,61 @@ describeDB('re-exporting a bundle view', () => {
     expect(back.signers.map((s) => s.fingerprint)).toEqual(expect.arrayContaining([...summary.signers.map((s) => s.fingerprint), keyFingerprint(local)]))
   })
 
+  it('a source with a redacted row is refused: a row planted as the local operator, redacted by the source, would read as verified (#465 probe)', () => {
+    const planted = exportRealBundle(path.join(root, 'planted'), { noSecret: true, plant: SIGNER.operatorId }).bundle
+    const src = verifyBundleDir(planted)
+    expect(src.redacted?.rows ?? 0).toBeGreaterThan(0)
+    const view = importView(planted)
+    let thrown: unknown
+    try { reexport({ viewDir: view }) } catch (e) { thrown = e }
+    expect(thrown).toBeInstanceOf(ReexportRefused)
+    expect((thrown as ReexportRefused).code).toBe('source-redacted')
+    expect(fs.readdirSync(out).filter((n) => n.includes('.partial-'))).toEqual([])
+  })
+
+  it('loot values are masked as a live export masks them: a value left in a source row comes out masked', () => {
+    const done = reexport({ lootValues: ['22/tcp open ssh'] })
+    expect(done.remasked).toBeGreaterThan(0)
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')).not.toContain('22/tcp open ssh')
+    expect(fs.readFileSync(path.join(viewDir, 'bundle', 'events.jsonl'), 'utf8')).toContain('22/tcp open ssh')
+  })
+
+  it('viewLootValues reads the loot of the view\'s own read-only database', () => {
+    const files = ViewFiles.open(viewDir)!
+    openReadonlyProjectDB(path.join(viewDir, 'project'), files.manifestEngagement ?? 'eng', { archived: true, view: true, viewFiles: files })
+    try { expect(Array.isArray(viewLootValues())).toBe(true) } finally { closeDB() }
+  })
+
+  it('the signer already in the source with the same key is not listed twice; with another key it is refused', () => {
+    const done = reexport({ signer: { operatorId: 'op-imp', operatorName: 'op-imp' } })
+    const ops = JSON.parse(fs.readFileSync(path.join(done.outDir, 'operators.json'), 'utf8')) as Array<{ id: string }>
+    expect(ops.filter((o) => o.id === 'op-imp')).toHaveLength(1)
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    const keys = process.env.REDLOG_KEYS_DIR
+    process.env.REDLOG_KEYS_DIR = path.join(root, 'other-keys')
+    resetSigningCache()
+    try {
+      generateOperatorKeyPair('op-imp')
+      expect(() => reexport({ signer: { operatorId: 'op-imp', operatorName: 'op-imp' } })).toThrow('signer-conflict')
+    } finally { process.env.REDLOG_KEYS_DIR = keys; resetSigningCache() }
+  })
+
+  it('each re-export takes a folder name of its own', () => {
+    const a = reexport().outDir, b = reexport().outDir
+    expect(a).not.toBe(b)
+    expect(fs.existsSync(path.join(a, 'manifest.json')) && fs.existsSync(path.join(b, 'manifest.json'))).toBe(true)
+  })
+
+  it('a source file named as one the re-export writes, in another case, is refused; manifest.hmac is never copied', () => {
+    expect(rewrittenNameProblem('Verify.sh')).toBe('case')
+    expect(rewrittenNameProblem('readme.md')).toBe('case')
+    expect(rewrittenNameProblem('MANIFEST.HMAC')).toBe('case')
+    expect(rewrittenNameProblem('manifest.hmac')).toBe('rewritten')
+    expect(rewrittenNameProblem('verify.sh')).toBe('rewritten')
+    expect(rewrittenNameProblem('http-bodies/abc.body')).toBeNull()
+  })
+
   it('a mask word added since the import re-masks the rows, and the redaction row declares it', () => {
     const done = reexport({ denylist: ['nmap'] })
     expect(done.remasked).toBeGreaterThan(0)
@@ -131,7 +189,7 @@ describeDB('re-exporting a bundle view', () => {
     process.env.REDLOG_KEYS_DIR = path.join(root, 'no-keys')
     resetSigningCache()
     let dir: string
-    try { dir = exportRealBundle(path.join(root, 'unsigned'), { unsigned: true }).bundle } finally { process.env.REDLOG_KEYS_DIR = keys; resetSigningCache() }
+    try { dir = exportRealBundle(path.join(root, 'unsigned'), { unsigned: true, noSecret: true }).bundle } finally { process.env.REDLOG_KEYS_DIR = keys; resetSigningCache() }
     const unsigned = verifyBundleDir(dir)
     expect(unsigned.problems).toEqual([])
     expect(unsigned.category).toBe('notAuthenticated')

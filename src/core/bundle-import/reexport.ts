@@ -13,12 +13,16 @@
 //     provenance row instead.
 // Then three rows of the re-export's own, chained from the source's head in
 // memory: `system:bundle_reexported` (the provenance: the verdict the import
-// reached, the source's key fingerprints, its manifest, its seal and its
-// redaction policy), the redaction row and the seal. The redaction row is one
-// row with the re-export's policy: it declares the source's replacements
-// merged with the re-export's own, so those of the source are signed by the
-// re-exporter's key; the provenance row records the source's policy and
-// count, so a reader can tell which were the source's.
+// reached, the source's key fingerprints, its manifest and its seal), the
+// redaction row and the seal.
+//
+// A source with any redacted row is refused (`source-redacted`). Such a row's
+// hash and signature cover bytes the source did not deliver, so only the
+// source's redaction row vouches for what was delivered, under the source's
+// key. Re-declared in this export's redaction row it would be vouched for by
+// the re-exporter's key alone: a source could plant a row naming any operator
+// and have it read as verified. Carrying the source's redaction row as a
+// segment the verifiers check against the source key is B2d-4.
 //
 // The new rows are signed by the operator given (`signer`), never by a key of
 // the bundle's. A source that is not signed throughout is re-exported unsigned
@@ -36,7 +40,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { verifyBundleDir, type VerifiedLine } from '../bundle-verify'
 import { writeVerifierFiles, redactionEntries, type ManifestFile } from '../bundle-export'
-import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, chainedRowCanonical, readRedactionRecord, resolvePointer, sealedManifestDigest, sha256Hex, type RedactionEntry } from '../evidence-rules'
+import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, chainedRowCanonical, sealedManifestDigest, sha256Hex, type RedactionEntry } from '../evidence-rules'
 import { canonicalStringify } from '../db/event-write'
 import { deliveryRedactionPolicy, redactForDelivery } from '../delivery/redact'
 import { isKeyChangeRow } from '../signer-keys'
@@ -46,14 +50,20 @@ import { VIEW_COMPLETE } from './import'
 import { readViewSummary } from './view-summary'
 import { relativePathProblem } from './names'
 import { IMPORT_LIMITS } from './limits'
+import { lootValuesAt } from '../delivery/loot-values'
+import { takeExportSnapshot } from '../export-plan'
 
 export const REEXPORT_SUBTYPE = 'bundle_reexported'
 export const REEXPORT_VERSION = 1
 const UNATTRIBUTED = 'unattributed-export'
 /** What a re-export says about itself, in its provenance row. */
-export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Rows before this one are signed by the source\'s keys, not by the re-exporter; this row, the redaction row and the seal are the re-exporter\'s.'
+export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s.'
 
-export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed'
+/** The files a re-export writes itself, never copied from the source. */
+const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
+  'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac'])
+
+export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted'
 export class ReexportRefused extends Error {
   constructor(readonly code: ReexportRefusal) { super(code) }
 }
@@ -69,6 +79,9 @@ export interface ReexportOptions {
   signer: { operatorId: string; operatorName: string } | null
   /** The current mask words and plugin literals (the denylist). */
   denylist: readonly string[]
+  /** The loot values of the view's own rows (viewLootValues, over the view's
+   *  read-only database), masked as a live export masks them. */
+  lootValues: readonly string[]
   /** This app's verifier (findBundleVerifier). */
   verifierPath: string
   /** Checked between lines; throws to stop (Cancel). */
@@ -129,12 +142,17 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   const signerKey = opts.signer && signedSource ? readOperatorPublicKey(opts.signer.operatorId) : null
   const signer = signerKey && opts.signer ? opts.signer : null
   const signerId = signer?.operatorId ?? UNATTRIBUTED
+  // The signer is added to operators.json only when the source does not list
+  // it; listed, it must be the same single key, with no other key history.
   const known = sourceOperators.find((o) => o && o.id === signerId)
-  if (known && (!signer || known.signerPubKey !== signerKey)) throw new ReexportRefused('signer-conflict')
+  if (known) {
+    const keys = known.signerKeys
+    const sameHistory = keys === undefined || (Array.isArray(keys) && keys.length === 1 && isObj(keys[0])
+      && keys[0].publicKey === signerKey && keys[0].validFrom === null && keys[0].validUntil === null)
+    if (!signer || known.signerPubKey !== signerKey || !sameHistory) throw new ReexportRefused('signer-conflict')
+  }
 
   // The source's own export rows, and its declared replacements.
-  const sourceEntries = new Map<string, RedactionEntry[]>()
-  let sourceRedaction: { policyVersion: string; rows: number; fields: number } | null = null
   let sourceSeal: { exportId: unknown; rowId: unknown; manifestSha256: unknown } | null = null
   /** The source seal's delivery record (FR-113): what it withheld, which the
    *  stubs carried over still are. */
@@ -142,12 +160,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   let sourceApproval = false
   for (const l of lines) {
     const data = typeof l.row.data === 'string' ? JSON.parse(l.row.data) as Row : null
-    if (l.kind === 'redacted' && data) {
-      const read = readRedactionRecord(data)
-      if (typeof read === 'string') throw new ReexportRefused('view-unreadable')
-      for (const e of read.replacements) sourceEntries.set(e.event, [...(sourceEntries.get(e.event) ?? []), e])
-      sourceRedaction = { policyVersion: read.policyVersion, rows: sourceEntries.size, fields: read.replacements.length }
-    }
+    if (l.kind === 'redacted') throw new ReexportRefused('source-redacted')
     if (l.kind === 'seal' && data) {
       sourceSeal = { exportId: data.exportId ?? null, rowId: l.row.id ?? null, manifestSha256: data.manifestSha256 ?? null }
       sourceDelivery = data.delivery && typeof data.delivery === 'object' && !Array.isArray(data.delivery) ? data.delivery as Row : null
@@ -155,45 +168,42 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     if (l.kind === 'approval') sourceApproval = true
   }
 
-  const policy = deliveryRedactionPolicy({ denylist: [...opts.denylist], lootValues: [] })
+  const policy = deliveryRedactionPolicy({ denylist: [...opts.denylist], lootValues: [...opts.lootValues] })
   const exportId = crypto.randomUUID()
   const redactions: RedactionEntry[] = []
   let remasked = 0
   const redactedIds = new Set<string>()
 
-  /** The row as it leaves, and its entries in the redaction row. */
+  /** The row as it leaves, and its entries in the redaction row. Every row
+   *  here was verified at import against its own hash (no source row is
+   *  redacted: refused above). */
   const deliver = (l: VerifiedLine): string => {
     const row = l.row
     const id = String(row.id)
     const stored = typeof row.data === 'string' ? JSON.parse(row.data) as Row : null
-    const before = sourceEntries.get(id) ?? []
-    if (!stored || isKeyChangeRow(row, stored)) { redactions.push(...before); if (before.length) redactedIds.add(id); return l.text }
+    if (!stored || isKeyChangeRow(row, stored)) return l.text
     const out = redactForDelivery({ agentType: String(row.agent_type ?? 'unknown'), data: stored }, policy)
     const masked: Row = { ...out.data }
     delete masked.redactions
-    const changed = canonicalStringify(masked) !== canonicalStringify(stored)
-    if (!changed) { redactions.push(...before); if (before.length) redactedIds.add(id); return l.text }
+    if (canonicalStringify(masked) === canonicalStringify(stored)) return l.text
+    const entries = redactionEntries(id, stored, masked)
+    if (!entries.length) return l.text
     remasked++
-    // The source's entries, said again of what leaves now, then the new ones.
-    const merged: RedactionEntry[] = []
-    const fields = new Set<string>()
-    for (const e of before) {
-      const at = resolvePointer(masked, e.field)
-      merged.push({ event: id, field: e.field, sha256: e.sha256 === null || !at.found || typeof at.value !== 'string' ? null : sha256Hex(Buffer.from(at.value, 'utf8')) })
-      fields.add(e.field)
-    }
-    for (const e of redactionEntries(id, stored, masked)) if (!fields.has(e.field)) merged.push(e)
-    redactions.push(...merged)
+    redactions.push(...entries)
     redactedIds.add(id)
     return JSON.stringify({ ...row, data: JSON.stringify(masked) })
   }
 
+  // The final name is taken first, exclusively (no recursive mkdir), so two
+  // exports and anything else in the folder cannot share it.
   const finalDir = (() => {
     const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
     const base = path.join(outRoot, `bundle-reexport-${ts}`)
-    let dir = base, n = 2
-    while (fs.existsSync(dir)) dir = `${base}-${n++}`
-    return dir
+    for (let n = 1; n < 1000; n++) {
+      const dir = n === 1 ? base : `${base}-${n}`
+      try { fs.mkdirSync(dir, { mode: 0o700 }); return dir } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+    }
+    throw new ReexportRefused('output-not-a-folder')
   })()
   const work = `${finalDir}.partial-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   mkdirPrivate(work)
@@ -248,7 +258,6 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
         manifestSha256: sha256Hex(manifestBytes),
         chainHead: sourceManifest.chainHead ?? null,
         seal: sourceSeal,
-        redaction: sourceRedaction,
         transcriptsLeftOut: sourceApproval,
         stubs: summary.stubs,
         inexact: summary.inexact,
@@ -278,10 +287,13 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     // Every other file the source listed, as the import verified it, except
     // its transcripts, its verifier and its wrappers, and the files rewritten here.
     const files: ManifestFile[] = []
-    const rewritten = new Set(['events.jsonl', 'events_logged.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd', 'README.md'])
     const transcripts = new Set(((sourceManifest.rawAgentTranscripts as { files?: Array<{ path?: unknown }> } | undefined)?.files ?? []).map((f) => String(f.path)))
     for (const f of (sourceManifest.files as ManifestFile[] | undefined) ?? []) {
-      if (rewritten.has(f.path) || transcripts.has(f.path)) continue
+      if (typeof f.path !== 'string') throw new ReexportRefused('view-unreadable')
+      const named = rewrittenNameProblem(f.path)
+      if (named === 'rewritten') continue // the source's own copy of a file written here
+      if (named === 'case') throw new ReexportRefused('view-unreadable')
+      if (transcripts.has(f.path)) continue
       cancelled()
       // The import checked every name; checked again before a path is made of it.
       if (typeof f.path !== 'string' || relativePathProblem(f.path, IMPORT_LIMITS.depth)) throw new ReexportRefused('view-unreadable')
@@ -291,7 +303,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL)
       files.push({ path: f.path, bytes: f.bytes, sha256: f.sha256 })
     }
-    const operators = signer ? [...sourceOperators, { id: signer.operatorId, name: signer.operatorName, isPrimary: false, createdAt: now, revokedAt: null, signerPubKey: signerKey }] : sourceOperators
+    const operators = signer && !known ? [...sourceOperators, { id: signer.operatorId, name: signer.operatorName, isPrimary: false, createdAt: now, revokedAt: null, signerPubKey: signerKey }] : sourceOperators
     fs.writeFileSync(path.join(work, 'operators.json'), JSON.stringify(operators, null, 2), { mode: 0o600 })
     files.push(fileEntry(work, 'operators.json'))
     files.push(fileEntry(work, 'events_logged.jsonl'))
@@ -304,7 +316,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     if (redactions.length) {
       writeLine(JSON.stringify(newRow({
         subtype: REDACTION_SUBTYPE, exportId, policyVersion: policy.policyVersion, replacements: redactions,
-        description: `re-export redacted: ${redactedRows} delivered row(s), ${redactions.length} field(s), the source's included`,
+        description: `re-export redacted: ${redactedRows} delivered row(s), ${redactions.length} field(s)`,
       }, headHash)))
     }
     const unredactable = files.map((f) => f.path).filter((p) => /^(screenshots|casts|artifacts|http-bodies)\//.test(p)).sort()
@@ -354,10 +366,16 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       throw new Error(`re-export failed its own verification: ${self.problems.slice(0, 3).join('; ')}`)
     }
     restrictTree(work)
-    fs.renameSync(work, finalDir)
+    // Into the name taken above, still empty: rename(2) replaces an empty
+    // directory; where it does not (Windows), it is removed first.
+    try { fs.renameSync(work, finalDir) } catch {
+      fs.rmdirSync(finalDir)
+      fs.renameSync(work, finalDir)
+    }
     return { outDir: finalDir, exportId, remasked, redactedRows, signed: !!signer }
   } catch (e) {
     fs.rmSync(work, { recursive: true, force: true })
+    try { fs.rmdirSync(finalDir) } catch { /* not empty or gone: left */ }
     throw e
   }
 }
@@ -383,3 +401,22 @@ const README = [
   'Run `bash verify.sh` (or `verify.cmd` on Windows) to check it.',
   '',
 ].join('\n')
+
+/** A source file's name against the files a re-export writes: `rewritten`
+ *  for one of them (left out), `case` for one of them in another case
+ *  (refused: on a case-insensitive disk `Verify.sh` is `verify.sh`), null for
+ *  any other. */
+export function rewrittenNameProblem(rel: string): 'rewritten' | 'case' | null {
+  if (REWRITTEN.includes(rel)) return 'rewritten'
+  const lower = rel.toLowerCase()
+  return REWRITTEN.some((f) => f.toLowerCase() === lower) ? 'case' : null
+}
+
+const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** The loot values of the open view's own rows, as a live export reads them
+ *  (lootValuesAt over a snapshot of the read-only database). The view's
+ *  database must be the one open (openReadonlyProjectDB). */
+export function viewLootValues(): string[] {
+  return lootValuesAt(takeExportSnapshot()).values
+}
