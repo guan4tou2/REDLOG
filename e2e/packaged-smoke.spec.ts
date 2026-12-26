@@ -109,6 +109,9 @@ test.describe('packaged app', () => {
         await page.waitForSelector('[data-testid="view-root"]', { timeout: 30_000 })
         await expectAppBuild(app,page,process.env.REDLOG_EXPECTED_BUILD)
         if (process.env.REDLOG_EXPECTED_BUILD) await openView(page,'dashboard')
+        // UI v2 §11: the setup cards the steps below use are on the Feed.
+        await openView(page, 'search')
+        await expect(page.getByTestId('day0-feed')).toBeVisible({ timeout: 30_000 })
         // An installed RedLog may already own its default port. This isolated
         // smoke must not stop the operator's proxy or depend on that port being
         // free. Use the real settings bridge to restart only this candidate.
