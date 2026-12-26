@@ -41,7 +41,7 @@ export const PAGE_SOURCES = {
   network: [{ file: 'settings/NetworkPage.tsx' }],
   plugins: [{ file: 'settings/PluginsPanel.tsx' }],
   general: [{ file: 'settings/GeneralPage.tsx' }, { file: 'settings/HudPage.tsx' }],
-  about: [{ file: 'settings/AboutPage.tsx' }]
+  about: [{ file: 'settings/AboutPage.tsx' }, { file: 'settings/LocalApiGroup.tsx' }]
 }
 
 const KEY = /\bt\(\s*['"]([a-zA-Z]+\.[A-Za-z0-9_.]+)['"]/g

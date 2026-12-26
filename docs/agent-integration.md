@@ -173,7 +173,7 @@ the wrapped command normally.
 
 ## 2. HTTP API
 
-Direct REST API for scripts and custom agents. Runs on `127.0.0.1:6660` (configurable).
+Direct REST API for scripts and custom agents. Runs on `127.0.0.1`, port 6660 by default; Settings, About, *Local API and command-line tool* moves it, and `~/.redlog/api-port` always names the current one.
 
 The CLI is available from a repository checkout (`node cli/redlog-cli.js`); the installed app does not include `cli/`. The CLI reads the token and port files below; `REDLOG_TOKEN` / `REDLOG_PORT` do not override them.
 

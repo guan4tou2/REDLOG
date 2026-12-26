@@ -406,6 +406,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 2,
     why: 'Compares two overlay preference objects by their JSON text.'
   },
+  'src/main/services/api-prefs.ts': {
+    notEvents: 1,
+    why: 'The local API port setting file: one number.'
+  },
   'src/main/services/browser-first-response.ts': {
     notEvents: 1,
     why: 'The one Browser.getVersion command written to the browser pipe to see whether it answers; a protocol message, no events.'

@@ -1453,6 +1453,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'local:caRemove': 'no-event-content:removes the system CA install RedLog recorded; the response is the entry or why not',
   'local:caExport': 'no-event-content:saves the capture CA as a .pem; the response is the path or why not',
   'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
+  'localApi:setPort': 'no-event-content:moves the local API to another port on 127.0.0.1; the response is where it listens',
+  'localApi:status': 'no-event-content:the local API\'s address, its port and the port it asks for at start',
   'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
