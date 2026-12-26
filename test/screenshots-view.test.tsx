@@ -4,7 +4,7 @@
 // filter and a search over what is loaded. A deleted file keeps its row and
 // says the event record is kept.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
@@ -211,6 +211,14 @@ describe('a screenshot row', () => {
   })
 
   it('leads with the time, and the date when it is not today', async () => {
+    // A fixed clock: with the real one, a run in the first minute after
+    // midnight put `today` on yesterday, and the row led with a date (CI saw
+    // '2026-12-25 23:59:38'). 12:07:30 UTC has no day boundary within the
+    // minute before it in UTC or in any zone (offsets are whole quarter hours).
+    // Only Date is faked; the waits below still use real timers.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.UTC(2026, 5, 15, 12, 7, 30))
+    onTestFinished(() => { vi.useRealTimers() })
     const today = Date.now() - 60_000
     const shots = [shot('s1', 'manual'), { ...shot('s2', 'manual'), timestamp: today }]
     ;(window as unknown as { redlog: unknown }).redlog = {

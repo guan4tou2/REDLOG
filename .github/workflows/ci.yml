@@ -403,7 +403,14 @@ jobs:
         run: xvfb-run --auto-servernum npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload screenshots + report on failure
-        if: failure()
+        # test-results/ holds e2e-junit.xml and, under e2e-traces/, the
+        # Playwright trace and last window screenshots of every Electron launch
+        # in a failing spec file (e2e/helpers.ts traceElectronApp); open a trace
+        # with `npx playwright show-trace <zip>` or at trace.playwright.dev.
+        # Also on a green run that kept traces: the trace reporter deletes
+        # those of passing files, so any left belong to a test that passed only
+        # on the retry, which is the trace most worth having.
+        if: ${{ failure() || hashFiles('test-results/e2e-traces/**') != '' }}
         uses: actions/upload-artifact@v7
         with:
           # Per-shard name: the shards would otherwise overwrite each other.
@@ -414,6 +421,18 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
           retention-days: 7
+
+      # The tests that failed the first attempt and passed the one retry CI
+      # allows (e2e/flaky-reporter.ts). Every run, so a run with flaky tests is
+      # visible beside the green check, and an empty list is a record too.
+      - name: Upload the flaky-test list
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-flaky-${{ matrix.shard }}
+          path: test-results/e2e-flaky.json
+          if-no-files-found: warn
+          retention-days: 30
 
       # e2e/visual-reference.spec.ts writes the main pages at desktop, narrow
       # and large-text sizes for a person to compare with the Stitch
