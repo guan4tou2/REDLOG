@@ -31,6 +31,10 @@ export interface TerminalCastState {
 
 /** core/hooks-manager LocalFootprint (#175). */
 export type LocalFootprint = import('../core/hooks-manager').LocalFootprint
+export type CaInstallEntry = import('../main/services/system-ca-installer').CaInstallEntry
+export type CaInstallResult = import('../main/services/system-ca-installer').CaInstallResult
+/** The footprint with the system CA installs RedLog recorded (path B). */
+export type HostFootprint = LocalFootprint & { systemCa: CaInstallEntry[]; systemCaStore: import('../main/services/system-ca-installer').CaStore | null }
 
 export type ProjectScopeSummary = { state: 'set'; count: number } | { state: 'unset' } | { state: 'unknown' }
 
@@ -654,9 +658,15 @@ export interface RedLogAPI {
     installPreview: (hookId: string) => Promise<import('../core/hook-install-preview').HookInstallPreview | null>
     uninstall: (hookId: string) => Promise<{ success: boolean; error?: string; message?: string }>
     /** #175: what RedLog changed on this machine (core/hooks-manager LocalFootprint). */
-    footprint: () => Promise<LocalFootprint>
+    footprint: () => Promise<HostFootprint>
     /** #175: takes every hook line out; the CA step is left to the operator. */
-    restoreFootprint: () => Promise<{ removed: string[]; footprint: LocalFootprint }>
+    restoreFootprint: () => Promise<{ removed: string[]; footprint: HostFootprint }>
+    /** Path B: put the capture CA with this SHA-1 in the system store, behind the OS's administrator prompt. */
+    installSystemCa: (sha1: string) => Promise<CaInstallResult>
+    /** Path B: take out the system CA install RedLog recorded under this SHA-1. */
+    removeSystemCa: (sha1: string) => Promise<CaInstallResult>
+    /** Save the capture CA as a .pem where the operator chooses. */
+    exportCa: () => Promise<{ ok: true; path: string } | { ok: false; reason: 'no-ca' | 'cancelled' | 'failed'; error?: string }>
     /** Spec 052: what the SHELL will do — the machine's mode and the effective
      *  class lists, defaults with the operator's `redlog class` edits on top.
      *  `entries` say where each named command's mode came from; `problems` are

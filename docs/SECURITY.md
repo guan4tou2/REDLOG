@@ -36,6 +36,7 @@ can read the local files reads the raw database; disk encryption covers that.
 - API authentication, the `Host` check, CORS, or the bind address.
 - What a source credential may write or read.
 - Plugin trust, hook installation and removal.
+- Installing or removing the capture CA in a system trust store.
 - Pause and project switching. Nothing may be recorded while paused, or into the
   wrong project.
 - IPC that takes a path, a URL or a command from the renderer.
@@ -47,6 +48,37 @@ can read the local files reads the raw database; disk encryption covers that.
 - Commands, payloads and exploit output in fixtures are normal for this product.
 - Recording the operator's own authorized activity needs no extra consent prompt.
 - Do not turn an uncertain state into a blocked one. Say what is unknown.
+
+## System trust store (path B)
+
+On the operator's confirm, RedLog can trust its capture CA so that the
+operator's own browser accepts it (`src/main/services/system-ca-installer.ts`).
+
+- **Stores.** On macOS, the System keychain, trusted for SSL only
+  (`add-trusted-cert -d -r trustRoot -p ssl`), behind the administrator
+  prompt. On Windows, CurrentUser\Root, with no elevation; Windows shows its own
+  confirmation. The login keychain and LocalMachine are never named. Linux
+  gets no install: the operator imports the exported `.pem`.
+- **What is trusted.** One certificate, re-encoded by Node, carried inside the
+  step that installs it and checked there against the SHA-1 the operator
+  confirmed. On macOS a root-owned temporary copy is checked and added; on
+  Windows the certificate is built in memory. A file swapped while the prompt
+  is open is not what gets trusted.
+- **Ledger.** `<userData>/host-changes/ca-installs.json`, written atomically
+  with mode 0600. An entry is written only after the store is read back and
+  holds the same DER. An install the store cannot be read back for is recorded
+  as unconfirmed, and the operator is told to check the store. A cancelled or
+  failed install writes nothing.
+- **Remove.** Only a certificate in the ledger. The store is read back first;
+  the removal runs only when the certificate there is the recorded DER with a
+  mitmproxy subject. A read that fails is never taken for "already gone": the
+  entry stays. After the removal the store must no longer hold it.
+- **The subject check is a name check.** CN and O `mitmproxy` say nothing about
+  who made the certificate. Whoever can write `~/.mitmproxy` also holds
+  mitmproxy's CA key and can mint a certificate under any name; that is outside
+  what RedLog can check. RedLog guarantees only that the certificate it trusts
+  is the one the operator confirmed by SHA-1, and that Remove takes out only
+  that certificate.
 
 ## Known limits
 

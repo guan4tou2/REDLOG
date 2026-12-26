@@ -1,7 +1,7 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject } from './helpers'
+import { openTestProject } from './helpers'
 
 // Spec 077 T025: every number of the export dialog's inclusion section equals
 // the completion screen's figures equals the output file's, and one row marked
@@ -26,9 +26,8 @@ const BLANK = 'echo no-host-at-all'
 
 interface Figures { inScope: number; outOfScope: number; unanswered: number; operatorExcluded: number }
 
-test('the dialog, the completion screen and the output file give the same inclusion numbers, and a mark moves all three', async () => {
+test('the dialog, the completion screen and the output file give the same inclusion numbers, and a mark moves all three', async ({ page, tmpHome }) => {
   test.setTimeout(150_000)
-  const { app, page, tmpHome } = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(page, 'e2e-delivery-counts', { scope: { targets: [INSIDE], excludeTargets: [] } })
@@ -178,7 +177,5 @@ test('the dialog, the completion screen and the output file give the same inclus
   } catch (error) {
     console.log(`[DBG] ${(error as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw error
-  } finally {
-    await app.close()
   }
 })

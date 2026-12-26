@@ -1,7 +1,8 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView } from './helpers'
+import { openTestProject, openView } from './helpers'
 
 // Spec 077 T102 (FR-016, FR-117), the owner's example in the real app: a command
 // on 10.0.0.5 while the scope is 10.0.1.0/24, then 10.0.0.0/24 is added in a
@@ -13,15 +14,16 @@ let app: ElectronApplication
 let page: Page
 let tmpHome: string
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ sharedApp }) => {
   test.setTimeout(60_000)
-  const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  await resetShared(sharedApp)
+  const launched = sharedApp
   app = launched.app
   page = launched.page
   tmpHome = launched.tmpHome
   await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
 })
-test.afterAll(async () => { if (app) await app.close() })
+test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
 test('the reader says a row was out of scope at the time, and says nothing when then and now agree', async () => {
   test.setTimeout(120_000)

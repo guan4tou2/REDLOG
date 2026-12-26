@@ -4,6 +4,7 @@ import { CopyButton } from '../CopyButton'
 import { toast } from '../Toast'
 import { useReadState, describeError } from '../../lib/readState'
 import { FieldGroup } from './SettingsShared'
+import { formatDateTime } from '../../lib/time'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -16,6 +17,9 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
   const read = useReadState(() => window.redlog.hooks.footprint())
   const [confirming, setConfirming] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  // Path B: the system CA install whose removal is being confirmed, by SHA-1.
+  const [removingCa, setRemovingCa] = useState<string | null>(null)
+  const [caBusy, setCaBusy] = useState(false)
   const fp = read.state.value
   const files = fp ? [...new Set(fp.hooks.flatMap((h) => h.files))] : []
 
@@ -33,6 +37,22 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
     } finally {
       setRestoring(false)
       setConfirming(false)
+    }
+  }
+
+  async function removeCa(sha1: string): Promise<void> {
+    setCaBusy(true)
+    try {
+      const r = await window.redlog.hooks.removeSystemCa(sha1)
+      if (r.ok) toast(t('settings.footprint.systemCaRemoved'), 'success')
+      else if (r.reason === 'cancelled') toast(t('settings.systemPromptClosed'), 'info')
+      else toast(t('settings.footprint.systemCaRemoveFailed'), { type: 'error', detail: r.error ?? r.reason })
+      read.retry()
+    } catch (e) {
+      toast(t('settings.footprint.systemCaRemoveFailed'), { type: 'error', detail: describeError(e) })
+    } finally {
+      setCaBusy(false)
+      setRemovingCa(null)
     }
   }
 
@@ -75,6 +95,31 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
               </p>
             ))}
             {fp.hookDir && <p className="text-redlog-text-dim">{t('settings.footprint.hookDir', { dir: fp.hookDir })}</p>}
+            {(fp.systemCa ?? []).length > 0 && (
+              <ul data-testid="local-footprint-system-ca" className="space-y-2">
+                {(fp.systemCa ?? []).map((e) => (
+                  <li key={`${e.store}:${e.sha1}`} className="space-y-1.5">
+                    <p className="break-all text-redlog-text">{t(`settings.footprint.systemCa.${e.store}`, { date: formatDateTime(e.at, { year: true }), sha1: e.sha1 })}</p>
+                    {e.unconfirmed && <p data-testid="local-footprint-system-ca-unconfirmed" className="text-redlog-warn">{t('settings.ownBrowser.installUnconfirmed')}</p>}
+                    {removingCa === e.sha1 ? (
+                      <div data-testid="local-footprint-system-ca-confirm" className="space-y-2">
+                        <p className="text-redlog-text">{t('settings.footprint.systemCaConfirm', { sha1: e.sha1 })}</p>
+                        <div className="flex gap-2">
+                          <Button level="danger" disabled={caBusy} data-testid="local-footprint-system-ca-remove-confirm" onClick={() => void removeCa(e.sha1)}>
+                            {t('settings.footprint.systemCaRemoveConfirm')}
+                          </Button>
+                          <Button level="secondary" disabled={caBusy} onClick={() => setRemovingCa(null)}>{t('common.cancel')}</Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <Button level="secondary" data-testid="local-footprint-system-ca-remove" disabled={caBusy || fp.systemCaStore !== e.store} onClick={() => setRemovingCa(e.sha1)}>
+                        {t('settings.footprint.systemCaRemove')}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             {fp.causeScripts && <p className="text-redlog-text-dim">{t('settings.footprint.causeScripts', { dir: fp.causeScripts })}</p>}
             {fp.ca && (
               <div data-testid="local-footprint-ca" className="space-y-1.5">

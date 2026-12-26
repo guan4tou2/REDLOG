@@ -196,6 +196,9 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'hooks:setTerminalApp': deny,
   'hooks:terminalPolicy': allow,
   'hooks:uninstall': deny,
+  'local:caExport': deny,
+  'local:caInstall': deny,
+  'local:caRemove': deny,
   'local:footprint': allow,
   'local:restore': deny,
 
