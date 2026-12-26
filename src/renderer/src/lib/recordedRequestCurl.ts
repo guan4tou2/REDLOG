@@ -46,7 +46,7 @@ async function readBodySidecar(projectId: string, eventId: string): Promise<Body
   }
 }
 
-type RecordedRequestError = BodyError | 'headersTruncated'
+export type RecordedRequestError = BodyError | 'headersTruncated'
 interface RecordedRequest { method: string; url: string; headers: ReturnType<typeof recordedRequestHeaders> & object; body?: string; httpVersion?: string }
 
 /** The recorded request, whole, or why it cannot be given whole. A header
