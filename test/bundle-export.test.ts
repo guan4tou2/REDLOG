@@ -451,6 +451,56 @@ describeDB('what the bundle leaves out', () => {
   // Before the manifest-file check it walked only the event chain, so a
   // swapped screenshot passed "chain intact". These two tests pin the fix:
   // an untouched bundle verifies, a tampered evidence file fails.
+  it('both verifiers judge a bundle with cleanup to-dos as they judge it without (Spec 081 FR-012)', async () => {
+    const { verifyBundleDir } = await import('../src/core/bundle-verify')
+    const child = require('node:child_process') as typeof import('node:child_process')
+    const python = findPython(child)
+    const judge = (outDir: string): { category: string; python: number | null } => {
+      const verifier = path.join(outDir, 'redlog-verify.py')
+      const run = python && fs.existsSync(verifier) ? child.spawnSync(python, [verifier, '--hash-only', outDir], { encoding: 'utf-8', timeout: SPAWN_MS }) : null
+      return { category: verifyBundleDir(outDir).category, python: run ? run.status : null }
+    }
+    const without = judge(exportBundle('eng', directScope()).outDir)
+    ins('marker', { title: 'Delete /var/www/html/shell.php', notes: 'uploaded 14:02', category: 'cleanup' })
+    ins('marker', { title: 'Remove user tmpadmin', category: 'cleanup' })
+    const { outDir } = exportBundle('eng', directScope())
+    const rows = fs.readFileSync(path.join(outDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    expect(rows.filter((r) => typeof r.data === 'string' && JSON.parse(r.data).category === 'cleanup')).toHaveLength(2)
+    const withTodos = judge(outDir)
+    expect(withTodos).toEqual(without)
+    if (withTodos.python !== null) expect(withTodos.python).toBe(0)
+  })
+
+  it('a to-do whose category is changed or deleted in the bundle breaks the chain for both verifiers (Spec 081, #331 review)', async () => {
+    const { verifyBundleDir } = await import('../src/core/bundle-verify')
+    const child = require('node:child_process') as typeof import('node:child_process')
+    const python = findPython(child)
+    ins('marker', { title: 'Delete /var/www/html/shell.php', category: 'cleanup' })
+    ins('marker', { title: 'Remove user tmpadmin', category: 'cleanup' })
+    const edits: Array<[string, (line: string) => string]> = [
+      ['changed', (line) => line.replace('\\"category\\":\\"cleanup\\"', '\\"category\\":\\"other\\"')],
+      ['deleted', (line) => line.replace(/,\\"category\\":\\"cleanup\\"|\\"category\\":\\"cleanup\\",?/, '')]
+    ]
+    for (const [name, edit] of edits) {
+      const { outDir } = exportBundle('eng', directScope())
+      const file = path.join(outDir, 'events.jsonl')
+      const lines = fs.readFileSync(file, 'utf8').split('\n')
+      const at = lines.findIndex((l) => l.includes('Remove user tmpadmin'))
+      const edited = edit(lines[at])
+      expect(edited, name).not.toBe(lines[at])
+      lines[at] = edited
+      fs.writeFileSync(file, lines.join('\n'))
+      const verdict = verifyBundleDir(outDir)
+      expect(verdict.exitCode, `${name}: ${verdict.problems.join('; ')}`).not.toBe(0)
+      expect(verdict.problems.join('\n'), name).toMatch(/CHAIN BROKEN/)
+      const verifier = path.join(outDir, 'redlog-verify.py')
+      if (!python || !fs.existsSync(verifier)) continue
+      const run = child.spawnSync(python, [verifier, '--hash-only', outDir], { encoding: 'utf-8', timeout: SPAWN_MS })
+      expect(run.status, `${name}: ${run.stdout}${run.stderr}`).toBe(1)
+      expect(run.stdout + run.stderr, name).toMatch(/CHAIN BROKEN/)
+    }
+  }, 60_000)
+
   it('the python verifier passes a clean bundle and fails a tampered evidence file', () => {
     seedFile('screenshots', 'shot.jpg', 'REAL-IMAGE-BYTES')
     const { outDir } = exportBundle('eng', directScope())

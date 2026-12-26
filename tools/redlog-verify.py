@@ -579,6 +579,23 @@ def duplicate_json_keys(text: Any) -> List[str]:
     return out
 
 
+MESSAGE_KEY_MAX = 200
+
+
+def key_for_message(key: str) -> str:
+    """A key from a bundle, fit to print in a problem message: control and
+    bidi characters removed, a lone surrogate replaced with U+FFFD, and at most
+    200 code points, then "\u2026". Same rule as keyForMessage in
+    src/core/evidence-rules.ts."""
+    out = []
+    for ch in key:
+        c = ord(ch)
+        if c <= 0x1F or 0x7F <= c <= 0x9F or c in (0x200E, 0x200F) or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069:
+            continue
+        out.append("\ufffd" if 0xD800 <= c <= 0xDFFF else ch)
+    return "".join(out[:MESSAGE_KEY_MAX]) + "\u2026" if len(out) > MESSAGE_KEY_MAX else "".join(out)
+
+
 def read_raw_transcript_approval(data: Any) -> Any:
     """The record a `system.raw_transcripts_approved` row's data holds, or why it is not one (a str)."""
     if not isinstance(data, dict):
@@ -1236,6 +1253,14 @@ def _iter_lines(path: Path, malformed, unreadable):
                     row = _json_loads(line)
                     if not isinstance(row, dict):
                         raise ValueError("expected an object")
+                    # json keeps the last of two equal keys and SQLite's
+                    # json_extract the first; the writer never writes one.
+                    # Same rule as parseLine in src/core/bundle-verify.ts.
+                    twice = duplicate_json_keys(line)
+                    if not twice and isinstance(row.get("data"), str):
+                        twice = duplicate_json_keys(row["data"])
+                    if twice:
+                        raise ValueError(f"a key is written twice: {key_for_message(twice[0])}")
                 except (ValueError, RecursionError) as exc:
                     malformed(f"malformed {path.name} at line {lineno}: {exc}")
                     row = None
@@ -1574,7 +1599,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             # json keeps the last of two equal keys; the writer never writes one.
             twice = duplicate_json_keys(approval_line[1].get("data"))
             if twice:
-                print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a key written twice: {twice[0]}", file=sys.stderr)
+                print(f"VERIFICATION FAILED: RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a key written twice: {key_for_message(twice[0])}", file=sys.stderr)
                 return 1
             read = read_raw_transcript_approval(d)
             if isinstance(read, str):
@@ -1894,7 +1919,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
 
         twice = duplicate_json_keys(manifest_bytes)
         if twice:
-            raw_fail(f"MANIFEST MALFORMED: the manifest has a key written twice: {twice[0]}")
+            raw_fail(f"MANIFEST MALFORMED: the manifest has a key written twice: {key_for_message(twice[0])}")
         if "rawAgentTranscripts" in manifest:
             fractional = fractional_number_paths(manifest["rawAgentTranscripts"], "/rawAgentTranscripts")
             if fractional:

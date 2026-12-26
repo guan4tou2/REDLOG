@@ -7,6 +7,7 @@ import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delive
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
 import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader } from './session-markdown'
+import { CleanupMarkdownList, cleanupMarkdownFooter } from './cleanup-markdown'
 import type { SessionMarkdownMode } from './transcript-reading'
 
 export type EventFileFormat = 'json' | 'ndjson' | 'timeline' | 'markdown'
@@ -18,6 +19,8 @@ export interface EventFileMetadata {
   window?: { fromMs: number; toMs: number }
   /** Markdown only: the reading the operator exported (C3.3a). */
   transcriptMode?: SessionMarkdownMode
+  /** Markdown only, instead of a reading: the cleanup list (Spec 081). */
+  cleanup?: { project: string }
 }
 
 /** Writes one approved event file row by row. The JSON envelope, per-row
@@ -31,13 +34,16 @@ export class EventFileWriter {
   /** Markdown: rows written, and the header until the first row names the session. */
   private shown = 0
   private header: string | null = null
+  /** Markdown cleanup list: the rows, written in time order at the end. */
+  private readonly cleanup: CleanupMarkdownList | null = null
 
   constructor(private readonly fd: number, private readonly format: EventFileFormat,
     private readonly metadata: EventFileMetadata | null, scrubPii: boolean, private readonly scrubRows = true) {
     this.replacements = scrubPii ? operatorPiiReplacements() : []
     if (format === 'ndjson') return
     if (format === 'markdown') {
-      if (!metadata?.transcriptMode || !metadata.exportedAt) throw new Error('Invalid Markdown export metadata')
+      if (!metadata?.exportedAt || !metadata.transcriptMode === !metadata.cleanup) throw new Error('Invalid Markdown export metadata')
+      if (metadata.cleanup) this.cleanup = new CleanupMarkdownList()
       return
     }
     const document = JSON.stringify(format === 'timeline'
@@ -49,7 +55,12 @@ export class EventFileWriter {
   }
 
   row(event: RedLogEvent): void {
-    if (this.format === 'markdown') { this.markdownRow(event); this.count++; return }
+    if (this.format === 'markdown') {
+      if (this.cleanup) this.cleanup.add(event)
+      else this.markdownRow(event)
+      this.count++
+      return
+    }
     if (this.format === 'ndjson') this.write(eventsToNdjson([event]), this.scrubRows)
     else this.write((this.count ? ',\n' : '[\n') + JSON.stringify(event, null, 2).split('\n').map(line => '    ' + line).join('\n'), this.scrubRows)
     this.count++
@@ -62,7 +73,11 @@ export class EventFileWriter {
    * carries `basis`, the state the delivery was worked out from (FR-113). */
   end(summary: Omit<DeliverySummary, 'kind'> & { basis: DeliveryBasis }): void {
     const record = fileDeliverySummary(summary)
-    if (this.format === 'markdown') {
+    if (this.format === 'markdown' && this.cleanup) {
+      const m = this.metadata!
+      this.write(this.cleanup.render({ project: m.cleanup!.project, exportedAt: m.exportedAt!, exportPlan: m.exportPlan }), this.scrubRows)
+      this.write(cleanupMarkdownFooter(this.cleanup.size, record))
+    } else if (this.format === 'markdown') {
       this.markdownHeader(null)
       this.write(sessionMarkdownFooter(this.count, this.shown, record))
     } else if (this.format === 'ndjson') this.write(JSON.stringify({ _delivery: record }) + '\n')

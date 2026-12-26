@@ -882,7 +882,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                               ? t('export.preview.subsetAll')
                               : resolvedPlan.request.subset.kind === 'selection'
                                 ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(' · ')}</span>
-                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked'
+                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked' || resolvedPlan.request.subset.kind === 'cleanup'
                                   ? subsetSummary(resolvedPlan.request.subset,t)
                                 : <>
                                   {formatDateTime(resolvedPlan.request.subset.since, { seconds: true })}

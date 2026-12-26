@@ -53,6 +53,7 @@ import { credentialRulesDescription, detectCredentialUse, type CredentialKind } 
 import { DETECT_AS_LOOT, SECRET_SHAPES, type SecretShapeId } from '../secret-patterns'
 import { KEY_CHANGE_FIELDS, KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
 import { isContentFreeGap } from '../gap-contract'
+import { runBounded } from '../bounded-regex'
 
 export type RedactionRuleId =
   | 'denylist' | 'loot' | 'header' | 'cookie' | 'too-deep'
@@ -543,18 +544,46 @@ function literalSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]
   }
 }
 
+/** Time the denylist's patterns may take on one leaf. A sound pattern over a
+ *  5 MiB body takes well under this. */
+export const DELIVERY_PATTERN_BUDGET_MS = 2000
+
+/** A denylist pattern ran out of time. The delivery stops rather than going
+ *  on without it: what it would have masked would leave in the clear. */
+export class DenyPatternTimeout extends Error {
+  constructor(readonly index: number) {
+    // The message never holds the entry: it may be the secret itself.
+    super(`denylist pattern ${index + 1} took longer than ${DELIVERY_PATTERN_BUDGET_MS} ms; fix or remove it in Settings, Mask words`)
+    this.name = 'DenyPatternTimeout'
+  }
+}
+
 /** The denylist's pattern entries, as the write side matches them: each run of
  *  16 or more token characters is tested alone, and a match takes the whole
- *  run. The runs are collected once per leaf. */
+ *  run. The runs are collected once per leaf, and every pattern runs on them
+ *  in the bounded worker: the patterns are the operator's, typed into
+ *  Settings, and one that backtracks without end would hang the export. */
 function denyPatternSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
   if (policy.denyPatterns.length === 0) return
   const re = policy.longRun
   re.lastIndex = 0
+  const runs: Array<{ start: number; end: number }> = []
+  const tokens: string[] = []
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
-    const token = m[0]
-    if (policy.denyPatterns.some((p) => p.test(token))) out.push({ start: m.index, end: m.index + token.length, rule: 'denylist' })
+    runs.push({ start: m.index, end: m.index + m[0].length })
+    tokens.push(m[0])
   }
+  if (tokens.length === 0) return
+  const res = runBounded(
+    policy.denyPatterns.map((p) => ({ source: p.source, flags: p.flags, group: 0, each: true })),
+    tokens.join('\n'),
+    DELIVERY_PATTERN_BUDGET_MS
+  )
+  if (!res.ok) throw new DenyPatternTimeout(res.stuckAt)
+  const hit = new Set<number>()
+  for (const found of res.matches) for (const f of found) hit.add(f.index)
+  for (const i of [...hit].sort((a, b) => a - b)) out.push({ ...runs[i], rule: 'denylist' })
 }
 
 /** `Name: value` inside text. The span is the value; it runs to a line break,

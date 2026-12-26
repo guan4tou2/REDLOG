@@ -905,7 +905,7 @@ const ROUTES: Record<string, Label> = {
   'POST /api/http-verify': 'no-event-content:a report about the proxy path, validated and handed to the sink, never ingested',
   'GET /api/status': 'no-event-content:an event count, scope-violation count and capture verdicts, no rows',
   'GET /api/capture': 'no-event-content:capture health verdicts per source, no rows',
-  'GET /api/config': 'no-event-content:the loaded config, not the record',
+  'GET /api/config': 'no-event-content:the loaded config less the exclusion rules and the redaction lists, not the record',
   // The declared scope and a count of out-of-scope observations; no observed
   // host and no command text (owner ruling 2026-12-04, Spec 077 Q15).
   'GET /api/scope': 'no-event-content:the declared targets and a count of out-of-scope observations, no observed host and no command text',
@@ -1493,6 +1493,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',
   'recording:toggle': 'no-event-content:a boolean: whether recording is paused',
+  'redaction:stopped': 'no-event-content:the operator\'s own redaction patterns that capture stopped, from config, no rows',
+  'redaction:testWords': 'no-event-content:runs the mask words the caller supplies over text the caller supplies; the response is that text masked',
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
   'runtime:install': 'no-event-content:installs a dependency; the response is its progress',
   'runtime:preflight': 'no-event-content:which dependencies are installed and their versions, no rows',

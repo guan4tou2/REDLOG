@@ -762,9 +762,13 @@
       "class": "project-legacy",
       "reason": "Compiled rules of the open project."
     },
+    "src/core/redaction.ts#leftOutAllow": {
+      "class": "app",
+      "reason": "Log-once set."
+    },
     "src/core/redaction.ts#stoppedPluginRegexes": {
       "class": "project-legacy",
-      "reason": "Plugin regexes retired for the open project."
+      "reason": "Denylist and allowlist regexes retired for the open project."
     },
     "src/core/scope-evaluator.ts#TWO_LABEL_ETLDS": {
       "class": "constant",
@@ -1549,6 +1553,14 @@
     "src/core/capture-tiers.ts#CAPTURE_TIER_SOURCES": {
       "class": "constant",
       "reason": "The C2.2 capture sources by tier, filled at declaration; never mutated."
+    },
+    "src/core/marker-category.ts#MARKER_CATEGORIES": {
+      "class": "constant",
+      "reason": "The closed list of marker categories (Spec 081), fixed at declaration; nothing mutates it."
+    },
+    "src/core/marker-category.ts#TARGET_VIAS": {
+      "class": "constant",
+      "reason": "The ways an in-process marker can get its target (Spec 081 isCleanupTodo), fixed at declaration; nothing mutates it."
     },
     "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
       "class": "constant",

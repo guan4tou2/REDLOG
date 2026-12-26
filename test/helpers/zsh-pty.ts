@@ -105,7 +105,7 @@ export interface ZshStep {
 export type ZshCommand =
   | string
   | { line: string; until: string; timeout?: number }
-  | { raw: string }
+  | { raw: string; resendEvery?: number }
   | ({ line: string } | { raw: string }) & { promptLevel: number }
   | { peer: { port: number; send?: string; hold?: number; host?: string } }
   | { sh: string }
