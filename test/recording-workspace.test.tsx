@@ -11,7 +11,7 @@ import { OPEN_EXPORT_EVENT } from '../src/renderer/src/lib/exportScope'
 // ActivityResults does, so the row it lands in can be checked here.
 vi.mock('../src/renderer/src/components/SearchPanel', async () => {
   const { createPortal } = await import('react-dom')
-  return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd, pinnedOnly, onClearPinned }: any) => <div data-testid="workspace-search" data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId} data-pinned={String(!!pinnedOnly)}><button data-testid="stand-in-clear-pinned" aria-label="clear pinned" onClick={onClearPinned} />{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
+  return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd, pinnedOnly, onClearPinned, onBatch, batchSlot }: any) => <div data-testid="workspace-search" data-batch-slot={batchSlot ? 'yes' : 'no'} data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId} data-pinned={String(!!pinnedOnly)}><button data-testid="stand-in-clear-pinned" aria-label="clear pinned" onClick={onClearPinned} /><button data-testid="stand-in-batch" aria-label="select two" onClick={() => onBatch?.(2)} /><button data-testid="stand-in-unbatch" aria-label="select none" onClick={() => onBatch?.(0)} />{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
 })
 vi.mock('../src/renderer/src/components/TranscriptView', () => ({ default: ({ reading, externalQuery, active }: any) => <div data-testid={`workspace-${reading}`} data-active={active}><input aria-label={`position-${reading}`} defaultValue="" />{externalQuery}</div> }))
 // The stand-in keeps the props it was last given: the source menu is built from what the picker reports.
@@ -433,5 +433,21 @@ describe('the Feed header in a short window (#360)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'AI' }))
       expect(screen.queryByTestId('pin-basket')).toBeNull()
     })
+  })
+
+  // UI v2 §3.3a: with two or more rows selected the context row is the batch
+  // bar; the readings and the basket give it the row and come back after.
+  it('gives the context row to the batch bar while rows are selected, and takes it back', () => {
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTestId('workspace-search').dataset.batchSlot).toBe('yes')
+    expect(screen.getByRole('tab', { name: 'Full forensic' })).toBeTruthy()
+    expect(screen.getByTestId('pin-basket')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('stand-in-batch'))
+    expect(screen.queryByRole('tab', { name: 'Full forensic' })).toBeNull()
+    expect(screen.queryByTestId('pin-basket')).toBeNull()
+    expect(screen.getByTestId('feed-batch-slot')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('stand-in-unbatch'))
+    expect(screen.getByRole('tab', { name: 'Full forensic' })).toBeTruthy()
+    expect(screen.getByTestId('pin-basket')).toBeTruthy()
   })
 })
