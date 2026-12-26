@@ -12,7 +12,7 @@ import { escapeBelongsAbove } from '../lib/escapeLayer'
  *  chips stay on the row and the panel opens below it, over the view, so the
  *  row keeps its height. */
 export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
-  const { filter, setTargetId, setAgentType, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
+  const { filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
     activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains,
     listsStatus, scopeStatus, retryLists } = useSharedFilter()
   const { t } = useI18n()
@@ -53,6 +53,9 @@ export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.El
         )}
         {filter.agentType && (
           <Chip label={labels.type ?? ''} title={filter.agentType} onClear={() => setAgentType(null)} />
+        )}
+        {filter.source && (
+          <Chip label={labels.source ?? ''} onClear={() => setSource(null)} />
         )}
         {filter.timeRange && (
           <Chip

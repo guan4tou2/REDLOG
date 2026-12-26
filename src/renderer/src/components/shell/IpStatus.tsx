@@ -92,10 +92,10 @@ export function ShellBanner({ onOpenNetwork, onNavigate }: {
   const more = exposed ? issues.length : issues.length - 1
   const openIssues = (): void => { window.dispatchEvent(new CustomEvent(OPEN_RECORDING_STATUS, { detail: { section: 'issues' } })) }
   return (
-    <div role="alert" data-testid={exposed ? 'ip-exposed-banner' : 'issue-banner'} className="flex h-[34px] shrink-0 items-center gap-3 border-b border-redlog-danger/40 bg-redlog-danger/10 px-pad text-sm">
+    <div role="alert" data-testid={exposed ? 'ip-exposed-banner' : 'issue-banner'} className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-redlog-danger/40 bg-redlog-danger/10 px-pad py-1 text-sm">
       {exposed
         ? <>
-            <span className="text-redlog-danger">{t('shell.ipExposedBanner')}</span>
+            <span className="min-w-0 whitespace-normal text-redlog-danger">{t('shell.ipExposedBanner')}</span>
             {status?.externalIP && <span className="font-mono text-xs tabular-nums text-redlog-text">{status.externalIP}</span>}
           </>
         : <span className="min-w-0 truncate text-redlog-danger" title={top?.detail ?? top?.title}>{top?.title}</span>}

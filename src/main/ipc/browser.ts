@@ -13,7 +13,7 @@ import { sendThroughListener } from '../services/upstream-chain-check'
 import { DEFAULT_BROWSER } from '../../core/browser-defaults'
 import { isManagedProxy, type CaptureEndpoint } from '../../core/managed-proxy-url'
 import { getActiveBrowserTab, setCdpPort, configureCdpMonitor, stopCdpMonitor, openBrowserTab } from '../services/cdp-connector'
-import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserExit, browserPipe } from '../services/browser-launcher'
+import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, detectBrowsers, onBrowserExit, browserPipe } from '../services/browser-launcher'
 import { settleLaunch } from '../services/browser-first-response'
 import { readCaSpki, type ManagedProxyStatus } from '../services/managed-http-proxy'
 import { countProxiedTerminals } from '../terminal-manager'
@@ -57,6 +57,9 @@ export function registerBrowserIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMain
     return result
   })
   ipc.handle('browser:detect', () => detectBrowser())
+  // Every catalogued browser installed here, supported or not, for the
+  // Settings choice (core/browser-catalog.ts).
+  ipc.handle('browser:list', () => detectBrowsers())
   ipc.handle('browser:status', () => ({ running: isBrowserRunning() }))
   ipc.handle('browser:launch', () => launchCaptureBrowser())
   // #220: load the verification page in the capture browser — a new tab if
@@ -99,6 +102,7 @@ export function registerBrowserIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMain
     // Through RedLog's own proxy the browser trusts that proxy's CA by its key,
     // so HTTPS works without a root certificate in the OS trust store.
     let trustSpki: string | null = null
+    let caPath: string | null = null
     if (isManagedProxy(browserCfg.proxy, deps.managedProxyEndpoint(cfg))) {
       const proxy = await deps.startManagedHttpCapture()
       if (proxy.state !== 'running') {
@@ -106,17 +110,22 @@ export function registerBrowserIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMain
       }
       browserCfg.proxy = proxy.url ?? browserCfg.proxy
       trustSpki = proxy.caPath ? readCaSpki(proxy.caPath) : null
+      caPath = proxy.caPath ?? null
     }
     // The proxy start can outlast the project that asked: a browser launched
     // now would carry this project's profile into the next one.
     if (!deps.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
-    const result = launchBrowser(browserCfg, projectDir, { trustSpki, e2e: deps.e2e === true })
+    const result = launchBrowser(browserCfg, projectDir, { trustSpki, caPath, e2e: deps.e2e === true })
     if (!result.ok) return result
 
     // #109: started is not readable. The browser's first answer on the pipe
     // says whether RedLog can read it; one that ends first never was a launch.
+    // Firefox has no debugging pipe: its traffic goes through the proxy and is
+    // recorded there, but RedLog reads no page visits or console from it.
     const pipe = browserPipe()
-    const settled = await settleLaunch(result, pipe, { onExit: onBrowserExit })
+    const settled = result.family === 'firefox'
+      ? { ...result, transport: 'none' as const, reason: 'not_chromium' as const }
+      : await settleLaunch(result, pipe, { onExit: onBrowserExit })
     if (!settled.ok) return settled
     // The wait can be seconds long: a project opened meanwhile must not get
     // this launch's record or its monitor.
@@ -138,6 +147,8 @@ export function registerBrowserIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMain
       ...(settled.product ? { cdpProduct: settled.product } : {}),
       ...(settled.transport === 'none' ? { cdpReason: settled.reason } : {}),
       isolatedProfile: browserCfg.isolateProfile,
+      ...(settled.family ? { browserFamily: settled.family } : {}),
+      ...(settled.caTrust ? { caTrust: settled.caTrust } : {}),
       pid: settled.pid
     }, open)
     if (event) eventBus.publish(event)

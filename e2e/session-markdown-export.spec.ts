@@ -1,7 +1,8 @@
-import { test, expect, type Page } from '@playwright/test'
+import { type Page } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { answerPendingInDialog, launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { answerPendingInDialog, openTestProject, openView, resizeMainWindow } from './helpers'
 
 // C3.3a in the built app: one AI session to Markdown from the transcript, in
 // the reading on screen, through the export dialog's preview and approval.
@@ -19,9 +20,8 @@ async function pickSession(page: Page, id: string): Promise<void> {
   await page.getByRole('option').filter({ hasText: id }).click()
 }
 
-test('exports the AI session on screen as Markdown, in its reading, masked as the preview shows', async () => {
+test('exports the AI session on screen as Markdown, in its reading, masked as the preview shows', async ({ app, page, tmpHome }) => {
   test.setTimeout(180_000)
-  const { app, page, tmpHome } = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
   try {
     await page.evaluate(() => { localStorage.setItem('redlog-locale', 'en') })
     await openTestProject(page, 'session-markdown')
@@ -110,7 +110,5 @@ test('exports the AI session on screen as Markdown, in its reading, masked as th
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e
-  } finally {
-    await app.close()
   }
 })

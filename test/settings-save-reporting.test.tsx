@@ -48,7 +48,7 @@ beforeEach(() => {
     hooks: { detect: async () => [] },
     plugins: { list: async () => [], eventTypes: async () => [], officialAgents: async () => [] },
     operators: { list: async () => [] },
-    browser: { detect: async () => null, status: async () => ({ running: false }) }
+    browser: { detect: async () => null, list: async () => [], status: async () => ({ running: false }) }
   }
   const fallback = (): unknown => new Proxy({}, { get: (_t, prop: string) => (prop.startsWith('on') ? () => () => {} : async () => null) })
   ;(window as unknown as { redlog: unknown }).redlog = new Proxy(known, { get: (t, prop: string) => (prop in t ? t[prop] : fallback()) })

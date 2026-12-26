@@ -1,4 +1,5 @@
 import { readActivitySnapshot } from './dataset-snapshot'
+import { isEventSource, sourceAgentTypes, sourceHoldsAgentType } from '../event-source'
 import { createHash } from 'node:crypto'
 import type { ActivitySnapshot } from '../activity-contract'
 import { decodeSourceSession } from '../source-sessions'
@@ -31,6 +32,9 @@ import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent
 export interface EventFilter {
   targetId?: string
   agentType?: string
+  /** UI v2 source chip (event-source.ts). A value it does not know matches
+   *  nothing, so a wrong value cannot read as "everything". */
+  source?: string
   since?: number
   before?: number
   inScopeOnly?: boolean
@@ -133,6 +137,14 @@ function appendEventFilter(
   // rest, so the arm still runs and its count is an honest 0.
   if (filter.tier === 'chained' && arm === 'logged') conditions.push('0 = 1')
   if (filter.agentType) { conditions.push(`${col('agent_type')} = ?`); params.push(filter.agentType) }
+  if (filter.source !== undefined) {
+    if (!isEventSource(filter.source)) conditions.push('0 = 1')
+    else {
+      const types = sourceAgentTypes(filter.source)
+      conditions.push(`${col('agent_type')} ${'in' in types ? 'IN' : 'NOT IN'} (SELECT value FROM json_each(?))`)
+      params.push(JSON.stringify('in' in types ? types.in : types.notIn))
+    }
+  }
   if (filter.since != null) { conditions.push(`${col('timestamp')} >= ?`); params.push(filter.since) }
   if (filter.before != null) { conditions.push(`${col('timestamp')} <= ?`); params.push(filter.before) }
   if (filter.targetId) { conditions.push(targetPredicate(col('target_id'))); params.push(filter.targetId) }
@@ -305,7 +317,9 @@ export interface HttpFlowQueryOptions extends EventFilter {
 }
 
 export function queryHttpFlowPage(opts: HttpFlowQueryOptions): HttpFlowPage {
-  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner')) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
+  // A source chip whose types leave out `scanner` (UI v2: Commands, AI,
+  // Markers, Other) holds no HTTP flow, as a type that is not `scanner` does.
+  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner') || (opts.source !== undefined && !sourceHoldsAgentType(opts.source, 'scanner'))) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
   const db = getReadonlyDB()
   const limit = Math.max(1, opts.limit ?? 200)
   const cursor = decodeHttpFlowCursor(opts.cursor)
