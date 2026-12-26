@@ -144,6 +144,34 @@ describeDB('operator token rotation (C3.2)', () => {
     open('a')
   })
 
+  // A restored project (#311): the first open replaces the token file the
+  // backup brought and marks the note issued. A rotation after that works as
+  // in any project, and the next open keeps the rotated token, since the note
+  // no longer says pending.
+  it('rotates a restored project after its first open issued a token', async () => {
+    const planted = `rlo1.${'d5'.repeat(24)}`
+    dirs.r = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-rotate-r-'))
+    const note = path.join(dirs.r, 'restored-from.json')
+    fs.writeFileSync(note, JSON.stringify({ restoredAt: 1, apiToken: 'pending' }))
+    fs.writeFileSync(path.join(dirs.r, 'api-token'), planted, { mode: 0o600 })
+    const issued = open('r')
+    expect(issued).not.toBe(planted)
+    expect(JSON.parse(fs.readFileSync(note, 'utf8')).apiToken).toBe('issued')
+
+    const r = api.rotateOperatorToken()
+    expect(r).toMatchObject({ ok: true })
+    const fresh = api.getApiToken()
+    expect(fresh).not.toBe(issued)
+    expect(projectToken('r')).toBe(fresh)
+    expect((await post(issued)).status).toBe(401)
+    expect((await post(planted)).status).toBe(401)
+    expect((await post(fresh)).status).toBe(201)
+
+    expect(open('r')).toBe(fresh)
+    expect(JSON.parse(fs.readFileSync(note, 'utf8')).apiToken).toBe('issued')
+    open('a')
+  })
+
   it('refuses with no project open', () => {
     api.onApiProjectClose()
     expect(api.rotateOperatorToken()).toEqual({ ok: false, error: 'no-project' })
