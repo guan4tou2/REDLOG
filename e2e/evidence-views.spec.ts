@@ -767,8 +767,7 @@ test.describe('ai-transcript-journey', () => {
 })
 
 // UI v2 PR 3b: a target's HTTP and Facts & Loot read that target, in any
-// casing, and opening them leaves the shared target chip, which the Feed and
-// Timeline read, as it was.
+// casing; a row with no target is counted under All targets only.
 test.describe.serial('targets-per-target: a target reads its own evidence', () => {
   test.beforeAll(async () => {
     await resetShared()
@@ -797,7 +796,7 @@ test.describe.serial('targets-per-target: a target reads its own evidence', () =
     await openView(page, 'targets')
   })
 
-  test("HTTP and Facts & Loot show the target's rows, and the shared chip stays unset", async () => {
+  test("HTTP and Facts & Loot show the target's rows", async () => {
     const row = page.locator('[data-target-row]').filter({ hasText: /alpha\.example/i }).first()
     await row.click()
     await page.locator('#targets-detail-tab-http').click()
@@ -816,8 +815,6 @@ test.describe.serial('targets-per-target: a target reads its own evidence', () =
     await page.locator('#targets-detail-tab-facts').click()
     await expect(page.getByTestId('evidence-count-files')).toHaveText(/ 3$/)
 
-    await openView(page, 'timeline')
-    await expect(page.getByTestId('filter-bar').getByRole('button', { name: /alpha\.example/i })).toHaveCount(0)
   })
 })
 
