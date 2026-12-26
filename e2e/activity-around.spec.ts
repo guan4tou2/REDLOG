@@ -1,7 +1,8 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { openTestProject, openView, resizeMainWindow } from './helpers'
 
 // #560: an operation's expanded row lists what every source recorded just
 // before and after it, and names a relation only where a shared key proves one.
@@ -10,14 +11,15 @@ let app: ElectronApplication
 let page: Page
 let tmpHome: string
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ sharedApp }) => {
   test.setTimeout(60_000)
-  const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  await resetShared(sharedApp)
+  const launched = sharedApp
   app = launched.app
   page = launched.page
   tmpHome = launched.tmpHome
 })
-test.afterAll(async () => { if (app) await app.close() })
+test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
 test('lists neighbouring events from other sources and labels only keyed relations', async () => {
   test.setTimeout(180_000)

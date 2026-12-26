@@ -146,6 +146,10 @@
       "class": "app",
       "reason": "Set once at startup; the exporter resolves the open project at call time and holds no project data."
     },
+    "src/core/api-server.ts#eventSearchRef": {
+      "class": "app",
+      "reason": "Set at each open to the same reader; it resolves the open project at call time and holds no project data."
+    },
     "src/core/api-server.ts#castProbe": {
       "class": "project-legacy",
       "reason": "Cast probe of the open project."
@@ -1114,18 +1118,6 @@
       "class": "constant",
       "reason": "The fixed refusal patterns a worker read may pass through; never changes."
     },
-    "src/main/services/browser-launcher.ts#MAC_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
-    "src/main/services/browser-launcher.ts#WIN_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
-    "src/main/services/browser-launcher.ts#LINUX_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
     "src/main/services/browser-launcher.ts#QUIET_ARGS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
@@ -1573,6 +1565,10 @@
     "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
       "class": "constant",
       "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/event-source.ts#EVENT_SOURCES": {
+      "class": "constant",
+      "reason": "The Feed source chips (UI v2), fixed at declaration; nothing mutates it."
     }
   }
 }

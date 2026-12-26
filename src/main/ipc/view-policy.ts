@@ -67,6 +67,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   // --- capture browser and proxy ---
   'browser:detect': allow,
   'browser:launch': deny,
+  'browser:list': allow,
   'browser:status': allow,
   'browser:stop': deny,
   'cdp:getTab': deny,
@@ -199,6 +200,9 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'hooks:setTerminalApp': deny,
   'hooks:terminalPolicy': allow,
   'hooks:uninstall': deny,
+  'local:caExport': deny,
+  'local:caInstall': deny,
+  'local:caRemove': deny,
   'local:footprint': allow,
   'local:restore': deny,
 

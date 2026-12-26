@@ -45,9 +45,12 @@ export interface ShellState {
    *  no recording word), 2 compact (views to the context row, mark and the
    *  terminal into More), 3 the IP and recording status to the context row. */
   barSqueeze: 0 | 1 | 2 | 3
+  /** The context row's place for the Feed's reading controls (UI v2 §9.2):
+   *  the Feed portals them in, so they sit beside the filter. */
+  feedSlot: HTMLElement | null
 }
 
-let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
+let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null }
 const listeners = new Set<() => void>()
 
 function set(patch: Partial<ShellState>): void {
@@ -85,6 +88,10 @@ export function closeInspector(): void {
   claim.onClose()
 }
 
+export function setFeedSlot(slot: HTMLElement | null): void {
+  if (state.feedSlot !== slot) set({ feedSlot: slot })
+}
+
 export function setInspectorSlot(slot: HTMLElement | null): void {
   if (state.inspectorSlot !== slot) set({ inspectorSlot: slot })
 }
@@ -108,7 +115,7 @@ export function toggleTerminalDrawer(): void { if (state.drawerOpen) closeTermin
 export function setBarSqueeze(level: ShellState['barSqueeze']): void { if (state.barSqueeze !== level) set({ barSqueeze: level }) }
 
 export function _resetShellState(): void {
-  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0 }
+  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null }
   for (const listener of listeners) listener()
 }
 

@@ -11,6 +11,15 @@ type View = SidebarViewId | 'settings'
 
 // ---- Navigation-order helpers (shared with DashboardView) ---- //
 
+
+/** A listbox that pops up from a control (a session picker, a suggestion
+ *  list), where letters choose an option. A page's own list is marked
+ *  `data-list-keyboard` (lib/useListKeyboard) and is not one. */
+function isPopupListbox(el: HTMLElement | null | undefined): boolean {
+  const box = el?.closest?.('[role="listbox"]')
+  return !!box && !box.hasAttribute('data-list-keyboard')
+}
+
 export function currentShortcutOrder(): View[] {
   return DEFAULT_ORDER.slice(0, NUMBERED_SLOTS) as View[]
 }
@@ -69,7 +78,12 @@ export function useAppShortcuts(
       if (hit.guardTyping) {
         const el = e.target as HTMLElement | null
         const tag = el?.tagName?.toLowerCase()
+        // A <select> and a combobox take a bare letter too (type-ahead), so
+        // `m` and `?` stay theirs; a chord such as ⌘K still works. A page's
+        // list (the Feed's rows are a listbox) is not typing: `m` marks there.
+        const chord = e.metaKey || e.ctrlKey
         const typing = tag === 'input' || tag === 'textarea' || el?.isContentEditable
+          || (!chord && (tag === 'select' || el?.getAttribute?.('role') === 'combobox' || isPopupListbox(el)))
         if (typing && !terminalPassesChord(el, e, hit.id)) return
       }
 
@@ -121,6 +135,15 @@ export function useAppShortcuts(
           e.preventDefault()
           // An archived project spawns no shell (spec §10.2).
           if (!project?.readOnly) toggleTerminalDrawer()
+          return
+        }
+        case 'app:quickMark': {
+          const at = e.target as HTMLElement | null
+          if (e.repeat || at?.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]') || isPopupListbox(at)) return
+          // An archived project writes nothing (spec §10.2).
+          if (project?.readOnly) return
+          e.preventDefault()
+          window.dispatchEvent(new Event('redlog:open-marker'))
           return
         }
         case 'app:toggleRecording': {

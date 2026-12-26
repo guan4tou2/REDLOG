@@ -49,6 +49,8 @@ test('the transcript says who ran a command and whether RedLog captured it', asy
         await expect(call('nmap -sV 10.0.0.5').getByTestId('transcript-evidence')).toContainText('$ nmap -sV 10.0.0.5')
         if (SHOTS) await page.screenshot({ path: join(SHOTS, `provenance-ai-${locale}-${w}.png`) })
 
+        // UI v2 §9.2: leave the AI chip to reach the presentation toggle.
+        await page.locator('#reading-tab-ai').click()
         await page.locator('#reading-tab-io').click()
         const io = page.locator('#reading-panel-io')
         const shell = (text: string) => io.locator('[data-block-id]').filter({ hasText: text })

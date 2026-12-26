@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { EventFilter } from '../../../core/db/events'
+import type { EventSource } from '../../../core/event-source'
 import { formatTime, formatDate, formatDateTime } from './time'
 import { agentTypeLabel } from './timelineDomain'
 import { mergeKnownAgentTypes, mergeKnownTargets, type KnownTarget } from './knownLists'
@@ -15,6 +16,9 @@ export interface TimeRange {
 export interface SharedFilter {
   targetId: string | null
   agentType: string | null
+  /** UI v2: the Feed's source chip (core/event-source.ts). Absent or null
+   *  is "All". */
+  source?: EventSource | null
   timeRange: TimeRange | null
   inScopeOnly: boolean
   hidePersonal: boolean
@@ -23,11 +27,21 @@ export interface SharedFilter {
   tier: 'all' | 'chained'
 }
 
+/** The Feed's source chips, in the order they are offered (UI v2 §7 PR 2). */
+export const SOURCE_LABEL: Readonly<Record<EventSource, string>> = {
+  command: 'filter.source.command',
+  browser: 'filter.source.browser',
+  ai: 'filter.source.ai',
+  marker: 'filter.source.marker',
+  other: 'filter.source.other'
+}
+
 /** Convert UI state into the canonical cross-process query contract. */
 export function toEventFilter(filter: SharedFilter): EventFilter {
   return {
     ...(filter.targetId ? { targetId: filter.targetId } : {}),
     ...(filter.agentType ? { agentType: filter.agentType } : {}),
+    ...(filter.source ? { source: filter.source } : {}),
     ...(filter.timeRange?.since != null ? { since: filter.timeRange.since } : {}),
     ...(filter.timeRange?.before != null ? { before: filter.timeRange.before } : {}),
     ...(filter.inScopeOnly ? { inScopeOnly: true } : {}),
@@ -75,12 +89,13 @@ export function formatTimeRange(range: TimeRange, t: Translate): string {
  *  FilterBar shows its chip, so it is named only when `personalDomains` is
  *  passed and non-empty. */
 export function conditionLabels(filter: SharedFilter, t: Translate, opts: { personalDomains?: string[] } = {}): {
-  target?: string; type?: string; time?: string; inScope?: string; tier?: string; personal?: string
+  target?: string; type?: string; source?: string; time?: string; inScope?: string; tier?: string; personal?: string
 } {
   return {
     ...(filter.targetId ? { target: `${t('filter.target')}: ${filter.targetId}` } : {}),
     // "Type: Shell", not the stored `shell` (Spec 034); the FilterBar puts the stored type in the tooltip.
     ...(filter.agentType ? { type: `${t('filter.type')}: ${agentTypeLabel(filter.agentType, t)}` } : {}),
+    ...(filter.source ? { source: `${t('activity.sourceLabel')}: ${t(SOURCE_LABEL[filter.source])}` } : {}),
     ...(filter.timeRange ? { time: `${t('filter.time')}: ${formatTimeRange(filter.timeRange, t)}` } : {}),
     ...(filter.inScopeOnly ? { inScope: t('filter.inScopeOnly') } : {}),
     ...(filter.tier === 'chained' ? { tier: t('filter.chainedOnly') } : {}),
@@ -109,6 +124,7 @@ interface FilterContextValue {
   filter: SharedFilter
   setTargetId: (id: string | null) => void
   setAgentType: (type: string | null) => void
+  setSource: (source: EventSource | null) => void
   setTimeRange: (range: TimeRange | null) => void
   setInScopeOnly: (v: boolean) => void
   setHidePersonal: (v: boolean) => void
@@ -135,6 +151,7 @@ const FilterContext = createContext<FilterContextValue>({
   filter: EMPTY,
   setTargetId: () => {},
   setAgentType: () => {},
+  setSource: () => {},
   setTimeRange: () => {},
   setInScopeOnly: () => {},
   setHidePersonal: () => {},
@@ -249,6 +266,9 @@ export function FilterProvider({ children }: { children: ReactNode }): JSX.Eleme
   const setAgentType = useCallback((type: string | null) => {
     setFilter((prev) => ({ ...prev, agentType: type }))
   }, [])
+  const setSource = useCallback((source: EventSource | null) => {
+    setFilter((prev) => ({ ...prev, source }))
+  }, [])
   const setTimeRange = useCallback((range: TimeRange | null) => {
     setFilter((prev) => ({ ...prev, timeRange: range }))
   }, [])
@@ -265,6 +285,7 @@ export function FilterProvider({ children }: { children: ReactNode }): JSX.Eleme
 
   const activeCount = (filter.targetId ? 1 : 0)
     + (filter.agentType ? 1 : 0)
+    + (filter.source ? 1 : 0)
     + (filter.timeRange ? 1 : 0)
     + (filter.inScopeOnly ? 1 : 0)
     + (filter.tier === 'chained' ? 1 : 0)
@@ -294,10 +315,10 @@ export function FilterProvider({ children }: { children: ReactNode }): JSX.Eleme
   const scopePolicyKey = String(policySeen?.changes ?? 0)
 
   const value = useMemo(() => ({
-    filter, setTargetId, setAgentType, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
+    filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
     activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains, scopePolicyKey,
     listsStatus, scopeStatus, retryLists
-  }), [filter, setTargetId, setAgentType, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
+  }), [filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
        activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains, scopePolicyKey,
        listsStatus, scopeStatus, retryLists])
 
