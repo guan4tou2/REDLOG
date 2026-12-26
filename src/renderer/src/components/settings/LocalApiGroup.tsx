@@ -10,7 +10,7 @@ type MoveError = 'invalid-port' | 'in-use' | 'not-running' | 'failed'
  *  machine. The port moves when Move is pressed, not on every keystroke or
  *  blur: a move closes the old listener. Every call starts inside a promise, so
  *  a window whose preload predates it draws the group without the port. */
-export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }): JSX.Element {
+export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }): JSX.Element | null {
   const [api, setApi] = useState<LocalApiStatus | null>(null)
   const [draft, setDraft] = useState('')
   const [moving, setMoving] = useState(false)
@@ -44,6 +44,9 @@ export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }):
       : error.code === 'in-use' ? t('settings.localApiPortInUse', { port: error.port, current: api.port })
         : t('settings.localApiMoveFailed', { current: api.port })
 
+  // A heading with nothing under it says nothing: no port to show (a preload
+  // without localApi) and no CLI in this build.
+  if (!api && !cliPath) return null
   return (
     <FieldGroup title={t('settings.localApi')}>
       {api && (

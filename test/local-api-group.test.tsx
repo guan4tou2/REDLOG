@@ -65,4 +65,10 @@ describe('LocalApiGroup', () => {
     await waitFor(() => expect(screen.queryByTestId('local-api-port')).toBeNull())
     expect(screen.getByText('settings.localApi')).toBeTruthy()
   })
+
+  it('draws nothing when there is neither a port nor a CLI to show', async () => {
+    mount(undefined, null)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.queryByText('settings.localApi')).toBeNull()
+  })
 })
