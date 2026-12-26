@@ -21,13 +21,14 @@ export const GAP_SUBTYPES = ['capture_gap', 'capture_source_down', 'capture_sour
 /** The kinds the contract covers: RedLog's own (`system`) rows of those subtypes. */
 const GAP_KINDS: readonly string[] = GAP_SUBTYPES.map((subtype) => `system:${subtype}`)
 
-/** Who wrote the gap. Closed. */
-export const GAP_SOURCES = ['api', 'file-watcher', 'hook-spool', 'managed-http-proxy'] as const
+/** Who wrote the gap. Closed. `app` is the live project itself. */
+export const GAP_SOURCES = ['api', 'app', 'file-watcher', 'hook-spool', 'managed-http-proxy'] as const
 
 /** Why. Closed: Spec 071 FR-050's loss reasons, the spool's quarantine reasons,
- *  the HTTP proxy's, and a source's own `failed` / `unavailable`. */
+ *  the HTTP proxy's, a source's own `failed` / `unavailable`, and `bundle-view`:
+ *  the live project's own row while a bundle view is open. */
 export const GAP_REASONS = [
-  'credential-revoked', 'delivery-interrupted', 'delivery-unconfirmed', 'encode-failed', 'ended-unclean', 'failed',
+  'bundle-view', 'credential-revoked', 'delivery-interrupted', 'delivery-unconfirmed', 'encode-failed', 'ended-unclean', 'failed',
   'gap-unsaved', 'handoff-full', 'handoff-write-failed', 'incomplete-write', 'key-conflict', 'kind-not-allowed',
   'legacy-bad', 'malformed', 'nested-too-deep', 'no-project', 'pause-end-unknown', 'paused', 'project-switched',
   'proxy-stopped', 'queue-full', 'sequence-gap', 'source-disabled', 'terminal-not-recording', 'too-large',
