@@ -46,6 +46,10 @@ export interface EventFilter {
   /** UI v2 §13.7: only cleanup to-dos (marker-category isCleanupTodo). The
    *  caller asks; the main process decides from each stored row. */
   cleanupTodo?: boolean
+  /** UI v2 §9.3: only the rows in the operator's evidence basket. The caller
+   *  sends no ids: main reads its own pins table (db/event-pins.ts), so the
+   *  request stays one flag and the basket's bound (PIN_LIMIT) is the table's. */
+  pinned?: boolean
 }
 
 const scopeActive = (filter: EventFilter): boolean =>
@@ -119,6 +123,14 @@ export function targetPredicate(column: string): string {
   return `${column} = ? COLLATE NOCASE`
 }
 
+/** The rows of the evidence basket. A project from before the pins table
+ *  (an archived one, which is never migrated) has no pins, so the filter
+ *  matches nothing there rather than failing the read. */
+function pinnedPredicate(idColumn: string): string {
+  const table = getReadonlyDB().prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_pins'`).get()
+  return table ? `${idColumn} IN (SELECT event_id FROM event_pins)` : '0 = 1'
+}
+
 /** The one evaluator of the shared filter. `arm` is the tier whose SQL this
  *  is: a filter can exclude a whole tier, so a caller building both arms from
  *  one call could not express it. Required so that a new caller cannot forget.
@@ -149,6 +161,7 @@ function appendEventFilter(
   if (filter.before != null) { conditions.push(`${col('timestamp')} <= ?`); params.push(filter.before) }
   if (filter.targetId) { conditions.push(targetPredicate(col('target_id'))); params.push(filter.targetId) }
   if (filter.cleanupTodo === true) { const p = cleanupTodoPredicate(col); conditions.push(p.sql); params.push(...p.params) }
+  if (filter.pinned === true) conditions.push(pinnedPredicate(col('id')))
   appendTargetPolicy(filter, col('target_id'), conditions, params, ids, memo)
 }
 

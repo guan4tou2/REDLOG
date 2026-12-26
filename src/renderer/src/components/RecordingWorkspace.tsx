@@ -5,9 +5,11 @@ import { TabBar } from './TabBar'
 import { SearchInput } from './SearchInput'
 import SourceSessionPicker from './SourceSessionPicker'
 import type { SourceSession } from '../../../core/source-sessions'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShell } from '../lib/shellStore'
+import { selectPinCount, usePinBasket } from '../lib/pinBasket'
+import { ExportPinned, PinnedCount } from './PinBasket'
 import { useShortViewport } from '../hooks/useNarrowViewport'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
@@ -58,6 +60,9 @@ const sessionKey = (session: SourceSession | null): string => session ? `s-${ses
 type Reading = 'activities' | 'io' | 'ai' | 'events'
 const LIST_READINGS = ['activities', 'events'] as const
 
+const selectPinStatus = (s: { status: string }): string => s.status
+const selectPinProject = (s: { projectId: string | null }): string | null => s.projectId
+
 /** Reading modes share a query; visited readers retain their own position. */
 export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading, requestedKind }: {
   active?: boolean
@@ -79,6 +84,14 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   // state: the FilterBar's chip, every other view and these buttons read one value.
   const { filter, setAgentType, setSource, setCleanupTodo, knownAgentTypes } = useSharedFilter()
   const [reading, setReading] = useState<Reading>('activities')
+  // UI v2 §9.3: "Pinned N" is the Feed's own filter. A new project's basket
+  // starts it off again.
+  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const pinCount = usePinBasket(selectPinCount)
+  const pinStatus = usePinBasket(selectPinStatus)
+  const pinProject = usePinBasket(selectPinProject)
+  useEffect(() => { setPinnedOnly(false) }, [pinProject])
+  const clearPinned = useCallback(() => setPinnedOnly(false), [])
   // The list reading to return to when the AI chip or the input/output
   // presentation is left (UI v2 §9.2).
   const [listReading, setListReading] = useState<'activities' | 'events'>('activities')
@@ -212,6 +225,13 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         onClick={() => setCleanupTodo(!filter.cleanupTodo)}>{t('filter.source.cleanupTodo')}</Button>
     )}
   </div>
+  // The evidence basket, inline in the context row (§9.3): its count is the
+  // filter, and its export opens the export dialog on the pinned rows. The
+  // lists read it; the AI and input/output readings do not.
+  const basket = searching ? <div role="group" data-testid="pin-basket" aria-label={t('pins.export')} className="flex shrink-0 items-center gap-1">
+    <PinnedCount count={pinCount} active={pinnedOnly} loading={pinStatus === 'loading'} error={pinStatus === 'error'} onToggle={() => setPinnedOnly((on) => !on)} />
+    <ExportPinned count={pinCount} />
+  </div> : null
   // The activity count lands in the slot (ActivityResults portals it in),
   // beside the way to the Timeline, rather than on a row of its own.
   const statsAndTimeline = <>
@@ -229,6 +249,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       {searchField}
       {sourceChips}
       {readingControls}
+      {basket}
       {statsAndTimeline}
     </>, feedSlot!)}
     <div className={`flex px-pad shrink-0 ${short ? '' : 'pt-3'}`}>
@@ -245,6 +266,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
           ? <div data-testid="activity-header-scroll" onFocus={keepFocusedInRow} className="rl-row-scroll flex min-w-0 flex-[1_1_0] flex-nowrap items-center gap-x-3 whitespace-nowrap px-1">
               {sourceChips}
               {readingControls}
+              {basket}
               {statsAndTimeline}
             </div>
           : sourceChips}
@@ -253,7 +275,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       {!short && <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
         {/* The reading controls live in the context row (UI v2 §9.2); without
             the shell (a test, a detached page) they stay here. */}
-        {active && feedSlot ? createPortal(readingControls, feedSlot) : readingControls}
+        {active && feedSlot ? createPortal(<>{readingControls}{basket}</>, feedSlot) : <>{readingControls}{basket}</>}
         {statsAndTimeline}
       </div>}
     </div>
@@ -262,7 +284,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     </div>
     <div role="tabpanel" id="reading-panel-search" aria-labelledby={`reading-tab-${reading === 'events' ? 'events' : 'activities'}`}
       hidden={!searching} className={searching ? 'flex-1 min-h-0' : undefined}>
-      <SearchPanel browse statsSlot={statsSlot} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} onSelectEvent={onSelectEvent} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
+      <SearchPanel browse pinnedOnly={pinnedOnly} onClearPinned={clearPinned} statsSlot={statsSlot} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} onSelectEvent={onSelectEvent} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
     </div>
     {query.trim() && <details className="shrink-0 px-pad pb-2 text-xs text-redlog-text-dim"><summary>{t('workspace.searchCoverage')}</summary><p className="pt-1">{t('workspace.coverageBoundary')}</p></details>}
     {(['io', 'ai'] as const).filter(mode => visited.has(mode)).map(mode => <div key={mode} role="tabpanel"

@@ -1,6 +1,6 @@
 import { FileDown, Pin, PinOff } from 'lucide-react'
 import { Button } from './Button'
-import { useI18n } from '../i18n/I18nContext'
+import { useI18n } from '../i18n'
 import { OPEN_EXPORT_EVENT } from '../lib/exportScope'
 import { pinDisplay, PINNED_EXPORT_SOURCE } from '../lib/pinBasket'
 
