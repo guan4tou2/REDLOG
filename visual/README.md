@@ -45,7 +45,7 @@
 - 側欄測試在 800 × 720 與 390 × 310 以 Tab 走完每個按鈕。Electron 的 `app-shell.spec.ts` 另在 800 × 720 走訪首頁。每一步取四邊中點的焦點環與相鄰背景（狀態列取外側，其餘取內側留白），記錄對比值至 `tab-order.json`。任一邊缺少強調色或低於 3:1 時附上畫面。此抽樣不能判斷四角是否完整。
 - 先看測試失敗的操作步驟，再比較預期、實際與差異圖。PR 對照採用同一份預覽和依賴，僅替換來源版本。差異圖黑色區域代表像素相同，差異數量不代表品質分數。
 - Linux 的重設對話框使用 `fonts-arphic-uming` 補齊全形括號與逗號。若畫面出現缺字方框，先用 `fc-match 'sans:charset=ff08'` 核對字型，勿將缺字截圖存成基準。
-- 每個平台用 `npm run test:visual` 比對五個畫面。基準依 Playwright 的平台名稱放在 `visual/baselines/{darwin,win32,linux}`。Windows 11 和 Ubuntu 24.04（WSL）使用 Chromium 160.0.8195.19 建立首份基準。macOS 15.8.3 與 27.2.1 的重設對話框繁中換行位置不同，保留兩份基準。若字型或換行不同，先核對執行環境與差異圖。Electron 視窗及實體觸控仍須分開驗收。
+- 每個平台用 `npm run test:visual` 比對已核准畫面。基準依 Playwright 的平台名稱放在 `visual/baselines/{darwin,win32,linux}`。darwin 的基準只由下方的基準渲染工作流程產生，不在本機 Mac 產生，因為本機的系統色彩與 macOS 版本會改變畫面。強制色彩畫面（`contrast.png`）只在 win32 與 linux 截圖：強制色彩使用作業系統的系統色彩，macOS 沒有這個模式，且色盤隨機器而變。macOS 仍執行該測試的其他檢查。Windows 11 和 Ubuntu 24.04（WSL）使用 Chromium 160.0.8195.19 建立首份基準。macOS 15.8.3 與 27.2.1 的重設對話框繁中換行位置不同，保留兩份基準。若字型或換行不同，先核對執行環境與差異圖。Electron 視窗及實體觸控仍須分開驗收。
 - 只有確認預期設計變更後，才在對應平台用 `npm run test:visual -- --grep '測試名稱' --update-snapshots` 更新受影響的圖，再用一般模式檢查。不要把失敗畫面直接覆蓋進基準。
 - 手邊沒有某個平台時，用[基準渲染工作流程](../.github/workflows/visual-baselines.yml)一次產生三個平台的圖：
   1. 在 GitHub Actions 選 Render visual baselines，按 Run workflow，在 `ref` 填要渲染的分支（留空則使用執行的分支）。

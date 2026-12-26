@@ -412,7 +412,8 @@ test('read-only, disabled and selected controls survive forced colors', async ({
   await expect(field).toBeFocused()
   await expect(field).toHaveCSS('outline-style', 'solid')
   await expect(button(page, 'Undo')).toBeDisabled()
-  await expect(page).toHaveScreenshot('contrast.png')
+  // Forced colors paints with OS system colours; macOS has no such mode and its palette follows the machine.
+  if (process.platform !== 'darwin') await expect(page).toHaveScreenshot('contrast.png')
 })
 
 test('settings · search, disclosure, back and keyboard return across densities', async ({ page }) => {
