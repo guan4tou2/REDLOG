@@ -5,6 +5,7 @@ import os from 'os'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
+import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
@@ -48,7 +49,7 @@ import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
-import { committedEventOf, END_SETTLE_MS, ingest, START_SKEW_MS, type LootDetectorLike } from './ingest'
+import { committedEventOf, END_SETTLE_MS, ingest, START_SKEW_MS, terminalReadCaughtUp, type LootDetectorLike } from './ingest'
 import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
 import { CEILING_TEXT, flushNestingRefusals, noteNestingRefusal } from './ingest/nesting-ceiling'
 import { LEGACY_API, withEntrance } from './ingest/stamp'
@@ -854,6 +855,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (!e2eSeed) {
         const why = appendRefusal(writer, agentType, data)
         if (why) { refuseKind(why); return }
+        // Spec 081 FR-004: a marker's category is written only from the app,
+        // so an outside tool cannot add to the cleanup list a client receives.
+        if (externalMarkerCategory(agentType, data)) {
+          json(res, 400, { error: 'data.category is not accepted on a marker; a cleanup to-do is written only from the app', field: 'category' })
+          return
+        }
       }
       let targetId = bodyTargetId(body)
 
@@ -878,6 +885,16 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // from an in-process producer.
       // A step after the commit that fails does not fail this call: ingest
       // isolates each one and returns the written row (ingest.ts afterCommit).
+      // A built-in terminal's command_end closes its byte range at the cast
+      // size: let the pane read the output its shell already wrote first.
+      // That wait yields to project switching as reading the body does, so
+      // the write boundary is checked again after it.
+      await terminalReadCaughtUp(agentType, data)
+      if (!projectOpen || requestEngagement !== engagementId || (pinnedEngagement != null && pinnedEngagement !== engagementId)
+        || (capturedIdentity?.engagementId != null && capturedIdentity.engagementId !== engagementId)) {
+        json(res, 409, { error: 'engagement changed; session capture refused' })
+        return
+      }
       let result: ReturnType<typeof ingest>
       try {
         result = ingest({ agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API })
@@ -1262,9 +1279,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // The project's exclusion rules hold their pattern text and its salt.
       // Neither is delivered content (Spec 077 FR-024, FR-098): with both, the
       // salted hash a delivered rule row carries says which host was withheld.
+      // The redaction lists are left out too: a mask word is, by definition,
+      // a value the operator does not want read, such as a client name.
       const config = configLoaderRef?.getConfig()
       if (config && typeof config === 'object') {
-        const { delivery: _deliveryRules, ...rest } = config as Record<string, unknown>
+        const { delivery: _deliveryRules, redaction: _maskWords, ...rest } = config as Record<string, unknown>
         json(res, 200, rest)
         return
       }

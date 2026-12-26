@@ -36,6 +36,7 @@ import { noteDbError, notePipelineWarning } from './capture-health'
 import { DERIVED, currentEntrance, isInProcessEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
 import { terminalIdentity } from './ingest/terminal'
 import { fieldNumber, fieldText } from './ingest/field-text'
+import { BUILTIN_TERMINAL_TAG } from './kinds/types'
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 // core/ cannot import main/, so the pieces that live there are handed in.
@@ -87,8 +88,31 @@ let castProbe: CastProbe | null = null
 export interface TerminalLifecycle {
   prepare: (data: Record<string, unknown>, engagementId: string) => boolean
   recorded: (event: RedLogEvent) => void
+  /** Resolves once the pane has read what its shell wrote before this event,
+   *  for a caller that can wait before `ingest` (the API route). */
+  drained?: (data: Record<string, unknown>) => Promise<void>
 }
 let terminalLifecycle: TerminalLifecycle | null = null
+
+/** Wait, before ingesting a built-in terminal's command_end that arrived over
+ *  the API, until its pane has read the output the shell already wrote: the
+ *  end's byte range is closed at the cast size when it is ingested. Nothing to
+ *  wait for elsewhere. */
+export function terminalReadCaughtUp(agentType: string, data: Record<string, unknown>): Promise<void> {
+  if (!shellHookEvent(agentType, false) || data.source !== BUILTIN_TERMINAL_TAG) return Promise.resolve()
+  // Which subtypes close a command is terminal-manager's to say.
+  // A late end is placed by its own time, not by the cast size at arrival:
+  // waiting gains it nothing, and a backlog of them would drain one wait apart.
+  const at = fieldNumber(data.source_timestamp)
+  if (Number.isFinite(at) && at > 0 && Date.now() - at > LATE_END_MS) return Promise.resolve()
+  return terminalLifecycle?.drained?.(data) ?? Promise.resolve()
+}
+
+/** A shell row the hook sent, not one ingest derived from another: the rows
+ *  the terminal lifecycle sees. */
+function shellHookEvent(agentType: string, derived: boolean | undefined): boolean {
+  return agentType === 'shell' && !derived
+}
 
 export function configureIngest(opts: { lootDetector?: LootDetectorLike | null; alertRuntime?: AlertRuntimeLike | null; castProbe?: CastProbe | null; terminalLifecycle?: TerminalLifecycle | null }): void {
   if (opts.lootDetector !== undefined) lootDetectorRef = opts.lootDetector
@@ -233,7 +257,7 @@ export function ingest(input: IngestInput): IngestResult {
   const stored = storedLinks()
   const settled: Array<() => void> = []
   const lifecycleCauseIds = resolveIncomingCauses(agentType, data, stored, (change) => { settled.push(change) })
-  if (agentType === 'shell' && !input.derived && terminalLifecycle && !terminalLifecycle.prepare(data, engagementId)) {
+  if (shellHookEvent(agentType, input.derived) && terminalLifecycle && !terminalLifecycle.prepare(data, engagementId)) {
     return { event: null, skipped: 'unrecorded', companions: [] }
   }
 

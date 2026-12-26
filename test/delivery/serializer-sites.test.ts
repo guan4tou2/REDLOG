@@ -250,6 +250,10 @@ const SITES: Record<string, SiteEntry> = {
     internal: 1, notEvents: 2,
     why: '`sequenceFingerprint().add` hashes each redacted event the plan selects; the other two hash the plan\'s own request, ids and counts, and the configuration.'
   },
+  'src/core/cleanup-markdown.ts': {
+    notEvents: 1,
+    why: 'Spec 081: the cleanup list\'s closing section writes the delivery summary (counts and id-list hashes, FR-045). The to-dos themselves are written as text, after `deliver()` masked them, never as JSON.'
+  },
   'src/core/session-markdown.ts': {
     exit: 1, notEvents: 1,
     why: 'C3.3a: a delivered tool call\'s input, already masked, written into the session Markdown file (exit); the `notEvents` site writes the delivery summary into its closing section (FR-045).'
@@ -613,6 +617,15 @@ function sessionMarkdownImporters(root: string): string[] {
   return glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root })
     .filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
 }
+
+describe('the cleanup list writer has one caller (Spec 081)', () => {
+  it('only export-events-file.ts imports cleanup-markdown.ts', () => {
+    const root = path.join(__dirname, '..', '..')
+    const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/cleanup-markdown(?:\.[cm]?[jt]sx?)?['"]/
+    const importers = glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root }).filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+    expect(importers).toEqual(['src/core/export-events-file.ts'])
+  })
+})
 
 describe('the session Markdown row writer has one caller (#317 review)', () => {
   it('only export-events-file.ts imports session-markdown.ts', () => {

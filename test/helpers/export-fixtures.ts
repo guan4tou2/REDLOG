@@ -8,7 +8,7 @@ export function addExportEvent(
   table: 'events' | 'events_logged',
   id: string,
   timestamp: number,
-  options: { agentType?: string; subtype?: string; data?: Record<string, unknown>; targetId?: string | null } = {}
+  options: { agentType?: string; subtype?: string; data?: Record<string, unknown>; targetId?: string | null; createdAt?: number } = {}
 ): void {
   const agentType = options.agentType ?? 'shell'
   const subtype = options.subtype ?? 'command_end'
@@ -19,7 +19,7 @@ export function addExportEvent(
       ${table === 'events' ? ', hash, prev_hash, signature' : ''})
     VALUES (?, ?, 'eng-1', 's', 'op', ?, ?, '', '', ?, ?, ?
       ${table === 'events' ? ", 'h', 'p', 's'" : ''})
-  `).run(id, timestamp, agentType, subtype, options.targetId === undefined ? 'example.test' : options.targetId, data, timestamp)
+  `).run(id, timestamp, agentType, subtype, options.targetId === undefined ? 'example.test' : options.targetId, data, options.createdAt ?? timestamp)
 }
 
 export function addExportAttachment(projectDir: string, relativePath: string, content = 'fixture'): string {

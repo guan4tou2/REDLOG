@@ -486,7 +486,8 @@ export function registerDataExportIpc(
         })
       } else if (plan.request.format === 'markdown') {
         artifactPath = await deliverEvents('markdown', {
-          exportedAt: new Date().toISOString(), exportPlan: { id: plan.id, fingerprint: plan.fingerprint }, transcriptMode: plan.request.transcriptMode
+          exportedAt: new Date().toISOString(), exportPlan: { id: plan.id, fingerprint: plan.fingerprint },
+          ...(plan.request.subset.kind === 'cleanup' ? { cleanup: { project: project.name } } : { transcriptMode: plan.request.transcriptMode })
         })
       } else {
         return { ok: false as const, error: 'unsupported-format' }

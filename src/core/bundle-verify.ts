@@ -13,7 +13,7 @@ import { handoffMessage, isKeyChangeRow, KeyLedger, parseSignerKeys, strictInteg
 import {
   ATTACHMENT_DIRS, BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
-  rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
+  rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, keyForMessage, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
   type AttachmentRef, type ProvenanceCounts, type RawTranscriptApproval, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
 } from './evidence-rules'
 import { canonicalStringify } from './db/event-write'
@@ -141,7 +141,21 @@ function* lines(file: string): Generator<{ offset: number; text: string }> {
 }
 
 function parseLine(file: string, n: number, text: string): Row {
-  try { return JSON.parse(text) as Row } catch (e) { throw new BundleMalformed(`malformed ${file} at line ${n}: ${(e as Error).message}`) }
+  let row: Row
+  try { row = JSON.parse(text) as Row } catch (e) { throw new BundleMalformed(`malformed ${file} at line ${n}: ${(e as Error).message}`) }
+  // JSON.parse keeps the last of two equal keys and SQLite's json_extract the
+  // first, so a row with one would mean two things; the writer never writes
+  // one. Same rule as tools/redlog-verify.py _iter_lines.
+  const twice = duplicateJsonKeys(text)
+  if (!twice.length && row && typeof row === 'object' && typeof row.data === 'string') {
+    // Scanned only once JSON.parse accepts it: the scanner reads valid JSON.
+    // Data that is not JSON is judged where it is read.
+    let valid = true
+    try { JSON.parse(row.data) } catch { valid = false }
+    if (valid) twice.push(...duplicateJsonKeys(row.data))
+  }
+  if (twice.length) throw new BundleMalformed(`malformed ${file} at line ${n}: a key is written twice: ${keyForMessage(twice[0])}`)
+  return row
 }
 class BundleMalformed extends Error {}
 
@@ -253,18 +267,20 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
 
   // ── Locate this export's seal: the last row, naming the manifest's id ─────
   let sealLine: { offset: number; row: Row } | null = null
-  let lastLine: { offset: number; text: string } | null = null
-  let lineBefore: { offset: number; text: string } | null = null
-  let lineBefore2: { offset: number; text: string } | null = null
-  for (const l of lines(eventsPath)) { lineBefore2 = lineBefore; lineBefore = lastLine; lastLine = l }
-  /** The row of `text` and its data, when it is this export's `system` row of `subtype`. */
-  const exportRow = (text: string, subtype: string): { row: Row; data: Record<string, unknown> } | null => {
-    const row = parseLine('events.jsonl', 0, text)
+  /** `n`: the line's number, as the main pass below counts them. */
+  let lastLine: { offset: number; text: string; n: number } | null = null
+  let lineBefore: { offset: number; text: string; n: number } | null = null
+  let lineBefore2: { offset: number; text: string; n: number } | null = null
+  let lineCount = 0
+  for (const l of lines(eventsPath)) { lineBefore2 = lineBefore; lineBefore = lastLine; lastLine = { ...l, n: ++lineCount } }
+  /** The row of `line` and its data, when it is this export's `system` row of `subtype`. */
+  const exportRow = (line: { text: string; n: number }, subtype: string): { row: Row; data: Record<string, unknown> } | null => {
+    const row = parseLine('events.jsonl', line.n, line.text)
     const d = parsedData(row) as Record<string, unknown> | null
     return row.agent_type === 'system' && d && typeof d === 'object' && !Array.isArray(d) && d.subtype === subtype && d.exportId === sealId ? { row, data: d } : null
   }
   if (v4 && sealId && lastLine) {
-    const found = exportRow(lastLine.text, SEAL_SUBTYPE)
+    const found = exportRow(lastLine, SEAL_SUBTYPE)
     if (found) sealLine = { offset: lastLine.offset, row: found.row }
   }
   // v5 (FR-053): the line just before the seal, when it is this export's
@@ -273,7 +289,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   let redactionOffset: number | null = null
   let redaction: RedactionRecord | null = null
   if (v5 && sealLine && lineBefore) {
-    const found = exportRow(lineBefore.text, REDACTION_SUBTYPE)
+    const found = exportRow(lineBefore, REDACTION_SUBTYPE)
     if (found) {
       const read = readRedactionRecord(found.data)
       if (typeof read === 'string') {
@@ -291,7 +307,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   let approvalRow: Row | null = null
   const approvalLine = redactionOffset !== null ? lineBefore2 : lineBefore
   if (v5 && sealLine && approvalLine) {
-    const found = exportRow(approvalLine.text, RAW_TRANSCRIPT_APPROVAL_SUBTYPE)
+    const found = exportRow(approvalLine, RAW_TRANSCRIPT_APPROVAL_SUBTYPE)
     if (found) {
       // The writer writes integers only; a fraction or exponent is an edit, and
       // JSON.parse would read `1.0` as 1 where Python reads a float.
@@ -299,7 +315,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       if (fractional.length) return verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a number that is not an integer at ${fractional[0]}`])
       // JSON.parse keeps the last of two equal keys; the writer never writes one.
       const twice = typeof found.row.data === 'string' ? duplicateJsonKeys(found.row.data) : []
-      if (twice.length) return verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a key written twice: ${twice[0]}`])
+      if (twice.length) return verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: the approval row has a key written twice: ${keyForMessage(twice[0])}`])
       const read = readRawTranscriptApproval(found.data)
       if (typeof read === 'string') {
         return read.includes('does not understand') ? verdict('malformed', [`UNSUPPORTED: ${read}; nothing was verified`]) : verdict('failed', [`RAW TRANSCRIPT APPROVAL MALFORMED: ${read}`])
@@ -537,7 +553,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const fractional = fractionalNumberPaths(manifestText).filter((p) => p === '/rawAgentTranscripts' || p.startsWith('/rawAgentTranscripts/'))
     if (fractional.length) rawFail(`RAW TRANSCRIPT APPROVAL MISMATCH: manifest.rawAgentTranscripts has a number that is not an integer at ${fractional[0]}`)
     const twice = duplicateJsonKeys(manifestText)
-    if (twice.length) rawFail(`MANIFEST MALFORMED: the manifest has a key written twice: ${twice[0]}`)
+    if (twice.length) rawFail(`MANIFEST MALFORMED: the manifest has a key written twice: ${keyForMessage(twice[0])}`)
     if (approval && approvalRow) {
       const problem = rawTranscriptManifestProblem(manifest.rawAgentTranscripts, String(approvalRow.id), approval)
       if (problem) rawFail(`RAW TRANSCRIPT APPROVAL MISMATCH: ${problem}`)

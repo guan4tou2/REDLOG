@@ -182,6 +182,10 @@ Evidence page (Verify). The rules live in one place —
 `test/evidence-vectors.test.ts` runs both verifiers over the same tampered
 bundles and compares their verdicts. The standalone script uses its built-in
 Ed25519 verifier when the optional `cryptography` package is unavailable.
+A console that cannot show a character the report contains (a Windows code
+page such as cp1252) prints it as a `\uXXXX` escape instead of failing; to
+read every character as written, run `python -X utf8 redlog-verify.py …` in a
+UTF-8 terminal.
 
 ### What each part of a bundle is checked against
 
@@ -383,6 +387,15 @@ only an approval this app process recorded, once.
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown
 `sealVersion` or unknown fields. It still checks any supported evidence.
+
+**One meaning per row.** Both verifiers fail a bundle (exit 1) in which a line
+of `events.jsonl` or `events_logged.jsonl`, or the `data` it carries, writes a
+key twice in one object. JSON parsers keep the last of two equal keys and
+SQLite's `json_extract` the first, so the hash would cover one value and a
+query of the same row would read another. RedLog's writer never writes one.
+The message names the file, the line and the key. The key comes from the
+bundle, so both verifiers print it with control and bidi characters removed, a
+lone surrogate as U+FFFD, and at most 200 characters followed by `…`.
 
 ### Exit codes
 

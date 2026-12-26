@@ -78,6 +78,13 @@ function noProject(): Promise<Listener> {
   return listen(http.createServer((_req, res) => { n += 1; res.writeHead(503, { Connection: 'close' }); res.end('{}') }), () => n)
 }
 
+// Set after the hook is loaded, so it must reach the sender's runspace, which
+// is started at load: through the sender state, read on every send. Set on
+// the prompt's own copy as well, for REDLOG_SENDER=off.
+const threshold = (ms: number): string =>
+  `; $script:_RedLogSlowFailureMs = ${ms}; $global:_RedLogSenderState.SlowFailureMs = ${ms}`
+const NO_THRESHOLD = threshold(0)
+
 const describePowerShell = canListen.ok ? pwsh.describe : describe.skip
 describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)', (ps) => {
   let home: string
@@ -130,6 +137,22 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     expect(events.map((e) => e.subtype).slice(0, 2)).toEqual(['command_start', 'command_end'])
   }, 120_000)
 
+  it('keeps each row once, in order, when the exit stops waiting while the sender holds one', async () => {
+    // The window of #329: the sender has taken an event but not yet marked it
+    // `Current`, and the exit's wait runs out. The exit once swept the outbox
+    // then and kept that event twice, or out of order. Here every take is held
+    // 300 ms, past a 100 ms exit wait, so the exit stops waiting in that
+    // window on every run.
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const typed = ['Write-Output one', 'Write-Output two', 'Write-Output three']
+    const events = await runShell(ps, home, typed,
+      '; $global:_RedLogSenderState.ExitIdleMs = 100; $global:_RedLogSenderState.TakePauseMs = 300')
+    expect(events.map((e) => `${e.subtype} ${e.command}`)).toEqual(
+      typed.flatMap((c) => [`command_start ${c}`, `command_end ${c}`]))
+    expect(fs.readdirSync(path.join(home, '.redlog', 'outbox')).filter((f) => f.endsWith('.json'))).toEqual([])
+  }, 120_000)
+
   it('asks again as soon as the port file is written again', async () => {
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))
@@ -159,7 +182,7 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     // threshold at all every failure is slow, so this is that case every time.
     listener = await droppingPort()
     fs.writeFileSync(portFile, String(listener.port))
-    const events = await runShell(ps, home, ['Write-Output one', 'Write-Output two'], '; $script:_RedLogSlowFailureMs = 0')
+    const events = await runShell(ps, home, ['Write-Output one', 'Write-Output two'], NO_THRESHOLD)
     expect(listener.attempts()).toBeGreaterThanOrEqual(4)
     expect(commandsOf(events, 'command_end')).toHaveLength(2)
   }, 120_000)
@@ -170,9 +193,21 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))
     const typed = ['Write-Output one', 'Write-Output two']
-    const events = await runShell(ps, home, typed, '; $script:_RedLogSlowFailureMs = 0')
+    const events = await runShell(ps, home, typed, NO_THRESHOLD)
     expect(listener.attempts()).toBe(1)
     expect(commandsOf(events, 'command_end')).toEqual(typed)
+  }, 120_000)
+
+  it('the threshold set after load is the one the sender uses', async () => {
+    // Under a threshold longer than the 2 s deadline, even a wait is quick, so
+    // a port that never answers is asked for both rows. A sender that kept the
+    // 1000 ms it was started with asks once, and the two cases above would not
+    // test what they say.
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const events = await runShell(ps, home, ['Write-Output one'], threshold(60_000))
+    expect(listener.attempts()).toBe(2)
+    expect(commandsOf(events, 'command_end')).toEqual(['Write-Output one'])
   }, 120_000)
 
   it('takes a cancelled request for a wait, whatever the socket says under it', () => {
