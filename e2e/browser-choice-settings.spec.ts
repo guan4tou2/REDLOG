@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow, type IpcOverride } from './helpers'
 
 // Settings, Browser: the browser choice, captured for the UI review at
 // 1440x900 and at 800x500 with 200% zoom, in en and zh-TW, and its
@@ -15,14 +15,15 @@ test('browser choice: the select is described by its status and every unsupporte
   test.setTimeout(180_000)
   const { app, page } = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
   try {
-    // No live address in a capture that is uploaded.
-    await app.evaluate(({ ipcMain, BrowserWindow }) => {
+    // No live address in a capture that is uploaded. Through the gate's test
+    // override (#384): a raw ipcMain.removeHandler + handle is a bypass the
+    // runtime audit stops the app for.
+    await app.evaluate(({ BrowserWindow }) => {
       for (const win of BrowserWindow.getAllWindows()) {
         const send = win.webContents.send.bind(win.webContents)
         win.webContents.send = (channel, ...args) => { if (channel !== 'ip:status') send(channel, ...args) }
       }
-      ipcMain.removeHandler('ip:getStatus')
-      ipcMain.handle('ip:getStatus', () => ({ ipSafety: 'safe', externalIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0, error: null }))
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('ip:getStatus', () => ({ ipSafety: 'safe', externalIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0, error: null }))
     })
     mkdirSync(OUT, { recursive: true })
     for (const locale of ['en', 'zh-TW']) {
