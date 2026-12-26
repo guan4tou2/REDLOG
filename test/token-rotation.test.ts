@@ -2,7 +2,7 @@
 // old value is refused, and so is the project's legacy value from before the
 // FR-078 upgrade (owner, 2026-12-26, option A). No grace period. Synthetic
 // tokens; a real listener and a real project database.
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { requires } from './helpers/requires'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -124,17 +124,21 @@ describeDB('operator token rotation (C3.2)', () => {
     expect(api.rotateOperatorToken()).toMatchObject({ ok: true, revokedLegacy: 0 })
   })
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('changes nothing when the legacy value cannot be revoked', async () => {
+  // The registry write is made to fail at its rename, so this runs on every
+  // OS (a chmod'ed folder stops nothing on Windows or for root).
+  it('changes nothing when the legacy value cannot be revoked', async () => {
     oldProject('c', 'c3'.repeat(32))
     const token = open('c')
-    const credDir = path.join(RC, 'credentials')
-    fs.chmodSync(path.join(credDir, 'registry.json'), 0o400)
-    fs.chmodSync(credDir, 0o500)
+    const registry = path.resolve(RC, 'credentials', 'registry.json')
+    const rename = fs.renameSync
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.resolve(String(to)) === registry) throw Object.assign(new Error('injected: registry not writable'), { code: 'EROFS' })
+      return rename(from, to)
+    })
     try {
       expect(api.rotateOperatorToken()).toMatchObject({ ok: false, error: 'failed' })
     } finally {
-      fs.chmodSync(credDir, 0o700)
-      fs.chmodSync(path.join(credDir, 'registry.json'), 0o600)
+      spy.mockRestore()
     }
     expect(api.getApiToken()).toBe(token)
     expect(projectToken('c')).toBe(token)

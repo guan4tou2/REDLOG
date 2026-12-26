@@ -200,9 +200,7 @@ export function setPrimaryOperator(id: string, name: string): boolean {
 
 function writePrimaryToken(): string {
   const token = generateToken()
-  mkdirPrivate(path.dirname(TOKEN_PATH))
-  fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-  try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  writeMachineToken(token)
   mirrorOperatorToken(token)
   primaryToken = token
   return token
@@ -221,6 +219,29 @@ function newOperatorToken(): string {
  *  2026-12-25, option B), so a failure here costs nothing today. */
 function mirrorOperatorToken(token: string): void {
   try { writeOperatorMirror(token) } catch (e) { console.error('[api] the operator credential was not mirrored:', (e as Error).message) }
+}
+
+/** ~/.redlog/api-token, which the hooks and the CLI read on every call.
+ *
+ *  POSIX: replaced whole (a reader sees the old token or the new one, never
+ *  part of one) and 0600 every time. The mode of the old in-place write
+ *  applied only when the file was created, so a file that started 0644
+ *  stayed 0644.
+ *
+ *  Windows: rewritten in place, which keeps the file's ACL. A replacement
+ *  would be a new file each open, and icacls, which blocks the main process
+ *  for as long as Windows takes to start it, would run on every project
+ *  switch (test/acl-lifecycle-count.test.ts). restrictToOwnerOnce restricts
+ *  the file the first time this process writes it, so a file that started
+ *  with a wider ACL is narrowed on the first open. */
+function writeMachineToken(token: string): void {
+  mkdirPrivate(path.dirname(TOKEN_PATH))
+  if (process.platform === 'win32') {
+    fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
+  } else {
+    writePrivateFileAtomic(TOKEN_PATH, token)
+  }
+  try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
 }
 
 /** FR-078, once per project: the project's token from before the upgrade
@@ -1645,6 +1666,7 @@ export function onApiProjectOpen(): void {
   // Only one project is served at a time, so this is secret hygiene, not
   // concurrent isolation. Falls back to the bootstrap token if the project dir
   // is unavailable.
+  let ownToken = false
   try {
     const projectDir = getProjectDir()
     const projTokenPath = path.join(projectDir, 'api-token')
@@ -1674,13 +1696,24 @@ export function onApiProjectOpen(): void {
       }
     }
     primaryToken = token
-    mkdirPrivate(path.dirname(TOKEN_PATH))
-    fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-    // Rewritten in place on every open, which keeps the file's ACL: icacls runs
-    // again only when the file is not the one this process already restricted.
-    try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+    ownToken = true
+    writeMachineToken(token)
     mirrorOperatorToken(token)
-  } catch { /* keep the bootstrap token from startApiServer */ }
+  } catch (e) {
+    if (!ownToken) {
+      // The project's token could not be read or written (a directory named
+      // api-token, a read-only folder). What is in memory is the previous
+      // project's token, or the bootstrap one: registered for this project it
+      // would let one token into two projects. A fresh one, kept in memory
+      // only, serves this session; the next open tries the file again.
+      primaryToken = newOperatorToken()
+      console.error('[api] the project token was not read or written; this session uses a new token kept in memory only:', (e as Error).message)
+      try { writeMachineToken(primaryToken) } catch (w) { console.error('[api] ~/.redlog/api-token was not written:', (w as Error).message) }
+      mirrorOperatorToken(primaryToken)
+    } else {
+      console.error('[api] ~/.redlog/api-token was not written:', (e as Error).message)
+    }
+  }
   ensurePrimaryOperator(primaryOperatorId, primaryOperatorName, primaryToken)
   projectOpen = true
 }
@@ -1748,9 +1781,7 @@ export function rotateOperatorToken(): TokenRotation {
   }
   primaryToken = fresh
   try {
-    mkdirPrivate(path.dirname(TOKEN_PATH))
-    fs.writeFileSync(TOKEN_PATH, fresh, { mode: 0o600 })
-    try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+    writeMachineToken(fresh)
   } catch (e) {
     return { ok: false, error: 'mirror-failed', detail: (e as Error).message }
   }
@@ -1783,10 +1814,7 @@ export function stopApiServer(): void {
 function selfHealSidecarFiles(): void {
   if (!primaryToken) return
   try {
-    if (!fs.existsSync(TOKEN_PATH)) {
-      mkdirPrivate(path.dirname(TOKEN_PATH))
-      fs.writeFileSync(TOKEN_PATH, primaryToken, { mode: 0o600 })
-    }
+    if (!fs.existsSync(TOKEN_PATH)) writeMachineToken(primaryToken)
     if (listeningPort && !fs.existsSync(PORT_PATH)) writePort(listeningPort)
   } catch { /* best effort */ }
 }
