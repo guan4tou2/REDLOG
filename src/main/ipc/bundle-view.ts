@@ -19,7 +19,7 @@ import { dialog, type BrowserWindow } from 'electron'
 import type { GatedIpc } from './gate'
 import type { BundleImporter, BundleImportOutcome } from '../services/bundle-import-service'
 import type { ImportProgress } from '../../core/bundle-import/import'
-import type { BundleViewSession, ViewOpenResult } from '../services/bundle-view-session'
+import type { BundleViewSession, ViewCloseResult, ViewOpenResult } from '../services/bundle-view-session'
 
 export type BundleImportResult = BundleImportOutcome | { ok: false; error: 'busy' | 'not-picked' }
 
@@ -57,5 +57,5 @@ export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): v
   })
   ipc.handle('bundleView:cancel', async () => ({ ok: await deps.importer.cancel() }))
   ipc.handle('bundleView:open', (_event, id: unknown): ViewOpenResult => deps.session.open(id))
-  ipc.handle('bundleView:close', (): { ok: boolean } => ({ ok: deps.session.close() }))
+  ipc.handle('bundleView:close', (): ViewCloseResult => deps.session.close())
 }

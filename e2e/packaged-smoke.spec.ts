@@ -444,6 +444,7 @@ test.describe('packaged app', () => {
         expect(read.status).toBe(503)
         expect(existsSync(join(rl, 'active-identity.json'))).toBe(false)
         expect(await call('config:save', {})).toEqual({ ok: false, error: 'view-read-only' })
+        expect(await call('overlay:isVisible')).toBe(false)
         expect(await call('bundleView:open', id)).toEqual({ ok: false, error: 'view-read-only' })
         expect(await call('bundleView:close')).toEqual({ ok: true })
         expect(await call('bundleView:close')).toEqual({ ok: false })

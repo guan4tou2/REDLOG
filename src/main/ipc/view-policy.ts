@@ -236,7 +236,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'overlay:quickMark': deny,
   'overlay:releaseFocus': allow,
   'overlay:setPassThrough': deny, // saves the pass-through pref
-  'overlay:toggle': allow,
+  'overlay:toggle': deny, // shows the HUD, which has nothing to show in a view; the tray's HUD item is disabled there too
 
   // --- status ---
   'ip:getStatus': allow,

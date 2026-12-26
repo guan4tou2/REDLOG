@@ -10,6 +10,11 @@ import { viewScreenshotResponse } from '../src/main/screenshot-protocol'
 import { viewConfig } from '../src/core/config'
 import { gapShapeProblem } from '../src/core/gap-contract'
 import { VIEW_COMPLETE } from '../src/core/bundle-import/import'
+import { resolveViewFile } from '../src/core/bundle-import/resolver'
+
+const LIVE = { id: 'live-1', name: 'live', createdAt: 1, lastOpened: 1, path: '/p/live-1' }
+/** A failure whose message names a path: none of it may reach the answer. */
+const pathError = (code: string) => Object.assign(new Error(`EACCES: permission denied, open '/Users/op/.redlog/secret'`), { code })
 
 const roots: string[] = []
 afterEach(() => { for (const r of roots.splice(0)) fs.rmSync(r, { recursive: true, force: true }) })
@@ -33,7 +38,8 @@ function session(root: string, over: Partial<ViewSessionDeps> = {}) {
     viewsRoot: root,
     canEnterView: () => { calls.push(`audit:${s!.mode()}`); return { ok: true } },
     importBusy: () => false,
-    projectOpen: () => true,
+    liveProject: () => LIVE,
+    reopenLive: (meta) => { calls.push(`reopen:${s!.mode()}:${meta.id}`) },
     writeLiveGap: () => { calls.push(`gap:${s!.mode()}`) },
     stopProject: () => { calls.push(`stop:${s!.mode()}`) },
     startView: (meta, dir, id) => { calls.push(`start:${s!.mode()}:${id}`); expect(dir).toBe(path.join(root, id, 'project')); expect(meta.path).toBe(dir) },
@@ -57,7 +63,7 @@ describe('opening a bundle view', () => {
 
   it('with no project open there is no gap to write and nothing to stop', () => {
     const { root, id } = viewsRoot()
-    const { s, calls } = session(root, { projectOpen: () => false })
+    const { s, calls } = session(root, { liveProject: () => null })
     expect(s.open(id).ok).toBe(true)
     expect(calls).toEqual(['audit:live', `start:view:${id}`, 'switched:view'])
   })
@@ -79,6 +85,10 @@ describe('opening a bundle view', () => {
     ['without its completed marker', (dir: string) => fs.rmSync(path.join(dir, VIEW_COMPLETE))],
     ['with staging left behind', (dir: string) => fs.mkdirSync(path.join(dir, 'staging'))],
     ['without a database', (dir: string) => fs.rmSync(path.join(dir, 'project', 'timeline.db'))],
+    ['whose project folder is a link', (dir: string) => {
+      fs.renameSync(path.join(dir, 'project'), path.join(dir, 'elsewhere'))
+      fs.symlinkSync(path.join(dir, 'elsewhere'), path.join(dir, 'project'))
+    }],
     ['whose database is a link', (dir: string) => {
       const db = path.join(dir, 'project', 'timeline.db')
       fs.rmSync(db)
@@ -125,18 +135,56 @@ describe('opening a bundle view', () => {
   it('a live gap that is not written refuses the view: the live project is not stopped', () => {
     const { root, id } = viewsRoot()
     const { s, calls } = session(root, { writeLiveGap: () => { throw new Error('disk full') } })
-    expect(s.open(id)).toEqual({ ok: false, error: 'gap-failed' })
+    expect(s.open(id)).toEqual({ ok: false, error: 'gap-failed', code: 'UNKNOWN' })
     expect(calls).toEqual(['audit:live'])
     expect(s.mode()).toBe('live')
   })
 
-  it('a view that does not open goes back to live', () => {
+  it('a view that does not open goes back to live and opens the live project again', () => {
     const { root, id } = viewsRoot()
-    const { s, calls } = session(root, { startView: () => { calls.push(`start:${s.mode()}`); throw new Error('archived-schema-outdated') } })
-    expect(s.open(id)).toEqual({ ok: false, error: 'open-failed' })
-    expect(calls).toEqual(['audit:live', 'gap:live', 'stop:live', 'start:view', 'stop:view', 'switched:live'])
+    const { s, calls } = session(root, { startView: () => { calls.push(`start:${s.mode()}`); throw pathError('EACCES') } })
+    const r = s.open(id)
+    expect(r).toEqual({ ok: false, error: 'open-failed', code: 'EACCES' })
+    expect(JSON.stringify(r)).not.toContain('/Users')
+    expect(calls).toEqual(['audit:live', 'gap:live', 'stop:live', 'start:view', 'stop:view', 'reopen:live:live-1', 'switched:live'])
     expect(s.mode()).toBe('live')
     expect(s.current()).toBeNull()
+  })
+
+  it('a failure with no errno code answers UNKNOWN, never its message', () => {
+    const { root, id } = viewsRoot()
+    const { s } = session(root, { startView: () => { throw new Error('archived-schema-outdated: /Users/op/x') } })
+    expect(s.open(id)).toEqual({ ok: false, error: 'open-failed', code: 'UNKNOWN' })
+  })
+
+  it('the live project\'s stop throws: open-failed with the code only, no view, and the live project opens again', () => {
+    const { root, id } = viewsRoot()
+    let stops = 0
+    const { s, calls } = session(root, { stopProject: () => { stops++; calls.push(`stop:${s.mode()}`); throw pathError('EBUSY') } })
+    const r = s.open(id)
+    expect(r).toEqual({ ok: false, error: 'open-failed', code: 'EBUSY' })
+    expect(calls).toEqual(['audit:live', 'gap:live', 'stop:live', 'reopen:live:live-1'])
+    expect(stops).toBe(1)
+    expect(s.mode()).toBe('live')
+  })
+
+  it('a live project that does not open again is logged, not thrown, and the answer is still open-failed', () => {
+    const { root, id } = viewsRoot()
+    const log = vi.fn()
+    const { s } = session(root, {
+      startView: () => { throw pathError('ENOENT') },
+      reopenLive: () => { throw pathError('EACCES') },
+      log
+    })
+    expect(s.open(id)).toEqual({ ok: false, error: 'open-failed', code: 'ENOENT' })
+    expect(log.mock.calls.flat().join('\n')).toMatch(/did not open again \(EACCES\)/)
+    expect(log.mock.calls.flat().join('\n')).not.toContain('/Users')
+  })
+
+  it('a gap that is not written answers its code only', () => {
+    const { root, id } = viewsRoot()
+    const { s } = session(root, { writeLiveGap: () => { throw pathError('ENOSPC') } })
+    expect(s.open(id)).toEqual({ ok: false, error: 'gap-failed', code: 'ENOSPC' })
   })
 })
 
@@ -146,25 +194,25 @@ describe('closing a bundle view', () => {
     const { s, calls } = session(root)
     s.open(id)
     calls.length = 0
-    expect(s.close()).toBe(true)
+    expect(s.close()).toEqual({ ok: true })
     expect(calls).toEqual(['stop:view', 'switched:live'])
     expect(s.mode()).toBe('live')
   })
 
-  it('is live again even when stopping throws', () => {
+  it('is live again when stopping throws, and answers the code only', () => {
     const { root, id } = viewsRoot()
     let fail = false
-    const { s } = session(root, { stopProject: () => { if (fail) throw new Error('cleanup') } })
+    const { s } = session(root, { stopProject: () => { if (fail) throw pathError('EIO') } })
     s.open(id)
     fail = true
-    expect(() => s.close()).toThrow('cleanup')
+    expect(s.close()).toEqual({ ok: false, error: 'close-failed', code: 'EIO' })
     expect(s.mode()).toBe('live')
   })
 
   it('with no view open: false, and nothing runs', () => {
     const { root } = viewsRoot()
     const { s, calls } = session(root)
-    expect(s.close()).toBe(false)
+    expect(s.close()).toEqual({ ok: false })
     expect(calls).toEqual([])
   })
 })
@@ -212,5 +260,44 @@ describe('redlog-screenshot:// in a view', () => {
 
   it('a listed file that is not an image: 404', () => {
     expect(viewScreenshotResponse(`redlog-screenshot://${sha(Buffer.from('text'))}`, resolve)).toEqual({ status: 404 })
+  })
+})
+
+describe('the view resolver follows no link at any component', () => {
+  /** A view folder with one listed file in a subdirectory. */
+  function view(): { dir: string; sha: string; body: Buffer } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-view-'))
+    roots.push(dir)
+    const body = Buffer.from('listed attachment')
+    const sha = crypto.createHash('sha256').update(body).digest('hex')
+    fs.mkdirSync(path.join(dir, 'bundle', 'attachments'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'bundle', 'attachments', 'a.bin'), body)
+    fs.writeFileSync(path.join(dir, 'bundle', 'manifest.json'), JSON.stringify({ files: [{ path: 'attachments/a.bin', sha256: sha }] }))
+    return { dir, sha, body }
+  }
+  /** Replace `rel` under `dir` with a link to a copy of it elsewhere. */
+  function linkInstead(dir: string, rel: string): void {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-elsewhere-'))
+    roots.push(elsewhere)
+    const target = path.join(elsewhere, path.basename(rel))
+    fs.cpSync(path.join(dir, rel), target, { recursive: true })
+    fs.rmSync(path.join(dir, rel), { recursive: true })
+    fs.symlinkSync(target, path.join(dir, rel))
+  }
+
+  it('resolves the listed file when every component is plain', () => {
+    const v = view()
+    expect(resolveViewFile(v.dir, v.sha)?.equals(v.body)).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32').each([
+    ['a directory on the way', 'bundle/attachments'],
+    ['the bundle folder', 'bundle'],
+    ['the manifest', 'bundle/manifest.json'],
+    ['the file itself', 'bundle/attachments/a.bin']
+  ])('%s replaced by a link: not in this bundle', (_label, rel) => {
+    const v = view()
+    linkInstead(v.dir, rel)
+    expect(resolveViewFile(v.dir, v.sha)).toBeNull()
   })
 })

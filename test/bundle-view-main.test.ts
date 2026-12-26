@@ -74,6 +74,21 @@ describe('a bundle view in main', () => {
     expect(index).toMatch(/stopProject: \(\) => \{ if \(bundleView\?\.current\(\)\) bundleView\.close\(\); else stopProject\(\) \}/)
   })
 
+  it('the HUD does not show in a view: overlay:toggle is denied, as the tray\'s item is disabled', () => {
+    expect(IPC_VIEW_POLICY['overlay:toggle']).toBe('deny')
+  })
+
+  it('reapplyOpenConfig reads no config in a view', () => {
+    const text = body('reapplyOpenConfig')
+    const guard = text.indexOf('if (inBundleView()) return')
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(text.indexOf('loadConfig('))
+  })
+
+  it('a view that does not open opens the live project again, through startProject', () => {
+    expect(index).toMatch(/reopenLive: \(meta\) => \{ startProject\(\{ \.\.\.meta \}\) \}/)
+  })
+
   it('the open and close channels are classified, and the renderer cannot reach them yet (PR B2c)', () => {
     expect(IPC_VIEW_POLICY['bundleView:open']).toBe('deny')
     expect(IPC_VIEW_POLICY['bundleView:close']).toBe('allow')

@@ -13,8 +13,14 @@
 //      startReadOnlyProject with a meta and a config RedLog makes here. Nothing
 //      the bundle says is read for either (R5): the bundle's own config is
 //      never opened.
+// When the live project's stop or the view's open fails, the mode goes back to
+// 'live' and the live project that was open is opened again, so a failed view
+// does not leave the app with no project. Its gap row stays: recording did
+// stop for that moment.
 // Closing stops the view and switches the mode back to 'live'. Neither step
 // writes a row: the view's database handle is read-only.
+// A failure answers a fixed error and an errno-style code only, never a
+// message, which can name a path.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -22,9 +28,11 @@ import type { ProjectMeta } from '../../core/project-manager'
 import type { IpcMode } from '../ipc/gate'
 import { isViewId, VIEW_COMPLETE } from '../../core/bundle-import/import'
 import { bundleText } from '../../core/bundle-import/sanitize'
+import { gapErrorCode } from '../../core/gap-contract'
 
 export type ViewOpenError = 'not-found' | 'busy' | 'gate' | 'gap-failed' | 'open-failed'
-export type ViewOpenResult = { ok: true; id: string } | { ok: false; error: ViewOpenError; problems?: string[] }
+export type ViewOpenResult = { ok: true; id: string } | { ok: false; error: ViewOpenError; code?: string; problems?: string[] }
+export type ViewCloseResult = { ok: true } | { ok: false; error?: 'close-failed'; code?: string }
 
 export interface OpenViewState { id: string; dir: string; projectDir: string }
 
@@ -34,8 +42,10 @@ export interface ViewSessionDeps {
   canEnterView: () => { ok: true } | { ok: false; problems: string[] }
   /** An import is running: a view does not open under it. */
   importBusy: () => boolean
-  /** Whether a project is open now (live or a view). */
-  projectOpen: () => boolean
+  /** The live project open now, or null. */
+  liveProject: () => Readonly<ProjectMeta> | null
+  /** Open that project again after a view did not open (startProject). */
+  reopenLive: (meta: Readonly<ProjectMeta>) => void
   /** Write the live project's chained capture gap; throws when it is not written. */
   writeLiveGap: () => void
   stopProject: () => void
@@ -67,6 +77,7 @@ export class BundleViewSession {
     const projectDir = path.join(dir, 'project')
     try {
       if (!fs.lstatSync(dir).isDirectory()) return null
+      if (!fs.lstatSync(projectDir).isDirectory()) return null
       if (!fs.lstatSync(path.join(dir, VIEW_COMPLETE)).isFile()) return null
       if (fs.existsSync(path.join(dir, 'staging'))) return null
       if (!fs.lstatSync(path.join(projectDir, 'timeline.db')).isFile()) return null
@@ -81,12 +92,16 @@ export class BundleViewSession {
     if (!view) return { ok: false, error: 'not-found' }
     const entry = this.deps.canEnterView()
     if (!entry.ok) return { ok: false, error: 'gate', problems: entry.problems.slice(0, MAX_PROBLEMS).map((p) => bundleText(p)) }
-    if (this.deps.projectOpen()) {
-      try { this.deps.writeLiveGap() } catch {
-        this.deps.log?.('[bundle-view] the live project\'s capture gap was not written; the view does not open')
-        return { ok: false, error: 'gap-failed' }
+    const live = this.deps.liveProject()
+    if (live) {
+      try { this.deps.writeLiveGap() } catch (e) {
+        this.deps.log?.(`[bundle-view] the live project's capture gap was not written (${gapErrorCode(e)}); the view does not open`)
+        return { ok: false, error: 'gap-failed', code: gapErrorCode(e) }
       }
-      this.deps.stopProject()
+      try { this.deps.stopProject() } catch (e) {
+        this.reopen(live)
+        return this.failed(e)
+      }
     }
     this.open_ = view
     try {
@@ -94,22 +109,38 @@ export class BundleViewSession {
     } catch (e) {
       try { this.deps.stopProject() } catch { /* startReadOnlyProject has rolled back */ }
       this.open_ = null
+      if (live) this.reopen(live)
       this.deps.afterSwitch?.()
-      this.deps.log?.(`[bundle-view] the view did not open (${(e as NodeJS.ErrnoException)?.code ?? 'error'})`)
-      return { ok: false, error: 'open-failed' }
+      return this.failed(e)
     }
     this.deps.afterSwitch?.()
     return { ok: true, id: view.id }
   }
 
-  /** Close the open view; false when none is open. */
-  close(): boolean {
-    if (!this.open_) return false
-    try { this.deps.stopProject() } finally {
+  /** Close the open view. `{ ok: false }` with no error when none is open. */
+  close(): ViewCloseResult {
+    if (!this.open_) return { ok: false }
+    try {
+      this.deps.stopProject()
+      return { ok: true }
+    } catch (e) {
+      this.deps.log?.(`[bundle-view] the view did not close cleanly (${gapErrorCode(e)})`)
+      return { ok: false, error: 'close-failed', code: gapErrorCode(e) }
+    } finally {
       this.open_ = null
       this.deps.afterSwitch?.()
     }
-    return true
+  }
+
+  private failed(e: unknown): ViewOpenResult {
+    this.deps.log?.(`[bundle-view] the view did not open (${gapErrorCode(e)})`)
+    return { ok: false, error: 'open-failed', code: gapErrorCode(e) }
+  }
+
+  private reopen(live: Readonly<ProjectMeta>): void {
+    try { this.deps.reopenLive(live) } catch (e) {
+      this.deps.log?.(`[bundle-view] the project that was open did not open again (${gapErrorCode(e)})`)
+    }
   }
 }
 

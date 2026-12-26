@@ -711,6 +711,9 @@ const configStore = createConfigStore({
 /** Something the config diff cannot see changed (plugins, hook exclusions):
  *  re-apply the open project's config for that reason. */
 function reapplyOpenConfig(reason: 'plugins-changed' | 'hook-config'): void {
+  // A view runs with the config RedLog made for it; nothing is re-read from
+  // its folder, which holds no config of the operator's.
+  if (inBundleView()) return
   const dir = openProjectDir()
   const open = projectRuntime.current()
   if (!dir || !open) return
@@ -1805,7 +1808,8 @@ app.whenReady().then(() => {
     viewsRoot,
     canEnterView: () => ipc.canEnterView(allContents()),
     importBusy: () => importer.busy(),
-    projectOpen: () => !!projectRuntime.current(),
+    liveProject: () => (projectRuntime.current() ? projectRuntime.project() : null),
+    reopenLive: (meta) => { startProject({ ...meta }) },
     // Gap 4: the live project says it stopped recording for a view. An
     // archived project records nothing and its database is read-only.
     writeLiveGap: () => {
