@@ -182,6 +182,14 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/bundle-import/build.ts#EVENT_FILES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/bundle-import/build.ts#OPENS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/capture-health.ts#managedProxyStatusProvider": {
       "class": "app",
       "reason": "Provider wired once at startup."
