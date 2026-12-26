@@ -313,6 +313,12 @@ export interface RedLogAPI {
     exportProfile: () => Promise<string | null>
     importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
+  operator: {
+    /** This machine's signing key for the open project's operator id: its
+     *  SHA-256 fingerprint, or null when the machine holds no key for it.
+     *  `operatorId` is null when no project is open. Never creates a key. */
+    signingKey: () => Promise<{ operatorId: string | null; fingerprint: string | null }>
+  }
   /** The operator's mask words (`redaction.denylist`). */
   redaction: {
     /** A dry run of `words` on `text`: how the capture view and an export
@@ -383,7 +389,7 @@ export interface RedLogAPI {
     getCount: (tier: import('../core/db/events').EventTierFilter) => Promise<number>
     runQuery: (
       req: import('../core/db/events').EventQueryRequest
-    ) => Promise<import('../core/db/events').EventQueryResult>
+    ) => Promise<import('../core/db/events').EventQueryResult | import('../core/ipc-outcome').ProjectChanged>
     sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>
     activityPage: (req: import('../core/activity-contract').ActivityRequest) => Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>
     excludeActivityMatches: (req: import('../core/activity-contract').ActivityRequest, matchKey: string) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>

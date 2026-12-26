@@ -25,6 +25,7 @@ import { agentTypeLabel } from '../lib/timelineDomain'
 import { listRow } from '../lib/listRow'
 import type { ExportRequest } from '../../../core/export-plan'
 import type { RedLogEvent } from '../../../core/db/events'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 // §1 collapsed the timeline's eighteen lane hues into one grey, because a
 // colour per category means colour says nothing when something is actually
@@ -107,9 +108,9 @@ const PAGE_SIZE = 100
 // Date, time with seconds and the UTC suffix can occupy 20 mono characters.
 const EVENT_ROW_GRID = 'grid-cols-[160px_112px_minmax(0,1fr)] @min-[720px]:grid-cols-[160px_112px_minmax(0,1fr)_132px]'
 
-function readProjectPage(parsed: import('../../../core/query/contract').ParsedQuery, filter: ReturnType<typeof toEventFilter>, cursor?: string | null): ReturnType<typeof window.redlog.events.runQuery> {
+function readProjectPage(parsed: import('../../../core/query/contract').ParsedQuery, filter: ReturnType<typeof toEventFilter>, cursor?: string | null): Promise<import('../../../core/db/events').EventQueryResult> {
   if(!parsed.text.trim() && !parsed.conditions.length) return window.redlog.events.queryPage({...filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})}).then(page=>({...page,bodyCoverage:undefined,toolSession:undefined}))
-  return window.redlog.events.runQuery({parsed,filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})})
+  return window.redlog.events.runQuery({parsed,filter,limit:PAGE_SIZE,...(cursor?{cursor}:{})}).then(unlessProjectChanged)
 }
 
 function errorText(error: unknown): string {

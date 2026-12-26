@@ -5,7 +5,7 @@
 // the approval. Mounted with the plan's id as its key, so a new plan starts
 // again from nothing.
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from './Button'
 import type { RawTranscriptPreviewSession } from '../../../preload/api-contract'
 
@@ -107,7 +107,11 @@ export function ExportTranscripts({ planId, locale, disabled, t }: {
       if (approvedRef.current) void window.redlog.data.withdrawRawTranscripts(planId).catch(() => {})
     }
   }, [planId])
-  useEffect(() => {
+  // In the commit that swaps Approve for Withdraw (or back), not after it: a
+  // passive effect ran a task later, and anything reading the focus in
+  // between (a keypress, a test's next line) found it on <body>, where the
+  // unmounted button had left it.
+  useLayoutEffect(() => {
     const target = focusNext.current === 'withdraw' ? withdrawButton.current : focusNext.current === 'approve' ? approveButton.current : null
     focusNext.current = null
     target?.focus()

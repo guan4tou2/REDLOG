@@ -429,7 +429,7 @@ const FORMAT_KEY = 'redlog.export.format'
 
 /** Codes the export IPC returns that mean something specific to the operator;
  *  anything else is shown as the raw message alone. */
-const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination'])
+const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination', 'raw-transcripts-policy-changed'])
 
 /** The view's request without its transcript reading, which only Markdown carries. */
 function withoutReading(request: ExportRequest | undefined): Omit<ExportRequest, 'transcriptMode'> | undefined {

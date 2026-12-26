@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, pickSourceSession, answerPendingInDialog } from './helpers'
+import { captureWindow, launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, pickSourceSession, answerPendingInDialog } from './helpers'
 
 // The evidence readers (HTTP history, Search/Activity, Transcript, filtered
 // export, scope) driven from seeded projects. One Electron launch for the file;
@@ -623,7 +623,7 @@ test.describe('uiux-convergence (HTTP scope, violation details)', () => {
     await expect(page.getByTestId('http-scope-state')).toHaveAttribute('data-scope', 'out-of-scope')
     await resizeMainWindow(app, 800, 500)
     await expect(page.getByTestId('http-scope-state')).toBeVisible()
-    await page.screenshot({ path: test.info().outputPath('http-scope-minimum.png') })
+    await captureWindow(app, test.info().outputPath('http-scope-minimum.png'))
     await page.evaluate(async () => { const c = await window.redlog.config.get(); await window.redlog.config.save({ ...c!, scope: { ...c!.scope, scopeFile: '/missing-scope-fixture.txt' } }) })
     await expect(page.getByTestId('http-scope-state')).toHaveAttribute('data-scope', 'unknown')
   })

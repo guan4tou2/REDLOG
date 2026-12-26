@@ -39,6 +39,7 @@ import { exportBundle } from './bundle-export'
 import { observeEffectiveScope } from './scope-version'
 import type { DirectBundleExporter } from './export-direct-bundle'
 import { writeApiHar, type ApiHarExporter } from './har-export-stream'
+import type { EventQueryRequest, EventQueryResult } from './db/event-queries'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
 import { sealExportedFile } from './export-file-seal'
 import { fileDeliveryMask } from './delivery/file-mask'
@@ -109,6 +110,9 @@ let httpVerifySinkRef: ((report: HttpVerifyReport) => void) | null = null
  *  tests) the bundle is built in-process. */
 let bundleExporterRef: DirectBundleExporter | null = null
 let harExporterRef: ApiHarExporter | null = null
+/** GET /api/events/search in the query worker (Spec 074 T030), as the app's
+ *  search makes it. Without one (CLI, tests) the search runs here. */
+let eventSearchRef: ((request: EventQueryRequest) => Promise<EventQueryResult>) | null = null
 
 /** Shape a scope-check signal from an incoming event by (agentType, subtype).
  *  Returns null when the event doesn't carry a checkable target — most
@@ -158,6 +162,8 @@ export function configureApi(opts: {
   bundleExporter?: typeof bundleExporterRef
   /** GET /api/export/har in the export worker; without it the HAR is written here. */
   harExporter?: typeof harExporterRef
+  /** GET /api/events/search in the query worker; null runs it here again. */
+  eventSearch?: typeof eventSearchRef
 }): void {
   engagementId = opts.engagementId
   primaryOperatorId = opts.operatorId
@@ -170,6 +176,7 @@ export function configureApi(opts: {
   if (opts.httpVerifySink) httpVerifySinkRef = opts.httpVerifySink
   if (opts.bundleExporter) bundleExporterRef = opts.bundleExporter
   if (opts.harExporter) harExporterRef = opts.harExporter
+  if (opts.eventSearch !== undefined) eventSearchRef = opts.eventSearch
 }
 
 /** Settings changed the operator while the project stays open. The token is
@@ -1023,7 +1030,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const cursor = openCursor(url.searchParams.get('cursor'))
       if (cursor === false) { json(res, 400, { error: CURSOR_REFUSED }); return }
       try {
-        const page = executeEventQuery({ parsed: outcome.parsed, limit, cursor })
+        // Through the worker a refusal keeps its message (the worker's
+        // allowlist, query-protocol.ts READ_MESSAGES); any other failure
+        // arrives as 'failed' or 'project-changed', never as raw error text.
+        const request = { parsed: outcome.parsed, limit, cursor }
+        const page = eventSearchRef ? await eventSearchRef(request) : executeEventQuery(request)
         // Paging is over the rows read; `deliver` judges them at a snapshot taken
         // after the query, which a search is not bounded by.
         const loaded = activeReadDelivery(page.items)

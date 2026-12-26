@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { operatorIdProblem } from './operator-identity'
 import fs from 'fs'
 import path from 'path'
 import { homedir } from 'os'
@@ -52,14 +53,7 @@ function ensureKeysDir(): string {
 // so Unicode letters and inner spaces stay valid; only what is unsafe as ONE
 // path segment is refused.
 export function isSafeOperatorId(id: string): boolean {
-  if (typeof id !== 'string' || id.length === 0 || id.length > 128) return false
-  if (id === '.' || id === '..') return false
-  // eslint-disable-next-line no-control-regex
-  if (/[\/\\\u0000-\u001f\u007f]/.test(id)) return false
-  // Invalid in a Windows file name; refused everywhere so a project opened on
-  // another OS keeps the same key file.
-  if (/[<>:"|?*]/.test(id) || /[. ]$/.test(id)) return false
-  return true
+  return operatorIdProblem(id) === null
 }
 
 function keyFile(operatorId: string, ext: 'key' | 'pub'): string {

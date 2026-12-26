@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Flag } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { formatTime, formatWhen } from '../lib/time'
 import type { MarkEventAnchor } from '../lib/markAnchor'
-import { Button, FIELD_FOCUS_RING, SELECTED_CHIP } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
 import { toast } from './Toast'
 import { isComposing } from '../lib/ime'
@@ -70,6 +70,7 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
   // UI v2 §13.6/§13.7: a mark or a cleanup to-do (Spec 081 `category`).
   // Every opening starts on a plain mark.
   const [kind, setKind] = useState<'mark' | 'cleanup'>('mark')
+  const kindRadios = useRef<Partial<Record<'mark' | 'cleanup', HTMLButtonElement | null>>>({})
   // Kept notes are shown, not held out of sight: what a save writes is on screen.
   const [moreOpen, setMoreOpen] = useState(() => (draft?.notes ?? '').trim() !== '')
   const [saving, setSaving] = useState(false)
@@ -198,11 +199,19 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
         <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
         <div role="radiogroup" aria-label={t('marker.kind')} data-testid="mark-kind" className="flex shrink-0 items-center gap-1">
           {(['mark', 'cleanup'] as const).map((k) => (
+            // WAI-ARIA radio group: an arrow checks the other radio and moves
+            // the focus to it, so focus never stays on an unchecked one.
             <Button key={k} type="button" size="compact" level="quiet" role="radio" aria-checked={kind === k} disabled={saving}
+              ref={(el) => { kindRadios.current[k] = el }}
               onClick={() => setKind(k)}
-              onKeyDown={(e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setKind(kind === 'mark' ? 'cleanup' : 'mark') } }}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                e.preventDefault()
+                const next = kind === 'mark' ? 'cleanup' : 'mark'
+                setKind(next)
+                kindRadios.current[next]?.focus()
+              }}
               tabIndex={kind === k ? 0 : -1}
-              className={kind === k ? SELECTED_CHIP : ''}
             >{t(k === 'mark' ? 'marker.kind.mark' : 'marker.kind.cleanup')}</Button>
           ))}
         </div>

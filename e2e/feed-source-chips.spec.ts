@@ -58,6 +58,14 @@ test('each source chip alone filters the Feed to its types, and All leaves the A
     await expect(page.locator('#reading-tab-ai')).toHaveAttribute('aria-pressed', 'false')
     await expect(page.getByRole('tab', { name: 'Full forensic', exact: true })).toHaveAttribute('aria-selected', 'true')
     await shows(['chipcmd', 'chipmark', 'chipother'])
+
+    // #346 review: the Feed's rows are a listbox, and `m` on a row reached by
+    // the arrow keys opens the marker form (the most common Feed path).
+    await results.getByRole('listbox').focus()
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('option')
+    await page.keyboard.press('m')
+    await expect(page.getByTestId('mark-line')).toBeVisible()
   } finally {
     await app.close()
   }

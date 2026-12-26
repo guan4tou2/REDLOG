@@ -1,8 +1,9 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { TRACE_ACTIVE_ENV, traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
 // renderer source (src/renderer/src/env.d.ts) but that isn't imported here.
@@ -56,13 +57,74 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
   return home
 }
 
+let traceCount = 0
+
+/**
+ * Record a Playwright trace (DOM snapshots and screenshots) of one Electron
+ * launch, written when the app is closed, plus a screenshot of every window
+ * it still has open. e2e/trace-reporter.ts deletes them when the spec file
+ * passed. `REDLOG_E2E_TRACE=0` turns it off, and so does a run whose
+ * `--reporter` replaces the configured ones (the install smokes).
+ *
+ * Here and not in playwright.config.ts: `use.trace` and `use.screenshot`
+ * reach only the contexts Playwright's own fixtures open (see e2e/trace-paths.ts).
+ * A spec that never closes its app leaves no trace.
+ */
+export async function traceElectronApp(app: ElectronApplication): Promise<void> {
+  // Only with the trace reporter, which deletes the traces of passing files.
+  if (process.env.REDLOG_E2E_TRACE === '0' || process.env[TRACE_ACTIVE_ENV] !== '1') return
+  let dir: string
+  let title: string
+  let worker: number
+  try {
+    const info = test.info()
+    dir = traceDirFor(info.file)
+    title = info.titlePath.slice(1).join(' > ') || basename(info.file)
+    worker = info.workerIndex
+  } catch {
+    return // launched outside a test or hook: nothing to name it after
+  }
+  // The worker in the name: a retry runs on a new worker whose count starts
+  // again at 1, and must not overwrite the failed attempt's trace.
+  const n = `w${worker}-${++traceCount}`
+  const tracing = app.context().tracing
+  await tracing.start({ screenshots: true, snapshots: true, title })
+  const close = app.close.bind(app)
+  let stopped = false
+  app.close = async () => {
+    if (!stopped) {
+      stopped = true
+      mkdirSync(dir, { recursive: true })
+      // capturePage in the main process, not page.screenshot: under a zoom
+      // factor page.screenshot returns only the top-left part of the window.
+      const pngs = await Promise.race([
+        app.evaluate(async ({ BrowserWindow }) => Promise.all(BrowserWindow.getAllWindows()
+          .filter((w) => !w.isDestroyed())
+          .map(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64')))).catch(() => [] as string[]),
+        new Promise<string[]>((r) => setTimeout(() => r([]), 5_000)),
+      ])
+      pngs.forEach((png, i) => writeFileSync(join(dir, `${n}-window-${i + 1}.png`), Buffer.from(png, 'base64')))
+      // Bounded: an app left broken by a failed assertion must not spend the
+      // teardown budget on its trace (CLAUDE.md, "A bare Test timeout").
+      await Promise.race([
+        tracing.stop({ path: join(dir, `${n}-trace.zip`) }).catch(() => undefined),
+        new Promise((r) => setTimeout(r, 10_000)),
+      ])
+    }
+    return close()
+  }
+}
+
 /**
  * Launch the built Electron app with HOME pointed at a fresh temp dir so the
  * test never touches the operator's real `~/.redlog/`. Also asserts the build
  * artifact exists so the failure message is actionable.
  */
-export async function launchWithTempHome(executablePath?: string, { showHud = false, home, onLaunch }: {
+export async function launchWithTempHome(executablePath?: string, { showHud = false, show, home, onLaunch }: {
   showHud?: boolean
+  /** REDLOG_E2E_SHOW for this launch: '1' shows and focuses windows as for an
+   *  operator, 'inactive' shows them without focus. Default: no window shown. */
+  show?: '1' | 'inactive'
   home?: string
   /** Called right after the process exists, before the first window — the place to attach stdout/stderr listeners that must see startup output. */
   onLaunch?: (app: ElectronApplication) => void
@@ -92,10 +154,15 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
       // Enables dev-only IPC endpoints used by E2E specs. The main process
       // refuses those endpoints when this flag is unset.
       REDLOG_E2E: '1',
-      REDLOG_E2E_HIDE_HUD: showHud ? '0' : '1'
+      REDLOG_E2E_HIDE_HUD: showHud ? '0' : '1',
+      // #275: windows stay off the screen under the harness unless asked for.
+      // A spec that shows the HUD is about what is on the screen; `show`
+      // (or REDLOG_E2E_SHOW in the environment) is for one that needs focus.
+      ...(show ? { REDLOG_E2E_SHOW: show } : showHud ? { REDLOG_E2E_SHOW: '1' } : {})
     }
   })
   onLaunch?.(app)
+  await traceElectronApp(app)
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page, tmpHome }
@@ -312,6 +379,23 @@ export async function expectAppBuild(app: ElectronApplication, page: Page, expec
   await openView(page,'settings')
   await openSettingsPage(page,'about')
   await expect(page.getByText(`RedLog v${version} · ${expected}`,{exact:true})).toBeVisible()
+}
+
+/**
+ * Write a PNG of the main window as it is drawn, taken by the main process with
+ * `webContents.capturePage()`. Use it for every shot taken under a zoom factor
+ * or in a short window. `page.screenshot` keeps the viewport Playwright measured
+ * before `setZoomFactor`: at 200 % in an 800×500 window it returns the top-left
+ * 400×250. capturePage takes the whole surface at any zoom and size.
+ */
+export async function captureWindow(app: ElectronApplication, path: string): Promise<void> {
+  const png = await app.evaluate(async ({ BrowserWindow }) => {
+    const main = BrowserWindow.getAllWindows()
+      .find((w) => !w.isDestroyed() && !w.webContents.getURL().includes('overlay'))
+    if (!main) throw new Error('main window not found (only the overlay was open)')
+    return (await main.webContents.capturePage()).toPNG().toString('base64')
+  })
+  writeFileSync(path, Buffer.from(png, 'base64'))
 }
 
 /** The main window's size right after launch, for `resetSharedApp` to return to. */

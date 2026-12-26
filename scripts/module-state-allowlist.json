@@ -146,6 +146,10 @@
       "class": "app",
       "reason": "Set once at startup; the exporter resolves the open project at call time and holds no project data."
     },
+    "src/core/api-server.ts#eventSearchRef": {
+      "class": "app",
+      "reason": "Set at each open to the same reader; it resolves the open project at call time and holds no project data."
+    },
     "src/core/api-server.ts#castProbe": {
       "class": "project-legacy",
       "reason": "Cast probe of the open project."
@@ -1105,6 +1109,14 @@
     "src/main/services/agent-tailer.ts#loaded": {
       "class": "project-legacy",
       "reason": "Adapters loaded for the open project agent sources."
+    },
+    "src/main/services/query-protocol.ts#READ_MESSAGES": {
+      "class": "constant",
+      "reason": "The fixed refusals a worker read may pass through; never changes."
+    },
+    "src/main/services/query-protocol.ts#READ_MESSAGE_PATTERNS": {
+      "class": "constant",
+      "reason": "The fixed refusal patterns a worker read may pass through; never changes."
     },
     "src/main/services/browser-launcher.ts#MAC_CANDIDATES": {
       "class": "constant",

@@ -157,9 +157,17 @@ describe('the type (UI v2 §13.6, Spec 081)', () => {
     expect(create.mock.calls[0][0]).toMatchObject({ title: 'Delete /var/www/html/shell.php', category: 'cleanup' })
   })
 
-  it('moves between the two types with the arrow keys', () => {
+  it('moves the check and the focus between the two types with the arrow keys (WAI-ARIA radio)', () => {
     render(<EventMarker onClose={vi.fn()} />)
-    fireEvent.keyDown(screen.getByRole('radio', { name: 'marker.kind.mark' }), { key: 'ArrowRight' })
-    expect(screen.getByRole('radio', { name: 'marker.kind.cleanup' }).getAttribute('aria-checked')).toBe('true')
+    const mark = screen.getByRole('radio', { name: 'marker.kind.mark' })
+    const cleanup = screen.getByRole('radio', { name: 'marker.kind.cleanup' })
+    mark.focus()
+    fireEvent.keyDown(mark, { key: 'ArrowRight' })
+    expect(cleanup.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(cleanup)
+    expect(cleanup.tabIndex).toBe(0)
+    fireEvent.keyDown(cleanup, { key: 'ArrowLeft' })
+    expect(mark.getAttribute('aria-checked')).toBe('true')
+    expect(document.activeElement).toBe(mark)
   })
 })

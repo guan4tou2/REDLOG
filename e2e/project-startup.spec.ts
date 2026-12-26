@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { launchWithTempHome, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, resizeMainWindow } from './helpers'
 
 test('startup: keyboard create, draft focus, search, narrow layout and restart persistence', async () => {
   test.setTimeout(90_000)
@@ -51,11 +51,11 @@ test('startup: keyboard create, draft focus, search, narrow layout and restart p
     await resizeMainWindow(app, 760, 600)
     await page.evaluate(() => { document.body.style.setProperty('--app-zoom', '1.125') })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await page.screenshot({ path: test.info().outputPath('startup-narrow-large-text.png') })
+    await captureWindow(app, test.info().outputPath('startup-narrow-large-text.png'))
     await trigger.click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport()
-    await page.screenshot({ path: test.info().outputPath('startup-create-narrow-large-text.png') })
+    await captureWindow(app, test.info().outputPath('startup-create-narrow-large-text.png'))
     await page.keyboard.press('Escape')
     await row.focus()
     await page.keyboard.press('Enter')

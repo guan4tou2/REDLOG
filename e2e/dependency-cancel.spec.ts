@@ -2,7 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, resizeMainWindow } from './helpers'
+import { MAIN_ENTRY, captureWindow, REPO_ROOT, makeTempHome, openTestProject, resizeMainWindow } from './helpers'
 
 // Controlled installer process, real IPC and real process-tree cancellation.
 // The separate opt-in dependency-install journey tests public downloads.
@@ -53,7 +53,7 @@ setInterval(() => {}, 1000);
     expect(owned).toHaveLength(2)
     expect(owned.every(running)).toBe(true)
     const cancel = page.getByTestId('prepare-cancel-mitmdump')
-    await page.screenshot({ path: test.info().outputPath('pending-install-800.png') })
+    await captureWindow(app, test.info().outputPath('pending-install-800.png'))
     await cancel.focus()
     await cancel.press('Enter')
     await expect(page.getByTestId('prepare-cancelled-mitmdump')).toBeVisible()
@@ -62,7 +62,7 @@ setInterval(() => {}, 1000);
     expect(running(other.pid!)).toBe(true)
     await expect(page.getByTestId('prepare-error-mitmdump')).toHaveCount(0)
     await expect(page.getByTestId('first-run-http-status')).toHaveCount(0)
-    await page.screenshot({ path: test.info().outputPath('cancelled-install-800.png') })
+    await captureWindow(app, test.info().outputPath('cancelled-install-800.png'))
     await start.click()
     await expect(page.getByTestId('prepare-install-status-mitmdump')).toBeVisible()
     await expect.poll(() => JSON.parse(readFileSync(ids, 'utf8'))[0] !== owned[0]).toBe(true)

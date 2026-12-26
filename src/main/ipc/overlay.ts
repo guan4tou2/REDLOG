@@ -1,4 +1,4 @@
-import type { IpcMain, WebContents } from 'electron'
+import type { WebContents } from 'electron'
 import { screen, globalShortcut } from 'electron'
 import type { IpcContext } from './types'
 import { saveOverlayPosition } from '../services/overlay-position'
@@ -6,6 +6,7 @@ import { hasHudPrefs, readHudPrefs, seedHudPrefs, writeHudPrefs } from '../servi
 import { DEFAULT_HUD_PREFS, mergeHudPrefs, type HudPrefs } from '../../core/hud-prefs'
 import { HUD_MIN_W, HUD_MAX_W, HUD_MIN_H } from '../../core/overlay-layout'
 import { HUD_PASSTHROUGH_ACCELERATOR } from '../../core/shortcuts'
+import type { GatedIpc } from './gate'
 
 // ── Overlay state ───────────────────────────────────────────────────────────
 let overlayMouseInside = false
@@ -244,9 +245,14 @@ export function isOverlayPassThrough(): boolean {
 }
 
 export function registerOverlayIpc(
-  ipcMain: IpcMain,
+  ipc: GatedIpc,
   ctx: IpcContext,
-  opts: { prefsDir?: string; onPrefsApplied?: (p: HudPrefs) => void } = {}
+  opts: {
+    prefsDir?: string
+    onPrefsApplied?: (p: HudPrefs) => void
+    /** #275: show the HUD without activating the app (the e2e harness on macOS). */
+    quiet?: boolean
+  } = {}
 ): void {
   _ctx = ctx
   prefsDir = opts.prefsDir ?? null
@@ -255,18 +261,18 @@ export function registerOverlayIpc(
   storeFailed = false
 
   // Settings ▸ HUD. Not the project config: these do not change with it.
-  ipcMain.handle('hudPrefs:get', () => hudPrefs())
+  ipc.handle('hudPrefs:get', () => hudPrefs())
   // A write that failed is refused, so the page can say the change did not
   // stick; it may still be in effect until the next launch, which the page
   // shows by reading the prefs back.
-  ipcMain.handle('hudPrefs:set', (_e, partial: unknown) => {
+  ipc.handle('hudPrefs:set', (_e, partial: unknown) => {
     const result = updateAndStoreHudPrefs(partial)
     if (!result.stored) throw new Error('hud-prefs-not-stored')
     return result.prefs
   })
   // The HUD's own view at mount. `passThrough` is what the window is doing;
   // later changes arrive on the per-key channels applyHudPrefs sends.
-  ipcMain.handle('overlay:getPrefs', () => ({
+  ipc.handle('overlay:getPrefs', () => ({
     showMarkButton: prefs.showMarkButton,
     flashOnExposed: prefs.flashOnExposed,
     scale: prefs.scale,
@@ -278,7 +284,7 @@ export function registerOverlayIpc(
   // The renderer measures its own content and reports the exact height it needs
   // (see OverlayApp) — no more guessing, so the panel never clips or leaves a
   // big empty gap. Clamp to sane bounds.
-  ipcMain.on('overlay:autosize', (_e, height: number, width?: number) => {
+  ipc.on('overlay:autosize', (_e, height: number, width?: number) => {
     const overlayWindow = ctx.getOverlayWindow()
     if (!overlayWindow || overlayWindow.isDestroyed()) return
     const cur = overlayWindow.getBounds()
@@ -305,7 +311,7 @@ export function registerOverlayIpc(
   // driven by the main window's ⌘⌥ arrow shortcuts (audit finding #53). The
   // renderer just sends the compass direction; we compute bounds here so we
   // can pick the right display without asking the renderer to guess.
-  ipcMain.on('overlay:moveToCorner', (_e, corner: 'tl' | 'tr' | 'bl' | 'br') => {
+  ipc.on('overlay:moveToCorner', (_e, corner: 'tl' | 'tr' | 'bl' | 'br') => {
     const overlayWindow = ctx.getOverlayWindow()
     if (!overlayWindow || overlayWindow.isDestroyed()) return
     const b = overlayWindow.getBounds()
@@ -318,25 +324,27 @@ export function registerOverlayIpc(
       saveOverlayPosition(overlayWindow)
     } catch { /* no display — bail */ }
   })
-  ipcMain.on('overlay:hide', () => {
+  ipc.on('overlay:hide', () => {
     ctx.getOverlayWindow()?.hide()
     syncReleaseShortcut()
     ctx.send(ctx.getMainWindow(), 'overlay:visibilityChanged', false)
   })
-  ipcMain.on('overlay:toggle', () => {
+  ipc.on('overlay:toggle', () => {
     const overlayWindow = ctx.getOverlayWindow()
     if (overlayWindow?.isVisible()) {
       overlayWindow.hide()
+    } else if (opts.quiet) {
+      overlayWindow?.showInactive()
     } else {
       overlayWindow?.show()
     }
     syncReleaseShortcut()
     ctx.send(ctx.getMainWindow(), 'overlay:visibilityChanged', overlayWindow?.isVisible() ?? false)
   })
-  ipcMain.handle('overlay:isVisible', () => {
+  ipc.handle('overlay:isVisible', () => {
     return ctx.getOverlayWindow()?.isVisible() ?? false
   })
-  ipcMain.on('overlay:mouseEnter', () => {
+  ipc.on('overlay:mouseEnter', () => {
     if (passThroughActive()) return
     const overlayWindow = ctx.getOverlayWindow()
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -344,7 +352,7 @@ export function registerOverlayIpc(
       overlayWindow.webContents.send('overlay:interactive', true)
     }
   })
-  ipcMain.on('overlay:mouseLeave', () => {
+  ipc.on('overlay:mouseLeave', () => {
     if (passThroughActive()) return
     const overlayWindow = ctx.getOverlayWindow()
     if (overlayWindow && !overlayWindow.isDestroyed()) {
@@ -354,17 +362,17 @@ export function registerOverlayIpc(
   })
 
   // --- Quick mark / passthrough (overlay: prefix) ---
-  ipcMain.on('overlay:quickMark', ctx.triggerBookmark)
-  ipcMain.handle('overlay:beginMarker', () => ctx.hudMarkerBinding?.() ?? null)
-  ipcMain.handle('overlay:addMarker', (_e, input: { title?: string; notes?: string; at?: number; bind?: string }) =>
+  ipc.on('overlay:quickMark', ctx.triggerBookmark)
+  ipc.handle('overlay:beginMarker', () => ctx.hudMarkerBinding?.() ?? null)
+  ipc.handle('overlay:addMarker', (_e, input: { title?: string; notes?: string; at?: number; bind?: string }) =>
     ctx.addHudMarker(input && typeof input === 'object' ? input : {}))
   // After the form closes the HUD gives focus back, so the operator returns to
   // the window they were working in.
-  ipcMain.on('overlay:releaseFocus', () => {
+  ipc.on('overlay:releaseFocus', () => {
     const w = ctx.getOverlayWindow()
     if (w && !w.isDestroyed()) w.blur()
   })
   // §8: the HUD action-row button turns pass-through ON (it can't turn it off —
   // once on, the HUD is click-through). The exits are ⌘⇧P and the menu bar.
-  ipcMain.on('overlay:setPassThrough', (_e, on: boolean) => setOverlayPassThrough(!!on))
+  ipc.on('overlay:setPassThrough', (_e, on: boolean) => setOverlayPassThrough(!!on))
 }

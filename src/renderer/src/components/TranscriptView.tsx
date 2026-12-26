@@ -32,6 +32,7 @@ import { EventContentReader } from './EventContentReader'
 import { agentSourceName } from '../lib/agentSourceName'
 import { filterForMode, groupTranscript, orderEntries, TRANSCRIPT_MODES, useTranscriptMode, type BlockSession, type TranscriptEntry } from '../lib/transcriptTurns'
 import type { ExportRequest } from '../../../core/export-plan'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 /**
  * v0.11.2 (design note T5): the Timeline read vertically.
@@ -627,13 +628,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   // One page of one bucket: the newest when there is no cursor.
   const fetchPage = useCallback(async (bucket: { agentType: string; limit: number }, cursor?: string | null): Promise<EventPage> => (
     backendQuery
-      ? await window.redlog.events.runQuery({
+      ? unlessProjectChanged(await window.redlog.events.runQuery({
         parsed: backendQuery,
         ...(sessionExport ? {snapshot:sessionExport.snapshot} : {}),
         filter: { ...toEventFilter(sharedFilter), agentType: bucket.agentType },
         limit: bucket.limit,
         ...(cursor ? { cursor } : {})
-      })
+      }))
       : await window.redlog.events.queryPage({
         ...toEventFilter(sharedFilter),
         ...bucket,

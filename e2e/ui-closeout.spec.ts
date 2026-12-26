@@ -19,7 +19,8 @@ test.describe.serial('read failures and a small window (#298)', () => {
   let page: Page
 
   test.beforeAll(async () => {
-    const launched = await launchWithTempHome()
+    // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's keyboard shortcuts, which need OS focus. e2e/README.md lists the specs that do this.
+    const launched = await launchWithTempHome(undefined, { show: '1' })
     app = launched.app
     page = launched.page
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
