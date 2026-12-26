@@ -233,8 +233,15 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
     return stop
   }, [commands])
   const onTerminalKey = (): void => { if (waitingSince.current === null) { waitingSince.current = Date.now(); setTyped(true) } }
-  /** 逾時's retry: the clock starts again on the next key in the terminal. */
-  const retryCommands = (): void => { waitingSince.current = null; setStuck(false); setTyped(false) }
+  // An outside terminal (the recording target or the host shell) sends no key
+  // to this window, so its clock starts when that terminal is chosen: without
+  // this the card could wait for data with nothing to say it never came.
+  useEffect(() => {
+    if (recording !== null && commands === 'none' && waitingSince.current === null) waitingSince.current = Date.now()
+  }, [recording, commands])
+  /** 逾時's retry: an outside terminal's clock starts again now; the built-in
+   *  terminal's on its next key. */
+  const retryCommands = (): void => { waitingSince.current = recording !== null ? Date.now() : null; setStuck(false); setTyped(false) }
 
   const ready = coreCaptureReady({ commands, http: httpVerified })
   const missing = missingDependencies(preflight)
@@ -287,11 +294,12 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
         <p role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <span data-testid={card === 'commands' ? 'first-run-commands-status' : `day0-${card}-status`} className={tone}>{word}</span>
           {proof && <span data-testid={`day0-${card}-proof`} className="min-w-0 truncate text-redlog-text-dim">{t('day0.verifiedBy', { time: formatTime(proof.timestamp, { seconds: true }), title: eventTitle(proof, t) })}</span>}
-          {!later && state === 'timeout' && card === 'commands' && <span className="text-redlog-text-dim">{t('day0.timeout.commands')}</span>}
+          {!later && state === 'timeout' && card === 'commands' && <span className="text-redlog-text-dim">{showBuiltin || recording === null ? t('day0.timeout.commands') : t('day0.timeout.commandsChosen', { terminal: commandsTerminal })}</span>}
           {!later && state === 'waiting' && <span className="text-redlog-text-faint">{card === 'commands' ? t('day0.waiting.commands', { terminal: commandsTerminal }) : t(`day0.waiting.${card}`)}</span>}
         </p>
         {!later && state === 'timeout' && card === 'commands' && <>
           <Button size="compact" level="secondary" data-testid="day0-commands-retry" onClick={retryCommands}>{t('common.retry')}</Button>
+          <Button size="compact" level="quiet" data-testid="day0-commands-sources" onClick={() => setShowSources(true)}>{t('firstRun.stuckAction')}</Button>
           <Button size="compact" level="quiet" data-testid="day0-commands-help" onClick={() => onNavigate(settingsTarget('hooks'))}>{t('day0.timeout.help')}</Button>
         </>}
         {state !== 'verified' && (
@@ -430,15 +438,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
                       </div>
                     )}
                   </div>
-                ) : stuck ? (
-                  <div data-testid="first-run-stuck" className="space-y-2">
-                    <div role="status" className="space-y-2">
-                      <p className="font-semibold text-redlog-text">{t('firstRun.stuckTitle')}</p>
-                      <p className="text-redlog-text-dim">{t('firstRun.stuckWhy')}</p>
-                    </div>
-                    <Button level="secondary" onClick={() => setShowSources(true)}>{t('firstRun.stuckAction')}</Button>
-                  </div>
                 ) : null}
+                {/* A timeout is said once, on the card's status line, with its
+                    retry and the way to the settings. */}
 
                 {/* Two independent ways to record commands, side by side: RedLog's
                     own terminal needs nothing installed; the operator's own

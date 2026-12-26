@@ -1130,6 +1130,25 @@ describe('the commands card times out only on terminal input', () => {
     expect(card()).not.toBe('timeout')
     expect(screen.queryByTestId('first-run-stuck')).toBeNull()
   })
+  // #397 follow-up: an outside terminal sends no key here. Its clock starts
+  // when it is chosen, and a timeout is said once, on the card.
+  it('starts an outside terminal\'s clock when it is chosen, and says the timeout once', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    install({ rows: [] }); draw()
+    fireEvent.click(await screen.findByTestId('first-run-record-terminal'))
+    const card = (): string | null => screen.getByTestId('day0-commands').getAttribute('data-state')
+    expect(card()).toBe('waiting')
+    act(() => { vi.advanceTimersByTime(65_000) })
+    expect(card()).toBe('timeout')
+    expect(screen.getByTestId('day0-commands').textContent).toContain('後 60 秒內沒有收到指令')
+    expect(screen.queryByTestId('first-run-stuck')).toBeNull()
+    expect(screen.getAllByTestId('day0-commands-retry')).toHaveLength(1)
+    // Retry starts the clock again from now.
+    fireEvent.click(screen.getByTestId('day0-commands-retry'))
+    expect(card()).toBe('waiting')
+    act(() => { vi.advanceTimersByTime(65_000) })
+    expect(card()).toBe('timeout')
+  })
 })
 
 describe('external terminal first', () => {

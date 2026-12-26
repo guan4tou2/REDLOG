@@ -82,7 +82,7 @@ for (const locale of ['en', 'zh-TW'] as const) {
       await page.keyboard.type('day0 palette words')
       await page.keyboard.press('Escape')
       await expect(commands).toHaveAttribute('data-state', before!)
-      await expect(page.getByTestId('first-run-stuck')).toHaveCount(0)
+      await expect(page.getByTestId('day0-commands-retry')).toHaveCount(0)
     })
 
     test('no card is cut or overlapped at 1440 × 900, or sideways at 800 × 500 with 200% zoom', async () => {
