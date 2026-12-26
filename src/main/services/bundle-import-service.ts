@@ -8,7 +8,9 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { sweepUnfinishedViews, type ImportProgress } from '../../core/bundle-import/import'
+import { bundleText } from '../../core/bundle-import/sanitize'
 import type { ImportStage, RefusalReason } from '../../core/bundle-import/refusal'
 import { parseImportReply, type BundleImportJob } from './bundle-import-protocol'
 
@@ -17,6 +19,8 @@ const HEAP_MB = 1024
 /** An import that has not answered by then is stopped. 2 GiB is the cap on
  *  what it copies; this leaves a slow disk room. */
 const TIMEOUT_MS = 30 * 60_000
+/** A refusal's detail as it reaches the renderer, at most. */
+const DETAIL_CHARS = 4000
 
 export type BundleImportOutcome =
   | { ok: true; id: string; category: string; rows: number; inexact: number }
@@ -65,9 +69,11 @@ export class BundleImporter {
   /** Import `source`. Resolves, never rejects. */
   start(source: string, onProgress: (stage: ImportProgress) => void = () => {}): Promise<BundleImportOutcome> {
     if (this.running) return Promise.resolve({ ok: false, error: 'import-failed' })
-    const job: BundleImportJob = { source, viewsRoot: this.opts.viewsRoot, projectsRoot: this.opts.projectsRoot, ...this.opts._job }
+    // Main names the view, so a stop deletes the folder main chose, whatever
+    // the process says.
+    const viewId = crypto.randomUUID()
+    const job: BundleImportJob = { viewId, source, viewsRoot: this.opts.viewsRoot, projectsRoot: this.opts.projectsRoot, ...this.opts._job }
     return new Promise((resolve) => {
-      let created: string | null = null
       let settled = false
       let child: ImportProcess
       let exited!: Promise<void>
@@ -81,7 +87,7 @@ export class BundleImporter {
         clearTimeout(timer)
         child.kill()
         await exited
-        this.cleanUp(created)
+        this.cleanUp(viewId)
         this.running = null
         resolve(outcome)
       }
@@ -103,7 +109,7 @@ export class BundleImporter {
         cancel: () => stop({ ok: false, error: 'cancelled' }),
         // The app is quitting and cannot wait: kill now, delete what can be
         // deleted now; the next start's sweep takes the rest.
-        kill: () => { settled = true; clearTimeout(timer); child.kill(); try { this.cleanUp(created) } catch { /* the sweep at the next start */ } }
+        kill: () => { settled = true; clearTimeout(timer); child.kill(); try { this.cleanUp(viewId) } catch { /* the sweep at the next start */ } }
       }
       timer = setTimeout(() => { void stop({ ok: false, error: 'import-failed' }) }, this.opts.timeoutMs ?? TIMEOUT_MS)
       timer.unref?.()
@@ -114,15 +120,18 @@ export class BundleImporter {
       }))
       child.onMessage((message) => {
         if (settled) return
-        // Exactly the protocol, or the import has failed.
+        // Exactly the protocol, naming the view main chose, or the import has failed.
         const reply = parseImportReply(message)
-        if (!reply) { void stop({ ok: false, error: 'import-failed' }); return }
+        if (!reply || ((reply.t === 'created' || reply.t === 'done') && reply.id !== viewId)) { void stop({ ok: false, error: 'import-failed' }); return }
         switch (reply.t) {
-          case 'created': created = reply.id; return
+          // Main already knows the folder: the stop deletes viewId either way.
+          case 'created': return
           case 'progress': onProgress(reply.stage); return
           case 'done': finish({ ok: true, id: reply.id, category: reply.category, rows: reply.rows, inexact: reply.inexact }); return
           // The process deleted its folder itself; the sweep is a second net.
-          case 'refused': void stop({ ok: false, error: 'refused', stage: reply.stage, reason: reply.reason, detail: reply.detail }); return
+          // The detail went through bundleText in the process; again here,
+          // capped, before it leaves main.
+          case 'refused': void stop({ ok: false, error: 'refused', stage: reply.stage, reason: reply.reason, detail: bundleText(reply.detail, DETAIL_CHARS) }); return
           case 'failed': void stop({ ok: false, error: 'import-failed' })
         }
       })
@@ -145,8 +154,8 @@ export class BundleImporter {
     this.running = null
   }
 
-  private cleanUp(created: string | null): void {
-    if (created) fs.rmSync(path.join(this.opts.viewsRoot, created), { recursive: true, force: true })
+  private cleanUp(viewId: string): void {
+    fs.rmSync(path.join(this.opts.viewsRoot, viewId), { recursive: true, force: true })
     sweepUnfinishedViews(this.opts.viewsRoot)
   }
 }

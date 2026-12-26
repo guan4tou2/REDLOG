@@ -7,6 +7,7 @@
 // Keys are generated at run time into a temporary directory; nothing here is a
 // real credential.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -102,7 +103,7 @@ describeDB('the import in its own process', () => {
     // The process alone, with no importer to clean up after it: what is left
     // when the whole app stops mid-import.
     const child = fork(WORKER, [], { env: importProcessEnv(), stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
-    child.send({ source: bundle, viewsRoot: views, projectsRoot: projects, _crashAt: 'verifying' })
+    child.send({ viewId: crypto.randomUUID(), source: bundle, viewsRoot: views, projectsRoot: projects, _crashAt: 'verifying' })
     await new Promise((resolve) => child.once('exit', resolve))
     expect(entries(views)).toHaveLength(1)
     const [left] = entries(views)
@@ -172,6 +173,7 @@ describe('what main accepts from the import process', () => {
     expect(parseImportReply({ t: 'failed' })).toEqual({ t: 'failed' })
     for (const bad of [
       null, 'done', [], { t: 'nope' },
+      { t: 'done', id: ID, category: 'constructor', rows: 1, inexact: 0 }, { t: 'done', id: ID, category: 'failed', rows: 1, inexact: 0 }, { t: 'done', id: ID, category: '__proto__', rows: 1, inexact: 0 },
       { t: 'created', id: '../x' }, { t: 'created', id: ID, extra: 1 }, { t: 'created' },
       { t: 'progress', stage: 'opening' },
       { t: 'done', id: ID, category: 'verified', rows: -1, inexact: 0 }, { t: 'done', id: ID, category: 'a b', rows: 1, inexact: 0 },
@@ -181,22 +183,24 @@ describe('what main accepts from the import process', () => {
     ]) expect(parseImportReply(bad), JSON.stringify(bad)?.slice(0, 80)).toBeNull()
   })
 
-  // A stand-in process that makes a view folder, says so, then sends what the
-  // test gives it (or nothing).
-  const fake = (views: string, then: unknown[] | 'silent'): { spawn: () => ImportProcess; killed: () => boolean } => {
+  // A stand-in process that makes the view folder main named, says so, then
+  // sends what the test gives it (or nothing). `then` may use the view id.
+  const fake = (views: string, then: ((viewId: string) => unknown[]) | 'silent', createdId?: string): { spawn: () => ImportProcess; killed: () => boolean } => {
     let killed = false
     let exit: () => void = () => {}
+    let onMsg: (m: unknown) => void = () => {}
     return {
       killed: () => killed,
       spawn: () => ({
-        send: () => {},
-        onMessage: (fn) => {
+        send: (job) => {
           setImmediate(() => {
-            fs.mkdirSync(path.join(views, ID), { recursive: true })
-            fn({ t: 'created', id: ID })
-            if (then !== 'silent') for (const m of then) fn(m)
+            const id = createdId ?? job.viewId
+            fs.mkdirSync(path.join(views, id), { recursive: true })
+            onMsg({ t: 'created', id })
+            if (then !== 'silent') for (const m of then(job.viewId)) onMsg(m)
           })
         },
+        onMessage: (fn) => { onMsg = fn },
         onExit: (fn) => { exit = fn },
         kill: () => { killed = true; setImmediate(() => exit()) }
       })
@@ -204,14 +208,43 @@ describe('what main accepts from the import process', () => {
   }
 
   it.each([
-    ['an unknown message', [{ t: 'shell', cmd: 'rm -rf ~' }]],
-    ['a done with a path for an id', [{ t: 'done', id: '../../projects/x', category: 'verified', rows: 1, inexact: 0 }]],
-    ['an oversized message', [{ t: 'refused', stage: 'verify', reason: 'version', detail: 'x'.repeat(MAX_REPLY_BYTES + 1) }]]
-  ])('%s: import-failed, the process killed, and no folder', async (_name, then) => {
+    ['an unknown message', () => [{ t: 'shell', cmd: 'rm -rf ~' }]],
+    ['a done with a path for an id', () => [{ t: 'done', id: '../../projects/x', category: 'verified', rows: 1, inexact: 0 }]],
+    ['a done naming another view', () => [{ t: 'done', id: ID, category: 'verified', rows: 1, inexact: 0 }]],
+    ['a done with an unknown category', (id: string) => [{ t: 'done', id, category: 'constructor', rows: 1, inexact: 0 }]],
+    ['an oversized message', () => [{ t: 'refused', stage: 'verify', reason: 'version', detail: 'x'.repeat(MAX_REPLY_BYTES + 1) }]]
+  ] as Array<[string, (id: string) => unknown[]]>)('%s: import-failed, the process killed, and no folder', async (_name, then) => {
     const views = viewsRoot()
     const f = fake(views, then)
     expect(await new BundleImporter({ viewsRoot: views, projectsRoot: projects, spawn: f.spawn }).start('/nowhere')).toEqual({ ok: false, error: 'import-failed' })
     expect(f.killed()).toBe(true)
+    expect(entries(views)).toEqual([])
+  })
+
+  it('a created naming another view than main chose: import-failed, and both folders gone', async () => {
+    const views = viewsRoot()
+    const f = fake(views, () => [], ID)
+    expect(await new BundleImporter({ viewsRoot: views, projectsRoot: projects, spawn: f.spawn }).start('/nowhere')).toEqual({ ok: false, error: 'import-failed' })
+    expect(f.killed()).toBe(true)
+    expect(entries(views)).toEqual([])
+  })
+
+  it('a done for the view main chose is the outcome', async () => {
+    const views = viewsRoot()
+    const f = fake(views, (id) => [{ t: 'done', id, category: 'notAuthenticated', rows: 2, inexact: 0 }])
+    const outcome = await new BundleImporter({ viewsRoot: views, projectsRoot: projects, spawn: f.spawn }).start('/nowhere')
+    expect(outcome).toMatchObject({ ok: true, category: 'notAuthenticated', rows: 2 })
+    expect(entries(views)).toEqual([(outcome as { id: string }).id])
+  })
+
+  it('a refusal\'s detail is sanitized and capped again in main', async () => {
+    const views = viewsRoot()
+    const detail = `\u202epath\u0007 ${'y'.repeat(10_000)}`
+    const f = fake(views, () => [{ t: 'refused', stage: 'verify', reason: 'verify-failed', detail }])
+    const outcome = await new BundleImporter({ viewsRoot: views, projectsRoot: projects, spawn: f.spawn }).start('/nowhere') as { detail: string }
+    expect(outcome).toMatchObject({ ok: false, error: 'refused', reason: 'verify-failed' })
+    expect([...outcome.detail].length).toBeLessThanOrEqual(4000)
+    expect(outcome.detail).not.toMatch(/[\u202e\u0007]/)
     expect(entries(views)).toEqual([])
   })
 

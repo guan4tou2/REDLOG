@@ -164,7 +164,7 @@ function* lines(file: string): Generator<{ offset: number; text: string }> {
 
 function parseLine(file: string, n: number, text: string): Row {
   let row: Row
-  try { row = JSON.parse(text) as Row } catch (e) { throw new BundleMalformed(`malformed ${file} at line ${n}: ${(e as Error).message}`) }
+  try { row = JSON.parse(text) as Row } catch (e) { throw new BundleMalformed(`malformed ${file} at line ${n}: ${(e as Error).message}`, false) }
   // JSON.parse keeps the last of two equal keys and SQLite's json_extract the
   // first, so a row with one would mean two things; the writer never writes
   // one. Same rule as tools/redlog-verify.py _iter_lines.
@@ -176,10 +176,15 @@ function parseLine(file: string, n: number, text: string): Row {
     try { JSON.parse(row.data) } catch { valid = false }
     if (valid) twice.push(...duplicateJsonKeys(row.data))
   }
-  if (twice.length) throw new BundleMalformed(`malformed ${file} at line ${n}: a key is written twice: ${keyForMessage(twice[0])}`)
+  if (twice.length) throw new BundleMalformed(`malformed ${file} at line ${n}: a key is written twice: ${keyForMessage(twice[0])}`, true)
   return row
 }
-class BundleMalformed extends Error {}
+class BundleMalformed extends Error {
+  /** `own`: the message is this file's text alone (a key through
+   *  keyForMessage). Not own: it carries the JSON engine's text, which can
+   *  quote the line. */
+  constructor(message: string, readonly own: boolean) { super(message) }
+}
 
 /** `rel` under `dir`, or null when `confine` is on and it would leave it. */
 function inBundle(dir: string, rel: string, opts: BundleVerifyOptions): string | null {
@@ -505,10 +510,13 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   if (fs.existsSync(loggedPath)) {
     loggedRows = 0
     let n = 0
+    // What the caller's onLine threw: passed through as it is, not read as an
+    // unreadable file (the import's refusals carry their own reason).
+    let fromHook: unknown
     try {
       for (const l of lines(loggedPath)) {
         const row = parseLine('events_logged.jsonl', ++n, l.text)
-        opts.onLine?.({ file: 'events_logged.jsonl', n, text: l.text, row, kind: 'row' })
+        try { opts.onLine?.({ file: 'events_logged.jsonl', n, text: l.text, row, kind: 'row' }) } catch (e) { fromHook = e; throw e }
         const rid = row.id
         if (typeof rid !== 'string' || seen.has(rid)) return verdict('failed', [`missing or duplicate event identity: ${String(rid)}`])
         seen.add(rid)
@@ -517,7 +525,12 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
         loggedList.push({ row, data })
         loggedRows++
       }
-    } catch (e) { return verdict('failed', [`logged evidence unreadable: ${(e as Error).message}`]) }
+    } catch (e) {
+      if (fromHook !== undefined && e === fromHook) throw e
+      // No error text: a parse error quotes the line, which is the bundle's.
+      if (e instanceof BundleMalformed) return verdict('failed', [`logged evidence unreadable: ${e.own ? e.message : `events_logged.jsonl line ${n} is not JSON`}`])
+      return verdict('failed', [`logged evidence unreadable (${(e as NodeJS.ErrnoException)?.code ?? 'error'})`])
+    }
   }
   if ((projection || v5) && (loggedRows ?? 0) !== tiers.logged) return verdict('failed', ['logged row count differs from manifest'])
 
