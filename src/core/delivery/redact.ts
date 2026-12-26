@@ -430,8 +430,9 @@ const KEYED_SOURCE = String.raw`(["'])([^"'\\\r\n]+)(\\*)\1[ \t\r\n]*:[ \t\r\n]*
 const KEYED_FLAGS = 'g'
 /** 32 or more hex characters that are neither preceded nor followed by a letter
  *  or digit, or that follow a JSON-escaped line break or tab (`\n`, `\r`,
- *  `\t`). The lookbehinds admit one start per run. */
-const HEX_RUN_SOURCE = String.raw`(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[0-9a-fA-F]{32}[0-9a-fA-F]*(?![A-Za-z0-9])`
+ *  `\t`: an odd number of backslashes; `\\t` is an escaped backslash and a
+ *  letter). The lookbehinds admit one start per run. */
+const HEX_RUN_SOURCE = String.raw`(?:(?<![A-Za-z0-9])|(?<=(?<!\\)(?:\\\\)*\\[nrt]))[0-9a-fA-F]{32}[0-9a-fA-F]*(?![A-Za-z0-9])`
 const HEX_RUN_FLAGS = 'g'
 /** A word that makes a hex run a key. `hash`, `sha`, `md5`, `checksum` and
  *  `digest` are not here: a file hash is evidence. */
@@ -687,6 +688,9 @@ function headerLineSpans(text: string, policy: DeliveryRedactionPolicy, out: Spa
  *  array element). The header and name scans keep `:` and `[`, so a raw
  *  `x,"Cookie: …"` is read as raw text. Each character is read once over all
  *  calls. */
+/** How many open strings, from the innermost, a quote is checked against. */
+const MAX_OPEN_SEARCH = 8
+
 function escapeLevels(text: string, openers = ':['): (pos: number) => number {
   let i = 0
   let run = 0
@@ -702,7 +706,13 @@ function escapeLevels(text: string, openers = ':['): (pos: number) => number {
         const top = open.length > 0 ? open[open.length - 1] : -1
         // The innermost string's closing quote; or a deeper string's opening
         // quote; any other quote (`p\"w` in a level-0 string) is content.
-        if (top >= 0 && run % (2 * top + 2) === top) open.pop()
+        // A quote that closes an outer string closes the ones opened inside it
+        // too (`:\"` in a value read as an opening that never closed).
+        let closes = -1
+        for (let j = open.length - 1; j >= 0 && j >= open.length - MAX_OPEN_SEARCH; j--) {
+          if (run % (2 * open[j] + 2) === open[j]) { closes = j; break }
+        }
+        if (closes >= 0) open.length = closes
         else if (run > top && sig !== '' && openers.includes(sig)) open.push(run)
         sig = c
         run = 0
@@ -792,15 +802,23 @@ function assignSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[])
       // `aws configure set` and hand-edited credentials files write the three
       // AWS keys as `name= value`. Only these names: for any other name a blank
       // after `=` is an empty value (`name= next`).
+      let quotedAfterBlank = ''
       if (m[2] === '=' && AWS_INI_NAME.test(m[1])) {
         let from = vs
         while (text[from] === ' ' || text[from] === '\t') from++
         start = from
+        // `name= "value"`: the quoted value, as for `name="value"`.
+        if (from > vs && (text[from] === '"' || text[from] === "'")) quotedAfterBlank = text[from]
       }
-      stop = start
-      while (stop < text.length && !UNQUOTED_STOP.test(text[stop])) stop++
-      end = stop
-      if (stop < text.length && (text[stop] === '"' || text[stop] === "'")) while (end > start && text[end - 1] === '\\') end--
+      if (quotedAfterBlank !== '') {
+        start += 1
+        ;({ end, stop } = valueRange(text, start, quotedAfterBlank, 0))
+      } else {
+        stop = start
+        while (stop < text.length && !UNQUOTED_STOP.test(text[stop])) stop++
+        end = stop
+        if (stop < text.length && (text[stop] === '"' || text[stop] === "'")) while (end > start && text[end - 1] === '\\') end--
+      }
     } else {
       // A header name read here ends where the header-line rule ends it.
       // In a JSON string the value ends at that string's closing quote; a header
@@ -846,6 +864,10 @@ function keyedSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]):
 
 /** The word a colon directly before a hex run follows, when it names a file
  *  hash: `md5:<hex>` is evidence, not an NT hash. */
+/** The key whose string value a hex run opens: `"md5":"` (at any escaping
+ *  level) before the run. Read in the 64-character window only. */
+const JSON_KEY_BEFORE = /([A-Za-z0-9_.-]+)\\*"[ \t]*:[ \t]*\\*"$/
+
 const HEX_HASH_LABEL = /(?<![A-Za-z0-9])(?:md5|sha\d*|hash|checksum|digest|etag|crc\d*|sum|fingerprint|id)$/i
 
 /** A run of 32 or more hex characters with a key word in the 64 characters
@@ -876,9 +898,12 @@ function hexKeySpans(text: string, policy: DeliveryRedactionPolicy, out: Span[])
     const colonBefore = text[start - 1] === ':' && !HEX_HASH_LABEL.test(window.slice(0, -1))
     const after = text[end + 1]
     const lv = level(start)
-    // A JSON string's opening quote starts a line too: `{"cracked":"<hash>:pw"}`.
+    // A JSON string's opening quote starts a line too: `{"cracked":"<hash>:pw"}`,
+    // unless the string is the value of a file-hash label (`{"md5":"<hash>:/path"}`).
+    const jsonKey = lv >= 0 && text[start - 1] === '"' ? JSON_KEY_BEFORE.exec(window) : null
+    const quoteStart = lv >= 0 && text[start - 1] === '"' && !(jsonKey !== null && HEX_HASH_LABEL.test(jsonKey[1]))
     const pot = text[end] === ':' && after !== undefined && !/[\s]/.test(after)
-      && (colonBefore || window.endsWith('$NT$') || potLineStart(text, start) || (lv >= 0 && text[start - 1] === '"'))
+      && (colonBefore || window.endsWith('$NT$') || potLineStart(text, start) || quoteStart)
     if (pot) {
       const { end: plainEnd, stop } = valueRange(text, end + 1, lv >= 0 ? '"' : '', Math.max(lv, 0), lv)
       out.push({ start, end: Math.max(end, plainEnd), rule: 'hex-key' })
@@ -891,13 +916,19 @@ function hexKeySpans(text: string, policy: DeliveryRedactionPolicy, out: Span[])
 
 /** Whether only blanks stand between `start` and the start of its line: the
  *  text's start, a real line break, or a JSON-escaped one (`\n`, `\r`), or an
- *  escaped tab (`\t`, a column of a copied table). The
- *  blanks before one run are walked once. */
+ *  escaped or real tab (a column of a copied table). An escape is an odd
+ *  number of backslashes. The blanks before one run are walked once. */
 function potLineStart(text: string, start: number): boolean {
   let i = start
-  while (i > 0 && (text[i - 1] === ' ' || text[i - 1] === '\t')) i--
-  if (i === 0 || text[i - 1] === '\n' || text[i - 1] === '\r') return true
-  return (text[i - 1] === 'n' || text[i - 1] === 'r' || text[i - 1] === 't') && text[i - 2] === '\\'
+  let tab = false
+  while (i > 0 && (text[i - 1] === ' ' || text[i - 1] === '\t')) { if (text[i - 1] === '\t') tab = true; i-- }
+  // A real tab, like an escaped one, starts a column.
+  if (tab || i === 0 || text[i - 1] === '\n' || text[i - 1] === '\r') return true
+  if (text[i - 1] !== 'n' && text[i - 1] !== 'r' && text[i - 1] !== 't') return false
+  // An escape: an odd number of backslashes (`\\t` is a backslash and a letter).
+  let run = 0
+  for (let k = i - 2; k >= 0 && text[k] === '\\'; k--) run++
+  return run % 2 === 1
 }
 
 /** A JWT that a line break cuts in two: `eyJ`, then base64url segments and
@@ -1012,42 +1043,95 @@ function encodedWordSpans(text: string, policy: DeliveryRedactionPolicy, out: Sp
 
 /** The column names of `aws … --output table` whose cells are secret. */
 const AWS_TABLE_NAME = /SecretAccessKey|SessionToken/g
+const AWS_SECRET_COLUMN = /^(?:SecretAccessKey|SessionToken)$/
+/** Other columns of the AWS key and session tables: a two-cell row whose
+ *  second cell is one of these is a header, not a key and its value. */
+const AWS_OTHER_COLUMN = /^(?:AccessKeyId|SecretAccessKey|SessionToken|Status|UserName|CreateDate|Expiration)$/
+/** A table's column separators: ASCII and box drawing. */
+const isColumnBar = (c: string | undefined): boolean => c === '|' || c === '│' || c === '║' || c === '┃'
+/** A rule row: only blanks, bars and line-drawing characters. */
+const RULE_ROW = /^[\s|+=\-─━│║┃┼╋╬├┤┬┴┌┐└┘╠╣╦╩╔╗╚╝╪╫]*$/
 
-/** Where the line holding `pos` starts and ends: at a real line break or a
- *  JSON-escaped one (`\n`, `\r`). */
-function lineAround(text: string, pos: number): { start: number; end: number } {
-  const isBreak = (i: number): boolean => text[i] === '\n' || text[i] === '\r' || ((text[i] === 'n' || text[i] === 'r') && text[i - 1] === '\\')
-  let start = pos
-  while (start > 0 && !isBreak(start - 1)) start--
-  let end = pos
-  while (end < text.length && !isBreak(end) && !(text[end] === '\\' && (text[end + 1] === 'n' || text[end + 1] === 'r'))) end++
-  return { start, end }
+/** Where the row that holds `pos` starts: after a real line break, a
+ *  JSON-escaped one (`\n`, `\r`), or a quote (a table in a JSON string). */
+function rowStart(text: string, pos: number): number {
+  let i = pos
+  while (i > 0) {
+    const c = text[i - 1]
+    if (c === '\n' || c === '\r' || c === '"') break
+    if ((c === 'n' || c === 'r') && text[i - 2] === '\\') break
+    i--
+  }
+  return i
 }
 
-/** The non-empty `|` cells of a table row, trimmed. */
+/** Where the row that starts at `from` ends: before a real line break, a
+ *  JSON-escaped one, or a quote with the backslashes before it. Backslash runs
+ *  are stepped over once. */
+function rowEnd(text: string, from: number): number {
+  let i = from
+  while (i < text.length) {
+    const c = text[i]
+    if (c === '\n' || c === '\r' || c === '"') return i
+    if (c === '\\') {
+      let j = i
+      while (text[j] === '\\') j++
+      if (text[j] === '"' || text[j] === 'n' || text[j] === 'r') return i
+      i = j
+      continue
+    }
+    i++
+  }
+  return i
+}
+
+/** The start of the next row after a row that ends at `end`: one line break,
+ *  real or escaped, with CRLF counted once. -1 when no row follows (the end of
+ *  the text, or the quote that ends a JSON string). */
+function nextRowStart(text: string, end: number): number {
+  let i = end
+  if (text[i] === '\r') { i++; if (text[i] === '\n') i++; return i }
+  if (text[i] === '\n') return i + 1
+  if (text[i] !== '\\') return -1
+  let j = i
+  while (text[j] === '\\') j++
+  if (text[j] === 'r') {
+    i = j + 1
+    let k = i
+    while (text[k] === '\\') k++
+    if (k > i && text[k] === 'n') i = k + 1
+    return i
+  }
+  return text[j] === 'n' ? j + 1 : -1
+}
+
+/** The cells of a table row: every stretch between column bars, the empty
+ *  ones included so that columns keep their position, trimmed. */
 function tableCells(text: string, start: number, end: number): Array<{ start: number; end: number }> {
   const cells: Array<{ start: number; end: number }> = []
   let from = start
   for (let i = start; i <= end; i++) {
-    if (i < end && text[i] !== '|') continue
+    if (i < end && !isColumnBar(text[i])) continue
     let a = from
     let b = i
     while (a < b && (text[a] === ' ' || text[a] === '\t')) a++
     while (b > a && (text[b - 1] === ' ' || text[b - 1] === '\t')) b--
-    if (b > a) cells.push({ start: a, end: b })
+    cells.push({ start: a, end: b })
     from = i + 1
   }
   return cells
 }
 
 /** The secret cells of an AWS CLI table (`aws iam create-access-key --output
- *  table`, `aws sts get-session-token --output table`). A header row names the
- *  columns and the next row that is not a rule (`+---+`) holds the values: the
- *  cell under `SecretAccessKey` or `SessionToken` goes, when that row has as
- *  many cells. A two-cell row that starts with the name is a key and its value
- *  (`| SecretAccessKey | … |`): its second cell goes. Lines are cut at real and
- *  JSON-escaped line breaks. Each row is read as a header once, and as the
- *  value row of at most the four rows before it. */
+ *  table`, `aws sts get-session-token --output table`), drawn with `|` or box
+ *  characters, in plain text or in a JSON string (whose quotes end a row). A
+ *  header row names the columns, and the next row that is not a rule holds the
+ *  values: the cell under `SecretAccessKey` or `SessionToken` goes. Cells are
+ *  matched by their place among the bars, empty cells included. A row of two
+ *  cells that starts with the name and whose other cell is not a column name
+ *  is a key and its value: its second cell goes. Rows end at real and
+ *  JSON-escaped line breaks, CRLF counted once. Each row is read as a header
+ *  once, and as the value row of at most the four rows before it. */
 function awsTableSpans(text: string, out: Span[]): void {
   const re = AWS_TABLE_NAME
   re.lastIndex = 0
@@ -1055,24 +1139,38 @@ function awsTableSpans(text: string, out: Span[]): void {
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     if (m.index < done) continue
-    const line = lineAround(text, m.index)
-    done = line.end
-    re.lastIndex = Math.max(re.lastIndex, line.end)
-    if (text.slice(line.start, line.end).indexOf('|') === -1) continue
-    const cells = tableCells(text, line.start, line.end)
-    const named = cells.map((c, k) => (/^(?:SecretAccessKey|SessionToken)$/.test(text.slice(c.start, c.end)) ? k : -1)).filter((k) => k >= 0)
+    const start = rowStart(text, m.index)
+    const end = rowEnd(text, m.index)
+    done = end
+    re.lastIndex = Math.max(re.lastIndex, end)
+    const cells = tableCells(text, start, end)
+    if (cells.length < 2) continue
+    const named = cells.map((c, k) => (AWS_SECRET_COLUMN.test(text.slice(c.start, c.end)) ? k : -1)).filter((k) => k >= 0)
     if (named.length === 0) continue
-    if (cells.length === 2 && named[0] === 0) { out.push({ ...cells[1], rule: 'named' }); continue }
-    let next = line.end
-    for (let tries = 0; tries < 4 && next < text.length; tries++) {
-      next += text[next] === '\\' ? 2 : 1
-      if (text[next - 1] === '\r' && text[next] === '\n') next++
-      const row = lineAround(text, next)
-      next = row.end
-      const body = text.slice(row.start, row.end)
-      if (/^[\s|+-]*$/.test(body)) continue
-      const values = tableCells(text, row.start, row.end)
-      if (values.length === cells.length) for (const k of named) out.push({ ...values[k], rule: 'named' })
+    const filled = cells.filter((c) => c.end > c.start)
+    if (filled.length === 2 && filled[0] === cells[named[0]] && !AWS_OTHER_COLUMN.test(text.slice(filled[1].start, filled[1].end))) {
+      out.push({ ...filled[1], rule: 'named' })
+      continue
+    }
+    let rowEndAt = end
+    for (let tries = 0; tries < 4; tries++) {
+      const next = nextRowStart(text, rowEndAt)
+      if (next === -1) break
+      rowEndAt = rowEnd(text, next)
+      const body = text.slice(next, rowEndAt)
+      if (RULE_ROW.test(body)) continue
+      const values = tableCells(text, next, rowEndAt)
+      if (values.length === cells.length) {
+        for (const k of named) if (values[k].end > values[k].start) out.push({ ...values[k], rule: 'named' })
+      } else {
+        // A row with other borders: the value cell is the one under the
+        // header cell's first column.
+        for (const k of named) {
+          const column = cells[k].start - start
+          const v = values.find((c) => c.start - next <= column && column < c.end - next + 1)
+          if (v && v.end > v.start) out.push({ ...v, rule: 'named' })
+        }
+      }
       break
     }
   }
@@ -1284,7 +1382,7 @@ function builtInRulesDescription(): string {
     detector: credentialRulesDescription(),
     // Behaviour that lives in code rather than in a pattern above: each tag
     // changes the policy version when it is added.
-    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1']
+    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1', 'escape-level-pop-1', 'hex-pot-json-label-1', 'hex-pot-real-tab-1', 'escape-parity-1', 'aws-ini-quoted-1', 'aws-table-rows-2']
   })
 }
 

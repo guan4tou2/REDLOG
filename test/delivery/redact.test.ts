@@ -823,7 +823,11 @@ describe('redactForDelivery: policyVersion', () => {
     // `name= value` and CLI tables, mask words in URL-encoded runs decoded
     // (any hex case, up to twice), and an escaped quote in a JSON string read
     // as its content: 8969ca5ae84d -> 33607fe70719.
-    expect(policyOf().policyVersion).toBe('33607fe70719')
+    // A quote that closes an outer string closes the inner ones, file-hash
+    // labels as JSON keys, real tabs and backslash parity before cracked-hash
+    // lines, AWS `name= "value"`, AWS table rows in JSON strings, with empty
+    // cells, CRLF and box drawing: 33607fe70719 -> 6e0a349f1c8d.
+    expect(policyOf().policyVersion).toBe('6e0a349f1c8d')
   })
 })
 
@@ -1573,7 +1577,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('33607fe70719')
+    expect(big.policyVersion).toBe('6e0a349f1c8d')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 

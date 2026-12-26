@@ -85,6 +85,13 @@ const INPUTS: Array<[string, string]> = [
   ['a percent run', '%25e6%a9'],
   ['a JSON string, an escaped quote and 32 hex', `:"\\"${HEX32}:a`],
   ['nested JSON string openings', ':"\\":\\"'],
+  ['a JSON key, a string and 32 hex', `{"md5":"${HEX32}:a`],
+  ['escaped backslashes and t before 32 hex', `\\\\t${HEX32}`],
+  ['a real tab, 32 hex and a colon', `\t${HEX32}:a`],
+  ['a table row in a JSON string', '"| SecretAccessKey | a |\\r\\n'],
+  ['a box-drawn table header', '│ SecretAccessKey │ x │\n'],
+  ['an AWS name, = and a quote', 'aws_session_token= "'],
+  ['openings that never close', ':\\":\\\\\\":"'],
   ['a broken percent run', '%e6%'],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
@@ -144,6 +151,26 @@ describe('a cracked-hash cleartext is read once', () => {
     const ms = performance.now() - t0
     expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
   }, 120_000)
+})
+
+// The AWS table scan: every header row looks up to four rows ahead and every
+// row is cut once, so 1 MiB of header and rule rows stays linear.
+describe('an AWS CLI table is read once per row', () => {
+  for (const [name, unit] of [
+    ['header and rule rows', '| AccessKeyId | SecretAccessKey |\n+--+--+\n'],
+    ['header rows in a JSON string', '| SessionToken | Status |\\r\\n'],
+    ['one long header row', '| SecretAccessKey '],
+    ['header rows with value rows', '| AccessKeyId | SecretAccessKey |\n| a | b |\n']
+  ] as const) {
+    it(`1 MiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
+      const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
+      const text = unit.repeat(Math.ceil((1024 * 1024) / unit.length))
+      const t0 = performance.now()
+      redactForDelivery({ agentType: 'shell', data: { command: text } }, policy)
+      const ms = performance.now() - t0
+      expect(ms, `${Math.round(ms)} ms`).toBeLessThan(BOUND_MS)
+    }, 120_000)
+  }
 })
 
 // Round 2, item 1: the name rule is tested where a name is introduced, once.

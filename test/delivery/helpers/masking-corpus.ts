@@ -183,6 +183,11 @@ export const MUST_MASK: readonly MaskCase[] = [
   // An escaped quote in a cleartext is content of the string: the next
   // cracked-hash line is still in it, and the string's closing `"}` stays.
   { id: 'nt-pot-escaped-quote', input: `{"out":"${NT}:p\\"w\\n${NT}:${CLEAR}"}`, expected: '{"out":"[REDACTED:hex-key]\\n[REDACTED:hex-key]"}', secrets: [NT, CLEAR] },
+  // After a real tab, as after an escaped one.
+  { id: 'nt-pot-real-tab', input: `x\t${NT}:${CLEAR}`, expected: 'x\t[REDACTED:hex-key]', secrets: [NT, CLEAR] },
+  // A string that holds `:\"` inside its value still closes at its own quote,
+  // so the next string's header is read at level 0.
+  { id: 'cookie-after-unbalanced-escaped-quote', input: String.raw`{"o":"k:\"x","h":"Cookie: s=${SESS}\nX-Other: keepme"}`, expected: String.raw`{"o":"k:\"x","h":"Cookie: [REDACTED:cookie]\nX-Other: keepme"}`, secrets: [SESS] },
   // After an escaped tab in raw text (a column of a copied table).
   { id: 'nt-pot-escaped-tab', input: `x\\t${NT}:${CLEAR}`, expected: 'x\\t[REDACTED:hex-key]', secrets: [NT, CLEAR] },
   // `aws configure set`-style lines with a blank after `=` only.
@@ -190,6 +195,18 @@ export const MUST_MASK: readonly MaskCase[] = [
   // `aws iam create-access-key --output table`.
   { id: 'aws-cli-table', input: awsTable(ASK), expected: awsTable('[REDACTED:named]'), secrets: [ASK] },
   { id: 'aws-cli-table-escaped', input: JSON.stringify({ out: awsTable(ASK) }), expected: JSON.stringify({ out: awsTable('[REDACTED:named]') }), secrets: [ASK] },
+  // A table inside a JSON string: its quotes are not cells.
+  { id: 'aws-table-json-compact', input: String.raw`{"o":"| AccessKeyId | ${nm('Secret', 'AccessKey')} |\r\n+--+--+\r\n| AKIDEXAMPLE01 | ${ASK} |"}`, expected: String.raw`{"o":"| AccessKeyId | ${nm('Secret', 'AccessKey')} |\r\n+--+--+\r\n| AKIDEXAMPLE01 | [REDACTED:named] |"}`, secrets: [ASK] },
+  // Two columns, the secret one first: still a header row.
+  { id: 'aws-table-two-col-header', input: `| ${nm('Secret', 'AccessKey')} | AccessKeyId |\n| ${ASK} | AKIDEXAMPLE01 |`, expected: `| ${nm('Secret', 'AccessKey')} | AccessKeyId |\n| [REDACTED:named] | AKIDEXAMPLE01 |`, secrets: [ASK] },
+  // An empty cell keeps its column.
+  { id: 'aws-table-empty-cell', input: `| AccessKeyId | CreateDate | ${nm('Secret', 'AccessKey')} | Status |\n| AKIDEXAMPLE01 |  | ${ASK} | Active |`, expected: `| AccessKeyId | CreateDate | ${nm('Secret', 'AccessKey')} | Status |\n| AKIDEXAMPLE01 |  | [REDACTED:named] | Active |`, secrets: [ASK] },
+  // Escaped CRLF line ends and several rule lines before the value row.
+  { id: 'aws-table-escaped-crlf-rules', input: String.raw`{"o":"| AccessKeyId | ${nm('Secret', 'AccessKey')} |\r\n+--+--+\r\n+--+--+\r\n| AKIDEXAMPLE01 | ${ASK} |"}`, expected: String.raw`{"o":"| AccessKeyId | ${nm('Secret', 'AccessKey')} |\r\n+--+--+\r\n+--+--+\r\n| AKIDEXAMPLE01 | [REDACTED:named] |"}`, secrets: [ASK] },
+  // A table drawn with box-drawing characters.
+  { id: 'aws-table-box-drawing', input: `│ AccessKeyId │ ${nm('Secret', 'AccessKey')} │\n├────┼────┤\n│ AKIDEXAMPLE01 │ ${ASK} │`, expected: `│ AccessKeyId │ ${nm('Secret', 'AccessKey')} │\n├────┼────┤\n│ AKIDEXAMPLE01 │ [REDACTED:named] │`, secrets: [ASK] },
+  // A quoted value after `= `.
+  { id: 'aws-ini-quoted-after-eq', input: `aws_${nm('secret', '_access_key')}= "${ASK}"`, expected: `aws_${nm('secret', '_access_key')}= "[REDACTED:named]"`, secrets: [ASK] },
   { id: 'aws-cli-table-vertical', input: `|  ${nm('Secret', 'AccessKey')} |  ${ASK} |\n|  Status          |  Active |`, expected: `|  ${nm('Secret', 'AccessKey')} |  [REDACTED:named] |\n|  Status          |  Active |`, secrets: [ASK] },
   // In raw text a backslash and `n` are two characters of the value (a
   // DOMAIN\\user in a cookie), not a line end: the whole value goes.
@@ -236,6 +253,11 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   { id: 'request-id-status', input: 'request 4f6c1b2e9a7d4c3b8e215d0f9a6b7c11: 200 OK' },
   // A table with no secret column keeps every cell.
   { id: 'aws-table-other-columns', input: awsTable('example-description').replace(nm('Secret', 'AccessKey'), 'Description    ') },
+  // A file-hash label as a JSON key: `<hash>:<path>` there is a listing.
+  { id: 'md5-json-key', input: '{"md5":"d41d8cd98f00b204e9800998ecf8427e:/etc/passwd"}' },
+  { id: 'etag-json-key', input: '{"etag":"0cc175b9c0f1b6a831c399e269772661:gzip"}' },
+  // An escaped backslash and `t` is not an escaped tab: `t<hex>` is one word.
+  { id: 'escaped-backslash-t', input: String.raw`dir C:\\td41d8cd98f00b204e9800998ecf8427e:abc` },
   { id: 'comparison', input: `if user == "${PW}-reset" then` },
   // A whole JWT is not joined to the word that starts the next line.
   { id: 'jwt-then-word', input: `${nm('eyJhbGciOiJub25lIn0', '.eyJzdWIiOiJ4In0.')}\nNext` }
