@@ -101,6 +101,11 @@ export interface GateOptions {
    *  is a finding (fail closed). Without the option (unit tests of other
    *  rules), watchContents records first sight itself. */
   firstSight?: (contents: object) => ReadonlyMap<string, ReadonlySet<unknown>> | undefined
+  /** Whether ipc/first-sight.ts's listener is still the first on
+   *  web-contents-created. watchContents asks on every new contents and each
+   *  load: code loaded after startup that prepends ahead of it is a finding
+   *  (index.ts also checks once at ready, first-sight-guard.ts). */
+  firstSightIsFirst?: () => boolean
   /** Runs a function after the current task: when watchContents records what
    *  the window and the app added as the contents was created. Defaults to
    *  setImmediate. */
@@ -481,6 +486,11 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     return problems
   }
 
+  /** first-sight.ts's listener pushed off the front of web-contents-created. */
+  const displaced = (): string[] => (opts.firstSightIsFirst && !opts.firstSightIsFirst()
+    ? ["app: first sight's listener is no longer the first on web-contents-created"]
+    : [])
+
   const report = (problems: string[]): string[] => {
     if (problems.length) {
       breached = true
@@ -536,15 +546,18 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     },
     audit(contents = []) {
       const list = [...contents]
-      return report([...auditMain(), ...auditProtocols(list), ...list.flatMap(auditContents)])
+      return report([...displaced(), ...auditMain(), ...auditProtocols(list), ...list.flatMap(auditContents)])
     },
     watchContents(wc) {
       // First sight now (or as ipc/first-sight.ts recorded it); what the
       // window and the app add, after this task. This gate's own two load
       // listeners are known by identity.
       sightOf(wc)
-      const check = (): void => { report([...auditMain(), ...auditProtocols([wc]), ...auditContents(wc)]) }
+      const check = (): void => { report([...displaced(), ...auditMain(), ...auditProtocols([wc]), ...auditContents(wc)]) }
       ours.add(check)
+      // Now, as the contents is created: whatever ran ahead of first sight has
+      // already seen it.
+      report(displaced())
       wc.on?.('did-finish-load', check)
       wc.on?.('did-frame-finish-load', check)
       defer(() => { if (!wc.isDestroyed()) { recordCreation(wc); check() } })

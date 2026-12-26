@@ -1685,6 +1685,7 @@ app.whenReady().then(() => {
     protocol,
     schemes: [...PRIVILEGED_SCHEMES.map((s) => s.scheme), 'redlog', 'app'],
     firstSight: (contents) => firstSight.of(contents),
+    firstSightIsFirst: () => firstSight.isFirst(),
     onBreach: (problems) => {
       if (!ipcStrict) return
       console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)
