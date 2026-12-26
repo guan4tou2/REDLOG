@@ -219,8 +219,13 @@ test.describe.serial('view-reachability', () => {
   })
 
   test('the three views, Targets\' pages, the overview and the terminal each have a visible control', async () => {
+    // UI v2 PR 3a: HTTP and Evidence are All targets' two tabs in the Targets view.
+    const control = (view: string): ReturnType<Page['locator']> => view === 'http_history'
+      ? page.locator('#targets-detail-tab-http:visible')
+      : view === 'evidence' ? page.locator('#targets-detail-tab-facts:visible')
+        : page.locator(`[data-view-btn="${view}"]:visible`).first()
     for (const view of ['search', 'timeline', 'targets', 'http_history', 'evidence']) {
-      const button = page.locator(`[data-view-btn="${view}"]:visible`).first()
+      const button = control(view)
       await expect(button, `${view} has no control on screen`).toBeVisible()
       await button.click()
       await expect(viewRoot()).toHaveAttribute('data-view', view)
@@ -272,33 +277,44 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
 
-  test('targets and scope share a heading, counted tabs and the state of the rules', async () => {
+  test('Targets is one master-detail view: the rules strip, two fixed rows, and the old ids as its places', async () => {
     await page.locator('nav [data-view-btn="targets"]').first().click()
-    await expect(page.getByTestId('targets-scope-header').getByRole('heading', { level: 1 })).toHaveText('Targets & scope')
-    await expect(page.getByTestId('tab-count-targets')).toBeVisible()
+    const view = page.getByTestId('targets-view')
+    await expect(view).toBeVisible()
     // A fresh project declares no rules: said so, never shown as in scope.
     await expect(page.getByTestId('scope-context')).toContainText('Scope is not set')
-    await page.getByTestId('targets-scope-header').locator('[data-view-btn="scope"][role="tab"]').click()
+    // Fixed rows first (UI v2 §10.1); with no rules the observations have no count, never 0.
+    await expect(page.getByTestId('targets-row-all')).toHaveText('All targets (global view)')
+    await expect(page.getByTestId('targets-observations-count')).toHaveText('—')
+    await page.getByTestId('targets-row-observations').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'scope')
-    await expect(page.getByTestId('targets-scope-header')).toBeVisible()
-    // The page's own tab, not the context row's (UI v2 §28.2) — both name it.
-    await page.getByTestId('targets-scope-header').locator('[data-view-btn="targets"][role="tab"]').click()
+    await expect(view).toHaveAttribute('data-row', 'observations')
+    await page.getByTestId('targets-row-all').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'targets')
+    await expect(view).toHaveAttribute('data-row', 'all')
+    await page.locator('#targets-detail-tab-facts').click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
+    await expect(page.getByTestId('evidence-header')).toBeVisible()
     await page.getByTestId('targets-scope-settings').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'settings')
   })
 
-  test('the context row draws Targets\' tabs whole, with no scrollbar over them, at 1440 × 900 and 800 × 500', async () => {
+  test('the context row draws no Targets tabs at 1440 × 900, and the views whole, with no scrollbar over them, at 800 × 500', async () => {
     try {
       for (const [w, h] of [[1440, 900], [800, 500]] as const) {
         await resizeMainWindow(app, w, h)
         await openView(page, 'targets')
-        const box = page.getByTestId('context-row').getByTestId('context-tabs')
-        await expect(box).toBeVisible()
+        // UI v2 PR 3a: the Targets pages are places in its view, not context-row
+        // tabs; the context row carries the views only when the shell is compact.
+        if (w === 1440) { await expect(page.getByTestId('context-row').getByTestId('context-tabs')).toHaveCount(0); continue }
+        // The three views, wherever the shell puts them at this size (the top
+        // bar, or the context row when compact), are whole and unscrolled.
+        const box = page.locator('[data-testid="view-nav"]:visible')
+        await expect(box).toHaveCount(1)
         const geo = await box.evaluate((el) => {
-          const row = el.closest('[data-testid="context-row"]') as HTMLElement
+          const row = (el.closest('[data-testid="context-row"]') ?? el.parentElement) as HTMLElement
           const r = row.getBoundingClientRect()
-          const tabs = [...el.querySelectorAll('[role="tab"]')].map((tab) => tab.getBoundingClientRect())
+          const tabs = [...el.querySelectorAll('[data-view-btn]')].map((tab) => tab.getBoundingClientRect())
           return {
             sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth,
             rowSh: row.scrollHeight, rowCh: row.clientHeight, rowSw: row.scrollWidth, rowCw: row.clientWidth,
