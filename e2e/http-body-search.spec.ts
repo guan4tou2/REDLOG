@@ -103,7 +103,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     }
     await page.getByTestId('search-input').fill(aiMarker)
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
-    await expect(page.getByTestId('activity-row')).toContainText('1 matching · 1 context')
+    await expect(page.getByTestId('activity-row')).toContainText('1 matching, 1 context')
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
@@ -122,7 +122,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     }
     await page.getByTestId('search-input').fill(shellMarker)
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
-    await expect(page.getByTestId('activity-row')).toContainText('1 matching · 1 context')
+    await expect(page.getByTestId('activity-row')).toContainText('1 matching, 1 context')
     // The kind of activity rides the leading glyph's tooltip (2026-11-18: the
     // source badge became a glyph by kind and the source name at the row's end).
     await expect(page.getByTestId('activity-row').getByTestId('activity-kind')).toHaveAttribute('title', /Command operation/)
@@ -136,7 +136,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(reader.locator('pre:visible')).toHaveText('synthetic stderr')
     await page.keyboard.press('Escape')
     await page.getByTestId('search-input').fill('shell-e2e-input')
-    await expect(page.getByTestId('activity-row')).toContainText('2 matching · 0 context')
+    await expect(page.getByTestId('activity-row')).toContainText('2 matching, 0 context')
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
     await page.getByTestId('activity-read').click()
