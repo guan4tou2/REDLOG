@@ -121,6 +121,8 @@ import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
+import { registerLocalApiIpc } from './ipc/local-api'
+import { readApiPrefs } from './services/api-prefs'
 import { registerScopeIpc } from './ipc/scope'
 import { projectGate } from './ipc/handle'
 import { registerHooksIpc } from './ipc/hooks'
@@ -1513,7 +1515,8 @@ app.whenReady().then(() => {
   // Behind the login PATH, and not awaited: this must never hold up startup.
   void loginPathReady.then(() => toolDetector.rescan('startup')).catch((e) => debugLog('tools', 'startup detection failed', (e as Error).message))
 
-  startApiServer(6660).catch((err) => console.error('[api] failed to start:', err))
+  // C3.2: the port Settings chose (~/.redlog/api-prefs.json), 6660 by default.
+  startApiServer(readApiPrefs(path.join(homedir(), '.redlog')).port).catch((err) => console.error('[api] failed to start:', err))
 
   // v0.6.97 B: serve screenshots via a custom protocol instead of piping
   // 33%-inflated base64 data URIs through IPC. Renderer uses
@@ -1820,6 +1823,11 @@ app.whenReady().then(() => {
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
   registerAppIpc(ipcMain, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  registerLocalApiIpc(ipcMain, {
+    prefsDir: path.join(homedir(), '.redlog'),
+    // The monitor leaves out RedLog's own connections by the API's port.
+    onPortMoved: (port) => { configureConnectionMonitor({ selfPorts: [port] }) }
+  })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the

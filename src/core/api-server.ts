@@ -61,6 +61,7 @@ import { BODY_REF_FIELDS, extractBodyToSidecar, readBodyForDelivery as readHttpB
 import { parseJsonObjectBody, parseRecordingAction, parseLimitParam, parseTimeParam, API_LIMITS, LOOT_SCAN_MAX_CHARS } from './api-request'
 import { resolveContainedFile } from './contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from './marker-text'
+import { DEFAULT_API_PORT, isApiPort } from './api-prefs'
 
 let appVersion = 'dev'
 export function setAppVersion(v: string): void { appVersion = v }
@@ -70,7 +71,7 @@ const PORT_PATH = path.join(os.homedir(), '.redlog', 'api-port')
 
 let server: http.Server | null = null
 let primaryToken = ''
-let listeningPort = 6660
+let listeningPort = DEFAULT_API_PORT
 // Set by configureApi at every open, before onApiProjectOpen lets a request
 // through. Empty until then: a write that named it with no database bound is
 // refused as `no-project` (ingest/stamp.ts engagementForWrite).
@@ -1470,17 +1471,28 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   }
 }
 
-export function startApiServer(port = 6660): Promise<number> {
+function createApiHttpServer(): http.Server {
+  return http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => internalError(res, 'request', err))
+  })
+}
+
+function boundPort(s: http.Server, fallback: number): number {
+  const addr = s.address()
+  return typeof addr === 'object' && addr ? addr.port : fallback
+}
+
+/** At start a port that is taken gives a free one instead: the hooks follow
+ *  `api-port`, so recording works wherever the API landed. The address is
+ *  127.0.0.1 and nothing else (test/api-cross-site.test.ts reads every listen). */
+export function startApiServer(port = DEFAULT_API_PORT): Promise<number> {
   return new Promise((resolve, reject) => {
     writePrimaryToken()
 
-    server = http.createServer((req, res) => {
-      handleRequest(req, res).catch((err) => internalError(res, 'request', err))
-    })
+    server = createApiHttpServer()
 
     server.listen(port, '127.0.0.1', () => {
-      const addr = server!.address()
-      const actualPort = typeof addr === 'object' && addr ? addr.port : port
+      const actualPort = boundPort(server!, port)
       listeningPort = actualPort
       writePort(actualPort)
       resolve(actualPort)
@@ -1492,6 +1504,51 @@ export function startApiServer(port = 6660): Promise<number> {
       } else {
         reject(err)
       }
+    })
+  })
+}
+
+export type ApiMoveResult = { ok: true; port: number } | { ok: false; port: number; error: 'invalid-port' | 'in-use' | 'not-running' | 'failed' }
+
+/** C3.2: Settings moved the API to another port. The new listener is bound,
+ *  on 127.0.0.1 only, before the old one stops, and `api-port` names the
+ *  new port only once it answers. A port that cannot be bound leaves the API
+ *  where it was, and says why: unlike a start, a move does not fall back to a
+ *  free port the operator did not choose.
+ *
+ *  Every reader takes the port from `api-port` per event (the shell hooks,
+ *  the outbox sender, PowerShell, the CLI, the plugins), so the next event
+ *  goes to the new port. One already on its way to the old port is refused
+ *  once the old listener closes, and is spooled and replayed like any event
+ *  sent while RedLog was closed. */
+export function moveApiServer(port: number): Promise<ApiMoveResult> {
+  const from = listeningPort
+  if (!isApiPort(port)) return Promise.resolve({ ok: false, port: from, error: 'invalid-port' })
+  const old = server
+  if (!old) return Promise.resolve({ ok: false, port: from, error: 'not-running' })
+  if (port === from) return Promise.resolve({ ok: true, port })
+  return new Promise((resolve) => {
+    const next = createApiHttpServer()
+    next.once('error', (err: NodeJS.ErrnoException) => {
+      next.close()
+      resolve({ ok: false, port: from, error: err.code === 'EADDRINUSE' || err.code === 'EACCES' ? 'in-use' : 'failed' })
+    })
+    next.listen(port, '127.0.0.1', () => {
+      const actualPort = boundPort(next, port)
+      try {
+        writePort(actualPort)
+      } catch (e) {
+        // The hooks would keep sending to the old port: stay there.
+        console.error('[api] the new port was not written; the API stays on', from, (e as Error).message)
+        next.close()
+        resolve({ ok: false, port: from, error: 'failed' })
+        return
+      }
+      server = next
+      listeningPort = actualPort
+      old.close()
+      old.closeIdleConnections()
+      resolve({ ok: true, port: actualPort })
     })
   })
 }

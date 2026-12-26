@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from terminal_app import terminal_app_allowed
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -82,6 +83,7 @@ class Recorder:
     def __init__(self, directory, max_bytes, command_id=''):
         self.identity = json.loads((directory / 'active-identity.json').read_text())
         self.engagement = self.identity['engagementId']
+        self.directory = directory
         self.token = (directory / 'api-token').read_text().strip()
         self.port = int((directory / 'api-port').read_text())
         self.url = f'http://127.0.0.1:{self.port}/api/events'
@@ -108,15 +110,41 @@ class Recorder:
             'captured_by': 'redlog-session', **data}}
         if self.command_id:
             payload['data']['command_id'] = self.command_id
-        req = urllib.request.Request(self.url, json.dumps(payload).encode(), {
-            'Content-Type': 'application/json', 'Authorization': f'Bearer {self.token}',
-            'X-Redlog-Engagement': self.engagement})
+        body = json.dumps(payload).encode()
+        # A refusal or no answer, once, is followed by a second read of the
+        # token and the port: Settings may have rotated the one or moved the
+        # other since this session started (C3.2). Tried again only when the
+        # files changed; a refused event was not stored.
+        for attempt in (0, 1):
+            req = urllib.request.Request(self.url, body, {
+                'Content-Type': 'application/json', 'Authorization': f'Bearer {self.token}',
+                'X-Redlog-Engagement': self.engagement})
+            try:
+                with self.opener.open(req, timeout=1) as response:
+                    result = json.load(response)
+                return 'paused' if result.get('recording') is False else 'accepted'
+            except urllib.error.HTTPError as error:
+                if error.code == 401 and attempt == 0 and self.reread_endpoint():
+                    continue
+                return 'failed'
+            except Exception:
+                if attempt == 0 and self.reread_endpoint():
+                    continue
+                return 'failed'
+        return 'failed'
+
+    def reread_endpoint(self):
+        """True when the token or the port on disk is not the one held."""
         try:
-            with self.opener.open(req, timeout=1) as response:
-                result = json.load(response)
-            return 'paused' if result.get('recording') is False else 'accepted'
-        except Exception:
-            return 'failed'
+            token = (self.directory / 'api-token').read_text().strip()
+            port = int((self.directory / 'api-port').read_text())
+        except (OSError, ValueError):
+            return False
+        if token == self.token and port == self.port:
+            return False
+        self.token, self.port = token, port
+        self.url = f'http://127.0.0.1:{port}/api/events'
+        return True
 
     def start(self, command):
         data = {'subtype': 'session_start', 'command': command,
