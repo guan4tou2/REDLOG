@@ -22,7 +22,17 @@ const h = vi.hoisted(() => ({
   /** Pause recording while the next grab is in flight. */
   pauseDuringGrab: false,
   /** The open database is an archived project's read-only handle. */
-  readOnly: false
+  readOnly: false,
+  /** dbGeneration(): a project switch or close moves it. */
+  gen: 0,
+  /** Run while the next grab is in flight (a lock, a switch). */
+  duringGrab: null as null | (() => void),
+  /** Screen Recording permission. */
+  access: 'granted' as string,
+  /** The capture error noted last, as capture-health keeps it. */
+  captureError: undefined as undefined | { at: number; message: string },
+  /** Make the next grab throw. */
+  failGrab: false
 }))
 const image = (): Record<string, unknown> => {
   const self: Record<string, unknown> = {
@@ -38,7 +48,12 @@ vi.mock('electron', () => ({
     getDisplayNearestPoint: () => ({ id: 1, size: { width: 1920, height: 1080 } }),
     getAllDisplays: () => [{}]
   },
-  desktopCapturer: { getSources: async () => { h.grabs += 1; if (h.pauseDuringGrab) h.paused = true; return [{ thumbnail: image(), display_id: '1' }] } }
+  desktopCapturer: { getSources: async () => {
+    h.grabs += 1; if (h.pauseDuringGrab) h.paused = true
+    const during = h.duringGrab; h.duringGrab = null; during?.()
+    if (h.failGrab) throw new Error('display asleep')
+    return [{ thumbnail: image(), display_id: '1' }]
+  } }
 }))
 vi.mock('../src/core/ingest', () => ({
   ingestEvent: (type: string, data: Record<string, unknown>, opts: Record<string, unknown>) => {
@@ -47,9 +62,14 @@ vi.mock('../src/core/ingest', () => ({
   }
 }))
 vi.mock('../src/core/event-bus', () => ({ eventBus: { get paused() { return h.paused } } }))
-vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => 0, dbReadOnly: () => h.readOnly }))
-vi.mock('../src/core/capture-health', () => ({ noteCaptureError: () => {}, clearCaptureError: () => {}, noteDbError: () => {} }))
-vi.mock('../src/main/services/capture-prerequisites', () => ({ currentScreenRecording: () => ({ state: 'granted' }) }))
+vi.mock('../src/core/db/index', () => ({ getProjectDir: () => h.dir, dbGeneration: () => h.gen, dbReadOnly: () => h.readOnly }))
+vi.mock('../src/core/capture-health', () => ({
+  noteCaptureError: (_s: string, e: unknown) => { h.captureError = { at: Date.now(), message: e instanceof Error ? e.message : String(e) } },
+  clearCaptureError: () => { h.captureError = undefined },
+  getCaptureError: () => h.captureError,
+  noteDbError: () => {}
+}))
+vi.mock('../src/main/services/capture-prerequisites', () => ({ currentScreenRecording: () => ({ id: 'screen-recording', state: h.access }) }))
 
 const ID = { projectId: 'p', engagementId: 'e', operatorId: 'op' }
 const ON = { enabled: true, intervalSec: 30, diffThreshold: 0 }
@@ -85,7 +105,7 @@ describe('periodic screenshots', () => {
   beforeEach(() => {
     // The interval only: the capture's own awaits and file writes run for real.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    h.events = []; h.readOnly = false; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
+    h.events = []; h.readOnly = false; h.gen = 0; h.duringGrab = null; h.access = 'granted'; h.captureError = undefined; h.failGrab = false; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
     h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-'))
   })
   afterEach(() => { vi.useRealTimers(); fs.rmSync(h.dir, { recursive: true, force: true }) })
@@ -222,5 +242,117 @@ describe('periodic screenshots', () => {
     await tick(30_000)
     expect(after).toHaveBeenCalledTimes(1)
     agent.stop()
+  })
+})
+
+// C3.4 (UI v2 §13.3): the timer stops while the screen is locked or the
+// machine asleep, never arms in a read-only project, and reports one state
+// through capture health. Main side only.
+describe('periodic screenshots: lock, sleep, read-only and status (C3.4)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    h.events = []; h.readOnly = false; h.gen = 0; h.duringGrab = null; h.access = 'granted'; h.captureError = undefined; h.failGrab = false
+    h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
+    h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-'))
+  })
+  afterEach(() => { vi.useRealTimers(); fs.rmSync(h.dir, { recursive: true, force: true }) })
+
+  it('stop while the screen is locked and start again on unlock', async () => {
+    const agent = await agentWith(ON)
+    agent.suspendPeriodic('lock')
+    expect(vi.getTimerCount()).toBe(0)
+    await tick(120_000)
+    expect(h.grabs).toBe(0)
+    expect(agent.periodicStatus()).toMatchObject({ state: 'suspended', reason: 'locked' })
+    agent.resumePeriodic('lock')
+    expect(vi.getTimerCount()).toBe(1)
+    await tick(30_000)
+    expect(periodicEvents()).toHaveLength(1)
+    expect(agent.periodicStatus().state).toBe('running')
+    agent.stop()
+  })
+
+  it('stay stopped until both the lock and the sleep have ended', async () => {
+    const agent = await agentWith(ON)
+    agent.suspendPeriodic('lock'); agent.suspendPeriodic('sleep')
+    expect(agent.periodicStatus()).toMatchObject({ state: 'suspended', reason: 'asleep' })
+    agent.resumePeriodic('sleep')
+    expect(vi.getTimerCount()).toBe(0)
+    expect(agent.periodicStatus()).toMatchObject({ state: 'suspended', reason: 'locked' })
+    // An unlock that did not follow a lock changes nothing.
+    agent.resumePeriodic('sleep')
+    expect(vi.getTimerCount()).toBe(0)
+    agent.resumePeriodic('lock')
+    expect(vi.getTimerCount()).toBe(1)
+    agent.stop()
+  })
+
+  it('a lock during the grab: the frame, perhaps the lock screen, is not stored', async () => {
+    const agent = await agentWith(ON)
+    h.duringGrab = () => agent.suspendPeriodic('lock')
+    await tick(30_000)
+    expect(h.grabs).toBe(1)
+    expect(periodicEvents()).toEqual([])
+    expect(fs.existsSync(path.join(h.dir, 'screenshots')) ? fs.readdirSync(path.join(h.dir, 'screenshots')) : []).toEqual([])
+    agent.stop()
+  })
+
+  it('a lock does not hold a capture someone asks for', async () => {
+    const agent = await agentWith(ON)
+    agent.suspendPeriodic('lock')
+    expect(await agent.captureNow('manual')).not.toBeNull()
+    agent.stop()
+  })
+
+  it('a project switch during the grab: the frame lands in neither project', async () => {
+    const agent = await agentWith(ON)
+    h.duringGrab = () => { h.gen++ }
+    await tick(30_000)
+    expect(h.grabs).toBe(1)
+    expect(h.events).toEqual([])
+    expect(fs.existsSync(path.join(h.dir, 'screenshots')) ? fs.readdirSync(path.join(h.dir, 'screenshots')) : []).toEqual([])
+    agent.stop()
+  })
+
+  it('never arm in a read-only project (archived or an imported bundle)', async () => {
+    h.readOnly = true
+    const agent = await agentWith(ON)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(agent.periodicStatus()).toEqual({ state: 'unavailable', reason: 'read-only', skippedUnchanged: 0 })
+    agent.resumePeriodic('lock')
+    agent.configure({ periodic: { ...ON, intervalSec: 60 } })
+    expect(vi.getTimerCount()).toBe(0)
+    agent.stop()
+  })
+
+  it('report off, no permission, paused, error and the unchanged count', async () => {
+    const off = await agentWith()
+    expect(off.periodicStatus()).toEqual({ state: 'off', skippedUnchanged: 0 })
+    off.stop()
+
+    const agent = await agentWith({ ...ON, diffThreshold: 5 })
+    h.access = 'missing'
+    expect(agent.periodicStatus()).toMatchObject({ state: 'unavailable', reason: 'no-permission' })
+    h.access = 'granted'
+    h.paused = true
+    expect(agent.periodicStatus().state).toBe('paused')
+    h.paused = false
+
+    await tick(30_000)
+    await tick(30_000) // the same screen: left out
+    const s = agent.periodicStatus()
+    expect(s.state).toBe('running')
+    expect(s.skippedUnchanged).toBe(1)
+    expect(typeof s.lastFrameAt).toBe('number')
+
+    h.failGrab = true
+    await tick(30_000)
+    expect(agent.periodicStatus()).toMatchObject({ state: 'error', lastError: { message: 'display asleep' } })
+    h.failGrab = false; h.bitmap = stripes(); h.jpegByte = 9
+    await tick(30_000)
+    expect(agent.periodicStatus().state).toBe('running')
+
+    agent.stop()
+    expect(agent.periodicStatus()).toEqual({ state: 'running', skippedUnchanged: 0 })
   })
 })

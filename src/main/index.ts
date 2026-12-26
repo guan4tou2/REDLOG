@@ -97,7 +97,7 @@ import { resetCausesResolver } from '../core/causes-resolver'
 import { setTailerContributionSink, type TailerLike } from '../core/plugins/tailer-registry'
 import { registerAdapter as registerTailerAdapter, unregisterAdapter as unregisterTailerAdapter, type TailerAdapter } from './services/tailer-host'
 import { applyLoginPath } from './login-path'
-import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, noteDbError, pendingSpoolDirectory } from '../core/capture-health'
+import { getCaptureHealth, invalidateHooksCache, noteSampleBroken, clearSampleBroken, configureCaptureHealth, configureManagedProxyHealth, configurePeriodicScreenshotHealth, noteDbError, pendingSpoolDirectory } from '../core/capture-health'
 import { stopBrowser, isBrowserRunning } from './services/browser-launcher'
 import { DEFAULT_BROWSER } from '../core/browser-defaults'
 import { managedHttpProxy, type ManagedProxyStatus } from './services/managed-http-proxy'
@@ -584,6 +584,7 @@ const screenshotAgent = new ScreenshotAgent()
 // store between project opens, where `retention.screenshots.maxBytes` is
 // otherwise applied: so the cap is applied after each periodic frame too.
 // Unbounded (0, the default) costs one config read and returns.
+configurePeriodicScreenshotHealth(() => screenshotAgent.periodicStatus())
 screenshotAgent.setAfterPeriodicCapture((cap) => {
   const open = projectRuntime.current()
   if (!open) return
@@ -1928,6 +1929,13 @@ app.whenReady().then(() => {
   ipc.audit(allContents())
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
+  // Periodic screenshots stop while the screen is locked or the machine
+  // sleeps (C3.4). Lock events are macOS and Windows only; on Linux only
+  // sleep stops them.
+  powerMonitor.on('lock-screen', () => { screenshotAgent.suspendPeriodic('lock') })
+  powerMonitor.on('unlock-screen', () => { screenshotAgent.resumePeriodic('lock') })
+  powerMonitor.on('suspend', () => { screenshotAgent.suspendPeriodic('sleep') })
+  powerMonitor.on('resume', () => { screenshotAgent.resumePeriodic('sleep') })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
   // window asks for a check at launch and at the project picker. There is still
   // no timer here and no switch for it. A `update-check-off` flag file an older
