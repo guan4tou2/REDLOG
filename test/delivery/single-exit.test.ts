@@ -73,7 +73,7 @@
 //
 // Both directions fail: an unlisted route or subcommand, and a listed one that
 // is gone. A route labelled `deliver` whose block does not call `deliver()`
-// fails unless it is in `DELIVER_BELOW_THE_BLOCK`, the table of the three exits
+// fails unless it is in `DELIVER_BELOW_THE_BLOCK`, the table of the four exits
 // that reach `deliver()` one or more calls deeper (see "Where deliver() sits"
 // below). There is no list of exits that do not call it at all: T016 emptied it.
 //
@@ -99,7 +99,7 @@
 //   - A route's block is text, so a helper the block calls is not followed.
 //     `POST /api/export/bundle` references no read primitive directly; the read
 //     is one call deeper, inside `exportBundle`. The failure message says
-//     "(none)" there rather than pretending otherwise. The three exits whose
+//     "(none)" there rather than pretending otherwise. The four exits whose
 //     `deliver()` is below the block are followed by hand, in
 //     `DELIVER_BELOW_THE_BLOCK`.
 //   - The CLI is followed through `request(` and `requestRaw(`, which take the
@@ -457,7 +457,7 @@ const READERS: Record<string, ReaderEntry> = {
   },
   'src/core/har-export-stream.ts': {
     role: 'exit',
-    why: 'streams the approved HAR to a file; called by export-task and by GET /api/export/har'
+    why: 'streams the approved HAR to a file; called by export-task; for GET /api/export/har also reads the scanner rows (queryEvents) and judges them with deliver() (writeApiHar), in the export worker or in the API server'
   },
   'src/core/har-export.ts': {
     role: 'exit',
@@ -1427,6 +1427,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'events:setPinned': 'no-event-content:writes the local pin side table, off the chain; returns the pinned ids, no rows',
   'events:attributionStats': 'no-event-content:attempted and resolved counts, no rows',
   'events:bodyIndexStatus': 'no-event-content:indexed and pending body counts, no rows',
+  'events:cleanupTodoIds': 'no-event-content:which of the named rows are cleanup to-dos (UI v2 §13.7), an id list, no rows',
   'events:commandEvidence': 'no-event-content:two booleans: whether builtin and external shell evidence exist',
   'events:count': 'no-event-content:a count only (countEvents), no rows',
   'events:distinctAgentTypes': 'no-event-content:the distinct agent_type values — the names of source kinds such as shell and http, a vocabulary and not text from a row',
@@ -1459,6 +1460,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'loot:countIsPartial': 'no-event-content:a boolean: whether the loot count was truncated',
   'loot:getCount': 'no-event-content:a count of loot matches (getLootCount), no rows',
   'loot:rules': 'no-event-content:the loot rule definitions — id, type, confidence, plugin id and description, no rows',
+  'operator:signingKey': 'no-event-content:the open project\'s operator id and the SHA-256 of this machine\'s public key for it, read from the key file; never creates a key',
   'operators:list': 'no-event-content:the operator table, not event rows',
   'overlay:beginMarker': 'no-event-content:starts a HUD marker; the response is its draft binding',
   'overlay:getPrefs': 'no-event-content:the overlay\'s display preferences, no rows',
@@ -1531,6 +1533,7 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
   // A count, a boolean, an id list or a span taken from the stores.
+  'events:cleanupTodoIds': 'reads the event tables (cleanupTodoIds); the response is the ids, among those named, of cleanup to-dos, no rows',
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
   'events:count': 'reads the event tables (countEvents); the response is a number',
   'events:distinctAgentTypes': 'reads the event tables (distinctAgentTypes); the response is the distinct agent_type values, the names of source kinds and not text from a row',
@@ -1699,10 +1702,10 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Where deliver() sits, for the three exits whose block does not call it
+// Where deliver() sits, for the four exits whose block does not call it
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// Five API routes call `deliver()` in their own block (Part 2). Three exits reach
+// Four API routes call `deliver()` in their own block (Part 2). Four exits reach
 // it deeper, and a text search of the block cannot see that. This table follows
 // each by hand, one link at a time, and the test reads the code to check every
 // link instead of trusting the table:
@@ -1728,7 +1731,21 @@ const BUNDLE_TO_DELIVER: Link[] = [
   { ...PLAN, fn: 'deliverWholeProject', reaches: 'deliver(' }
 ]
 
+const API_HAR = { file: 'src/core/har-export-stream.ts', fn: 'writeApiHar', reaches: 'deliver(' }
 const DELIVER_BELOW_THE_BLOCK: Record<string, Chain[]> = {
+  // In-process (no exporter given), and through the export worker the app
+  // runs (#19). Both are writeApiHar, which masks with fileDeliveryMask.
+  'GET /api/export/har': [
+    { blockCalls: 'writeApiHar(', links: [API_HAR] },
+    {
+      blockCalls: 'harExporterRef(',
+      links: [
+        { file: 'src/core/har-export-stream.ts', fn: 'createApiHarExporter', reaches: "kind: 'api-har'" },
+        { ...TASK, reaches: 'writeApiHar(', enteredBy: "task.kind === 'api-har'" },
+        API_HAR
+      ]
+    }
+  ],
   // In-process (no exporter given), and through the export worker the app runs.
   'POST /api/export/bundle': [
     { blockCalls: 'exportBundle(', links: BUNDLE_TO_DELIVER },
@@ -1793,8 +1810,8 @@ describe('where deliver() sits for the exits whose block does not call it (Spec 
   const byName = new Map(channels.map((c) => [c.name, c]))
   const blockOf = (key: string): string | undefined => blocks.get(key) ?? byName.get(key)?.block
 
-  it('names three exits, each a deliver route or a deliver channel', () => {
-    expect(Object.keys(DELIVER_BELOW_THE_BLOCK).sort()).toEqual(['POST /api/export/bundle', 'data:executeExportPlan', 'data:resolveExportPlan'])
+  it('names four exits, each a deliver route or a deliver channel', () => {
+    expect(Object.keys(DELIVER_BELOW_THE_BLOCK).sort()).toEqual(['GET /api/export/har', 'POST /api/export/bundle', 'data:executeExportPlan', 'data:resolveExportPlan'])
     for (const key of Object.keys(DELIVER_BELOW_THE_BLOCK)) {
       expect([...routeKeys, ...channelNames], `${key} is not a deliver route or channel`).toContain(key)
     }

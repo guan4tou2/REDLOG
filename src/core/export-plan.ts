@@ -501,12 +501,12 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
   }
   if (subset.kind === 'selection') {
     if (!['events', 'http'].includes(subset.projection) || !isPlainRecord(subset.filter)) throw new Error('Invalid export selection')
-    const allowed = new Set(['targetId', 'agentType', 'since', 'before', 'inScopeOnly', 'hidePersonal', 'tier'])
+    const allowed = new Set(['targetId', 'agentType', 'since', 'before', 'inScopeOnly', 'hidePersonal', 'tier', 'cleanupTodo'])
     for (const [key, value] of Object.entries(subset.filter)) {
       if (!allowed.has(key)) throw new Error('Invalid export filter')
       if (['targetId','agentType'].includes(key) && typeof value !== 'string') throw new Error('Invalid export filter')
       if (['since','before'].includes(key) && !Number.isFinite(value)) throw new Error('Invalid export time range')
-      if (['inScopeOnly','hidePersonal'].includes(key) && typeof value !== 'boolean') throw new Error('Invalid export filter')
+      if (['inScopeOnly','hidePersonal','cleanupTodo'].includes(key) && typeof value !== 'boolean') throw new Error('Invalid export filter')
       if (key === 'tier' && value !== 'chained') throw new Error('Invalid export tier')
     }
     if (subset.filter.since != null && subset.filter.before != null && subset.filter.since > subset.filter.before) throw new Error('Invalid export time range')

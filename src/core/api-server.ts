@@ -36,15 +36,14 @@ import { redact, getRules } from './redaction'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
-import { observeEffectiveScope, requireScopeVersion } from './scope-version'
+import { observeEffectiveScope } from './scope-version'
 import type { DirectBundleExporter } from './export-direct-bundle'
+import { writeApiHar, type ApiHarExporter } from './har-export-stream'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
-import { writeApprovedHar } from './har-export-stream'
 import { sealExportedFile } from './export-file-seal'
 import { fileDeliveryMask } from './delivery/file-mask'
 import { deliver } from './delivery/deliver'
-import type { DeliverySummary, ScopeBasis } from './delivery/deliver'
-import { deliveryBasis } from './delivery/record'
+import type { ScopeBasis } from './delivery/deliver'
 import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
@@ -110,6 +109,7 @@ let httpVerifySinkRef: ((report: HttpVerifyReport) => void) | null = null
 /** #695: main runs the bundle's scans in its export worker. Without one (CLI,
  *  tests) the bundle is built in-process. */
 let bundleExporterRef: DirectBundleExporter | null = null
+let harExporterRef: ApiHarExporter | null = null
 
 /** Shape a scope-check signal from an incoming event by (agentType, subtype).
  *  Returns null when the event doesn't carry a checkable target — most
@@ -157,6 +157,8 @@ export function configureApi(opts: {
   alertRuntime?: AlertRuntimeSlice
   httpVerifySink?: typeof httpVerifySinkRef
   bundleExporter?: typeof bundleExporterRef
+  /** GET /api/export/har in the export worker; without it the HAR is written here. */
+  harExporter?: typeof harExporterRef
 }): void {
   engagementId = opts.engagementId
   primaryOperatorId = opts.operatorId
@@ -168,6 +170,7 @@ export function configureApi(opts: {
   if (opts.alertRuntime) alertRuntimeRef = opts.alertRuntime
   if (opts.httpVerifySink) httpVerifySinkRef = opts.httpVerifySink
   if (opts.bundleExporter) bundleExporterRef = opts.bundleExporter
+  if (opts.harExporter) harExporterRef = opts.harExporter
 }
 
 /** Settings changed the operator while the project stays open. The token is
@@ -277,7 +280,7 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
 // handler reached is one whose row was matched and authorized.
 
 /** FR-070's closed set. */
-export type Capability = 'append' | 'read' | 'control' | 'export' | 'sanitize' | 'admin' | 'seed'
+export type Capability = 'append' | 'read' | 'control' | 'export' | 'admin' | 'seed'
 
 interface RouteRule {
   readonly method: 'GET' | 'POST'
@@ -361,7 +364,7 @@ type Principal =
   | { kind: 'operator'; operator: Operator }
   | { kind: 'source'; credential: SourceCredential }
 
-const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'sanitize', 'admin']
+const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'admin']
 
 /** FR-070. The operator holds every capability but `seed`, and `seed` too
  *  while test hooks are on, which is how e2e plants fixture rows. A source
@@ -1077,29 +1080,14 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // not the chain's last scope version (Spec 077 FR-115 item 2).
       try { withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId })) }
       catch (e) { console.error('[export/har] scope version not recorded:', (e as Error).message); json(res, 500, { error: 'export failed' }); return }
-      const scope = activeExportScope(config)
-      const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
-      // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
-      const loaded = requestForRows(rows, scope, { snapshot: 'whole', scopeBasis: scopeBasisP.value })
-      // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
+      // Written to a private temp directory (0700, the file 0600) and removed in
+      // `finally`: by the export worker the app gives the server (#19), or here.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
-        // FR-116: a file is made only from a scope the chain holds (the observed
-        // row above put it there); a read leaves `null` as it is.
-        requireScopeVersion(loaded.scopeVersion)
-        const redact = fileDeliveryMask(config, loaded.basis, false)
-        const includeEventIds = new Set<string>()
-        let summary: DeliverySummary | undefined
-        for (const item of deliver({ ...loaded, redact })) {
-          if (item.kind === 'row') includeEventIds.add(item.row.id)
-          else if (item.kind === 'summary') summary = item
-        }
-        if (!summary) throw new Error('HAR delivery gave no summary')
-        const delivered = summary
-        const file = path.join(workDir, 'redlog-export.har')
-        const { kind: _kind, ...counts } = delivered
-        writeApprovedHar(file, { since, before, targetId, snapshot: loaded.basis, includeEventIds },
-          { ...counts, basis: deliveryBasis(loaded) }, redact)
+        const query = { since, before, targetId, limit, scopeBasis: scopeBasisP.value }
+        const config = activeExportConfig()
+        const written = harExporterRef ? await harExporterRef(query, config, workDir) : writeApiHar(query, config, path.join(workDir, 'redlog-export.har'))
+        const { file, loaded, summary: delivered } = written
         // The file as it was written, read once: the digest the seal names is of
         // these bytes, and these bytes are what is sent.
         const bytes = fs.readFileSync(file)

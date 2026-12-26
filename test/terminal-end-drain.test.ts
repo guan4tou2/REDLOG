@@ -65,6 +65,25 @@ describe('whenPaneQuiet', () => {
     expect(s.done).toBe(true)
   })
 
+  // e2e/terminal-session-rotation.spec.ts on main CI (b785468c): the pane had
+  // read nothing since zsh's PROMPT_SP, the relay then copied the command's
+  // output to the terminal and the end was posted, and the end was read
+  // against the cast before the pane read those bytes. A quiet that began
+  // before the end arrived says nothing about what the shell wrote just before
+  // posting it: the quiet is counted from the end's arrival.
+  it('counts the quiet from the end\'s arrival, however long the pane was quiet before', async () => {
+    const timers = manualTimers()
+    const pane: PaneReadState = { gone: false, paused: false, lastActivity: timers.now() - 500 }
+    const s = settled(whenPaneQuiet(() => pane, { quietMs: 30, maxMs: 1000, timers }))
+    await flush()
+    expect(s.done).toBe(false)
+    timers.advance(5); pane.lastActivity = timers.now()   // the output the end follows is read now
+    timers.advance(25); await flush()
+    expect(s.done).toBe(false)
+    timers.advance(10); await flush()
+    expect(s.done).toBe(true)
+  })
+
   it('waits while the pump holds the pty paused, however quiet it is', async () => {
     const timers = manualTimers()
     const pane: PaneReadState = { gone: false, paused: true, lastActivity: timers.now() - 500 }

@@ -318,6 +318,12 @@ export interface RedLogAPI {
     exportProfile: () => Promise<string | null>
     importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
+  operator: {
+    /** This machine's signing key for the open project's operator id: its
+     *  SHA-256 fingerprint, or null when the machine holds no key for it.
+     *  `operatorId` is null when no project is open. Never creates a key. */
+    signingKey: () => Promise<{ operatorId: string | null; fingerprint: string | null }>
+  }
   /** The operator's mask words (`redaction.denylist`). */
   redaction: {
     /** A dry run of `words` on `text`: how the capture view and an export
@@ -435,6 +441,8 @@ export interface RedLogAPI {
     commandOutput: (commandId: string) => Promise<import('../core/db/events').CommandOutputPage>
     commandEnds: (commandIds: string[]) => Promise<RedLogEvent[]>
     getById: (ids: string[]) => Promise<RedLogEvent[]>
+    /** Which of these rows are cleanup to-dos (UI v2 §13.7), at most 500. The main process decides from the stored rows. */
+    cleanupTodoIds: (ids: string[]) => Promise<string[]>
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) => Promise<import('../core/db/events').EventCausalChain>
     onNewBatch: (cb: (events: RedLogEvent[]) => void) => () => void
     setNote: (eventId: string, note: string) => Promise<EventNote | null>

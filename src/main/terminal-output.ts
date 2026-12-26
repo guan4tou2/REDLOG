@@ -66,8 +66,16 @@ export interface PaneReadState {
 }
 
 /** Resolves once the pane has read what its shell already wrote: the pty is
- *  not paused and has delivered nothing for `quietMs`; at `maxMs`, whatever
- *  it says (the pump's own stall timer resumes a paused pty well before).
+ *  not paused and has delivered nothing for `quietMs` since the call; at
+ *  `maxMs`, whatever it says (the pump's own stall timer resumes a paused pty
+ *  well before).
+ *
+ *  The quiet counts from the call, never from before it. The shell writes a
+ *  command's last bytes to the terminal and then posts the end; those bytes
+ *  can still be in the pty, unread, when the end arrives, so a pane that has
+ *  read nothing for a while has not yet shown it is caught up. Waiting
+ *  `quietMs` from the end's arrival lets the event loop read what is there
+ *  (e2e/terminal-session-rotation.spec.ts, main CI at b785468c).
  *
  *  A built-in terminal's command_end closes its byte range at the cast size
  *  when it is ingested (core/ingest.ts). The shell sends it once its output is
@@ -77,12 +85,13 @@ export interface PaneReadState {
 export function whenPaneQuiet(state: () => PaneReadState, opts: { quietMs: number; maxMs: number; tickMs?: number; timers?: OutputTimers }): Promise<void> {
   const timers = opts.timers ?? realTimers
   const tick = opts.tickMs ?? 5
-  const deadline = timers.now() + opts.maxMs
+  const arrived = timers.now()
+  const deadline = arrived + opts.maxMs
   return new Promise((resolve) => {
     const look = (): void => {
       const s = state()
       const now = timers.now()
-      if (s.gone || now >= deadline || (!s.paused && now - s.lastActivity >= opts.quietMs)) { resolve(); return }
+      if (s.gone || now >= deadline || (!s.paused && now - Math.max(s.lastActivity, arrived) >= opts.quietMs)) { resolve(); return }
       timers.set(look, tick)
     }
     look()
