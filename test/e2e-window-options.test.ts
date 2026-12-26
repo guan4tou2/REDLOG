@@ -75,3 +75,23 @@ describe('the HUD window', () => {
     expect(created[0].calls).toEqual([])
   })
 })
+
+// Production is unchanged: with REDLOG_E2E unset (or in a packaged release
+// build, which ignores it) the windows get exactly the options they had.
+describe('with REDLOG_E2E unset', () => {
+  it('resolves to the normal policy and the windows are created as before', async () => {
+    const { resolveTestHooks } = await import('../src/main/test-hooks')
+    for (const [env, packaged] of [[{}, false], [{ REDLOG_E2E_SHOW: 'inactive' }, false], [{ REDLOG_E2E: '1' }, true]] as const) {
+      created.length = 0
+      const policy = windowPolicy(resolveTestHooks(env, packaged, false), 'darwin')
+      expect(policy).toEqual({ quiet: false, hidden: false, hideDock: false })
+      createMainWindow(undefined, policy)
+      createOverlayWindow(null, { show: true, policy })
+      const [main, hud] = created
+      expect(main.opts.show).toBe(false)
+      expect('backgroundThrottling' in (main.opts.webPreferences as object)).toBe(false)
+      expect(hud.opts.show).toBe(true)
+      expect(hud.calls).toEqual([])
+    }
+  })
+})

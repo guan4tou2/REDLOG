@@ -323,3 +323,19 @@ describe('the capture browser does not ask the OS secret store (#275)', () => {
     expect(args.indexOf('--password-store=gnome-libsecret')).toBeGreaterThan(args.indexOf('--password-store=basic'))
   })
 })
+
+describe('the capture browser with REDLOG_E2E unset (#275)', () => {
+  const cfg = (over: Partial<BrowserConfig> = {}): BrowserConfig => ({
+    binary: '/chrome', proxy: '', cdpPort: 0, isolateProfile: true,
+    ignoreCertErrors: false, startUrl: '', extraArgs: [], ...over
+  })
+
+  // The #275 fix itself: an operator's isolated capture browser on macOS.
+  it('still passes a mock keychain to the isolated profile, the case the issue reports', () => {
+    expect(buildArgs(cfg(), PROFILE, { platform: 'darwin', e2e: false })).toContain('--use-mock-keychain')
+  })
+
+  it('passes nothing to the operator\'s own profile', () => {
+    expect(buildArgs(cfg({ isolateProfile: false }), PROFILE, { platform: 'darwin', e2e: false })).toEqual([])
+  })
+})
