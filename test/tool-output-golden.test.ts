@@ -111,11 +111,9 @@ describe('golden tool sessions through ingest, the preview and the delivery mask
   it('the command line names the output file the tool wrote', () => {
     expect(Object.fromEntries(SESSIONS.map((s) => [s.name, namedScanOutputs(s.command, CWD).map((o) => [o.flag, o.path])]))).toEqual({
       nmap: [['-oA', `${CWD}/scans/dmz.xml`]],
-      // A gap, pinned as it is today: an unquoted comma (`-mc 200,204,…`, as
-      // nearly every ffuf run has) is outside the literal-word class
-      // shell-words.ts reads, so the line names no file and the attached JSON
-      // is not linked to this command. Without -mc it is named (scan-output-flags.test.ts).
-      ffuf: [],
+      // The unquoted comma in `-mc 200,204,…` (nearly every ffuf run has one)
+      // is literal, so the line names its JSON output (#369).
+      ffuf: [['-o', `${CWD}/scans/ffuf-portal.json`]],
       nuclei: [['-o', `${CWD}/scans/nuclei-portal.jsonl`]]
     })
   })
@@ -172,12 +170,11 @@ describe('golden tool sessions through ingest, the preview and the delivery mask
     expect(out.command).toBe(SESSIONS[2].command)
     const stdout = out.stdout as string
     expect(stdout).not.toContain(COOKIE)
-    // The cookie rule reads a JSON-escaped `\r\n` as text, not as a line end
-    // (redact.test.ts pins that), so on the line that carries the cookie
-    // everything after `Cookie: ` goes: the rest of the request, the response,
-    // the address, the time and the curl command. The other lines leave as recorded.
-    const [first, ...rest] = SESSIONS[2].stdout.split('\n')
-    const cut = first.indexOf('Cookie: ') + 'Cookie: '.length
-    expect(stdout).toBe([`${first.slice(0, cut)}[REDACTED:cookie]`, ...rest].join('\n'))
+    // The `request` is a JSON string, so the cookie value ends at its escaped
+    // `\r\n` (redact.test.ts pins that): only the value goes, and the next
+    // header, the response and every other line leave as recorded.
+    const cookie = `Cookie: PHPSESSID=${COOKIE}\\r\\n`
+    expect(SESSIONS[2].stdout).toContain(cookie)
+    expect(stdout).toBe(SESSIONS[2].stdout.replace(cookie, 'Cookie: [REDACTED:cookie]\\r\\n'))
   })
 })

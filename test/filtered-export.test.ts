@@ -22,7 +22,7 @@ import { exportBundle } from '../src/core/bundle-export'
 import crypto from 'node:crypto'
 import { writeDeliveryMark } from '../src/core/delivery/marks'
 import { directScope } from './helpers/delivered-fixtures'
-import { directActivityRead } from './helpers/direct-activity-read'
+import { directWorkerRead } from './helpers/direct-worker-read'
 function addExportEvent(table: 'events' | 'events_logged', id: string, ts: number, targetId: string, data: Record<string, unknown> = {}): void {
  // `agentType` is the row's kind, not part of its data: a screenshot row is
  // `agentType: 'screenshot'`, which is how the listing and the counts find one.
@@ -674,7 +674,7 @@ it('keeps explicitly in-scope loopback in Activity, HTTP, Loot, counts and both 
   insertFixture('events', `loot-${n}`, 300 + n, { targetId, agentType: 'loot', subtype: 'loot_detected', data: { matches: [{}] } })
  }
  registerEventsIpc({ handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } as never,
-  { getActiveProject: () => ({ id: 'eng-1', path: dir }), getCurrentEngagementId: () => 'eng-1', readActivity: directActivityRead } as never)
+  { getActiveProject: () => ({ id: 'eng-1', path: dir }), getCurrentEngagementId: () => 'eng-1', readQuery: directWorkerRead } as never)
  const call = (channel: string, request: unknown) => handlers.get(channel)!({}, request)
  const filter = { hidePersonal: true }
  const parsed = parseQuery('')

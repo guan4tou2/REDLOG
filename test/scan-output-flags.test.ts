@@ -52,6 +52,14 @@ describe('namedScanOutputs, POSIX shell', () => {
     expect(named('nuclei -l hosts.txt -je n.json -jle n2.jsonl')).toEqual([['-je', '/work/acme/n.json'], ['-jle', '/work/acme/n2.jsonl']])
   })
 
+  it('reads a word holding an unquoted comma as one literal word', () => {
+    expect(named('ffuf -u https://example.test/FUZZ -w words.txt -mc 200,301 -o out.json')).toEqual([['-o', '/work/acme/out.json']])
+    expect(named('nmap -p 22,80,443 -oX scan.xml 192.0.2.1')).toEqual([['-oX', '/work/acme/scan.xml']])
+    // Brace expansion splits at the comma: the line stays unreadable.
+    expect(named('ffuf -u https://example.test/FUZZ -mc {200,301} -o out.json')).toEqual([])
+    expect(named('nmap -p 22,80 -oX scan{1,2}.xml 192.0.2.1')).toEqual([])
+  })
+
   it('claims nothing for words the shell would expand, or for other programs', () => {
     expect(named('nmap -oX $OUT 192.0.2.1')).toEqual([])
     expect(named('nmap -oX "$(date).xml" 192.0.2.1')).toEqual([])
@@ -109,6 +117,8 @@ describe('namedScanOutputs, PowerShell', () => {
     expect(ps('Set-Location C:\\x; nmap -oX a.xml 192.0.2.1')).toEqual([])
     expect(ps('cd C:\\x; nmap -oX a.xml 192.0.2.1')).toEqual([])
     expect(ps("nmap -oX 'a.xml 192.0.2.1")).toEqual([])
+    // A bare comma is PowerShell's array operator.
+    expect(ps('ffuf -mc 200,301 -o out.json')).toEqual([])
   })
 
   it('reads pwsh on Linux as PowerShell syntax with POSIX paths', () => {

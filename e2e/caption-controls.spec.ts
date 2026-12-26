@@ -44,6 +44,9 @@ async function everySize(app: ElectronApplication, page: Page, label: string): P
 
 test('nothing the app draws sits under the OS window buttons', async () => {
   test.setTimeout(180_000)
+  // Its own launch, not the shared app: on the shared app (CI run of #380)
+  // the title bar kept a Settings button under the OS window buttons that a
+  // fresh window lays out clear of (#387). Back on the shared app once fixed.
   const { app, page, tmpHome } = await launchWithTempHome()
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))

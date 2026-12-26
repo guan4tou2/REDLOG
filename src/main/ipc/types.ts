@@ -3,7 +3,8 @@ import type { ProjectMeta } from '../../core/project-manager'
 import type { TargetAggregate } from '../../core/db/event-aggregates'
 import type { QueryParams, QueryValues } from '../services/query-protocol'
 
-export type ActivityReadKind = 'activityPage' | 'activityMembers' | 'activityMatchingIds'
+/** The reads main sends to the open project's query worker by name. */
+export type WorkerReadKind = 'activityPage' | 'activityMembers' | 'activityMatchingIds' | 'eventQuery' | 'sourceSessions'
 
 /**
  * Shared context passed to extracted IPC handler modules.
@@ -21,10 +22,11 @@ export interface IpcContext {
   getCurrentEngagementId: () => string | null
   readTargetAggregates: () => Promise<TargetAggregate[]>
   readBrowserOwnHosts: () => Promise<Array<{ host: string; requests: number }>>
-  /** An Activity read, answered by the open project's query worker (Spec 074
-   *  T031). Rejects with the worker's failure (`project-changed`, `busy`,
-   *  `failed`, …): a failed read is never an empty page. */
-  readActivity: <K extends ActivityReadKind>(kind: K, params: QueryParams[K]) => Promise<QueryValues[K]>
+  /** A read answered by the open project's query worker: the Activity reads
+   *  (Spec 074 T031), the search and the source Session catalogue (#19).
+   *  Rejects with the worker's failure (`project-changed`, `busy`, `failed`,
+   *  …): a failed read is never an empty page. */
+  readQuery: <K extends WorkerReadKind>(kind: K, params: QueryParams[K]) => Promise<QueryValues[K]>
   getCurrentOperatorId: () => string | null
   /** The operator's selected target of the open project, from the applied
    *  config; null when none is selected or no config is applied to it. */
