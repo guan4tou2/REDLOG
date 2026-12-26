@@ -14,11 +14,5 @@
   "src/core/kinds/registry.ts#TIER_CHANGES": "Spec 072 T040: the initial migration ledger is empty until the tier classifier folds into the registry.",
   "src/core/read-contract.ts#QueryKey": "Spec 074 T020 defines this boundary type before the renderer read store in T060.",
   "src/core/read-contract.ts#Topic": "Spec 074 T020 defines the change notification vocabulary before the producer and consumers are wired.",
-  "src/renderer/src/components/PinBasket.tsx#PinToggle": "C3.3b: the evidence basket's layout-agnostic layer. C3.4 PR 2 (UI v2 spec section 9.3) places it in the context row, a row and the selection bar; remove this entry with that caller.",
-  "src/renderer/src/components/PinBasket.tsx#PinnedCount": "C3.3b (see PinToggle).",
-  "src/renderer/src/components/PinBasket.tsx#ExportPinned": "C3.3b (see PinToggle).",
-  "src/renderer/src/lib/pinBasket.ts#getPinBasket": "C3.3b (see PinToggle).",
-  "src/renderer/src/lib/pinBasket.ts#selectPinCount": "C3.3b (see PinToggle).",
-  "src/renderer/src/lib/pinBasket.ts#useIsPinned": "C3.3b (see PinToggle).",
-  "src/renderer/src/lib/pinBasket.ts#togglePin": "C3.3b (see PinToggle)."
+  "src/renderer/src/lib/pinBasket.ts#getPinBasket": "C3.3b: the basket read outside React, kept for the selection bar (UI v2 spec section 3, PR 2), which acts on a batch; remove this entry with that caller."
 }

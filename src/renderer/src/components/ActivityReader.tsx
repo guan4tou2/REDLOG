@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { PinToggle } from './PinBasket'
+import { togglePin, useIsPinned, usePinBasket } from '../lib/pinBasket'
+import { useProjectReadOnly } from '../lib/shellStore'
 import { ChevronDown, ChevronLeft, ChevronUp } from 'lucide-react'
 import type { ActivityMembersPage, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { RedLogEvent } from '../../../core/db/events'
@@ -168,6 +171,8 @@ const BEHIND_ROWS = 2
  *  list: the way back and the step controls, the open row once more, then the
  *  existing saved-content reader, unchanged. It has no scroll area of its own:
  *  the list's scroll area holds it. */
+const selectPinsReadOnly = (s: { readOnly: boolean }): boolean => s.readOnly
+
 export function ActivityReader({ items, index, request, snapshot, active, filtering, excluded, deliveryRevision, hasMore, loading, onStep, onClose, onLocate }: {
   items: ActivitySummary[]; index: number; request: ActivityRequest; snapshot: ActivityPage['snapshot']
   active: boolean; filtering: boolean; excluded?: boolean; deliveryRevision?: number
@@ -211,6 +216,13 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
           : state === 'operator-excluded' || (state === undefined && deliveryId === item.anchor.id && excluded) ? t('timeline.doNotExportActive') : null
   const atStart = index <= 0
   const atEnd = index >= items.length - 1 && !hasMore
+  // UI v2 §13.1: the row read here goes in or out of the evidence basket. A
+  // "do not deliver" mark wins over the pin, and the toggle says so.
+  const pinned = useIsPinned(deliveryId)
+  const pinsReadOnly = usePinBasket(selectPinsReadOnly)
+  const projectReadOnly = useProjectReadOnly()
+  const [pinning, setPinning] = useState(false)
+  const notDelivered = state === 'operator-excluded' || (state === undefined && deliveryId === item.anchor.id && !!excluded)
   return (
     <section ref={root} aria-label={t('activity.reader.title')} data-testid="activity-reader" tabIndex={-1}
       onKeyDown={e => {
@@ -244,9 +256,11 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
       <div className="mt-3 min-w-0">
         <ReaderSources key={item.id} item={item} request={request} snapshot={snapshot} active={active} filtering={filtering} onChoose={(event) => setChosen({ itemId: item.id, event })} />
       </div>
-      {onLocate && <div className="mt-3">
-        <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>
-      </div>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {onLocate && <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>}
+        <PinToggle pinned={pinned} doNotDeliver={notDelivered} readOnly={pinsReadOnly || projectReadOnly} busy={pinning}
+          onToggle={() => { setPinning(true); void togglePin(deliveryId).finally(() => setPinning(false)) }} />
+      </div>
       {index + 1 < items.length && <div aria-hidden="true" className="pointer-events-none mt-4 select-none opacity-45">
         {items.slice(index + 1, index + 1 + BEHIND_ROWS).map(next => <ActivityRowStatic key={next.id} item={next} filtering={filtering} place="behind" />)}
       </div>}
