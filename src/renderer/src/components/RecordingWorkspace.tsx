@@ -14,6 +14,7 @@ import { SearchPanel } from './SearchPanel'
 import { useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
 import { ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
+import { keepFocusedInRow } from '../lib/rowScroll'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 import { agentSourceName } from '../lib/agentSourceName'
 import { formatDateTime } from '../lib/time'
@@ -234,7 +235,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         <h1 data-testid="activity-title" className={short ? 'sr-only' : 'text-lg font-semibold text-redlog-text'}>{t('activity.pageTitle')}</h1>
         {!folded && searchField}
         {folded ? null : short
-          ? <div data-testid="activity-header-scroll" className="rl-row-scroll flex min-w-0 flex-[1_1_0] flex-nowrap items-center gap-x-3 whitespace-nowrap px-1">
+          ? <div data-testid="activity-header-scroll" onFocus={keepFocusedInRow} className="rl-row-scroll flex min-w-0 flex-[1_1_0] flex-nowrap items-center gap-x-3 whitespace-nowrap px-1">
               {sourceChips}
               {readingControls}
               {statsAndTimeline}

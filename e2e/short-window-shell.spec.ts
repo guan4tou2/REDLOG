@@ -12,6 +12,9 @@ import { openView, resizeMainWindow } from './helpers'
 /** The window as drawn, whole: page.screenshot at 200% zoom kept only the
  *  top-left quarter (#375's artefacts). */
 async function capture(app: ElectronApplication, page: Page, path: string): Promise<void> {
+  // The tabs' underline fades over 150ms: a shot inside it showed the tab
+  // just left still half underlined, as if a second one were selected.
+  await page.waitForTimeout(250)
   const win = await app.browserWindow(page)
   const png = await win.evaluate(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64'))
   mkdirSync(dirname(path), { recursive: true })
