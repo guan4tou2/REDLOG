@@ -123,7 +123,8 @@ test('timeline-density: the list keeps its rows at 800x500, the toolbar is one r
 
 test('timeline-density: bottom detail fits at 900x600 and 800x500 before and after a drag', async () => {
   test.setTimeout(180_000)
-  const { app, page, tmpHome } = await launchWithTempHome()
+  // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's drag on the detail handle. e2e/README.md lists the specs that do this.
+  const { app, page, tmpHome } = await launchWithTempHome(undefined, { show: '1' })
   try {
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
     await page.reload()
