@@ -72,12 +72,15 @@ describe.runIf(python)('redlog-verify.py: a manifest path outside the bundle is 
 
   // Resolving the link looks it up (that is how it is found to leave), so
   // this case checks the verdict, not the call list.
-  it.runIf(process.platform !== 'win32')('a link inside the bundle that resolves outside it is missing', () => {
-    fs.symlinkSync(path.join(root, SENTINEL), path.join(bundle, 'a', 'link.txt'))
-    const out = run('a/link.txt')
+  // A directory link, so it runs everywhere: 'junction' needs no privilege on
+  // Windows, and POSIX ignores the type and makes a symbolic link.
+  it('a link inside the bundle that resolves outside it is missing', () => {
+    fs.symlinkSync(root, path.join(bundle, 'a', 'out'), 'junction')
+    const rel = `a/out/${SENTINEL}`
+    const out = run(rel)
     expect(out.code).toBe(1)
-    expect(out.stderr).toContain('manifest file missing: a/link.txt')
-    expect(out.stderr).not.toContain('sha256 differs: a/link.txt')
+    expect(out.stderr).toContain(`manifest file missing: ${rel}`)
+    expect(out.stderr).not.toContain(`sha256 differs: ${rel}`)
   })
 
   it('a path inside the bundle is still read and compared', () => {
