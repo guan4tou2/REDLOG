@@ -484,6 +484,21 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
       expect(refused.raw.toString()).not.toContain('W-LATER-OUTPUT')
     })
 
+    // A left-out command whose start the store does not hold (only its end):
+    // the end row still opens nothing, and the command runs until its
+    // recording ends.
+    it('keeps a do-not-export command open from an end row alone', async () => {
+      const r = recording([[1, 'W-OUTPUT\n'], [3, 'W-LATER-OUTPUT\n']])
+      const wEnd = r.row('command_end', 1.5, 'w1', { command: 'tail -f secret', exit_code: 0 })
+      const lStart = r.row('command_start', 2.9, 'l1', { command: 'pwd' })
+      const lEnd = r.row('command_end', 3.1, 'l1', { command: 'pwd', exit_code: 0, duration_sec: 0.2, ...r.range(1, 2) })
+      answer(lStart.id, lEnd.id)
+      withhold(wEnd.id)
+      const refused = await replay(lEnd.id)
+      expect(refused.status).toBe(403)
+      expect(refused.raw.toString()).not.toContain('W-LATER-OUTPUT')
+    })
+
     // Out of scope is the scope's answer, not the operator's: such a command
     // still ends at its end row (K1 stays a residual risk there, and needs W's
     // command_id).

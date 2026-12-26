@@ -606,7 +606,8 @@ function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) 
  *  all time.
  *
  *  How long a withheld command runs: one the operator left out (`do-not-export`)
- *  or cleared runs from its start until its recording ends, or for ever while
+ *  or cleared runs from its first withheld row (a start, an end or output)
+ *  until its recording ends, or for ever while
  *  the recording is live, whatever end rows say, because an end row is the
  *  producer's word and a forged one would open the rest of its output. Any
  *  other withheld command runs to its last end row, or for ever when it has
@@ -650,7 +651,7 @@ function replayOverlapsWithheld(
   }
   for (const [key, group] of held) {
     const end = ended.get(key)
-    const to = group.started && group.strict ? endedAt
+    const to = group.strict ? endedAt
       : group.started && end === undefined ? Infinity
         : Math.max(group.to, end ?? -Infinity)
     if (group.from - START_SKEW_MS < last && to + END_SETTLE_MS > first) return true
