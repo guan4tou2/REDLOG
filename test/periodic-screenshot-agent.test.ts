@@ -32,7 +32,9 @@ const h = vi.hoisted(() => ({
   /** The capture error noted last, as capture-health keeps it. */
   captureError: undefined as undefined | { at: number; message: string },
   /** Make the next grab throw. */
-  failGrab: false
+  failGrab: false,
+  /** Free bytes on the project's volume; null is unreadable. */
+  free: null as number | null
 }))
 const image = (): Record<string, unknown> => {
   const self: Record<string, unknown> = {
@@ -84,7 +86,7 @@ const stripes = (): Buffer => {
 
 async function agentWith(periodic?: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<import('../src/main/services/screenshot-agent').ScreenshotAgent> {
   const { ScreenshotAgent } = await import('../src/main/services/screenshot-agent')
-  const agent = new ScreenshotAgent()
+  const agent = new ScreenshotAgent(undefined, undefined, () => h.free)
   agent.configure({ identity: ID, quality: 80, ...(periodic ? { periodic } : {}), ...extra } as never)
   current = agent as unknown as { periodicRunning: boolean }
   return agent
@@ -105,7 +107,7 @@ describe('periodic screenshots', () => {
   beforeEach(() => {
     // The interval only: the capture's own awaits and file writes run for real.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    h.events = []; h.readOnly = false; h.gen = 0; h.duringGrab = null; h.access = 'granted'; h.captureError = undefined; h.failGrab = false; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
+    h.events = []; h.readOnly = false; h.gen = 0; h.duringGrab = null; h.access = 'granted'; h.captureError = undefined; h.failGrab = false; h.free = null; h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
     h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-'))
   })
   afterEach(() => { vi.useRealTimers(); fs.rmSync(h.dir, { recursive: true, force: true }) })
@@ -251,7 +253,7 @@ describe('periodic screenshots', () => {
 describe('periodic screenshots: lock, sleep, read-only and status (C3.4)', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    h.events = []; h.readOnly = false; h.gen = 0; h.duringGrab = null; h.access = 'granted'; h.captureError = undefined; h.failGrab = false
+    h.events = []; h.readOnly = false; h.gen = 0; h.duringGrab = null; h.access = 'granted'; h.captureError = undefined; h.failGrab = false; h.free = null
     h.paused = false; h.pauseDuringGrab = false; h.grabs = 0; h.bitmap = Buffer.alloc(288, 1); h.jpegByte = 7
     h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-periodic-'))
   })
@@ -415,6 +417,37 @@ describe('periodic screenshots: lock, sleep, read-only and status (C3.4)', () =>
     expect(await agent.captureNow('manual')).toBeNull()
     expect(h.captureError?.message).toBe('display asleep')
     expect(agent.periodicStatus().state).toBe('running')
+    agent.stop()
+  })
+
+  // C3.4, lead decision: under 1 GB free the timer stops itself and capture
+  // health says why. The owner may change the number.
+  it('stop themselves with an error when less than 1 GB of disk is free', async () => {
+    const agent = await agentWith(ON)
+    h.free = 1024 * 1024 * 1024 - 1
+    await tick(30_000)
+    expect(h.grabs).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(agent.periodicStatus()).toMatchObject({ state: 'error', lastError: { message: 'Periodic screenshots stopped: less than 1 GB of disk space is free' } })
+    expect(h.captureError?.message).toBe('Periodic screenshots stopped: less than 1 GB of disk space is free')
+    // A capture someone asks for is not held by it.
+    expect(await agent.captureNow('manual')).not.toBeNull()
+    // Space freed and the setting saved again: the timer runs, and a frame clears the error.
+    h.free = 1024 * 1024 * 1024
+    agent.configure({ periodic: ON })
+    expect(vi.getTimerCount()).toBe(1)
+    h.jpegByte = 3
+    await tick(30_000)
+    expect(periodicEvents()).toHaveLength(1)
+    expect(agent.periodicStatus().state).toBe('running')
+    agent.stop()
+  })
+
+  it('an unreadable free-space probe holds nothing back', async () => {
+    const agent = await agentWith(ON)
+    h.free = null
+    await tick(30_000)
+    expect(periodicEvents()).toHaveLength(1)
     agent.stop()
   })
 })
