@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog } from './helpers'
 
 test('Search opens indexed Activity output and returns from original evidence without losing the query', async ({}, testInfo) => {
   test.setTimeout(120_000)
@@ -86,7 +86,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
           && Math.abs(status.right-innerWidth)<=2 && Math.abs(status.bottom-innerHeight)<=2
           && document.documentElement.scrollWidth<=document.documentElement.clientWidth
       })).toBe(true)
-      await page.screenshot({path:testInfo.outputPath(`activity-${name}.png`)})
+      await captureWindow(app,testInfo.outputPath(`activity-${name}.png`))
     }
     // The Reader was left open under the Timeline; close it to search again.
     await page.getByTestId('reader-close').click()
@@ -264,8 +264,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     // UI v2: narrow, the three views move to the context row (no sidebar rail).
     await expect(page.getByTestId('context-row').getByTestId('view-nav')).toBeVisible()
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
-    const capture=await win.evaluate(async w=>(await w.capturePage()).toPNG().toString('base64'))
-    writeFileSync(testInfo.outputPath('workspace-narrow-150.png'),Buffer.from(capture,'base64'))
+    await captureWindow(app,testInfo.outputPath('workspace-narrow-150.png'))
 
     // The same app searches saved attachment bytes and confirmed AI raw bytes.
     // Only OS file pickers are substituted; copying, indexing and Reader IPC are real.

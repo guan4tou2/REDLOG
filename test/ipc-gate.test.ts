@@ -385,4 +385,42 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     // @ts-expect-error: the contents list is required
     expect(() => a.ipc.canEnterView()).toThrow()
   })
+
+  it('an e2e fixture through overrideForTest replaces the handler and passes the audit; it keeps the channel\'s policy', () => {
+    const a = audited('live', undefined, { testOverrides: true })
+    a.ipc.overrideForTest(DENY_INVOKE, () => 'fixture')
+    expect(a.ipc.audit()).toEqual([])
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe('fixture')
+    a.setMode('view')
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toEqual(VIEW_READ_ONLY)
+    expect(() => a.ipc.overrideForTest('not:classified', () => 1)).toThrow(/IPC_VIEW_POLICY/)
+  })
+
+  it('overrideForTest throws on a channel that is not an invoke channel, and adds no handler', () => {
+    const a = audited('live', undefined, { testOverrides: true })
+    expect(() => a.ipc.overrideForTest(ALLOW_MESSAGE, () => 'fixture')).toThrow(/not an invoke channel/)
+    expect(() => a.ipc.overrideForTest(DENY_MESSAGE, () => 'fixture')).toThrow(/not an invoke channel/)
+    expect(a.real._invokeHandlers.has(ALLOW_MESSAGE)).toBe(false)
+    expect(a.real._invokeHandlers.has(DENY_MESSAGE)).toBe(false)
+    // A handleOnce channel is an invoke channel, after it has fired too.
+    a.ipc.handleOnce('app:cliPath', () => 'once')
+    a.real._invokeHandlers.get('app:cliPath')!({})
+    a.ipc.overrideForTest('app:cliPath', () => 'fixture')
+    expect(a.real._invokeHandlers.get('app:cliPath')!({})).toBe('fixture')
+    expect(a.ipc.audit()).toEqual([])
+  })
+
+  it('overrideForTest throws outside an e2e launch', () => {
+    const a = audited('live')
+    expect(() => a.ipc.overrideForTest(DENY_INVOKE, () => 'fixture')).toThrow(/e2e launch only/)
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe('saved')
+  })
+
+  it('a raw removeHandler + handle on ipcMain is still a breach, with test overrides on', () => {
+    const a = audited('live', undefined, { testOverrides: true })
+    a.real.removeHandler(ALLOW_INVOKE)
+    a.real.handle(ALLOW_INVOKE, () => 'fixture') // what the e2e specs did before
+    expect(a.ipc.audit().join('\n')).toMatch(new RegExp(`the handler for "${ALLOW_INVOKE}" was not registered through the gate`))
+    expect(a.breaches).toHaveLength(1)
+  })
 })

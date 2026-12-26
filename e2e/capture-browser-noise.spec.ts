@@ -47,14 +47,10 @@ test('capture browser background traffic, idle and browsing', async () => {
     const project = await openTestProject(page, 'noise-measure', { scope: { targets: SCOPE } })
     const projectDir = join(tmpHome, '.redlog', 'projects', project.id)
     const db = join(projectDir, 'timeline.db')
-    // The fake HOME has no login keychain, and Chrome's cookie store waits on
-    // it: every navigation hangs while the browser's own cookieless requests
-    // still go out. A mock keychain is the measurement's only change to the
-    // browser RedLog launches.
+    // The fake HOME has no login keychain. RedLog's own profile no longer
+    // asks it (#275), so the browser is launched exactly as configured.
     const launched = await page.evaluate(async () => {
       const r = (window as unknown as { redlog: Bridge }).redlog
-      const cfg = await r.config.get()
-      await r.config.save({ ...cfg, browser: { ...(cfg.browser as object ?? {}), extraArgs: ['--use-mock-keychain'] } })
       return r.browser.launch()
     })
     expect(launched, launched.error).toMatchObject({ ok: true })

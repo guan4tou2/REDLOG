@@ -54,6 +54,7 @@ and the installed package for that platform and architecture.
 | --- | --- | --- |
 | One behavior | `npx vitest run test/<file>.test.ts` | The selected domain, storage or rendered behavior. |
 | Local iteration | `npm run test:watch` | Vitest watch mode. |
+| Gates + offline track | `npm run verify:fast` | `verify`'s four gates in CI's order, then `test:unit` instead of `npm test`: no shell, PTY, port, build or e2e. Leaves out the native track, so it is not the CI bar. `test/typecheck-guard.test.ts` keeps it in step with `verify`. |
 | Offline unit track | `npm run test:unit` | Every file that starts no process, opens no socket and watches no file; runs inside a command sandbox. See "Two tracks". |
 | Native track | `npm run test:native` | The files in `test/native-tests.json`: real shells, PTYs, loopback servers, spawned helpers. |
 | Changed source unit tests | `npm run test:changed` | Prepares the unit-test artifacts, then uses Vitest's import graph against `origin/main`; no automatic pass when no tests are selected. |

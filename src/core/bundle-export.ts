@@ -988,7 +988,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (approval) {
     // An approval needs a v5 bundle, which is masked: maskConfig is read.
     const policy = fileDeliveryPolicy(maskConfig!, snap!, false, opts.pluginLiterals)
-    if (policy.policyVersion !== approval.policyVersion) throw new Error('raw-transcripts-changed')
+    // The built-in masking rules changed since the approval: the operator
+    // approved other output, and approves again (not "a transcript changed").
+    if (policy.policyVersion !== approval.policyVersion) throw new Error('raw-transcripts-policy-changed')
     // A transcript may hold any withheld row's content (Spec 080 FR-004): what
     // this run left out, and what the plan's deliver() counted, both close it.
     const gate = { withheld: opts.delivery!.summary.withheld }

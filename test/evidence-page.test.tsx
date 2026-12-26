@@ -125,7 +125,9 @@ describe('count line', () => {
     window.redlog.events.castIndexStatus = vi.fn(async () => { throw new Error('boom') })
     mount()
     await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording —'))
-    expect(text('evidence-count-files')).toBe('Files 4›')
+    // The files count is a read of its own, not settled by the one above: on a
+    // windows runner it was still pending here and read 'Files —›'.
+    await waitFor(() => expect(text('evidence-count-files')).toBe('Files 4›'))
   })
 
   it('keeps the add-a-file action beside it', async () => {

@@ -87,6 +87,8 @@ export interface GateOptions {
   /** Runs a function after the current task: when watchContents takes the
    *  listener-count baseline. Defaults to setImmediate. */
   defer?: (fn: () => void) => void
+  /** Whether overrideForTest works: index.ts passes the e2e test hook. */
+  testOverrides?: boolean
 }
 
 /** The custom schemes main may serve. Any other one handled is a finding. */
@@ -119,6 +121,11 @@ export interface GateControl extends GatedIpc {
   /** While a view is open, audit again (index.ts calls this on a timer and on
    *  window focus). Outside a view it does nothing and returns []. */
   reauditIfView(contents: Iterable<AuditableContents>): string[]
+  /** e2e only (REDLOG_E2E): replace a channel's invoke handler with a
+   *  fixture, through the gate, so the audit sees the gate's own wrapper and
+   *  the channel keeps its policy. Throws outside an e2e launch, and on a
+   *  channel the app never registered with handle or handleOnce. */
+  overrideForTest(channel: string, listener: InvokeListener): void
 }
 
 /** Whether a call on `channel` may run now: 'run', or the reason it may not. */
@@ -249,6 +256,9 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     if (!forChannel.size) wrapped.delete(channel)
     return gone
   }
+  // Channels the app registered an invoke handler on, through handle or
+  // handleOnce: the only ones overrideForTest may replace.
+  const invokeChannels = new Set<string>()
   const wrappedCount = (channel: string): number =>
     [...(wrapped.get(channel)?.values() ?? [])].reduce((n, list) => n + list.length, 0)
 
@@ -391,11 +401,12 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   }
 
   const gated: GateControl = {
-    handle(channel, listener) { classified(channel); real.handle(channel, invoke(channel, listener)) },
+    handle(channel, listener) { classified(channel); invokeChannels.add(channel); real.handle(channel, invoke(channel, listener)) },
     // Built from handle + removeHandler, so the handler on ipcMain is this
     // gate's own wrapper and not a closure of Electron's handleOnce.
     handleOnce(channel, listener) {
       classified(channel)
+      invokeChannels.add(channel)
       let done = false
       const inner = invoke(channel, listener)
       const once: InvokeListener = (event, ...args) => {
@@ -406,6 +417,13 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
       real.handle(channel, once)
     },
     removeHandler(channel) { real.removeHandler(channel) },
+    overrideForTest(channel, listener) {
+      if (!opts.testOverrides) throw new Error('overrideForTest is for an e2e launch only (testOverrides off)')
+      classified(channel)
+      if (!invokeChannels.has(channel)) throw new Error(`overrideForTest: "${channel}" is not an invoke channel (no handle or handleOnce registered it)`)
+      real.removeHandler(channel)
+      real.handle(channel, invoke(channel, listener))
+    },
     on(channel, listener) { classified(channel); real.on(channel, message(channel, listener, false)); return gated },
     once(channel, listener) { classified(channel); real.once(channel, message(channel, listener, true)); return gated },
     removeListener(channel, listener) {
