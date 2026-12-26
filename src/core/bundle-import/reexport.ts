@@ -53,16 +53,18 @@ import { inexactPaths } from './build'
 import { bundleText } from './sanitize'
 import { IMPORT_LIMITS } from './limits'
 import { lootValuesAt } from '../delivery/loot-values'
+import { rebuildBundleCompanions } from '../bundle-companions'
+import { compareEventOrder } from '../event-order'
 import { takeExportSnapshot } from '../export-plan'
 
 export const REEXPORT_SUBTYPE = 'bundle_reexported'
 export const REEXPORT_VERSION = 1
 const UNATTRIBUTED = 'unattributed-export'
 /** What a re-export says about itself, in its provenance row. */
-export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest; the manifest declares them withheld by the operator. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
+export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest; the manifest declares them withheld by the operator, the re-exporter being the operator who withheld them, and kinds.json and intervals.jsonl are rebuilt from the carried rows. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
 
 /** The files a re-export writes itself, never copied from the source. */
-const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
+const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'kinds.json', 'intervals.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
   'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac'])
 
 export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted' | 'source-inexact' | 'source-malformed'
@@ -231,6 +233,8 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     let count = 0
     /** path + sha256 of every attachment a carried row references. */
     const referenced = new Set<string>()
+    /** The carried rows as the companion rebuild reads them, in chain order. */
+    const companionRows: CompanionInput[] = []
     let lastHash: string | null = null
     let firstChained: Row | null = null
     for (const l of lines) {
@@ -242,7 +246,11 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       if (l.kind !== 'stub') {
         const row = JSON.parse(text) as Row
         const data = typeof row.data === 'string' ? JSON.parse(row.data) as unknown : null
-        if (isObj(data)) for (const ref of attachmentRefs(String(row.agent_type ?? ''), data)) if (!ref.prefix) referenced.add(`${ref.path}\n${ref.sha256}`)
+        if (isObj(data)) {
+          for (const ref of attachmentRefs(String(row.agent_type ?? ''), data)) if (!ref.prefix) referenced.add(`${ref.path}\n${ref.sha256}`)
+          companionRows.push({ id: String(row.id), timestamp: Number(row.timestamp), rowId: companionRows.length, tier: 'chained', engagementId: String(row.engagement_id ?? ''),
+            sessionId: String(row.session_id ?? ''), agentType: String(row.agent_type ?? ''), data })
+        }
       }
       firstChained ??= l.row
       lastHash = (l.row.hash as string | null) ?? null
@@ -316,6 +324,19 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
 
     // The files chosen above, as the import verified them.
     const files: ManifestFile[] = []
+    // kinds.json and intervals.jsonl, rebuilt from the carried rows only: the
+    // source's were built from both tiers, and the rows left out leave no trace.
+    {
+      companionRows.sort(compareEventOrder)
+      const intervalsFd = fs.openSync(path.join(work, 'intervals.jsonl'), 'wx', 0o600)
+      let kindsJson: string
+      try {
+        kindsJson = rebuildBundleCompanions(companionRows.map((row) => ({ kind: 'row' as const, row: row as never, reason: 'in-scope' as const, redacted: false })),
+          (span) => { fs.writeSync(intervalsFd, JSON.stringify(span) + '\n') })
+      } finally { fs.closeSync(intervalsFd) }
+      fs.writeFileSync(path.join(work, 'kinds.json'), kindsJson, { mode: 0o600, flag: 'wx' })
+      files.push(fileEntry(work, 'intervals.jsonl'), fileEntry(work, 'kinds.json'))
+    }
     for (const f of carried) {
       cancelled()
       const from = path.join(source, f.path)
@@ -453,7 +474,8 @@ export function viewLootValues(): string[] {
 }
 
 /** The source's own files a re-export copies whatever row references them. */
-const COMPANIONS: readonly string[] = Object.freeze(['kinds.json', 'intervals.jsonl', 'chain_anchors.json'])
+const COMPANIONS: readonly string[] = Object.freeze(['chain_anchors.json'])
+type CompanionInput = { id: string; timestamp: number; rowId: number; tier: 'chained'; engagementId: string; sessionId: string; agentType: string; data: Row }
 
 // Shape checks for the source fields a re-export embeds: anything else is
 // refused (`source-malformed`), never carried as found.

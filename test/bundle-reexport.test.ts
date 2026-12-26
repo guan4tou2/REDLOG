@@ -206,6 +206,17 @@ describeDB('re-exporting a bundle view', () => {
     if (PY) expect(spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' }).status).toBe(0)
   })
 
+  it('kinds.json and intervals.jsonl are rebuilt from the carried rows: a kind only a logged row had leaves no trace (#465 review)', () => {
+    const src = path.join(viewDir, 'bundle')
+    expect(fs.readFileSync(path.join(src, 'kinds.json'), 'utf8')).toContain('dns_query')
+    const done = reexport()
+    const kinds = fs.readFileSync(path.join(done.outDir, 'kinds.json'), 'utf8')
+    expect(kinds).not.toContain('dns_query')
+    expect(kinds).toContain('command_end')
+    expect(fs.readFileSync(path.join(done.outDir, 'intervals.jsonl'), 'utf8')).not.toContain('dns')
+    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+  })
+
   it('a source field out of shape is refused as source-malformed, not embedded (#465 review)', () => {
     const cases: Array<[string, (m: Record<string, any>) => void]> = [
       ['a string over 256 characters', (m) => { m.omittedAttachments = [{ path: 'screenshots/gone.png', reason: 'x'.repeat(257) }] }],
