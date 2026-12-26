@@ -14,8 +14,22 @@ const ROW_PAD_PX = 12
  * row can stand in for it.
  */
 export function keepFocusedInRow(e: FocusEvent<HTMLElement>): void {
-  const row = e.currentTarget
-  const el = e.target
+  scrollIntoRow(e.currentTarget, e.target)
+}
+
+/**
+ * The same, for a row whose controls are portalled in (the Feed's header in
+ * the context row): React's focus event follows the React tree, and a
+ * portal's React parent is the component that portals it, not the row, so
+ * the row listens for the DOM's own `focusin` instead.
+ */
+export function watchFocusInRow(row: HTMLElement): () => void {
+  const on = (e: Event): void => { scrollIntoRow(row, e.target) }
+  row.addEventListener('focusin', on)
+  return () => row.removeEventListener('focusin', on)
+}
+
+function scrollIntoRow(row: HTMLElement, el: EventTarget | null): void {
   if (!(el instanceof HTMLElement) || el === row) return
   const box = row.getBoundingClientRect()
   // Rects are zoomed pixels, scrollLeft is CSS pixels.

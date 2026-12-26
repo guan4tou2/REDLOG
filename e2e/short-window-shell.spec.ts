@@ -46,7 +46,7 @@ const focusUnobscured = (page: Page): Promise<{ id: string; covered: boolean; cl
     if (out({ left, top, right: left + p.clientWidth * z, bottom: top + p.clientHeight * z })) clipped = true
   }
   return {
-    id: el.getAttribute('data-testid') ?? el.id ?? `${el.tagName}:${(el.textContent ?? '').trim().slice(0, 20)}`,
+    id: el.getAttribute('data-testid') || el.id || `${el.tagName}:${(el.textContent ?? '').trim().slice(0, 20)}`,
     covered: !(hit === el || (hit !== null && el.contains(hit))),
     clipped
   }

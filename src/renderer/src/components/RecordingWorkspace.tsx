@@ -198,11 +198,11 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         every type the named chips leave out (core/event-source.ts).
         AI opens the AI conversations reading (§9.2), whose controls
         then take the context row; any other chip leaves it. */}
-    <Button level="quiet" size="compact" aria-pressed={!filter.source && reading !== 'ai'} onClick={() => { setSource(null); if (reading === 'ai') choose(listReading) }}>{t('filter.source.all')}</Button>
+    <Button level="quiet" size="compact" data-testid="source-chip-all" aria-pressed={!filter.source && reading !== 'ai'} onClick={() => { setSource(null); if (reading === 'ai') choose(listReading) }}>{t('filter.source.all')}</Button>
     {EVENT_SOURCES.map((source) => source === 'ai'
-      ? <Button key={source} id="reading-tab-ai" level="quiet" size="compact" aria-pressed={reading === 'ai'} aria-controls="reading-panel-ai"
+      ? <Button key={source} id="reading-tab-ai" data-testid={`source-chip-${source}`} level="quiet" size="compact" aria-pressed={reading === 'ai'} aria-controls="reading-panel-ai"
           onClick={() => { if (reading === 'ai') choose(listReading); else { setSource(null); choose('ai') } }}>{t(SOURCE_LABEL[source])}</Button>
-      : <Button key={source} level="quiet" size="compact" aria-pressed={filter.source === source && reading !== 'ai'}
+      : <Button key={source} data-testid={`source-chip-${source}`} level="quiet" size="compact" aria-pressed={filter.source === source && reading !== 'ai'}
           onClick={() => { const on = filter.source === source && reading !== 'ai'; setSource(on ? null : source); if (reading === 'ai') choose(listReading) }}>{t(SOURCE_LABEL[source])}</Button>)}
   </div>
   // The activity count lands in the slot (ActivityResults portals it in),

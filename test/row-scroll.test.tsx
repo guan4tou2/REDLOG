@@ -39,3 +39,25 @@ it('leaves a control that is already whole', () => {
   fireEvent.focus(screen.getByRole('button'))
   expect(el.scrollLeft).toBe(100)
 })
+
+// #398 review: the Feed's header is portalled into the context row. React's
+// focus event follows the React tree, so a React onFocus on the row never saw
+// a portalled control; the row listens for the DOM's focusin instead.
+it('scrolls a control portalled into the row', async () => {
+  const { createPortal } = await import('react-dom')
+  const { watchFocusInRow } = await import('../src/renderer/src/lib/rowScroll')
+  const host = document.createElement('div')
+  host.setAttribute('data-testid', 'host-row')
+  document.body.appendChild(host)
+  const stop = watchFocusInRow(host)
+  try {
+    render(<div>{createPortal(<button type="button">portalled</button>, host)}</div>)
+    Object.defineProperty(host, 'offsetWidth', { configurable: true, value: 200 })
+    Object.defineProperty(host, 'clientWidth', { configurable: true, value: 200 })
+    host.getBoundingClientRect = () => rect(0, 360)
+    screen.getByRole('button').getBoundingClientRect = () => rect(190 * 1.8, 40 * 1.8)
+    host.scrollLeft = 100
+    screen.getByRole('button').focus()
+    expect(host.scrollLeft).toBeCloseTo(142)
+  } finally { stop(); host.remove() }
+})

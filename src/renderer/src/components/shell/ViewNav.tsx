@@ -7,7 +7,7 @@ import { TabBar } from '../TabBar'
 import { FilterBar } from '../FilterBar'
 import { FIELD_FOCUS_RING } from '../Button'
 import { useCompactShell, useShortViewport } from '../../hooks/useNarrowViewport'
-import { keepFocusedInRow } from '../../lib/rowScroll'
+import { watchFocusInRow } from '../../lib/rowScroll'
 import { setFeedSlot } from '../../lib/shellStore'
 
 // The three views of UI v2 (docs/UIUX-STANDARD.md §28.2): Feed, Targets and
@@ -108,6 +108,9 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
   const narrow = useCompactShell()
   // Short (800x500 at 200%): one line that scrolls sideways (#360).
   const oneLine = useShortViewport()
+  // The Feed's header is portalled in (#360), so this listens on the DOM node.
+  const rowRef = useRef<HTMLDivElement>(null)
+  useEffect(() => (oneLine && rowRef.current ? watchFocusInRow(rowRef.current) : undefined), [oneLine, view])
   const targets = shellViewFor(view) === 'targets'
   const filter = FILTER_VIEWS.has(view)
   if (!targets && !narrow && !filter && !status) return null
@@ -121,7 +124,7 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
     <div className="relative flex shrink-0 items-start border-b border-redlog-border bg-redlog-bg">
     {/* Half the window at most: at 800x500 and 200% the status column beside
         the row narrows it, and 40% cut the filter's second line. */}
-    <div data-testid="context-row" data-one-line={oneLine ? 'true' : undefined} onFocus={oneLine ? keepFocusedInRow : undefined} className={oneLine
+    <div ref={rowRef} data-testid="context-row" data-one-line={oneLine ? 'true' : undefined} className={oneLine
       ? 'rl-row-scroll flex min-w-0 flex-1 flex-nowrap items-center gap-x-4 whitespace-nowrap px-pad'
       : 'flex max-h-[50vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad'}>
       {/* Grows rather than scrolls: a scroll box this short clipped the tabs'
