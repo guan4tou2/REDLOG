@@ -97,7 +97,7 @@ const encode = (cursor: Cursor): string => Buffer.from(JSON.stringify(cursor)).t
 function requestKey(req: ActivityRequest, ref?: string): string {
   validateParsed(req.parsed)
   if (typeof req.projectId !== 'string' || !req.projectId) throw new Error('Activity query requires a project')
-  const fields = ['targetId', 'agentType', 'since', 'before', 'inScopeOnly', 'scope', 'hidePersonal', 'personalDomains', 'tier']
+  const fields = ['targetId', 'agentType', 'since', 'before', 'inScopeOnly', 'scope', 'hidePersonal', 'personalDomains', 'tier', 'cleanupTodo']
   if (Object.keys(req.filter ?? {}).some(key => !fields.includes(key))) throw new Error('Unsupported Activity Event filter')
   const af = req.activityFilter ?? {}
   const supported = ['actions', 'providers', 'sessions', 'states', 'toolActions']
@@ -243,7 +243,7 @@ type MatchMode = 'all' | 'visible' | 'query'
 function matchMode(req: ActivityRequest, s: ReturnType<typeof setup>): MatchMode {
   const f = req.filter ?? {}
   const plain = s.resolved.text === '' && s.resolved.conditions.length === 0 && !s.toolSession
-    && !f.targetId && !f.agentType && f.since == null && f.before == null && !f.tier && !f.inScopeOnly && !f.hidePersonal
+    && !f.targetId && !f.agentType && f.since == null && f.before == null && !f.tier && !f.inScopeOnly && !f.hidePersonal && !f.cleanupTodo
   return !plain ? 'query' : req.excludeHousekeeping ? 'visible' : 'all'
 }
 /** Under `excludeHousekeeping` an attached verdict is housekeeping when the

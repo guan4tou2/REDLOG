@@ -1122,6 +1122,8 @@
   "marker.category.lateral_movement": "Lateral movement",
   "marker.category.persistence": "Persistence",
   "marker.category.privilege_escalation": "Privilege escalation",
+  "marker.cleanupTag": "Cleanup",
+  "marker.cleanupTitle": "Cleanup: {{title}}",
   "marker.field.category": "Category",
   "marker.field.notes": "Notes",
   "marker.field.severity": "Severity",
