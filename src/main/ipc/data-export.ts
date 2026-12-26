@@ -1,6 +1,6 @@
 import { deliveryPolicyFingerprint } from '../../core/export-planning'
 import { runExportTask, type BeforePublish, type ExportTaskRunner } from '../services/export-runner'
-import { dialog, shell, type IpcMain } from 'electron'
+import { dialog, shell } from 'electron'
 import { RecentExportStore } from '../services/recent-export'
 import type { ExportDelivery } from '../../core/export-delivery'
 import { isInsideDir } from '../../core/paths'
@@ -27,6 +27,7 @@ import { getPrimaryOperator } from '../../core/db/operators'
 import { fileDeliveryPolicy } from '../../core/delivery/file-mask'
 import { planGate, prepareApproved, prepareRawTranscripts, rawTranscriptSessions, writeRawTranscriptApproval } from '../../core/delivery/raw-transcripts'
 import { confirmLocale, rawTranscriptConfirmDialog } from '../raw-transcript-confirm'
+import type { GatedIpc } from './gate'
 
 /** The export dialog's one read of the project file: the policy fingerprint
  *  checks and the scope version before a plan both take it from here. */
@@ -124,7 +125,7 @@ function exportPlanPreview(plan: ExportPlan): Pick<ExportPlan,
 }
 
 export function registerDataExportIpc(
-  ipc: IpcMain,
+  ipc: GatedIpc,
   ctx: IpcContext,
   options: { planRegistry?: ExportPlanRegistry; recentExports?: RecentExportStore; runTask?: ExportTaskRunner } = {}
 ): void {

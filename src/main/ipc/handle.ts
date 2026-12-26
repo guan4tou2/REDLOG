@@ -1,6 +1,6 @@
-import type { IpcMain } from 'electron'
 import { PROJECT_CHANGED, type ProjectChanged } from '../../core/ipc-outcome'
 import type { IpcContext } from './types'
+import type { GatedIpc } from './gate'
 
 /**
  * #179: one wrapper for the IPC handlers that belong to the open project.
@@ -72,17 +72,17 @@ export function projectGate(ctx: Pick<IpcContext, 'getActiveProject' | 'getCurre
 }
 
 export function handle<Args extends unknown[], R>(
-  ipc: Pick<IpcMain, 'handle'>, channel: string,
+  ipc: Pick<GatedIpc, 'handle'>, channel: string,
   options: ProjectHandlerOptions<Args, R>,
   fn: (call: ProjectCall, ...args: Args) => R | Promise<R>
 ): void
 export function handle<Args extends unknown[], R>(
-  ipc: Pick<IpcMain, 'handle'>, channel: string,
+  ipc: Pick<GatedIpc, 'handle'>, channel: string,
   options: PlainHandlerOptions<Args, R>,
   fn: (...args: Args) => R | Promise<R>
 ): void
 export function handle<Args extends unknown[], R>(
-  ipc: Pick<IpcMain, 'handle'>, channel: string,
+  ipc: Pick<GatedIpc, 'handle'>, channel: string,
   options: ProjectHandlerOptions<Args, R> | PlainHandlerOptions<Args, R>,
   fn: (...args: never[]) => R | Promise<R>
 ): void {

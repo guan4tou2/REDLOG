@@ -3,7 +3,6 @@ import type { ContentAnchor } from '../../core/content-contract'
 import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import { insertEvent, queryEventById, queryMarkerAmendments, type RedLogEvent } from '../../core/db/events'
 import { ingestEvent, storedTargetVia } from '../../core/ingest'
@@ -19,6 +18,7 @@ import { getProjectDir as getOpenProjectDir, dbReadOnly } from '../../core/db/in
 import { eventBus } from '../../core/event-bus'
 import { isMarkerCategory, type MarkerCategory } from '../../core/marker-category'
 import type { ScreenshotAgent } from '../services/screenshot-agent'
+import type { GatedIpc } from './gate'
 
 /** Stored title of a HUD mark made without one. A literal on purpose: see `hudMarkerFields`. */
 const HUD_MARK_TITLE = 'HUD mark'
@@ -105,7 +105,7 @@ function markerTarget(cited: RedLogEvent | null, selected: string | null): { tar
 }
 
 export function registerMarkersIpc(
-  ipc: IpcMain,
+  ipc: GatedIpc,
   ctx: IpcContext,
   screenshotAgent: ScreenshotAgent
 ): void {

@@ -1,4 +1,3 @@
-import type { IpcMain } from 'electron'
 import { currentScreenRecording } from '../services/capture-prerequisites'
 import { runPreflight, type PreflightCommand } from '../../core/runtime-preflight'
 import { readExecutionPolicy } from '../../core/powershell-policy'
@@ -7,6 +6,7 @@ import { invalidateHooksCache as invalidateHooksDetectCache } from '../../core/h
 import { invalidateHooksCache } from '../../core/capture-health'
 import { listWslDistros, getNetworkMode, installHook as wslInstallHook, previewHookInstall as wslPreviewHookInstall, uninstallHook as wslUninstallHook, runDiagnostics as wslRunDiagnostics } from '../../core/wsl-manager'
 import { isInternalWslDistro } from '../../core/shell-catalog'
+import type { GatedIpc } from './gate'
 
 export interface RuntimeIpcDeps {
   /** Settles once the login shell's PATH is in process.env. */
@@ -18,7 +18,7 @@ export interface RuntimeIpcDeps {
 
 // #179: moved out of src/main/index.ts unchanged: the runtime preflight, the
 // dependency installs, and WSL.
-export function registerRuntimeIpc(ipc: IpcMain, deps: RuntimeIpcDeps): void {
+export function registerRuntimeIpc(ipc: GatedIpc, deps: RuntimeIpcDeps): void {
   // Wait for the login shell's PATH (login-path.ts): a Dock-launched app starts
   // with a minimal PATH, and probing before it lands reports installed tools
   // (python3, curl, mitmdump in ~/.local/bin or /opt/homebrew/bin) as missing.

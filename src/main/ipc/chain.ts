@@ -1,12 +1,12 @@
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import { getChainLength } from '../../core/evidence-chain'
 import {
   anchorNow, listAnchors,
   verifyChainFullAsync, upgradeAnchor, upgradeAllPending
 } from '../../core/chain-anchor'
+import type { GatedIpc } from './gate'
 
-export function registerChainIpc(ipc: IpcMain, ctx: IpcContext): void {
+export function registerChainIpc(ipc: GatedIpc, ctx: IpcContext): void {
   ipc.handle('chain:length', () =>
     ctx.getActiveProject() ? getChainLength() : 0)
 

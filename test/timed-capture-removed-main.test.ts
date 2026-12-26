@@ -112,7 +112,7 @@ describe('the update check runs when the window asks, never on a timer', () => {
     // The handlers live in ipc/app.ts (#179); index.ts calls neither check.
     const index = read('src/main/index.ts')
     expect(index).not.toMatch(/(?<![A-Za-z])(auto)?[cC]heckForUpdates\(/)
-    expect(index).toMatch(/registerAppIpc\(ipcMain, ipcCtx, \{ e2e: testHooks\.e2e,/)
+    expect(index).toMatch(/registerAppIpc\(ipc, ipcCtx, \{ e2e: testHooks\.e2e,/)
     const ipc = read('src/main/ipc/app.ts')
     const pressed = [...ipc.matchAll(/(?<![A-Za-z])checkForUpdates\(/g)].map((m) => ipc.slice(Math.max(0, m.index! - 60), m.index))
     expect(pressed).toHaveLength(1)

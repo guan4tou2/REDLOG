@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, shell, type IpcMain, type Tray } from 'electron'
+import { app, shell, type Tray } from 'electron'
 import type { IpcContext } from './types'
 import { setTrayText } from '../tray'
 import { debugLogPath, isDebugLogEnabled, setDebugLogEnabled } from '../../core/debug-log'
@@ -8,6 +8,7 @@ import { findCli } from '../../core/shipped-file'
 import { externalUrlAllowed } from '../../core/external-url'
 import { parseQuitText, type QuitText } from '../quit-guard'
 import { checkForUpdates, getUpdateStatus, onUpdateStatus, cancelUpdateDownload, installReadyUpdate, autoCheckForUpdates, takeUpdateOutcome } from '../services/updater'
+import type { GatedIpc } from './gate'
 
 export interface AppIpcDeps {
   /** The e2e harness: it never reaches the release server and never gets a
@@ -23,7 +24,7 @@ export interface AppIpcDeps {
 
 // #179: moved out of src/main/index.ts unchanged: updates, the CLI path, the
 // debug log switch, the quit and tray wording, quit, and openExternal.
-export function registerAppIpc(ipc: IpcMain, ctx: Pick<IpcContext, 'getMainWindow' | 'send'>, deps: AppIpcDeps): void {
+export function registerAppIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMainWindow' | 'send'>, deps: AppIpcDeps): void {
   // --- Updates ---
   ipc.handle('app:checkForUpdates', () => checkForUpdates())
   // The window asks at launch and when the project picker comes up (rulings 96,

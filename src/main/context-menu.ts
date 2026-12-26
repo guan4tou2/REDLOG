@@ -1,4 +1,5 @@
-import { BrowserWindow, Menu, type IpcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { BrowserWindow, Menu, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import type { GatedIpc } from './ipc/gate'
 
 // Native right-click menus. A desktop app without them reads as "a web page in
 // a window" — you can select an IP in the Timeline and then have nowhere to
@@ -97,7 +98,7 @@ export function sanitizeRendererMenu(items: unknown): RendererMenuItem[] {
   return out
 }
 
-export function registerContextMenuIpc(ipc: IpcMain): void {
+export function registerContextMenuIpc(ipc: GatedIpc): void {
   ipc.handle('ui:contextMenu', (e, items: unknown) => {
     const clean = sanitizeRendererMenu(items)
     if (!clean.length) return Promise.resolve(null)

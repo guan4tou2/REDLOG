@@ -8,7 +8,7 @@
 // the pick. That row says `source: 'terminal'`; the other two say `operator`.
 
 import path from 'path'
-import { dialog, shell, type IpcMain } from 'electron'
+import { dialog, shell } from 'electron'
 import { resolveEvidenceFile } from '../../core/evidence-file'
 import type { IpcContext } from './types'
 import type { ProjectMeta } from '../../core/project-manager'
@@ -17,6 +17,7 @@ import { loadConfig } from '../../core/config'
 import { operatorSelectedTarget } from './target-context'
 import { type ArtifactAddOutcome, type ArtifactAddResponse } from '../../core/artifacts'
 import { addArtifactRow } from '../../core/artifact-row'
+import type { GatedIpc } from './gate'
 
 /** A drop larger than this is almost certainly a mistake, not evidence. */
 const MAX_DROPPED = 50
@@ -33,7 +34,7 @@ function addFiles(proj: ProjectMeta, files: string[], selectedTarget: string | n
 const label = (value: unknown, fallback: string): string =>
   typeof value === 'string' && value.trim() ? value.slice(0, 200) : fallback
 
-export function registerArtifactsIpc(ipc: IpcMain, ctx: IpcContext): void {
+export function registerArtifactsIpc(ipc: GatedIpc, ctx: IpcContext): void {
   // Show an evidence file in the file manager. Reveal, never open: the file may
   // be a sample the operator was handed, and opening runs it with whatever the
   // OS associates. Only a file inside this project's artifacts/ or screenshots/

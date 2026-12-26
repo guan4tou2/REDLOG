@@ -1,4 +1,3 @@
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import type { ProjectContext } from '../../core/project-runtime'
 import { loadConfig, type RedLogConfig } from '../../core/config'
@@ -18,6 +17,7 @@ import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserE
 import { settleLaunch } from '../services/browser-first-response'
 import { readCaSpki, type ManagedProxyStatus } from '../services/managed-http-proxy'
 import { countProxiedTerminals } from '../terminal-manager'
+import type { GatedIpc } from './gate'
 
 export interface BrowserIpcDeps {
   currentProject: () => ProjectContext | null
@@ -34,7 +34,7 @@ export interface BrowserIpcDeps {
 
 // #179: moved out of src/main/index.ts unchanged: the managed HTTP proxy's
 // start and stop, the capture browser, and the CDP tab read.
-export function registerBrowserIpc(ipc: IpcMain, ctx: Pick<IpcContext, 'getMainWindow' | 'send'>, deps: BrowserIpcDeps): void {
+export function registerBrowserIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMainWindow' | 'send'>, deps: BrowserIpcDeps): void {
   // --- Proxied browser ---
   ipc.handle('httpCapture:status', deps.httpCaptureStatus)
   ipc.handle('httpCapture:start', () => {

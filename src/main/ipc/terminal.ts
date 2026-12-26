@@ -1,4 +1,3 @@
-import type { IpcMain } from 'electron'
 import path from 'path'
 import type { IpcContext } from './types'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
@@ -13,13 +12,14 @@ import {
 } from '../terminal-manager'
 import { resolveContainedFile } from '../../core/contained-file'
 import { isBuiltinTerminalRecording } from '../../core/ingest/builtin-terminal'
+import type { GatedIpc } from './gate'
 
 /** A recording named by event data or a search hit, as a real file inside the
  *  open project's casts/ — never a link out of it (contained-file.ts). */
 const projectCast = (castPath: string | undefined): string | null =>
   castPath ? resolveContainedFile(path.join(getProjectDir(), 'casts'), castPath) : null
 
-export function registerTerminalIpc(ipc: IpcMain, ctx: IpcContext): void {
+export function registerTerminalIpc(ipc: GatedIpc, ctx: IpcContext): void {
   ipc.handle('terminal:spawn', (_e, id: string, cols: number, rows: number, shellId?: string) =>
     spawnTerminal(id, cols, rows, shellId))
   // Async on purpose: discovery shells out to `wsl -l -v`, and the pane that

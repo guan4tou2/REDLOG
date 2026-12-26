@@ -1,4 +1,5 @@
-import { clipboard, type IpcMain } from 'electron'
+import { clipboard } from 'electron'
+import type { GatedIpc } from './gate'
 
 // The renderer cannot use `navigator.clipboard`: main/index.ts installs a
 // permission handler that grants geolocation and nothing else, and Chromium
@@ -7,7 +8,7 @@ import { clipboard, type IpcMain } from 'electron'
 // dropped the promise. Main-process `clipboard` has no permission gate and no
 // document-focus requirement, so copy works from a settings panel the same as
 // from the Timeline.
-export function registerClipboardIpc(ipc: IpcMain): void {
+export function registerClipboardIpc(ipc: GatedIpc): void {
   ipc.handle('clipboard:writeText', (_e, text: unknown) => {
     if (typeof text !== 'string') return false
     try {

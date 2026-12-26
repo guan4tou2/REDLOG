@@ -1,8 +1,8 @@
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import { getProjectDir } from '../../core/project-manager'
 import { loadConfig, type RedLogConfig } from '../../core/config'
 import { ingestEvent } from '../../core/ingest'
+import type { GatedIpc } from './gate'
 
 function cleanTarget(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -39,7 +39,7 @@ export interface TargetContextDeps {
   commit: (next: RedLogConfig, prev: RedLogConfig) => boolean
 }
 
-export function registerTargetContextIpc(ipc: IpcMain, ctx: IpcContext, deps: TargetContextDeps): void {
+export function registerTargetContextIpc(ipc: GatedIpc, ctx: IpcContext, deps: TargetContextDeps): void {
   ipc.handle('targetContext:get', () => {
     // What the in-app actions will use: the applied selection, not the file.
     // Opening a project applies its config in the same synchronous run that

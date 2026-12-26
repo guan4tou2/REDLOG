@@ -8,7 +8,6 @@ import { clipboard, dialog } from 'electron'
 import type { ContentReadRequest, ContentFindRequest } from '../../core/content-contract'
 import type { ActivityRequest, ActivityMembersRequest } from '../../core/activity-contract'
 import { writeAnswerMarks } from '../../core/delivery/marks'
-import type { IpcMain } from 'electron'
 import type { ActivityReadKind, IpcContext } from './types'
 import { handle, projectGate, type ProjectCall } from './handle'
 import { PROJECT_CHANGED } from '../../core/ipc-outcome'
@@ -31,8 +30,9 @@ import { dbReadOnly } from '../../core/db/index'
 import { attributionStats } from '../../core/socket-attribution'
 import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
 import { httpBodyIndexProgress } from '../../core/http-body-index'
+import type { GatedIpc } from './gate'
 
-export function registerEventsIpc(ipc: IpcMain, ctx: IpcContext): void {
+export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
   ipc.handle('events:commandEvidence', () =>
     ctx.getActiveProject() ? commandEvidence() : { builtin: false, external: false })
   // The one read of the open project's scope for every handler below.

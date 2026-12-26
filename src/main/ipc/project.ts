@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow, type IpcMain } from 'electron'
+import { dialog, type BrowserWindow } from 'electron'
 import type { ProjectRuntime } from '../../core/project-runtime'
 import type { ConfigStore } from '../config-store'
 import { loadConfig, mergeInitialConfig, readProjectIdentity, type RedLogConfig } from '../../core/config'
@@ -11,6 +11,7 @@ import {
   canRestoreProjectIndex, restoreProjectIndex, getProjectDir as getProjectPath, type ProjectMeta
 } from '../../core/project-manager'
 import { availableProjectBytes } from '../project-storage'
+import type { GatedIpc } from './gate'
 const availableBytes = availableProjectBytes
 import { dbReadOnly, type OpenOptions } from '../../core/db/index'
 import { isProjectArchived } from '../../core/project-archive'
@@ -58,7 +59,7 @@ function engagementInUse(engagementId: string): boolean {
 }
 
 // #179: moved out of src/main/index.ts unchanged.
-export function registerProjectIpc(ipc: IpcMain, deps: ProjectIpcDeps): void {
+export function registerProjectIpc(ipc: GatedIpc, deps: ProjectIpcDeps): void {
   const { runtime, configStore, startProject, stopProject, getMainWindow } = deps
   // Spec 073 FR-039a: the check of the open that is waiting for it. A second
   // open, or Cancel, ends it; the open it belonged to is then not made.

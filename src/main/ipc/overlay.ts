@@ -1,4 +1,4 @@
-import type { IpcMain, WebContents } from 'electron'
+import type { WebContents } from 'electron'
 import { screen, globalShortcut } from 'electron'
 import type { IpcContext } from './types'
 import { saveOverlayPosition } from '../services/overlay-position'
@@ -6,6 +6,7 @@ import { hasHudPrefs, readHudPrefs, seedHudPrefs, writeHudPrefs } from '../servi
 import { DEFAULT_HUD_PREFS, mergeHudPrefs, type HudPrefs } from '../../core/hud-prefs'
 import { HUD_MIN_W, HUD_MAX_W, HUD_MIN_H } from '../../core/overlay-layout'
 import { HUD_PASSTHROUGH_ACCELERATOR } from '../../core/shortcuts'
+import type { GatedIpc } from './gate'
 
 // ── Overlay state ───────────────────────────────────────────────────────────
 let overlayMouseInside = false
@@ -244,7 +245,7 @@ export function isOverlayPassThrough(): boolean {
 }
 
 export function registerOverlayIpc(
-  ipc: IpcMain,
+  ipc: GatedIpc,
   ctx: IpcContext,
   opts: { prefsDir?: string; onPrefsApplied?: (p: HudPrefs) => void } = {}
 ): void {

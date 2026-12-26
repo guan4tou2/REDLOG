@@ -1,4 +1,3 @@
-import type { IpcMain } from 'electron'
 import { shell } from 'electron'
 import path from 'path'
 import { homedir } from 'os'
@@ -16,6 +15,7 @@ import { invalidateHooksCache } from '../../core/capture-health'
 import { invalidateHooksCache as invalidateHooksDetectCache } from '../../core/hooks-manager'
 import { insertEvent } from '../../core/db/events'
 import { eventBus } from '../../core/event-bus'
+import type { GatedIpc } from './gate'
 
 // Serialise LoadedPlugin to a UI-friendly shape (drop absolute dirs/hashes we
 // don't need in the renderer; keep what the panel renders + acts on).
@@ -61,7 +61,7 @@ function auditPluginChange(ctx: IpcContext, changed: Record<string, { from: unkn
   } catch { /* additive: the state change is not undone by a failed log */ }
 }
 
-export function registerPluginsIpc(ipc: IpcMain, ctx: IpcContext): void {
+export function registerPluginsIpc(ipc: GatedIpc, ctx: IpcContext): void {
   ipc.handle('plugins:list', () => pluginView())
   const officialAgents = createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins'))
   ipc.handle('plugins:officialAgents', () => officialAgents.list())

@@ -1,9 +1,9 @@
-import type { IpcMain } from 'electron'
 import type { ConfigStore } from '../config-store'
 import { loadConfig, snapshotScope, readScopeFile } from '../../core/config'
 import { queryScopeObservationRows, queryLastScopeRecompute } from '../../core/scope-recompute-run'
 import { activeObservationCount } from '../../core/scope-observation-count'
 import { handle, type ProjectGate } from './handle'
+import type { GatedIpc } from './gate'
 
 export interface ScopeIpcDeps {
   /** The open project's directory, or null when none is open. */
@@ -17,7 +17,7 @@ export interface ScopeIpcDeps {
 }
 
 // #179: moved out of src/main/index.ts unchanged.
-export function registerScopeIpc(ipc: IpcMain, deps: ScopeIpcDeps): void {
+export function registerScopeIpc(ipc: GatedIpc, deps: ScopeIpcDeps): void {
   const { openProjectDir, hasProject, configStore } = deps
   // Widening the scope by one target. The Targets view used to read the whole
   // config when the button was pressed and write the whole thing back when the

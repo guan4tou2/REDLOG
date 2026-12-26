@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow, type IpcMain } from 'electron'
+import { dialog, type BrowserWindow } from 'electron'
 import type { ProjectContext } from '../../core/project-runtime'
 import { debugLog } from '../../core/debug-log'
 import { insertEvent } from '../../core/db/events'
@@ -9,6 +9,7 @@ import { readTerminalMode, readClassOverlay, readTerminalApp, writeTerminalApp }
 import { compileClassPolicy, knownProfiles } from '../../core/terminal-class'
 import { readContributedProfiles } from '../../core/terminal-profiles'
 import { readHookConfig, saveHookConfig } from '../services/hook-config'
+import type { GatedIpc } from './gate'
 
 export interface HooksIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -22,7 +23,7 @@ export interface HooksIpcDeps {
 // #179: moved out of src/main/index.ts unchanged: shell hook detection,
 // install and removal (each audited), the terminal policy, the hook
 // exclusions, and the local footprint.
-export function registerHooksIpc(ipc: IpcMain, deps: HooksIpcDeps): void {
+export function registerHooksIpc(ipc: GatedIpc, deps: HooksIpcDeps): void {
   ipc.handle('hookConfig:get', () => readHookConfig())
   ipc.handle('hookConfig:save', (_e, cfg: { excludedPaths?: string[] }) => {
     try {

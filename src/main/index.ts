@@ -1,7 +1,7 @@
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
-import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
+import { app, BrowserWindow, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
@@ -39,7 +39,8 @@ import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcut
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
-import { installCapturePrerequisites } from './services/capture-prerequisites'
+import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
+import { gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
@@ -1605,10 +1606,16 @@ app.whenReady().then(() => {
 
   tray = createTray(mainWindow, () => overlayWindow, toggleRecording, triggerBookmark, () => setOverlayPassThrough(false), isOverlayPassThrough)
 
+  // #315: every channel is registered through the one gate (ipc/gate.ts).
+  // Nothing opens a bundle view yet, so the mode is always 'live' and every
+  // channel runs as before; view PR 1 supplies the view's mode here.
+  const ipc = gateMainIpc({ mode: () => 'live' })
+  registerCapturePrerequisitesIpc(ipc)
+
   // Renderer-requested native menus (the terminal's right-click — xterm owns
   // its own selection, so Chromium's context-menu event sees nothing there).
-  registerContextMenuIpc(ipcMain)
-  registerClipboardIpc(ipcMain)
+  registerContextMenuIpc(ipc)
+  registerClipboardIpc(ipc)
 
   // Shared context for extracted IPC handler modules.
   const ipcCtx: IpcContext = {
@@ -1648,7 +1655,7 @@ app.whenReady().then(() => {
     hudMarkerBinding: () => (projectRuntime.project() ? projectRuntime.current()?.engagementId ?? null : null),
     onPluginsChanged: () => reapplyOpenConfig('plugins-changed')
   }
-  registerOverlayIpc(ipcMain, ipcCtx, {
+  registerOverlayIpc(ipc, ipcCtx, {
     prefsDir: path.join(homedir(), '.redlog'),
     onPrefsApplied: (p) => {
       keepDockIcon = p.showInDock
@@ -1658,14 +1665,14 @@ app.whenReady().then(() => {
   })
   // The tray was built before the stored prefs were read.
   refreshTrayMenu(tray)
-  registerDataExportIpc(ipcMain, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
-  registerTerminalIpc(ipcMain, ipcCtx)
-  registerPluginsIpc(ipcMain, ipcCtx)
-  registerOperatorsIpc(ipcMain, ipcCtx)
-  registerEventsIpc(ipcMain, ipcCtx)
-  registerChainIpc(ipcMain, ipcCtx)
-  registerMarkersIpc(ipcMain, ipcCtx, screenshotAgent)
-  registerTargetContextIpc(ipcMain, ipcCtx, {
+  registerDataExportIpc(ipc, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
+  registerTerminalIpc(ipc, ipcCtx)
+  registerPluginsIpc(ipc, ipcCtx)
+  registerOperatorsIpc(ipc, ipcCtx)
+  registerEventsIpc(ipc, ipcCtx)
+  registerChainIpc(ipc, ipcCtx)
+  registerMarkersIpc(ipc, ipcCtx, screenshotAgent)
+  registerTargetContextIpc(ipc, ipcCtx, {
     commit: (next, prev) => {
       const dir = openProjectDir()
       const open = projectRuntime.current()
@@ -1674,21 +1681,21 @@ app.whenReady().then(() => {
       return true
     }
   })
-  registerArtifactsIpc(ipcMain, ipcCtx)
+  registerArtifactsIpc(ipc, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
+  registerProjectIpc(ipc, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
-  registerStatusIpc(ipcMain, {
+  registerStatusIpc(ipc, {
     ipStatus: () => alertRuntime.ipStatus(),
     activePivots: getActivePivots,
     hasProject: () => !!projectRuntime.project(),
     toggleRecording
   })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
-  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
-  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
+  registerConfigIpc(ipc, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
+  registerScopeIpc(ipc, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
   // only sees actual verdict changes; this listener is UI-only.
@@ -1732,7 +1739,7 @@ app.whenReady().then(() => {
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 
   // --- Proxied browser and CDP (ipc/browser.ts) ---
-  registerBrowserIpc(ipcMain, ipcCtx, {
+  registerBrowserIpc(ipc, ipcCtx, {
     currentProject: () => projectRuntime.current(),
     isCurrent: (open) => projectRuntime.isCurrent(open),
     openProjectDir,
@@ -1748,9 +1755,9 @@ app.whenReady().then(() => {
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
-  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
+  registerHooksIpc(ipc, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
   // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
-  registerCaptureIpc(ipcMain, {
+  registerCaptureIpc(ipc, {
     hasProject: () => !!projectRuntime.project(),
     appliedScope: () => {
       const open = projectRuntime.current()
@@ -1761,7 +1768,7 @@ app.whenReady().then(() => {
     toolDetector
   })
   // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
-  registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
+  registerRuntimeIpc(ipc, { loginPathReady, dependencyInstalls })
 
   eventBus.on('recording', (recording: boolean, source?: string) => {
     send(mainWindow, 'recording:changed', recording)
@@ -1819,7 +1826,7 @@ app.whenReady().then(() => {
   })) console.warn(`[shortcuts] ${QUICK_SHOT_ACCELERATOR} is taken by another application`)
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
-  registerAppIpc(ipcMain, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  registerAppIpc(ipc, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the

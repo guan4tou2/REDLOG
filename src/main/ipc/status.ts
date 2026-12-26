@@ -1,9 +1,9 @@
-import type { IpcMain } from 'electron'
 import type { IPStatusShape } from '../services/alert-runtime'
 import type { ActivePivot } from '../active-pivots'
 import { eventBus } from '../../core/event-bus'
 import { getVisibilitySignals } from '../../core/visibility-signals'
 import { listLootRules } from '../../core/loot-detector'
+import type { GatedIpc } from './gate'
 
 export interface StatusIpcDeps {
   ipStatus: () => IPStatusShape
@@ -16,7 +16,7 @@ export interface StatusIpcDeps {
 // IP status, the active pivots, the visibility signals, the loot rules and
 // the recording switch. The listeners that push their changes stay in
 // index.ts with the windows they push to.
-export function registerStatusIpc(ipc: IpcMain, deps: StatusIpcDeps): void {
+export function registerStatusIpc(ipc: GatedIpc, deps: StatusIpcDeps): void {
   // --- IP ---
   ipc.handle('ip:getStatus', () => deps.ipStatus())
   ipc.handle('pivots:getActive', () => deps.activePivots())

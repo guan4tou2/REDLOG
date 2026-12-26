@@ -1,6 +1,6 @@
 import path from 'path'
 import { homedir } from 'os'
-import { dialog, type BrowserWindow, type IpcMain } from 'electron'
+import { dialog, type BrowserWindow } from 'electron'
 import type { ConfigStore } from '../config-store'
 import { loadConfig } from '../../core/config'
 import { getProjectDir, type ProjectMeta } from '../../core/project-manager'
@@ -20,6 +20,7 @@ import { DEFAULT_PORT_PROBE } from '../services/port-holder'
 import { isListening } from '../services/port-listening'
 import { testMaskWords } from '../../core/mask-words'
 import { stoppedOperatorPatterns } from '../../core/redaction'
+import type { GatedIpc } from './gate'
 
 export interface ConfigIpcDeps {
   getMainWindow: () => BrowserWindow | null
@@ -31,7 +32,7 @@ export interface ConfigIpcDeps {
 
 // #179: moved out of src/main/index.ts unchanged: the config read, patch and
 // whole save, the AI source metadata, and the profile export and import.
-export function registerConfigIpc(ipc: IpcMain, deps: ConfigIpcDeps): void {
+export function registerConfigIpc(ipc: GatedIpc, deps: ConfigIpcDeps): void {
   ipc.handle('config:get', () => {
     const dir = deps.openProjectDir()
     return dir ? loadConfig(dir) : null
