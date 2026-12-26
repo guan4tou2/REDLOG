@@ -253,20 +253,20 @@ describe('the recording status pill', () => {
     }
   })
 
-  it('an Escape another layer already took does not also close the popover', async () => {
+  it('a dialog over the popover takes the first Escape, the popover the next (spec §12.3)', async () => {
+    const { registerEscapeLayer } = await import('../src/renderer/src/lib/escapeStack')
     await draw(true)
     fireEvent.click(screen.getByTestId('recording-status'))
-    const outside = document.createElement('input')
-    document.body.appendChild(outside)
+    const dialog = vi.fn()
+    const off = registerEscapeLayer(2, () => { dialog(); off() })
     try {
-      outside.addEventListener('keydown', (e) => { e.preventDefault() })
-      act(() => { fireEvent.keyDown(outside, { key: 'Escape' }) })
+      act(() => { fireEvent.keyDown(screen.getByTestId('recording-popover'), { key: 'Escape' }) })
+      expect(dialog).toHaveBeenCalledTimes(1)
       expect(screen.getByTestId('recording-popover')).not.toBeNull()
-      // Inside the wrapper, its own handler still closes it.
       act(() => { fireEvent.keyDown(screen.getByTestId('recording-popover'), { key: 'Escape' }) })
       expect(screen.queryByTestId('recording-popover')).toBeNull()
     } finally {
-      outside.remove()
+      off()
     }
   })
 

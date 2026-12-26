@@ -19,6 +19,7 @@ import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import { isFailedExit } from '../lib/commandStatus'
 import type { TerminalCastState } from '../../../preload/api-contract'
+import { useEscapeLayer } from '../lib/escapeStack'
 
 interface Tab {
   id: string
@@ -1028,25 +1029,19 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
   )
 }
 
-/** Closes the shell menu on Escape or a press outside it. It used to be a
- *  transparent full-window layer that ignored Escape and swallowed the first
- *  click anywhere else (UI v2 friction list). */
+/** Closes the shell menu on Escape (a menu on the Escape stack) or a press
+ *  outside it. It used to be a transparent full-window layer that ignored
+ *  Escape and swallowed the first click anywhere else (UI v2 friction list). */
 function ShellMenuDismiss({ onDismiss }: { onDismiss: () => void }): null {
   const latest = useRef(onDismiss)
   latest.current = onDismiss
+  useEscapeLayer(1, true, () => latest.current())
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopPropagation()
-      latest.current()
-    }
     const onDown = (e: MouseEvent): void => {
       if (!(e.target instanceof Element) || !e.target.closest('[role="menu"], [aria-haspopup]')) latest.current()
     }
-    window.addEventListener('keydown', onKey, true)
     document.addEventListener('mousedown', onDown)
-    return () => { window.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onDown) }
+    return () => document.removeEventListener('mousedown', onDown)
   }, [])
   return null
 }

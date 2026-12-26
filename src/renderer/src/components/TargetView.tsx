@@ -330,7 +330,7 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
     <div className={`p-pad h-full overflow-auto ${SCROLL_GUTTER}`}><div className={`${PAGE_BODY} space-y-4`}>
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 py-3 border-b border-redlog-border">
-          <input type="search" data-testid="targets-search" value={query} onChange={(e) => setQuery(e.target.value)}
+          <input type="search" data-escape-clears="" data-testid="targets-search" value={query} onChange={(e) => setQuery(e.target.value)}
             placeholder={t('targets.searchPlaceholder')} aria-label={t('targets.searchLabel')}
             className={`min-w-[12rem] flex-1 max-w-md rounded border border-redlog-border bg-redlog-elevated px-3 h-[var(--control-h)] text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
           <div className="flex gap-1 rounded border border-redlog-border p-0.5" role="group" aria-label={t('targets.scopeFilter')}>
