@@ -225,6 +225,21 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'aws-table-escaped-crlf-rules', input: String.raw`{"o":"| AccessKeyId | ${nm('Secret', 'AccessKey')} |\r\n+--+--+\r\n+--+--+\r\n| AKIDEXAMPLE01 | ${ASK} |"}`, expected: String.raw`{"o":"| AccessKeyId | ${nm('Secret', 'AccessKey')} |\r\n+--+--+\r\n+--+--+\r\n| AKIDEXAMPLE01 | [REDACTED:named] |"}`, secrets: [ASK] },
   // A table drawn with box-drawing characters.
   { id: 'aws-table-box-drawing', input: `│ AccessKeyId │ ${nm('Secret', 'AccessKey')} │\n├────┼────┤\n│ AKIDEXAMPLE01 │ ${ASK} │`, expected: `│ AccessKeyId │ ${nm('Secret', 'AccessKey')} │\n├────┼────┤\n│ AKIDEXAMPLE01 │ [REDACTED:named] │`, secrets: [ASK] },
+  // Quotes in a plain-text table are cell text, not row ends.
+  { id: 'aws-table-quoted-note-before', input: `| Note | ${nm('Secret', 'AccessKey')} |\n| say "hi" | ${ASK} |`, expected: `| Note | ${nm('Secret', 'AccessKey')} |\n| say "hi" | [REDACTED:named] |`, secrets: [ASK] },
+  { id: 'aws-table-quoted-note-after', input: `| ${nm('Secret', 'AccessKey')} | Note |\n| ${ASK} | say "hi" |`, expected: `| ${nm('Secret', 'AccessKey')} | Note |\n| [REDACTED:named] | say "hi" |`, secrets: [ASK] },
+  { id: 'aws-table-quoted-header', input: `| "AccessKeyId" | ${nm('Secret', 'AccessKey')} |\n| AKIDEXAMPLE01 | ${ASK} |`, expected: `| "AccessKeyId" | ${nm('Secret', 'AccessKey')} |\n| AKIDEXAMPLE01 | [REDACTED:named] |`, secrets: [ASK] },
+  // A header whose other column is not an AWS column: the value row goes.
+  { id: 'aws-table-other-second-column', input: `| ${nm('Secret', 'AccessKey')} | KeyAlias |\n| ${ASK} | deploy |`, expected: `| ${nm('Secret', 'AccessKey')} | KeyAlias |\n| [REDACTED:named] | deploy |`, secrets: [ASK] },
+  // Escaped quotes around the value after `= ` in JSON text.
+  { id: 'aws-ini-escaped-quoted-after-eq', input: String.raw`{"cmd":"aws_${nm('secret', '_access_key')}= \"${ASK}\""}`, expected: String.raw`{"cmd":"aws_${nm('secret', '_access_key')}= \"[REDACTED:named]\""}`, secrets: [ASK] },
+  // `hash`, `id` and `sum` keys with a cleartext stay masked.
+  { id: 'nt-pot-json-hash-key', input: `{"hash":"${NT}:${CLEAR}"}`, expected: '{"hash":"[REDACTED:hex-key]"}', secrets: [NT, CLEAR] },
+  { id: 'nt-pot-json-id-key', input: `{"id":"${NT}:${CLEAR}"}`, expected: '{"id":"[REDACTED:hex-key]"}', secrets: [NT, CLEAR] },
+  // Double rule lines (`═`) are rules, so the row after them holds the values.
+  { id: 'aws-table-double-rule', input: `║ AccessKeyId ║ ${nm('Secret', 'AccessKey')} ║\n╠═══════╬═══════╣\n╟───────╫───────╢\n║ AKIDEXAMPLE01 ║ ${ASK} ║`, expected: `║ AccessKeyId ║ ${nm('Secret', 'AccessKey')} ║\n╠═══════╬═══════╣\n╟───────╫───────╢\n║ AKIDEXAMPLE01 ║ [REDACTED:named] ║`, secrets: [ASK] },
+  // An escaped backslash and `n` in a cell (`C:\\new`) is cell text.
+  { id: 'aws-table-backslash-n-cell', input: String.raw`{"o":"| Path | ${nm('Secret', 'AccessKey')} |\n| C:\\new | ${ASK} |"}`, expected: String.raw`{"o":"| Path | ${nm('Secret', 'AccessKey')} |\n| C:\\new | [REDACTED:named] |"}`, secrets: [ASK] },
   // A quoted value after `= `.
   { id: 'aws-ini-quoted-after-eq', input: `aws_${nm('secret', '_access_key')}= "${ASK}"`, expected: `aws_${nm('secret', '_access_key')}= "[REDACTED:named]"`, secrets: [ASK] },
   { id: 'aws-cli-table-vertical', input: `|  ${nm('Secret', 'AccessKey')} |  ${ASK} |\n|  Status          |  Active |`, expected: `|  ${nm('Secret', 'AccessKey')} |  [REDACTED:named] |\n|  Status          |  Active |`, secrets: [ASK] },
@@ -276,6 +291,12 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   // A file-hash label as a JSON key: `<hash>:<path>` there is a listing.
   { id: 'md5-json-key', input: '{"md5":"d41d8cd98f00b204e9800998ecf8427e:/etc/passwd"}' },
   { id: 'etag-json-key', input: '{"etag":"0cc175b9c0f1b6a831c399e269772661:gzip"}' },
+  // A two-column doc table: the description is prose, not a value.
+  { id: 'aws-doc-table', input: `| Column | Description |\n|---|---|\n| ${nm('Secret', 'AccessKey')} | The secret half of the key pair |` },
+  // A paragraph after a blank line is not the value row.
+  { id: 'aws-table-then-paragraph', input: `| AccessKeyId | ${nm('Secret', 'AccessKey')} |\n\nRotate the key every ninety days.` },
+  // A hash label before a tab: a listing.
+  { id: 'md5-tab-listing', input: 'md5\td41d8cd98f00b204e9800998ecf8427e:/etc/passwd' },
   // An escaped backslash and `t` is not an escaped tab: `t<hex>` is one word.
   { id: 'escaped-backslash-t', input: String.raw`dir C:\\td41d8cd98f00b204e9800998ecf8427e:abc` },
   { id: 'comparison', input: `if user == "${PW}-reset" then` },

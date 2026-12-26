@@ -827,7 +827,12 @@ describe('redactForDelivery: policyVersion', () => {
     // labels as JSON keys, real tabs and backslash parity before cracked-hash
     // lines, AWS `name= "value"`, AWS table rows in JSON strings, with empty
     // cells, CRLF and box drawing: 33607fe70719 -> 6e0a349f1c8d.
-    expect(policyOf().policyVersion).toBe('6e0a349f1c8d')
+    // Table quotes as row ends only in a JSON string, odd backslash runs for
+    // escaped breaks in rows, rule rows of the whole Box Drawing block, a
+    // blank or bar-less row ending a table, key-and-value rows only for a
+    // one-token value, hash-label keys limited to file hashes (or a path),
+    // labels before a tab, AWS `name= \"value\"`: 6e0a349f1c8d -> 2a8fe1e94d92.
+    expect(policyOf().policyVersion).toBe('2a8fe1e94d92')
   })
 })
 
@@ -1577,7 +1582,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('6e0a349f1c8d')
+    expect(big.policyVersion).toBe('2a8fe1e94d92')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 

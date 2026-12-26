@@ -92,6 +92,9 @@ const INPUTS: Array<[string, string]> = [
   ['a box-drawn table header', '│ SecretAccessKey │ x │\n'],
   ['an AWS name, = and a quote', 'aws_session_token= "'],
   ['openings that never close', ':\\":\\\\\\":"'],
+  ['a hash label, a tab, 32 hex and a path', `md5\t${HEX32}:/`],
+  ['backslash runs and n in a table row', '| SecretAccessKey | \\\\\\\\n'],
+  ['an AWS name, = and an escaped quote', 'aws_session_token= \\"'],
   ['a broken percent run', '%e6%'],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
@@ -160,7 +163,10 @@ describe('an AWS CLI table is read once per row', () => {
     ['header and rule rows', '| AccessKeyId | SecretAccessKey |\n+--+--+\n'],
     ['header rows in a JSON string', '| SessionToken | Status |\\r\\n'],
     ['one long header row', '| SecretAccessKey '],
-    ['header rows with value rows', '| AccessKeyId | SecretAccessKey |\n| a | b |\n']
+    ['header rows with value rows', '| AccessKeyId | SecretAccessKey |\n| a | b |\n'],
+    ['header and value rows with quoted cells', '| "Note" | SecretAccessKey |\n| say "hi" | b |\n'],
+    ['header rows in a JSON string with escaped quotes', '| \\"Note\\" | SecretAccessKey |\\n'],
+    ['double rule rows', '║ SecretAccessKey ║ x ║\n╠══╬══╣\n']
   ] as const) {
     it(`1 MiB of ${name} finishes within ${BOUND_MS / 1000} s`, () => {
       const policy = deliveryRedactionPolicy({ denylist: [DENY_LITERAL], lootValues: [] })
