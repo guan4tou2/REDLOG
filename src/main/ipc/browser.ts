@@ -1,4 +1,3 @@
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import type { ProjectContext } from '../../core/project-runtime'
 import { loadConfig, type RedLogConfig } from '../../core/config'
@@ -18,6 +17,7 @@ import { launchBrowser, stopBrowser, isBrowserRunning, detectBrowser, onBrowserE
 import { settleLaunch } from '../services/browser-first-response'
 import { readCaSpki, type ManagedProxyStatus } from '../services/managed-http-proxy'
 import { countProxiedTerminals } from '../terminal-manager'
+import type { GatedIpc } from './gate'
 
 export interface BrowserIpcDeps {
   currentProject: () => ProjectContext | null
@@ -36,10 +36,10 @@ export interface BrowserIpcDeps {
 
 // #179: moved out of src/main/index.ts unchanged: the managed HTTP proxy's
 // start and stop, the capture browser, and the CDP tab read.
-export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getMainWindow' | 'send'>, deps: BrowserIpcDeps): void {
+export function registerBrowserIpc(ipc: GatedIpc, ctx: Pick<IpcContext, 'getMainWindow' | 'send'>, deps: BrowserIpcDeps): void {
   // --- Proxied browser ---
-  ipcMain.handle('httpCapture:status', deps.httpCaptureStatus)
-  ipcMain.handle('httpCapture:start', () => {
+  ipc.handle('httpCapture:status', deps.httpCaptureStatus)
+  ipc.handle('httpCapture:start', () => {
     const status = deps.startManagedHttpCapture()
     const state = (status as { state?: string }).state
     debugLog('httpCapture', 'start', `state=${state ?? '?'}`)
@@ -51,17 +51,17 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
   // The panes opened while routing was on keep a proxy URL in their
   // environment, which no longer answers. Say how many, so the operator is
   // told to reopen them rather than left to a pane where every request fails.
-  ipcMain.handle('httpCapture:stop', () => {
+  ipc.handle('httpCapture:stop', () => {
     const result = { ...deps.stopManagedHttpCapture(), staleTerminals: countProxiedTerminals() }
     debugLog('httpCapture', 'stop', `staleTerminals=${result.staleTerminals}`)
     return result
   })
-  ipcMain.handle('browser:detect', () => detectBrowser())
-  ipcMain.handle('browser:status', () => ({ running: isBrowserRunning() }))
-  ipcMain.handle('browser:launch', () => launchCaptureBrowser())
+  ipc.handle('browser:detect', () => detectBrowser())
+  ipc.handle('browser:status', () => ({ running: isBrowserRunning() }))
+  ipc.handle('browser:launch', () => launchCaptureBrowser())
   // #220: load the verification page in the capture browser — a new tab if
   // it is already open, which a second launch would refuse.
-  ipcMain.handle('httpCapture:verifyInBrowser', async (_e, nonce: unknown) => {
+  ipc.handle('httpCapture:verifyInBrowser', async (_e, nonce: unknown) => {
     if (!isVerifyNonce(nonce)) return { ok: false, error: 'invalid verification nonce' }
     const url = verifyUrl('http', nonce)
     if (isBrowserRunning()) {
@@ -72,7 +72,7 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
   // #176: one verification request through the operator's Burp or Caido
   // listener. The addon's report for this nonce, not this reply, says whether
   // it reached RedLog; the renderer waits for that.
-  ipcMain.handle('httpCapture:checkChain', async (_e, nonce: unknown, listenerText: unknown): Promise<ChainCheckResult> => {
+  ipc.handle('httpCapture:checkChain', async (_e, nonce: unknown, listenerText: unknown): Promise<ChainCheckResult> => {
     if (!isVerifyNonce(nonce)) return { result: 'invalid', reason: 'nonce' }
     const read = readChainListener(typeof listenerText === 'string' ? listenerText : '')
     if (!read.ok) return { result: 'invalid', reason: read.reason }
@@ -143,7 +143,7 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
     if (event) eventBus.publish(event)
     return settled
   }
-  ipcMain.handle('browser:stop', () => { stopCdpMonitor(); return { stopped: stopBrowser() } })
+  ipc.handle('browser:stop', () => { stopCdpMonitor(); return { stopped: stopBrowser() } })
   // However the browser ends -- the button here, or the operator closing the
   // window, which is the ordinary way -- the same two things must happen:
   // stop polling a port that no longer answers, and tell the renderer, which
@@ -164,6 +164,6 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
     if (!applied) return 0
     return { ...DEFAULT_BROWSER, ...(applied.browser ?? {}) }.cdpPort
   }
-  ipcMain.handle('cdp:getTab', () => { setCdpPort(configuredCdpPort()); return getActiveBrowserTab() })
-  ipcMain.handle('cdp:setPort', (_e, port: number) => { setCdpPort(port); return true })
+  ipc.handle('cdp:getTab', () => { setCdpPort(configuredCdpPort()); return getActiveBrowserTab() })
+  ipc.handle('cdp:setPort', (_e, port: number) => { setCdpPort(port); return true })
 }

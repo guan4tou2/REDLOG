@@ -1,7 +1,7 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, openView, openCaptureProof, resizeMainWindow } from './helpers'
+import { MAIN_ENTRY, captureWindow, REPO_ROOT, makeTempHome, openTestProject, openView, openCaptureProof, resizeMainWindow } from './helpers'
 
 // Capture preparation/proof, skipping and recovery through the real app.
 // Reopening setup preserves evidence and terminal sessions; recorded projects
@@ -99,7 +99,7 @@ test('a dependency install failure stays beside the retry and manual command', a
     await install.click()
     await expect(error).toBeVisible()
     await expect(recoveryPage.getByTestId('first-run-later')).toBeVisible()
-    await recoveryPage.screenshot({ path: join(REPO_ROOT, 'test-results', 'capture-install-recovery.png') })
+    await captureWindow(recoveryApp, join(REPO_ROOT, 'test-results', 'capture-install-recovery.png'))
     // A successful installer is followed by an observed PATH check, then the
     // two independent proof cards. Installation itself verifies neither.
     await recoveryApp.evaluate(({ ipcMain }) => {
@@ -116,7 +116,7 @@ test('a dependency install failure stays beside the retry and manual command', a
     await expect(recoveryPage.getByTestId('capture-prepare')).toHaveCount(0)
     await expect(recoveryPage.getByTestId('first-run-commands-status')).toHaveText('○ Not verified')
     await expect(recoveryPage.getByTestId('first-run-http')).toContainText('○ Not verified')
-    await recoveryPage.screenshot({ path: join(REPO_ROOT, 'test-results', 'capture-prepare-to-prove.png') })
+    await captureWindow(recoveryApp, join(REPO_ROOT, 'test-results', 'capture-prepare-to-prove.png'))
   } catch (error) {
     console.error('Capture setup recovery failed:', error)
     throw error

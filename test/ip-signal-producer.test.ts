@@ -273,6 +273,31 @@ describe('§1.3 network.confirmations', () => {
   })
 })
 
+describe('a fixed external address (e2e)', () => {
+  it('answers with it and asks neither DNS nor HTTP', async () => {
+    answer(A, ip('198.51.100.7'))
+    h.resolve4 = async () => ['198.51.100.7']
+    producer = new IPSignalProducer(bus)
+    producer.useFixedExternal('203.0.113.254')
+    producer.configure({ ipMode: 'auto', providers: [A] })
+    producer.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().external).toBe('203.0.113.254')
+    expect(requests).toHaveLength(0)
+    expect(h.dnsQueries).toBe(0)
+  })
+
+  it('still reads nothing in air-gap', async () => {
+    producer = new IPSignalProducer(bus)
+    producer.useFixedExternal('203.0.113.254')
+    producer.configure({ offline: true })
+    producer.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().external).toBeNull()
+    expect(state().stale).toBe(true)
+  })
+})
+
 describe('§1.4 network.ipMode and network.providers', () => {
   it('dns: asks the resolvers and never makes an HTTP request', async () => {
     h.resolve4 = async () => ['203.0.113.9']
