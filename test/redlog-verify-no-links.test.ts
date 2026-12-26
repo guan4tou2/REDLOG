@@ -35,7 +35,6 @@ with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
 sys.__stdout__.write(json.dumps({"code": code, "out": out.getvalue(), "touched": touched}))
 `
 
-const POSIX = process.platform !== 'win32'
 let root = ''
 let bundle = ''
 let outside = ''
@@ -55,9 +54,11 @@ function run(): { code: number; out: string; touched: string[] } {
 /** Calls that named a path outside the bundle folder: under the outside
  *  folder the links point to, or under /net. */
 const escaped = (touched: string[]): string[] =>
-  touched.filter((p) => p.startsWith(outside) || p.startsWith('/net'))
+  touched.filter((p) => p.startsWith(outside) || p.replace(/\\/g, '/').includes('/net/'))
 
-describe.runIf(python && POSIX)('redlog-verify.py does not follow links inside the bundle', () => {
+// Runs on Windows too: CI's Windows runners can create symbolic links
+// (test/api-route-guards.test.ts does the same, ungated).
+describe.runIf(python)('redlog-verify.py does not follow links inside the bundle', () => {
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-verify-links-')))
     bundle = path.join(root, 'bundle')
