@@ -211,8 +211,8 @@ const SITES: Record<string, SiteEntry> = {
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
   },
   'src/core/db/event-queries.ts': {
-    notEvents: 14,
-    why: 'Event ids, target ids, flow ids, query terms, cursors, tool-call keys and tool-call ids (#15) serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
+    notEvents: 15,
+    why: 'Event ids, target ids, flow ids, query terms, cursors, tool-call keys, tool-call ids (#15) and the agent types of a UI v2 source chip serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
   },
   'src/core/db/event-write.ts': {
     internal: 9,

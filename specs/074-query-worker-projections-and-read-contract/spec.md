@@ -5,6 +5,8 @@
 **Status**: Draft
 **Input**: [根因審查與落地計畫](../../docs/records/2026-11-12/ROOT-CAUSE-REVIEW.md) 階段 3「每個專案一個查詢工作執行緒；衍生資料增量化」與階段 6「介面的讀取模型、變更通知、計數定義、篩選歸屬、導覽狀態」；根因報告 [02 主行程回應性](../../docs/records/2026-11-12/root-cause/02-main-thread.md)、[03 介面狀態與資料流](../../docs/records/2026-11-12/root-cause/03-renderer-state.md)、[10 擷取種類與呈現](../../docs/records/2026-11-12/root-cause/10-capture-kinds-and-presentation.md) §A.4、§D、§E、§F；同類系統研究 [PRIOR-ART-D](../../docs/research/PRIOR-ART-D-desktop-architecture-and-verification.md) 與 [整合](../../docs/research/PRIOR-ART-SUMMARY.md) 的階段 3／6 兩表；2026-11-12 擁有者決定（根因審查 §4）。
 
+> **待修訂（2026-12-26）**：[UI-V2-REDESIGN-SPEC](../../docs/records/2026-12-25/UI-V2-REDESIGN-SPEC.md) §9.1（擁有者核准，晚於本規格）規定 `Feed`、`Targets`、`Timeline` 與匯出的「目前篩選結果」共用同一份篩選狀態，切換視圖不清除條件。這與本規格 O3、FR-085–FR-089 的「篩選各頁持有」相反。本規格離開 Draft 前，須依 §9.1 修訂篩選歸屬。
+
 > 本檔只寫可觀察的行為與對外契約。設計理由、被否決的做法、模組介面、資料形狀、遷移順序與驗證方式在 [plan.md](plan.md)。讀取契約本文（給畫面實作者讀的那份）會成為 `docs/domain/SPEC-read-contract.md`（tasks T090）；本規格與它衝突時，以本規格為準，直到該文件建立。
 
 ## 決策與範圍

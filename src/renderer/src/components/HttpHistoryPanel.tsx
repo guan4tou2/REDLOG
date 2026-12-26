@@ -16,7 +16,8 @@ import { useKeepScroll } from '../lib/useKeepScroll'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
 import { HttpDetail } from './HttpDetail'
 import { useContributeExport } from '../lib/exportScope'
-import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
+import { toEventFilter, useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
+import { sourceHoldsAgentType } from '../../../core/event-source'
 import { UnappliedFilterNotice, EmptyByConstructionNotice } from './FilterNotice'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
@@ -230,10 +231,13 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // A type chip this view cannot serve empties it rather than answering with
   // the wrong source type. UnappliedFilterNotice says so on screen; without it
   // the empty list read as "no HTTP traffic was recorded".
+  // UI v2 §9.1: the source chip applies here too. Browser holds the proxy's
+  // flows; every other chip holds none, and the notice below says why.
+  const sourceEmptiesHttp = !!sharedFilter.source && !sourceHoldsAgentType(sharedFilter.source, HTTP_FLOW_AGENT_TYPE)
   const httpQuery = { ...(methodFilter ? { method: methodFilter } : {}), ...(statusFilter ? { statusPrefix: statusFilter } : {}), ...(hostFilter ? { host: hostFilter } : {}), text: filterTextDebounced }
   const flowRead = useLivePagedQuery<HttpFlow>({
-    key: JSON.stringify([sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, httpQuery, scopePolicyKey]),
-    enabled: !sharedFilter.agentType || sharedFilter.agentType === HTTP_FLOW_AGENT_TYPE,
+    key: JSON.stringify([sharedFilter.agentType, sharedFilter.source, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, httpQuery, scopePolicyKey]),
+    enabled: (!sharedFilter.agentType || sharedFilter.agentType === HTTP_FLOW_AGENT_TYPE) && !sourceEmptiesHttp,
     fetch: async (cursor) => {
       const page = await window.redlog.events.queryHttpFlowPage({
         ...toEventFilter(sharedFilter),
@@ -365,7 +369,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // 033 FR-012). "No HTTP traffic captured yet" beside it would claim what
   // this view cannot know under that condition, so it is not shown.
   const emptyExplained = (!!sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE)
-    || sharedFilter.tier === 'chained'
+    || sourceEmptiesHttp || sharedFilter.tier === 'chained'
   // Every filter here is applied in the query, so a filter that matches
   // nothing returns zero flows too. Which line is true depends on whether
   // anything is narrowing the list, not on how many flows came back.
@@ -499,6 +503,12 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
       {sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE && (
         <UnappliedFilterNotice
           title={t('filter.unappliedTitle', { condition: `${t('filter.type')}: ${sharedFilter.agentType}` })}
+          reason={t('filter.unappliedHttpType')}
+        />
+      )}
+      {sourceEmptiesHttp && sharedFilter.source && (
+        <UnappliedFilterNotice
+          title={t('filter.unappliedTitle', { condition: `${t('activity.sourceLabel')}: ${t(SOURCE_LABEL[sharedFilter.source])}` })}
           reason={t('filter.unappliedHttpType')}
         />
       )}
