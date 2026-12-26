@@ -1,9 +1,10 @@
-// #315 gap 3: the gate's own behaviour, on a fake ipcMain.
+// #315 gap 3: the gate's own behaviour, and its runtime audit, on a fake ipcMain.
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ ipcMain: {} }))
 
-import { createGatedIpc, VIEW_READ_ONLY, type IpcMode } from '../src/main/ipc/gate'
+import { EventEmitter } from 'node:events'
+import { createGatedIpc, GATE_BREACHED, VIEW_READ_ONLY, type IpcMode } from '../src/main/ipc/gate'
 import { IPC_VIEW_POLICY } from '../src/main/ipc/view-policy'
 
 type Fn = (...args: unknown[]) => unknown
@@ -156,5 +157,139 @@ describe('the IPC gate', () => {
 
   it('the table is frozen, so no code can reclassify a channel at run time', () => {
     expect(Object.isFrozen(IPC_VIEW_POLICY)).toBe(true)
+  })
+})
+
+// The runtime audit: what Electron's own shapes look like, faked with an
+// EventEmitter plus the private `_invokeHandlers` map Electron keeps.
+
+class FakeIpcMain extends EventEmitter {
+  _invokeHandlers = new Map<string, Fn>()
+  constructor() { super(); this.on('error', () => {}) } // as Electron's IpcMainImpl does
+  handle(c: string, f: Fn) { this._invokeHandlers.set(c, f) }
+  handleOnce(c: string, f: Fn) { this._invokeHandlers.set(c, f) }
+  removeHandler(c: string) { this._invokeHandlers.delete(c) }
+}
+
+function fakeContents(id = 1) {
+  const wc = new EventEmitter() as EventEmitter & Record<string, unknown>
+  const frame = { ipc: new FakeIpcMain(), url: 'app://x' }
+  Object.assign(wc, { id, ipc: new FakeIpcMain(), mainFrame: { framesInSubtree: [frame] }, isDestroyed: () => false })
+  return { wc: wc as never, frame, raw: wc }
+}
+
+function audited(mode: IpcMode = 'live', testOverrides = false) {
+  const real = new FakeIpcMain()
+  let current = mode
+  const breaches: string[][] = []
+  const ipc = createGatedIpc(real as never, { mode: () => current, log: () => {}, onBreach: (p) => { breaches.push(p) }, testOverrides })
+  ipc.handle(ALLOW_INVOKE, () => 'rows')
+  ipc.handle(DENY_INVOKE, () => 'saved')
+  ipc.on(ALLOW_MESSAGE, () => {})
+  ipc.once(DENY_MESSAGE, () => {})
+  return { real, ipc, breaches, setMode: (m: IpcMode) => { current = m } }
+}
+
+describe('the gate audit (runtime check for IPC registered around the gate)', () => {
+  it('finds nothing when every registration went through the gate, Electron\'s own error listener and shared-texture handler included', () => {
+    const a = audited()
+    a.real._invokeHandlers.set('IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN', () => {})
+    const { wc } = fakeContents()
+    expect(a.ipc.audit([wc])).toEqual([])
+    expect(a.ipc.canEnterView([wc])).toEqual({ ok: true })
+    expect(a.breaches).toEqual([])
+  })
+
+  it('a listener added straight to ipcMain is a breach, and view mode is refused from then on', () => {
+    const a = audited()
+    a.real.on(ALLOW_MESSAGE, () => {}) // e.g. an electron[name] the ratchet could not see
+    const problems = a.ipc.audit()
+    expect(problems.join('\n')).toMatch(/not registered through the gate/)
+    expect(a.breaches).toHaveLength(1)
+    expect(a.ipc.canEnterView()).toMatchObject({ ok: false })
+    // Live keeps running; a view gets nothing, allow channels included.
+    expect(a.real._invokeHandlers.get(ALLOW_INVOKE)!({})).toBe('rows')
+    a.setMode('view')
+    expect(a.real._invokeHandlers.get(ALLOW_INVOKE)!({})).toBe(GATE_BREACHED)
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe(GATE_BREACHED)
+  })
+
+  it('a listener on a channel nobody registered, a second error listener, and a foreign handler are each a breach', () => {
+    for (const poke of [
+      (r: FakeIpcMain) => { r.on('evil:channel', () => {}) },
+      (r: FakeIpcMain) => { r.on('error', () => {}) },
+      (r: FakeIpcMain) => { r._invokeHandlers.set('evil:invoke', () => 1) },
+      (r: FakeIpcMain) => { r._invokeHandlers.set(ALLOW_INVOKE, () => 'replaced') }
+    ]) {
+      const a = audited()
+      poke(a.real)
+      expect(a.ipc.audit().length, poke.toString()).toBeGreaterThan(0)
+    }
+  })
+
+  it('a once wrapper that fired and was removed by Electron leaves the counts equal', () => {
+    const a = audited()
+    a.real.emit(DENY_MESSAGE, {}) // fires the once wrapper; EventEmitter drops it
+    expect(a.ipc.audit()).toEqual([])
+  })
+
+  it('webContents ipc-message listeners and per-contents or per-frame ipc registrations are breaches', () => {
+    const pokes: Array<(c: ReturnType<typeof fakeContents>) => void> = [
+      (c) => { c.raw.on('ipc-message', () => {}) },
+      (c) => { c.raw.on('ipc-message-sync', () => {}) },
+      (c) => { (c.raw.ipc as FakeIpcMain).on('a:b', () => {}) },
+      (c) => { (c.raw.ipc as FakeIpcMain).handle('a:b', () => 1) },
+      (c) => { c.frame.ipc.on('a:b', () => {}) },
+      (c) => { c.frame.ipc.handle('a:b', () => 1) }
+    ]
+    for (const poke of pokes) {
+      const a = audited()
+      const c = fakeContents()
+      poke(c)
+      expect(a.ipc.audit([c.wc]).length, poke.toString()).toBeGreaterThan(0)
+    }
+  })
+
+  it('watchContents audits now and again on each page and frame load', () => {
+    const a = audited()
+    const c = fakeContents()
+    a.ipc.watchContents(c.wc)
+    expect(a.breaches).toHaveLength(0)
+    c.frame.ipc.on('late:listener', () => {})
+    c.raw.emit('did-frame-finish-load')
+    expect(a.breaches).toHaveLength(1)
+    expect(a.breaches[0].join(' ')).toMatch(/per-frame ipc registration \(late:listener\)/)
+  })
+
+  it('a destroyed webContents is skipped', () => {
+    const a = audited()
+    const c = fakeContents()
+    c.raw.on('ipc-message', () => {})
+    c.raw.isDestroyed = () => true
+    expect(a.ipc.audit([c.wc])).toEqual([])
+  })
+
+  it('an e2e fixture through overrideForTest replaces the handler and passes the audit; it keeps the channel\'s policy', () => {
+    const a = audited('live', true)
+    a.ipc.overrideForTest(DENY_INVOKE, () => 'fixture')
+    expect(a.ipc.audit()).toEqual([])
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe('fixture')
+    a.setMode('view')
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toEqual(VIEW_READ_ONLY)
+    expect(() => a.ipc.overrideForTest('not:classified', () => 1)).toThrow(/IPC_VIEW_POLICY/)
+  })
+
+  it('overrideForTest throws outside an e2e launch', () => {
+    const a = audited('live', false)
+    expect(() => a.ipc.overrideForTest(DENY_INVOKE, () => 'fixture')).toThrow(/e2e launch only/)
+    expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe('saved')
+  })
+
+  it('a raw removeHandler + handle on ipcMain is still a breach, with test overrides on', () => {
+    const a = audited('live', true)
+    a.real.removeHandler(ALLOW_INVOKE)
+    a.real.handle(ALLOW_INVOKE, () => 'fixture') // what the e2e specs did before
+    expect(a.ipc.audit().join('\n')).toMatch(new RegExp(`the handler for "${ALLOW_INVOKE}" was not registered through the gate`))
+    expect(a.breaches).toHaveLength(1)
   })
 })

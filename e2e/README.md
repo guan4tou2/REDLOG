@@ -48,8 +48,10 @@ in quiet mode; give such a spec `show: '1'` rather than loosening it.
 Specs shown for that reason (drag, real OS focus for a keyboard shortcut, or
 Playwright's stability check): `app-shell`, `capture-settings-interaction`
 (the settings journey), `timeline-track`, `ui-closeout`. Each launch says why beside its `show: '1'`.
-`timeline-density`'s drag passed on CI with a hidden window, so it stays on
-the shared app below.
+`timeline-density`'s drag test stays on the shared app below. It passed with
+a hidden window on Linux (CI run 51894019574, before Linux was exempted);
+under quiet mode on macOS or Windows it is unverified, since no e2e has run
+there.
 
 ## One app per worker
 
@@ -63,7 +65,7 @@ of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
 IPC fault injection, patched main-process objects, global settings under
 `~/.redlog`, the managed HTTP proxy.
 
-Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`.
+Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`, `activity-around`, `mask-words`, `reader-scope-then`, `scope-version-signed`, `source-session-picker`, `export-delivery-counts`, `session-markdown-export`, `tcp-lifecycle`.
 `caption-controls` keeps its own launch: on the shared app its title bar
 kept a button under the OS window buttons that a fresh window lays out clear
 of (CI run of #380 at 0beef8bd). That is a product bug, filed as #387; the

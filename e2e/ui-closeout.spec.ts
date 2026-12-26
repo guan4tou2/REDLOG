@@ -1,5 +1,5 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { launchWithTempHome, openSettingsPage, openView, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openSettingsPage, openView, resizeMainWindow, type IpcOverride } from './helpers'
 
 // #298, on the real app. The unit tests hold each state with a mocked bridge;
 // what they cannot show is that a rejection made in the MAIN process survives
@@ -29,15 +29,13 @@ test.describe.serial('read failures and a small window (#298)', () => {
   test.afterAll(async () => { if (app) await app.close() })
 
   async function failChannel(channel: string, message: string): Promise<void> {
-    await app.evaluate(({ ipcMain }, a) => {
-      ipcMain.removeHandler(a.channel)
-      ipcMain.handle(a.channel, () => { throw new Error(a.message) })
+    await app.evaluate((_electron, a) => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc(a.channel, () => { throw new Error(a.message) })
     }, { channel, message })
   }
   async function answerChannel(channel: string, value: unknown): Promise<void> {
-    await app.evaluate(({ ipcMain }, a) => {
-      ipcMain.removeHandler(a.channel)
-      ipcMain.handle(a.channel, () => a.value)
+    await app.evaluate((_electron, a) => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc(a.channel, () => a.value)
     }, { channel, value })
   }
 

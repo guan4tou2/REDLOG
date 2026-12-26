@@ -1,7 +1,7 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MAIN_ENTRY, captureWindow, REPO_ROOT, makeTempHome, openTestProject, openView, openCaptureProof, resizeMainWindow } from './helpers'
+import { MAIN_ENTRY, captureWindow, REPO_ROOT, makeTempHome, openTestProject, openView, openCaptureProof, resizeMainWindow, type IpcOverride } from './helpers'
 
 // Capture preparation/proof, skipping and recovery through the real app.
 // Reopening setup preserves evidence and terminal sessions; recorded projects
@@ -76,9 +76,8 @@ test('a dependency install failure stays beside the retry and manual command', a
   try {
     // Controlled IPC outcomes exercise the real renderer workflow; this is
     // not a claim that a clean host downloaded or installed a dependency.
-    await recoveryApp.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('runtime:preflight')
-      ipcMain.handle('runtime:preflight', () => ({
+    await recoveryApp.evaluate(() => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:preflight', () => ({
         platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' },
         checks: [
           { id: 'python3', found: true, neededFor: [] },
@@ -87,8 +86,7 @@ test('a dependency install failure stays beside the retry and manual command', a
           { id: 'mitmdump', found: false, neededFor: ['mitmproxy'], remediation: 'uv tool install mitmproxy' }
         ]
       }))
-      ipcMain.removeHandler('runtime:install')
-      ipcMain.handle('runtime:install', () => ({ success: false, message: 'Network unavailable: isolated test failure' }))
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:install', () => ({ success: false, message: 'Network unavailable: isolated test failure' }))
     })
     const recoveryPage = await recoveryApp.firstWindow()
     await recoveryPage.waitForLoadState('domcontentloaded')
@@ -112,12 +110,10 @@ test('a dependency install failure stays beside the retry and manual command', a
     await captureWindow(recoveryApp, join(REPO_ROOT, 'test-results', 'capture-install-recovery.png'))
     // A successful installer is followed by an observed PATH check, then the
     // two independent proof cards. Installation itself verifies neither.
-    await recoveryApp.evaluate(({ ipcMain }) => {
+    await recoveryApp.evaluate(() => {
       let installed = false
-      ipcMain.removeHandler('runtime:install')
-      ipcMain.handle('runtime:install', () => { installed = true; return { success: true, message: 'isolated success' } })
-      ipcMain.removeHandler('runtime:preflight')
-      ipcMain.handle('runtime:preflight', () => ({ platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' }, checks: [
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:install', () => { installed = true; return { success: true, message: 'isolated success' } })
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:preflight', () => ({ platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' }, checks: [
         { id: 'python3', found: true, neededFor: [] }, { id: 'curl', found: true, neededFor: [] },
         { id: 'zsh', found: true, neededFor: [] }, { id: 'mitmdump', found: installed, neededFor: ['mitmproxy'] }
       ] }))
