@@ -30,6 +30,8 @@ export interface BrowserIpcDeps {
   startManagedHttpCapture: () => Promise<ManagedProxyStatus>
   stopManagedHttpCapture: () => ManagedProxyStatus
   managedProxyEndpoint: (config: RedLogConfig) => CaptureEndpoint
+  /** The e2e harness (TestHooks.e2e): its fake HOME has no login keychain (#275). */
+  e2e?: boolean
 }
 
 // #179: moved out of src/main/index.ts unchanged: the managed HTTP proxy's
@@ -108,7 +110,7 @@ export function registerBrowserIpc(ipcMain: IpcMain, ctx: Pick<IpcContext, 'getM
     // The proxy start can outlast the project that asked: a browser launched
     // now would carry this project's profile into the next one.
     if (!deps.isCurrent(open)) return { ok: false, error: 'The project changed while the browser was starting' }
-    const result = launchBrowser(browserCfg, projectDir, { trustSpki })
+    const result = launchBrowser(browserCfg, projectDir, { trustSpki, e2e: deps.e2e === true })
     if (!result.ok) return result
 
     // #109: started is not readable. The browser's first answer on the pipe

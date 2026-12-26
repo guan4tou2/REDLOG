@@ -6,6 +6,7 @@ import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
+import { presentWindow, windowPolicy } from './e2e-window-policy'
 import { visibleWindowBounds } from './window-bounds'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
 import { createTray, refreshTrayMenu, setTrayRecording } from './tray'
@@ -156,6 +157,15 @@ import { SMOKE_BUILD, resolveTestHooks } from './test-hooks'
 
 // Resolved once, here; nothing else reads REDLOG_E2E* (test/test-hooks-scan.test.ts).
 const testHooks = resolveTestHooks(process.env, app.isPackaged, SMOKE_BUILD)
+
+// #275: the e2e harness runs RedLog under a fake HOME with no login keychain.
+// Electron's own cookie store asks the keychain like Chrome's does, which puts
+// macOS's "keychain not found" dialog on the screen of whoever runs the suite.
+// The capture browser gets the same switch in browser-launcher.ts.
+if (testHooks.e2e && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain')
+// #275: under the harness no window is shown, none takes focus and macOS has
+// no Dock icon, unless the launch asks to see them (e2e-window-policy.ts).
+const windowMode = windowPolicy(testHooks, process.platform)
 
 // macOS routes ⌘C/⌘V/⌘Q through the application menu, so the default menu has
 // to stay there. Windows and Linux don't — and RedLog draws its own title bar
@@ -466,8 +476,7 @@ function triggerBookmark(): void {
   const hold = fromElsewhere ? screenshotAgent.holdFrame().catch(() => null) : Promise.resolve(null)
   void hold.then((heldFrame) => {
     send(mainWindow, 'shortcut:marker', heldFrame ? { heldFrame } : {})
-    mainWindow?.show()
-    mainWindow?.focus()
+    presentWindow(mainWindow, windowMode, { focus: true })
   })
 }
 
@@ -570,7 +579,7 @@ screenshotAgent.setWindowHider(async () => {
   await new Promise((r) => setTimeout(r, 250))
   return () => {
     for (const w of shown) if (!w.isDestroyed()) w.showInactive()
-    if (focused && !focused.isDestroyed()) focused.focus()
+    if (focused && !focused.isDestroyed() && !windowMode.quiet) focused.focus()
   }
 })
 const lootDetector = new LootDetector()
@@ -712,7 +721,7 @@ let linkTimer: ReturnType<typeof setInterval> | null = null
 let keepDockIcon = true
 function applyDock(): void {
   if (process.platform !== 'darwin') return
-  if (keepDockIcon) app.dock?.show()
+  if (keepDockIcon && !windowMode.hideDock) app.dock?.show()
   else app.dock?.hide()
 }
 function startLinkMonitor(): void {
@@ -1312,7 +1321,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   // the HUD (stopProject), so this is what brings it back.
   const showHud = hud.autoShow && !testHooks.hideHud
   if (!overlayWindow) {
-    overlayWindow = createOverlayWindow(loadOverlayPosition(), { show: showHud })
+    overlayWindow = createOverlayWindow(loadOverlayPosition(), { show: showHud, policy: windowMode })
     bindOverlayReleaseShortcut(overlayWindow.webContents)
     // Every way the HUD is shown or hidden (tray, HUD button, project close)
     // ends in one of these, and the release chord follows its visibility.
@@ -1333,7 +1342,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       overlayWindow.on('show', applyDock)
       setTimeout(applyDock, 250)
     }
-  } else if (showHud && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
+  } else if (showHud && !windowMode.hidden && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
     overlayWindow.showInactive()
     send(mainWindow, 'overlay:visibilityChanged', true)
   }
@@ -1480,11 +1489,7 @@ const toolDetector = createToolDetector({
   log: (line) => debugLog('tools', 'scan', line)
 })
 app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-  }
+  presentWindow(mainWindow, windowMode, { focus: true })
 })
 
 // v0.6.97 B: `redlog-screenshot://` privileged scheme — MUST be registered
@@ -1543,7 +1548,11 @@ app.whenReady().then(() => {
   // Guarantee a Dock presence on macOS. A CLI-launched dev build (electron-vite)
   // registers as an accessory (UIElement) and gets no Dock icon; force 'regular'
   // so RedLog always shows in the Dock, matching the packaged app.
-  if (process.platform === 'darwin') app.dock?.show()
+  // #275: not under the e2e harness, which runs Dock-less (windowMode).
+  if (process.platform === 'darwin') {
+    if (windowMode.hideDock) app.dock?.hide()
+    else app.dock?.show()
+  }
 
   // Content-Security-Policy. windows.ts blocks navigation off our own origin;
   // this caps what the loaded document may fetch/execute, so a captured link or
@@ -1582,7 +1591,8 @@ app.whenReady().then(() => {
   // different desktop geometry, and the window opens off the screen: running,
   // in the task bar, drawing nothing. See window-bounds.ts.
   mainWindow = createMainWindow(
-    visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea))
+    visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea)),
+    windowMode
   )
   bindOverlayReleaseShortcut(mainWindow.webContents)
   // Read here, ahead of the renderer, so a focused terminal cannot take it.
@@ -1653,6 +1663,7 @@ app.whenReady().then(() => {
   }
   registerOverlayIpc(ipcMain, ipcCtx, {
     prefsDir: path.join(homedir(), '.redlog'),
+    quiet: windowMode.quiet,
     onPrefsApplied: (p) => {
       keepDockIcon = p.showInDock
       applyDock()
@@ -1747,7 +1758,8 @@ app.whenReady().then(() => {
     httpCaptureStatus,
     startManagedHttpCapture,
     stopManagedHttpCapture: () => stopManagedHttpCapture(),
-    managedProxyEndpoint
+    managedProxyEndpoint,
+    e2e: testHooks.e2e
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
@@ -1832,7 +1844,7 @@ app.whenReady().then(() => {
   restoreUnfinishedUpdate()
 
   app.on('activate', () => {
-    mainWindow?.show()
+    presentWindow(mainWindow, windowMode)
   })
 })
 

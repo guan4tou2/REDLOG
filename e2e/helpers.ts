@@ -61,8 +61,11 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
  * test never touches the operator's real `~/.redlog/`. Also asserts the build
  * artifact exists so the failure message is actionable.
  */
-export async function launchWithTempHome(executablePath?: string, { showHud = false, home, onLaunch }: {
+export async function launchWithTempHome(executablePath?: string, { showHud = false, show, home, onLaunch }: {
   showHud?: boolean
+  /** REDLOG_E2E_SHOW for this launch: '1' shows and focuses windows as for an
+   *  operator, 'inactive' shows them without focus. Default: no window shown. */
+  show?: '1' | 'inactive'
   home?: string
   /** Called right after the process exists, before the first window — the place to attach stdout/stderr listeners that must see startup output. */
   onLaunch?: (app: ElectronApplication) => void
@@ -92,7 +95,11 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
       // Enables dev-only IPC endpoints used by E2E specs. The main process
       // refuses those endpoints when this flag is unset.
       REDLOG_E2E: '1',
-      REDLOG_E2E_HIDE_HUD: showHud ? '0' : '1'
+      REDLOG_E2E_HIDE_HUD: showHud ? '0' : '1',
+      // #275: windows stay off the screen under the harness unless asked for.
+      // A spec that shows the HUD is about what is on the screen; `show`
+      // (or REDLOG_E2E_SHOW in the environment) is for one that needs focus.
+      ...(show ? { REDLOG_E2E_SHOW: show } : showHud ? { REDLOG_E2E_SHOW: '1' } : {})
     }
   })
   onLaunch?.(app)

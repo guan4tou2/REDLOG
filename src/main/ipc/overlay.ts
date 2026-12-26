@@ -246,7 +246,12 @@ export function isOverlayPassThrough(): boolean {
 export function registerOverlayIpc(
   ipcMain: IpcMain,
   ctx: IpcContext,
-  opts: { prefsDir?: string; onPrefsApplied?: (p: HudPrefs) => void } = {}
+  opts: {
+    prefsDir?: string
+    onPrefsApplied?: (p: HudPrefs) => void
+    /** #275: show the HUD without activating the app (the e2e harness on macOS). */
+    quiet?: boolean
+  } = {}
 ): void {
   _ctx = ctx
   prefsDir = opts.prefsDir ?? null
@@ -327,6 +332,8 @@ export function registerOverlayIpc(
     const overlayWindow = ctx.getOverlayWindow()
     if (overlayWindow?.isVisible()) {
       overlayWindow.hide()
+    } else if (opts.quiet) {
+      overlayWindow?.showInactive()
     } else {
       overlayWindow?.show()
     }
