@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import path from 'path'
 import fs from 'fs'
 import { ingestEvent } from '../../core/ingest'
-import { noteCaptureError, clearCaptureError, type CapturePrerequisite } from '../../core/capture-health'
+import { noteCaptureError, clearCaptureError, getCaptureError, type CapturePrerequisite, type PeriodicScreenshotStatus } from '../../core/capture-health'
 import { currentScreenRecording } from './capture-prerequisites'
 import { getProjectDir, dbGeneration, dbReadOnly } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
@@ -86,7 +86,7 @@ async function readClipboardImage(): Promise<NativeImage | null> {
 /** `token` and a positive `undoMs` when the paste waits for its Undo window;
  *  `undoMs: 0` and no token when it was saved at once (one image over the
  *  waiting cap on its own). */
-export type PasteResult = { ok: true; token?: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'project-changed' | 'failed' }
+export type PasteResult = { ok: true; token?: string; ref?: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'project-changed' | 'failed' }
 export type DiscardPasteResult = { ok: true } | { ok: false; reason: 'unknown' }
 
 /** C3.4 (UI v2 spec §3.3e): a pasted image waits this long, in main's memory
@@ -99,7 +99,13 @@ const PASTE_PENDING_BYTES = 20 * 1024 * 1024
 
 /** A paste inside its Undo window. `generation` is the database it was made
  *  in (dbGeneration): a switch, a close or a reopen is another one. */
-interface PendingPaste { token: string; frame: Frame; targetId?: string; generation: number; timer: ReturnType<typeof setTimeout> | null }
+interface PendingPaste {
+  token: string
+  /** Names the paste in capture health if its save fails. Not the token: it
+   *  takes nothing back, and the token never leaves main's reply. */
+  ref: string
+  frame: Frame; targetId?: string; generation: number; timer: ReturnType<typeof setTimeout> | null
+}
 
 export class ScreenshotAgent {
   // Held by reference and read when an event is written: the operator can be
@@ -120,9 +126,26 @@ export class ScreenshotAgent {
   private lastPeriodic: { sha256: string; dHash: bigint | undefined } | null = null
   private periodicRunning = false
   private afterPeriodic: ((cap: ScreenshotStoreCap) => void) | null = null
+  /** Why the periodic timer is held while it is switched on: the screen is
+   *  locked, or the machine is asleep. A locked screen would be photographed
+   *  as the lock screen; nobody is at the machine. The machine's state, not
+   *  the project's: a project switch keeps it. */
+  private suspendedFor = new Set<'lock' | 'sleep'>()
+  /** A project is open to take periodic frames in: set when config-apply
+   *  hands over a project's identity, cleared by stop(). Without it a lock
+   *  and unlock at the project picker re-armed the timer with no project
+   *  open (review of #437). */
+  private projectOpen = false
+  /** For capture health: since this project opened. */
+  private periodicSkipped = 0
+  private lastPeriodicAt: number | null = null
+  private periodicError: { at: number; message: string } | null = null
   private storeCap: ScreenshotStoreCap = { retention: undefined }
   /** Pastes inside their Undo window, oldest first. */
   private pending = new Map<string, PendingPaste>()
+  /** Timed paste writes started and not finished. One still writing when the
+   *  project closes is cut by captureNow's generation check: lost, counted. */
+  private pasteWritesInFlight = new Map<string, { counted: boolean }>()
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
@@ -165,7 +188,8 @@ export class ScreenshotAgent {
       } finally { jpeg.fill(0) }
     }
     const token = crypto.randomBytes(16).toString('hex')
-    const paste: PendingPaste = { token, frame, ...(targetId ? { targetId } : {}), generation, timer: null }
+    const ref = crypto.randomBytes(8).toString('hex')
+    const paste: PendingPaste = { token, ref, frame, ...(targetId ? { targetId } : {}), generation, timer: null }
     this.pending.set(token, paste)
     paste.timer = setTimeout(() => { void this.commitPaste(token) }, PASTE_UNDO_MS)
     // Over the cap, the oldest is written now rather than held longer.
@@ -173,7 +197,7 @@ export class ScreenshotAgent {
       if (!this.overPasteCap()) break
       void this.commitPaste(oldest)
     }
-    return { ok: true, token, undoMs: PASTE_UNDO_MS }
+    return { ok: true, token, ref, undoMs: PASTE_UNDO_MS }
   }
 
   /** Undo of a paste in its window. Only a token of a paste made in the
@@ -192,7 +216,10 @@ export class ScreenshotAgent {
    *  cannot be (the project went read-only, or the write fails) is dropped; only
    *  how many is logged. */
   commitPendingPastesSync(): void {
+    // A timed write still in flight is cut when the database closes. Counted
+    // once: a second close before it settles does not count it again.
     let dropped = 0
+    for (const write of this.pasteWritesInFlight.values()) if (!write.counted) { write.counted = true; dropped++ }
     for (const token of [...this.pending.keys()]) {
       const paste = this.takePaste(token)
       if (!paste) continue
@@ -225,11 +252,28 @@ export class ScreenshotAgent {
   private async commitPaste(token: string): Promise<string | null> {
     const paste = this.takePaste(token)
     if (!paste) return null
+    const started = Date.now()
+    let saved: string | null = null
+    this.pasteWritesInFlight.set(paste.ref, { counted: false })
     try {
-      return await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
+      saved = await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
     } finally {
+      this.pasteWritesInFlight.delete(paste.ref)
       paste.frame.jpeg.fill(0)
     }
+    // The operator saw "Image pasted" and may think it is kept. Said through
+    // capture health, marked as a paste, so the renderer can say it in a
+    // toast. Not after a project close: that is the dropped count's.
+    // `ref` names this paste, so only its own page says it; `cause` is a
+    // known cause by name, so the toast never carries OS text or a path.
+    if (!saved && paste.generation === dbGeneration()) {
+      const underlying = getCaptureError('screenshot')
+      const fresh = underlying && underlying.at >= started ? underlying.message : ''
+      const cause = dbReadOnly() ? 'read-only' as const : /ENOSPC|no space left/i.test(fresh) ? 'disk-full' as const : undefined
+      const why = fresh ? `: ${fresh}` : cause === 'read-only' ? ': the project became read-only' : ''
+      noteCaptureError('screenshot', new Error(`A pasted screenshot was not saved${why}`), { kind: 'paste', ref: paste.ref, ...(cause ? { cause } : {}) })
+    }
+    return saved
   }
 
   /** commitPaste's write, synchronous, for the moment before the database
@@ -361,7 +405,7 @@ export class ScreenshotAgent {
     storeCap?: ScreenshotStoreCap
   }): void {
     let rearm = false
-    if (opts.identity && opts.identity !== this.identity) { this.identity = opts.identity; rearm = true }
+    if (opts.identity && (opts.identity !== this.identity || !this.projectOpen)) { this.identity = opts.identity; this.projectOpen = true; rearm = true }
     if (opts.quality) this.quality = opts.quality
     if (opts.storeCap) this.storeCap = opts.storeCap
     if (opts.periodic) {
@@ -380,7 +424,10 @@ export class ScreenshotAgent {
 
   private applyTimer(): void {
     if (this.timer) { clearInterval(this.timer); this.timer = null }
-    if (!this.periodic.enabled || !this.identity?.operatorId) return
+    // A read-only project (archived, or an imported bundle) stores nothing:
+    // no timer to tick in it (UI v2 §10.2). Nor while the screen is locked or
+    // the machine asleep.
+    if (!this.periodic.enabled || !this.projectOpen || !this.identity?.operatorId || dbReadOnly() || this.suspendedFor.size > 0) return
     this.timer = setInterval(() => { void this.capturePeriodic() }, this.periodic.intervalSec * 1000)
     this.timer.unref?.()
   }
@@ -389,13 +436,19 @@ export class ScreenshotAgent {
    *  frame that looks like the last stored one is not stored. One at a time:
    *  a slow grab does not let a second tick start beside it. */
   private async capturePeriodic(): Promise<void> {
-    if (this.periodicRunning || eventBus.paused) return
+    if (this.periodicRunning || eventBus.paused || this.suspendedFor.size > 0) return
     this.periodicRunning = true
+    const skippedBefore = this.periodicSkipped
     try {
       const stored = await this.captureNow('periodic')
       if (stored) {
         try { this.afterPeriodic?.(this.storeCap) } catch (e) { noteCaptureError('screenshot', e) }
       }
+      // A tick that worked clears the periodic error, a frame left out as
+      // unchanged included: a static screen must not stay in `error`. A
+      // failure is recorded by captureNow for the periodic grab only, never
+      // from another capture failing meanwhile.
+      if (stored || this.periodicSkipped > skippedBefore) this.periodicError = null
     } finally {
       this.periodicRunning = false
     }
@@ -410,6 +463,39 @@ export class ScreenshotAgent {
     for (const token of [...this.pending.keys()]) this.takePaste(token)?.frame.jpeg.fill(0)
     if (this.timer) { clearInterval(this.timer); this.timer = null }
     this.lastPeriodic = null
+    this.periodicSkipped = 0; this.lastPeriodicAt = null; this.periodicError = null
+    this.projectOpen = false
+  }
+
+  /** The screen locked (`lock`) or the machine went to sleep (`sleep`):
+   *  the periodic timer stops until every reason has ended. A frame being
+   *  grabbed now is not stored. */
+  suspendPeriodic(why: 'lock' | 'sleep'): void {
+    this.suspendedFor.add(why)
+    if (this.timer) { clearInterval(this.timer); this.timer = null }
+  }
+
+  /** The screen unlocked or the machine woke. */
+  resumePeriodic(why: 'lock' | 'sleep'): void {
+    if (!this.suspendedFor.delete(why) || this.suspendedFor.size > 0) return
+    this.applyTimer()
+  }
+
+  /** Periodic capture as capture health reports it (C3.4). One state, most
+   *  binding first: switched off; cannot run here; held by the machine; held
+   *  by the operator's pause; last tick failed; running. */
+  periodicStatus(): PeriodicScreenshotStatus {
+    const counts = { skippedUnchanged: this.periodicSkipped, ...(this.lastPeriodicAt !== null ? { lastFrameAt: this.lastPeriodicAt } : {}) }
+    if (!this.periodic.enabled) return { state: 'off', ...counts }
+    if (!this.projectOpen || !this.identity?.operatorId) return { state: 'unavailable', reason: 'no-project', ...counts }
+    if (dbReadOnly()) return { state: 'unavailable', reason: 'read-only', ...counts }
+    let access: CapturePrerequisite['state'] = 'unknown'
+    try { access = this.screenAccess().state } catch { /* probe failed: say nothing */ }
+    if (access === 'missing') return { state: 'unavailable', reason: 'no-permission', ...counts }
+    if (this.suspendedFor.size > 0) return { state: 'suspended', reason: this.suspendedFor.has('sleep') ? 'asleep' : 'locked', ...counts }
+    if (eventBus.paused) return { state: 'paused', ...counts }
+    if (this.periodicError) return { state: 'error', lastError: this.periodicError, ...counts }
+    return { state: 'running', ...counts }
   }
 
   /** A new file in this project's screenshots folder. The name carries
@@ -480,13 +566,15 @@ export class ScreenshotAgent {
         }
       }
       if (!frame || dbGeneration() !== opened) return null
+      // The screen locked or the machine slept during the grab: the frame
+      // may be the lock screen.
+      if (periodic && this.suspendedFor.size > 0) return null
       const { jpeg } = frame
       const sha256 = crypto.createHash('sha256').update(jpeg).digest('hex')
       if (periodic) {
         const last = this.lastPeriodic
-        if (last && last.sha256 === sha256) return null
-        if (last && this.periodic.diffThreshold > 0 && last.dHash !== undefined && frame.dHash !== undefined
-          && hammingDistance(last.dHash, frame.dHash) < this.periodic.diffThreshold) return null
+        if ((last && last.sha256 === sha256) || (last && this.periodic.diffThreshold > 0 && last.dHash !== undefined && frame.dHash !== undefined
+          && hammingDistance(last.dHash, frame.dHash) < this.periodic.diffThreshold)) { this.periodicSkipped++; return null }
       }
 
       const { filename, filepath } = this.newScreenshotFile(trigger)
@@ -535,10 +623,14 @@ export class ScreenshotAgent {
         await fs.promises.rm(filepath, { force: true }).catch(() => {})
         // A periodic frame dropped because recording was paused meanwhile is
         // the pause doing its job, not a failure.
-        if (!(periodic && eventBus.paused)) noteCaptureError('screenshot', new Error('The screenshot was captured but its event was not recorded'))
+        if (!(periodic && eventBus.paused)) {
+          const err = new Error('The screenshot was captured but its event was not recorded')
+          noteCaptureError('screenshot', err)
+          if (periodic) this.periodicError = { at: Date.now(), message: err.message }
+        }
         return null
       }
-      if (periodic) this.lastPeriodic = { sha256, dHash: frame.dHash }
+      if (periodic) { this.lastPeriodic = { sha256, dHash: frame.dHash }; this.lastPeriodicAt = Date.now(); this.periodicError = null }
       clearCaptureError('screenshot')
       return filepath
     } catch (e) {
@@ -548,7 +640,28 @@ export class ScreenshotAgent {
       // source `error`; it is not a `noteDbError`, which means evidence cannot
       // be written at all and takes the whole verdict dark.
       noteCaptureError('screenshot', e)
+      if (periodic) this.periodicError = { at: Date.now(), message: e instanceof Error ? e.message : String(e) }
       return null
     }
   }
+}
+
+/** The part of Electron's powerMonitor periodic capture listens to. */
+export interface PowerEvents {
+  on(event: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume', listener: () => void): unknown
+  getSystemIdleState(idleThreshold: number): 'active' | 'idle' | 'locked' | 'unknown'
+}
+
+/** Periodic screenshots stop while the screen is locked or the machine
+ *  sleeps (C3.4). A launch while locked starts held: the lock is read once
+ *  here, on macOS and Windows, where Electron reports it. Lock events are
+ *  macOS and Windows only; on Linux only sleep stops them. */
+export function watchPowerState(agent: Pick<ScreenshotAgent, 'suspendPeriodic' | 'resumePeriodic'>, power: PowerEvents, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'darwin' || platform === 'win32') {
+    try { if (power.getSystemIdleState(60) === 'locked') agent.suspendPeriodic('lock') } catch { /* unknown: hold nothing */ }
+  }
+  power.on('lock-screen', () => { agent.suspendPeriodic('lock') })
+  power.on('unlock-screen', () => { agent.resumePeriodic('lock') })
+  power.on('suspend', () => { agent.suspendPeriodic('sleep') })
+  power.on('resume', () => { agent.resumePeriodic('sleep') })
 }

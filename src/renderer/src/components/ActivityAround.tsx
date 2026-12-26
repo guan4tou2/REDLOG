@@ -66,11 +66,13 @@ function AroundList({ item, projectId, scope, id }: {
 /** What else the project recorded around one operation, from every source:
  *  the nearest few events either side of its anchor, within the same window
  *  the Timeline opens. Read only when asked for. */
-export function ActivityAround({ item, projectId, scope = {} }: {
+export function ActivityAround({ item, projectId, scope = {}, defaultOpen = false }: {
   item: ActivitySummary; projectId: string; scope?: Pick<EventQueryOptions, 'inScopeOnly' | 'hidePersonal'>
+  /** Open from the start: the row menu's "events around this one". */
+  defaultOpen?: boolean
 }): JSX.Element {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const id = useId()
   return <div className="space-y-2">
     <Button size="compact" level="quiet" data-testid="activity-around-toggle" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>{t('filter.around')}</Button>

@@ -26,8 +26,11 @@ import { ActivityRowCells, KindIcon, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
-import { usePinBasket } from '../lib/pinBasket'
-import { useShell } from '../lib/shellStore'
+import { getPinBasket, setPins, usePinBasket } from '../lib/pinBasket'
+import { isProjectReadOnly, useShell } from '../lib/shellStore'
+import { activityCommand, activityMarkdown, activityRequestCopy } from '../lib/activityCopy'
+import { writeClipboard } from '../lib/clipboard'
+import { toast } from './Toast'
 
 const PAGE_SIZE = 50
 
@@ -119,6 +122,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     }
   })
   const [expanded, setExpanded] = useState<string | null>(null)
+  // The row whose neighbours the menu's "events around this one" opened.
+  const [aroundOpen, setAroundOpen] = useState<string | null>(null)
   // System-event folds the operator opened, by the first row's id.
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => new Set())
   // The operation being read in the Reader, by id so a refresh does not move it.
@@ -276,13 +281,23 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     recordDeliveryChange(() => endAt === undefined
       ? window.redlog.delivery.changeActivitySelection(request.projectId, ids, action)
       : window.redlog.delivery.changeActivitySelection(request.projectId, ids, action, endAt))
-  const showDeliveryMenu = async (e: MouseEvent<HTMLButtonElement>, at: number): Promise<void> => {
-    if (!window.redlog.delivery || !window.redlog.ui || !stops[at]?.item) return
+  // UI v2 §3: the row's context menu. The copies and "events around this
+  // one" act on the row right-clicked; Pin and the delivery group act on the
+  // selection when the row is in it. The delivery group keeps every choice the
+  // old menu had (P1-3), under one "Do not deliver" entry.
+  const showRowMenu = async (e: MouseEvent<HTMLButtonElement>, at: number): Promise<void> => {
+    const item = stops[at]?.item
+    if (!window.redlog.ui || !item) return
     e.preventDefault()
     const ids = selectionAt(at)
-    const status = await window.redlog.delivery.activitySelection(request.projectId, ids).catch(() => null)
-    if (!status || !alive.current) return
-    const selected = await window.redlog.ui.contextMenu([
+    const single = ids.length === 1
+    const status = window.redlog.delivery ? await window.redlog.delivery.activitySelection(request.projectId, ids).catch(() => null) : null
+    if (!alive.current) return
+    const basket = getPinBasket()
+    const allPinned = ids.every(id => basket.set.has(id))
+    const command = single ? activityCommand(item) : null
+    const http = single && item.kind === 'http'
+    const delivery = status ? [
       { id: 'toggle', label: t(status.ruleLocked ? 'timeline.doNotExportRuleLocked' : status.excluded ? 'activity.delivery.clear' : 'activity.delivery.exclude'), enabled: !status.ruleLocked },
       ...(status.command ? [{ id: 'command', label: t('activity.delivery.command') }] : []),
       ...(status.aiSession ? [{ id: 'aiSession', label: t('activity.delivery.aiSession') }] : []),
@@ -293,8 +308,25 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         { id: 'project', label: t('activity.delivery.projectPath') },
         { id: 'machine', label: t('activity.delivery.machinePath') }
       ] : [])
+    ] : []
+    const selected = await window.redlog.ui.contextMenu([
+      ...(single ? [{ id: 'markdown', label: t('snippet.copy') }] : []),
+      ...(command ? [{ id: 'copyCommand', label: t('activity.menu.copyCommand') }] : []),
+      ...(http ? [{ id: 'req', label: t('http.copyRaw.label') }, { id: 'curl', label: t('http.copyCurl.label') }] : []),
+      ...(single ? [{ id: 'around', label: t('filter.around') }] : []),
+      { type: 'separator' as const },
+      { id: 'pin', label: t(allPinned ? 'pins.unpin' : 'pins.pin'), enabled: !basket.readOnly && !isProjectReadOnly() },
+      { type: 'separator' as const },
+      ...(delivery.length ? [{ label: t('activity.menu.delivery'), submenu: delivery }] : [])
     ]).catch(() => null)
-    if (!alive.current) return
+    if (!alive.current || !selected) return
+    if (selected === 'markdown' || selected === 'copyCommand' || selected === 'req' || selected === 'curl') {
+      await copyFromRow(item, selected)
+      return
+    }
+    if (selected === 'around') { listNav.setIndex(at); setExpanded(item.id); setAroundOpen(item.id); return }
+    if (selected === 'pin') { await setPins(ids, !allPinned); return }
+    if (!status) return
     if (selected === 'toggle') await changeDelivery(ids, status.excluded ? 'clear' : 'withhold')
     if (selected === 'command' || selected === 'aiSession' || selected === 'project' || selected === 'machine') await changeDelivery(ids, selected)
     if (selected === 'terminalRange' && status.terminalRange) {
@@ -306,6 +338,21 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       // A project change refuses like any other failed write.
       await recordDeliveryChange(async () => await window.redlog.events.excludeActivityMatches({ ...request, snapshot: page.snapshot }, page.matchKey) === true)
     }
+  }
+  const copyFromRow = async (item: ActivitySummary, what: 'markdown' | 'copyCommand' | 'req' | 'curl'): Promise<void> => {
+    let text: string | null = null
+    if (what === 'markdown') text = await activityMarkdown(item, t).catch(() => null)
+    else if (what === 'copyCommand') text = activityCommand(item)
+    else {
+      const result = await activityRequestCopy(item, request.projectId, what === 'req' ? 'raw' : 'curl').catch(() => ({ error: 'readFailed' as const }))
+      if ('error' in result) {
+        toast(t(what === 'req' ? 'http.copyRaw.failed' : 'http.copyCurl.failed'), { type: 'error', why: t(`http.copyCurl.${result.error}`) })
+        return
+      }
+      text = result.text
+    }
+    const ok = text !== null && await writeClipboard(text)
+    toast(t(ok ? 'common.copied' : 'common.copyFailed'), ok ? 'success' : 'error')
   }
   // Back from the Reader: the list shows again, is put back where it was
   // scrolled, and the row last read is the selected one and holds the focus.
@@ -451,7 +498,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           <button type="button" data-testid="activity-row" data-activity-id={item.id} {...(index >= 0 ? listNav.itemProps(index) : {})}
             aria-selected={index === listNav.index || inRange(index)} aria-keyshortcuts={ACTIVITY_DELIVERY_SHORTCUT}
             aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
-            onContextMenu={e => void showDeliveryMenu(e, index)}
+            onContextMenu={e => void showRowMenu(e, index)}
             onClick={e => {
               if (e.shiftKey && stops[listNav.index]?.item) {
                 setSelectionStart(selectionStart ?? stops[listNav.index].id)
@@ -459,6 +506,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
                 return
               }
               setSelectionStart(null)
+              setAroundOpen(null)
               if (index >= 0) listNav.setIndex(index)
               setExpanded(expanded === item.id ? null : item.id)
             }}>
@@ -476,7 +524,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
                   query the row has no count, so the source count is said here. */}
               {!filtering && <p data-testid="activity-summary-meta" className="text-xs text-redlog-text-faint">{t('activity.summary.sources', { count: item.sourceCount })}</p>}
             </div>
-            <ActivityAround item={item} projectId={request.projectId} scope={{ inScopeOnly: request.filter?.inScopeOnly, hidePersonal: request.filter?.hidePersonal }} />
+            <ActivityAround key={aroundOpen === item.id ? 'around-open' : 'around'} defaultOpen={aroundOpen === item.id} item={item} projectId={request.projectId} scope={{ inScopeOnly: request.filter?.inScopeOnly, hidePersonal: request.filter?.hidePersonal }} />
           </div>}
           </div>
           </div>
