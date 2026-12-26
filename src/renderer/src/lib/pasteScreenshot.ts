@@ -38,6 +38,8 @@ async function pasteScreenshotWithFeedback(t: Translate): Promise<boolean> {
     const reply = await window.redlog.screenshot.paste()
     if (reply.ok) {
       const token = reply.token
+      // Saved at once (an image over the waiting cap): nothing to take back.
+      if (!token || reply.undoMs <= 0) { toast(t('screenshots.pastedSaved'), 'success'); return true }
       toastUndo(t('screenshots.pasted'), () => { void undoPaste(token, t) }, { type: 'info', duration: reply.undoMs })
       return true
     }

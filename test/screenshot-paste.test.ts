@@ -160,6 +160,46 @@ describe('pasting an image', () => {
     log.mockRestore()
   })
 
+  // Review of #424: the clipboard read waits, and a project switched during
+  // it got the paste. The paste belongs to the project open when it was made.
+  it('refuses a paste when the project changed during the clipboard read', async () => {
+    const { ScreenshotAgent } = await import('../src/main/services/screenshot-agent')
+    const a = new ScreenshotAgent(() => ({ state: 'granted' }) as never, async () => { h.gen++; return image(2048) as never })
+    a.configure({ identity: { engagementId: 'ENG', operatorId: 'op' } as never })
+    expect(await a.importClipboardImage()).toEqual({ ok: false, reason: 'project-changed' })
+    expect(a.pendingPasteCount()).toBe(0)
+    expect(made[0].every((b) => b === 0)).toBe(true)
+    await vi.advanceTimersByTimeAsync(UNDO_MS)
+    expect(files()).toEqual([])
+    expect(h.events).toHaveLength(0)
+  })
+
+  it('captureNow writes nothing for a frame taken in another database', async () => {
+    const a = await agent(null)
+    const frame = { jpeg: Buffer.alloc(1024, 7), width: 10, height: 10, displayId: null, at: Date.now() }
+    const generation = h.gen
+    h.gen++ // switched after the frame was taken
+    expect(await a.captureNow('paste', undefined, { frame, generation })).toBeNull()
+    expect(files()).toEqual([])
+    expect(h.events).toHaveLength(0)
+    // The same frame in the database it was taken in is written.
+    expect(await a.captureNow('paste', undefined, { frame, generation: h.gen })).toEqual(expect.any(String))
+    expect(h.events).toHaveLength(1)
+  })
+
+  // Review of #424: one image over the 20 MB waiting cap on its own was
+  // written at once while the reply offered an Undo that could only be late.
+  it('saves one image over the waiting cap at once and offers no Undo', async () => {
+    const a = await agent(image(25 * 1024 * 1024))
+    const reply = await a.importClipboardImage('t-1')
+    expect(reply).toEqual({ ok: true, undoMs: 0 })
+    expect(h.events).toHaveLength(1)
+    expect(h.events[0].data).toMatchObject({ trigger: 'paste', size: 25 * 1024 * 1024 })
+    expect(h.events[0].data.captured_at).toEqual(expect.any(Number))
+    expect(a.pendingPasteCount()).toBe(0)
+    expect(made[0].every((b) => b === 0)).toBe(true)
+  })
+
   it('holds at most three per project; a fourth writes the oldest at once', async () => {
     const a = await agent(image(1024))
     const tokens: string[] = []

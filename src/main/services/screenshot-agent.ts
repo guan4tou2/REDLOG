@@ -63,6 +63,9 @@ export interface CaptureOptions {
   /** When the operator pasted it: the row says so as `captured_at`, since it
    *  is written once the Undo window has closed. */
   pastedAt?: number
+  /** The database `frame` was taken in (dbGeneration). A capture whose frame
+   *  is from another one (a project switched during the read) writes nothing. */
+  generation?: number
 }
 
 /** A pasted image larger than this, encoded, is refused rather than stored. */
@@ -80,7 +83,10 @@ async function readClipboardImage(): Promise<NativeImage | null> {
   return null
 }
 
-export type PasteResult = { ok: true; token: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'failed' }
+/** `token` and a positive `undoMs` when the paste waits for its Undo window;
+ *  `undoMs: 0` and no token when it was saved at once (one image over the
+ *  waiting cap on its own). */
+export type PasteResult = { ok: true; token?: string; undoMs: number } | { ok: false; reason: 'no-image' | 'too-large' | 'project-changed' | 'failed' }
 export type DiscardPasteResult = { ok: true } | { ok: false; reason: 'unknown' }
 
 /** C3.4 (UI v2 spec §3.3e): a pasted image waits this long, in main's memory
@@ -106,7 +112,7 @@ export class ScreenshotAgent {
   // the one behind it. So the shortcut holds a frame before anything is
   // raised, and in-app captures hide RedLog's windows for the moment of the
   // grab. A held frame is never written unless a marker claims it.
-  private held: { token: string; frame: Frame } | null = null
+  private held: { token: string; frame: Frame; generation: number } | null = null
   private hider: WindowHider | null = null
   private periodic: PeriodicCapture = { enabled: false, intervalSec: 60, diffThreshold: 5 }
   private timer: ReturnType<typeof setInterval> | null = null
@@ -136,15 +142,30 @@ export class ScreenshotAgent {
    *  timer is here, not in the renderer: the toast only shows it. */
   async importClipboardImage(targetId?: string): Promise<PasteResult> {
     if (!this.identity?.operatorId || dbReadOnly()) return { ok: false, reason: 'failed' }
+    // The paste belongs to the project open when it was made. The clipboard
+    // read waits; a project switched meanwhile must not receive it.
+    const generation = dbGeneration()
     const image = await this.clipboardImage().catch(() => null)
     if (!image || image.isEmpty()) return { ok: false, reason: 'no-image' }
     const { width, height } = image.getSize()
     const jpeg = image.toJPEG(this.quality)
     if (jpeg.length === 0 || width === 0 || height === 0) return { ok: false, reason: 'no-image' }
     if (jpeg.length > PASTE_MAX_BYTES) return { ok: false, reason: 'too-large' }
+    if (dbGeneration() !== generation) { jpeg.fill(0); return { ok: false, reason: 'project-changed' } }
     if (!this.identity?.operatorId || dbReadOnly()) { jpeg.fill(0); return { ok: false, reason: 'failed' } }
+    const frame: Frame = { jpeg, width, height, displayId: null, at: Date.now() }
+    // One image over the waiting cap on its own would be written at once by the
+    // cap below while the reply offered an Undo that could only come too late.
+    // It is saved now, and the reply says so.
+    if (jpeg.length > PASTE_PENDING_BYTES) {
+      try {
+        const saved = await this.captureNow('paste', undefined, { frame, generation, pastedAt: frame.at, ...(targetId ? { targetId } : {}) })
+        if (saved) return { ok: true, undoMs: 0 }
+        return { ok: false, reason: dbGeneration() !== generation ? 'project-changed' : 'failed' }
+      } finally { jpeg.fill(0) }
+    }
     const token = crypto.randomBytes(16).toString('hex')
-    const paste: PendingPaste = { token, frame: { jpeg, width, height, displayId: null, at: Date.now() }, ...(targetId ? { targetId } : {}), generation: dbGeneration(), timer: null }
+    const paste: PendingPaste = { token, frame, ...(targetId ? { targetId } : {}), generation, timer: null }
     this.pending.set(token, paste)
     paste.timer = setTimeout(() => { void this.commitPaste(token) }, PASTE_UNDO_MS)
     // Over the cap, the oldest is written now rather than held longer.
@@ -205,8 +226,7 @@ export class ScreenshotAgent {
     const paste = this.takePaste(token)
     if (!paste) return null
     try {
-      if (paste.generation !== dbGeneration()) return null
-      return await this.captureNow('paste', undefined, { frame: paste.frame, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
+      return await this.captureNow('paste', undefined, { frame: paste.frame, generation: paste.generation, pastedAt: paste.frame.at, ...(paste.targetId ? { targetId: paste.targetId } : {}) })
     } finally {
       paste.frame.jpeg.fill(0)
     }
@@ -246,10 +266,11 @@ export class ScreenshotAgent {
    *  later capture can claim it with. Null when nothing could be grabbed. */
   async holdFrame(): Promise<string | null> {
     if (!this.identity?.operatorId) return null
+    const generation = dbGeneration()
     const frame = await this.grabFrame().catch((e) => { noteCaptureError('screenshot', e); return null })
     if (!frame) { this.held = null; return null }
     const token = crypto.randomBytes(8).toString('hex')
-    this.held = { token, frame }
+    this.held = { token, frame, generation }
     return token
   }
 
@@ -257,6 +278,8 @@ export class ScreenshotAgent {
     const h = this.held
     if (!token || !h || h.token !== token) return null
     this.held = null
+    // A frame held in another project's session is not this one's.
+    if (h.generation !== dbGeneration()) return null
     return Date.now() - h.frame.at <= HELD_FRAME_TTL_MS ? h.frame : null
   }
 
@@ -441,7 +464,10 @@ export class ScreenshotAgent {
     // get a frame the operator took in the previous one, linked by
     // `_causes` to an event that is not in it — or an event pointing at a
     // file in the previous project's folder.
-    const opened = dbGeneration()
+    // A frame handed in was taken in `opts.generation`; one from another
+    // database is refused here, before anything is written.
+    const opened = opts.generation ?? dbGeneration()
+    if (dbGeneration() !== opened) return null
     try {
       let frame = opts.frame ?? this.takeHeld(opts.heldFrame)
       const heldAt = frame && !opts.frame ? frame.at : null

@@ -68,3 +68,11 @@ it('says the image is already saved when main refuses a late Undo', async () => 
   toasts.toastUndo.mock.calls[0][1]()
   await waitFor(() => expect(toasts.toast).toHaveBeenCalledWith('screenshots.pasteUndoLate', 'info'))
 })
+
+it('says the image is saved, with no Undo, when main saved it at once', async () => {
+  ;(window as any).redlog = { screenshot: { paste: vi.fn(async () => ({ ok: true, undoMs: 0 })), discardPaste: vi.fn() } }
+  render(<Page />)
+  paste(document.body)
+  await waitFor(() => expect(toasts.toast).toHaveBeenCalledWith('screenshots.pastedSaved', 'success'))
+  expect(toasts.toastUndo).not.toHaveBeenCalled()
+})
