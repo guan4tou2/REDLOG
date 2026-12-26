@@ -175,7 +175,7 @@ function draw(): { onNavigate: ReturnType<typeof vi.fn> } {
   const onNavigate = vi.fn()
   render(
     <I18nProvider>
-      <FirstRunView onNavigate={onNavigate} renderCaptureCard={() => <div />} />
+      <FirstRunView projectId="p-test" onNavigate={onNavigate} renderCaptureCard={() => <div />} />
     </I18nProvider>
   )
   return { onNavigate }
@@ -311,13 +311,16 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     expect(screen.queryByTestId('first-run-core-ready')).toBeNull()
   })
 
-  it('lets the operator leave before both are done, saying the Dashboard keeps flagging it', async () => {
+  it('lets the operator put every card off before any is done (UI v2 §11), saying the Dashboard keeps flagging it', async () => {
     install({ rows: [] })
+    localStorage.removeItem('redlog-day0:p-test')
     const { onNavigate } = draw()
     const footer = await screen.findByTestId('first-run-core-footer')
     expect(footer.textContent).toContain('尚未驗證的核心擷取會一直標示在儀表板上')
     fireEvent.click(screen.getByTestId('first-run-later'))
-    expect(onNavigate).toHaveBeenCalledWith('timeline')
+    expect(localStorage.getItem('redlog-day0:p-test')).toBe('commands,browser,ai|0|0')
+    expect(onNavigate).not.toHaveBeenCalled()
+    for (const card of ['commands', 'browser', 'ai']) expect(screen.getByTestId(`day0-${card}`).getAttribute('data-later')).toBe('true')
   })
 
   it('names PowerShell on Windows and offers a separate WSL button per the existing WSL install path', async () => {

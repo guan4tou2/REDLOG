@@ -17,6 +17,7 @@ import { fromLocalInputValue, toLocalInputValue } from '../lib/timeRangeInput'
 import { Button } from './Button'
 import { ActivityReader } from './ActivityReader'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
+import { reopenDay0 } from '../lib/day0Store'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
@@ -384,6 +385,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         return <p data-testid="activity-empty" className="text-sm text-redlog-text-faint">
           {t(narrowed ? 'activity.noMatchesFiltered' : filtering ? 'activity.noMatches' : 'activity.empty')}
           {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
+          {/* UI v2 §11: the setup the operator put off is one step away. */}
+          {!narrowed && !filtering && request.projectId && <Button size="compact" level="quiet" data-testid="day0-reopen" className="ml-2" onClick={() => reopenDay0(request.projectId)}>{t('day0.reopen')}</Button>}
         </p>
       })()}
       <div hidden={reading}>

@@ -25,6 +25,8 @@ import { CommandPalette } from './components/CommandPalette'
 import { EvidenceDropOverlay, draggedFileCount } from './components/EvidenceDropOverlay'
 import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
+import { Day0Feed } from './components/Day0Feed'
+import { reopenDay0, useDay0Choices } from './lib/day0Store'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
 import { toast } from './components/Toast'
 import { installRejectionToast } from './lib/unhandledRejection'
@@ -378,6 +380,12 @@ export default function App(): JSX.Element {
 
   // Visibility / first-run state is fully managed by the extracted hook.
   const { visibility, firstRunActive } = useVisibility(project, view)
+  // UI v2 §11: an empty project's Feed shows the Day-0 cards until every card
+  // is verified or put off. A project with data shows them only when the
+  // operator asks to see the setup again; an archived one records nothing.
+  const [day0Choices] = useDay0Choices(project?.id ?? null)
+  const day0Active = !!project && !project.readOnly && (firstRunActive || day0Choices.reopened) && !day0Choices.done
+  useEffect(() => { if (day0Active && view === 'dashboard') setView('search') }, [day0Active, view])
 
   // The evidence basket belongs to the open project: read on open, and
   // forgotten when no project is open, so another project never shows it.
@@ -542,9 +550,10 @@ export default function App(): JSX.Element {
           {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} firstRun={firstRunActive} projectName={project.name} />}
+            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
-            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
+            {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
+            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search' || day0Active} className={view === 'search' && !day0Active ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search' && !day0Active} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
             {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
           {/* key on project.id: a project switch (e.g. project:open) must
@@ -572,7 +581,7 @@ export default function App(): JSX.Element {
           playing here when the operator switches views (§14). */}
       <ReplayDrawer />
       <ProjectStorageStatus />
-      <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard' && !firstRunActive} />
+      <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard'} />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -580,6 +589,7 @@ export default function App(): JSX.Element {
         onFilterTimeline={filterTimeline}
         onJump={jump}
         onOpenEvent={openInTimelineNow}
+        onShowSetup={project ? () => { reopenDay0(project.id); setView('search') } : undefined}
         recording={recordingOn}
         readOnly={!!project?.readOnly}
         onProjectClosed={() => setProject(null)}

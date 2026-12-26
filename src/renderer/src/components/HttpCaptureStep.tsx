@@ -123,9 +123,22 @@ function VerifyRow({ label, report, caveat, rejected, testId, t }: {
   )
 }
 
-export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
+/** Where this card's check is, for the Day-0 card that holds it (UI v2 §11). */
+export interface HttpStepProgress {
+  proxy: ManagedProxyStatus['state']
+  /** Why the proxy could not start, or that mitmdump is missing. */
+  error: string | null
+  busy: boolean
+  /** The operator started a verification (opened the verify page or a command). */
+  started: boolean
+  timedOut: boolean
+  verified: boolean
+}
+
+export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = false }: {
   /** HTTPS capture reached this attempt; CA trust is reported separately by the card. */
   onVerified?: (verified: boolean) => void
+  onProgress?: (progress: HttpStepProgress) => void
   onPrepare: () => void
   /** Recording is paused right now: no check can pass, so a timed-out check says so. */
   paused?: boolean
@@ -169,6 +182,10 @@ export function HttpCaptureStep({ onVerified, onPrepare, paused = false }: {
   }, [running, verified, verificationStarted])
 
   useEffect(() => { onVerified?.(verified) }, [verified, onVerified])
+  const missingTool = mitmMissing || startUnavailable
+  useEffect(() => {
+    onProgress?.({ proxy: status.state, error: status.error ?? (missingTool ? 'mitmdump' : null), busy, started: verificationStarted > 0, timedOut, verified })
+  }, [onProgress, status.state, status.error, missingTool, busy, verificationStarted, timedOut, verified])
 
   // A rejected start is this card's to report until the proxy says something
   // newer. A status read that finds it merely stopped knows nothing about why,
