@@ -64,7 +64,7 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
     // denylist entries registered here go with it (Spec 077 ruling 47).
     const task: ExportTask = input.kind === 'bundle' || input.kind === 'direct-bundle'
       ? { ...input, pluginLiterals: input.pluginLiterals ?? pluginDeliveryLiterals(), options: { ...input.options, outRoot: stage } }
-      : input.kind === 'har' ? { ...input, outDir: stage! }
+      : input.kind === 'har' || input.kind === 'api-har' ? { ...input, outDir: stage! }
       : input.kind === 'events' ? { ...input, outDir: stage!, ...stagedEventFile() } : input
     // A bundle's seal is the one chained row the worker asks main for. The
     // worker's database is read-only, so it asks here and blocks until the row
@@ -141,7 +141,7 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
     const target = path.join(outDir, `${path.parse(artifact).name}-${randomUUID()}${path.extname(artifact)}`)
     if (fs.lstatSync(artifact).isDirectory()) fs.renameSync(artifact, target)
     else { fs.linkSync(artifact, target); fs.unlinkSync(artifact) }
-    return { artifactPath: target }
+    return 'apiHar' in reply ? { artifactPath: target, apiHar: reply.apiHar } : { artifactPath: target }
   } finally {
     if (timer) clearInterval(timer)
     await worker?.terminate()
