@@ -7,7 +7,7 @@ import { enforceFirstSight } from './first-sight-guard'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
-import { app, BrowserWindow, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
+import { app, BrowserWindow, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor, utilityProcess } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
@@ -61,7 +61,7 @@ import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
-import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
+import { getProjectDir as getProjectPath, ProjectMeta, projectsRoot } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
 import { createApiHarExporter } from '../core/har-export-stream'
@@ -118,6 +118,10 @@ import { clearContainerIdentity, writeActiveIdentity, writeContainerIdentity } f
 import { registerContextMenuIpc } from './context-menu'
 import { registerClipboardIpc } from './ipc/clipboard'
 import { registerDataExportIpc } from './ipc/data-export'
+import { registerBundleViewIpc } from './ipc/bundle-view'
+import { BundleImporter, type SpawnImportProcess } from './services/bundle-import-service'
+import { importProcessEnv } from './services/bundle-import-protocol'
+import { sweepUnfinishedViews } from '../core/bundle-import/import'
 import { RecentExportStore } from './services/recent-export'
 import {
   registerOverlayIpc, setOverlayPassThrough, bindOverlayReleaseShortcut, stopOverlayMouseTracking,
@@ -1758,6 +1762,27 @@ app.whenReady().then(() => {
   // The tray was built before the stored prefs were read.
   refreshTrayMenu(tray)
   registerDataExportIpc(ipc, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
+  // C3.2(a): bundle views live under userData, outside the projects root and
+  // the projects index. A view an import left unfinished (a crash, or a quit
+  // mid-import, which ends the worker with the app) is deleted here.
+  const viewsRoot = path.join(app.getPath('userData'), 'views')
+  try { sweepUnfinishedViews(viewsRoot) } catch (e) { console.warn(`[bundle-view] the startup sweep failed (${(e as NodeJS.ErrnoException).code ?? 'error'})`) }
+  // The import runs in a separate process: an Electron utility process with a
+  // capped heap, its own database handle, only the import protocol for IPC,
+  // and none of main's environment (bundle-import-protocol.ts).
+  const spawnImport: SpawnImportProcess = (file, heapMb) => {
+    const child = utilityProcess.fork(file, [], { execArgv: [`--max-old-space-size=${heapMb}`], env: importProcessEnv(), serviceName: 'RedLog bundle import', stdio: ['ignore', 'ignore', 'inherit'] })
+    return {
+      send: (job) => { child.postMessage(job) },
+      onMessage: (fn) => { child.on('message', fn) },
+      onExit: (fn) => { child.once('exit', () => fn()) },
+      kill: () => { child.kill() }
+    }
+  }
+  const importer = new BundleImporter({ viewsRoot, projectsRoot: projectsRoot(), spawn: spawnImport })
+  // A quit mid-import kills the import; what it left is swept at the next start.
+  app.on('will-quit', () => { importer.shutdown() })
+  registerBundleViewIpc(ipc, { getMainWindow: () => mainWindow, importer })
   registerTerminalIpc(ipc, ipcCtx)
   registerPluginsIpc(ipc, ipcCtx)
   registerOperatorsIpc(ipc, ipcCtx)

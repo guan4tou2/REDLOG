@@ -580,6 +580,16 @@ export interface RedLogAPI {
     /** Show a finished export in the file manager (inside the project, or a folder picked above). */
     revealExport: (target: string) => Promise<boolean>
   }
+  /** C3.2(a): import someone else's bundle folder as a read-only view. */
+  bundleView: {
+    /** A folder dialog, then the import. `refused` names the rule that held;
+     *  `import-failed` carries no detail. */
+    pickAndImport: () => Promise<import('../main/ipc/bundle-view').BundleImportResult>
+    /** Stop the running import; resolves once its folder is gone. */
+    cancel: () => Promise<{ ok: boolean }>
+    /** The stage the running import has started. */
+    onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => () => void
+  }
   visibility: {
     /** §22 disclosure signals, or null with no project open. */
     signals: () => Promise<{

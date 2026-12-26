@@ -5,15 +5,18 @@
 /** The import's stages, in order. A refusal names the one it happened in. */
 export type ImportStage = 'stage' | 'verify' | 'build' | 'recheck'
 
-export type RefusalReason =
+export const REFUSAL_REASONS = Object.freeze([
   // The copy into staging (gap 1).
-  | 'not-a-folder' | 'link' | 'hard-link' | 'not-a-file' | 'name' | 'name-collision'
-  | 'too-many-files' | 'too-large' | 'too-deep' | 'no-space' | 'source-changed' | 'other-volume'
+  'not-a-folder', 'link', 'hard-link', 'not-a-file', 'name', 'name-collision',
+  'too-many-files', 'too-large', 'too-deep', 'no-space', 'source-changed', 'other-volume',
   // The verifier's verdict, and what is checked around it (B1).
-  | 'version' | 'manifest-path' | 'verify-failed' | 'not-utf8' | 'not-canonical'
-  | 'too-many-rows' | 'line-too-long' | 'json-too-deep' | 'unknown-column'
+  'version', 'manifest-path', 'verify-failed', 'not-utf8', 'not-canonical',
+  'too-many-rows', 'line-too-long', 'json-too-deep', 'unknown-column',
   // The database built from it (B2).
-  | 'recheck-mismatch'
+  'recheck-mismatch'
+] as const)
+
+export type RefusalReason = typeof REFUSAL_REASONS[number]
 
 export class ImportRefused extends Error {
   readonly stage: ImportStage

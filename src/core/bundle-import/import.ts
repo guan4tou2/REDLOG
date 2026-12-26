@@ -21,6 +21,9 @@ import { ImportRefused } from './refusal'
 /** Written last: a view without it is an import that did not finish. */
 export const VIEW_COMPLETE = 'view-complete.json'
 
+/** The stages an import reports as it starts each one. */
+export type ImportProgress = 'staging' | 'verifying' | 'recheck'
+
 export interface ImportedView extends BuiltView {
   id: string
   dir: string
@@ -33,6 +36,10 @@ export function importBundleFolder(src: string, viewsRoot: string, opts: {
   projectsRoot: string
   limits?: ImportLimits
   freeBytes?: (dir: string) => number | null
+  /** Called with the new view's id once its folder exists, before anything
+   *  is copied: what a caller that may stop the import must delete. */
+  onCreated?: (id: string) => void
+  onProgress?: (stage: ImportProgress) => void
   /** Test seams, passed through to the stage and the build. */
   _afterOpenDir?: (rel: string, abs: string) => void
   _beforeRecheck?: (db: import('better-sqlite3').Database) => void
@@ -47,9 +54,12 @@ export function importBundleFolder(src: string, viewsRoot: string, opts: {
   // Exclusive: fails if anything of that name is there.
   fs.mkdirSync(dir, { mode: 0o700 })
   try {
+    opts.onCreated?.(id)
     const staging = path.join(dir, 'staging')
+    opts.onProgress?.('staging')
     stageBundleFolder(path.resolve(src), staging, limits, opts.freeBytes?.(root) ?? null, opts._afterOpenDir)
-    const built = buildView(staging, path.join(dir, 'project'), limits, opts._beforeRecheck)
+    opts.onProgress?.('verifying')
+    const built = buildView(staging, path.join(dir, 'project'), limits, opts._beforeRecheck, () => opts.onProgress?.('recheck'))
     fs.renameSync(staging, path.join(dir, 'bundle'))
     restrictTree(dir)
     writePrivateFileAtomic(path.join(dir, VIEW_COMPLETE), JSON.stringify({ v: 1, completedAt: Date.now(), category: built.verdict.category }) + '\n')
