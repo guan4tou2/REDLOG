@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import { Component, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { TITLEBAR_ICON } from './Button'
@@ -80,7 +80,7 @@ function BrokenControl({ name, error, onRetry }: {
       title={`${label} — ${t('common.retry')}\n${error.message}`}
       className={`${TITLEBAR_ICON} bg-redlog-danger/10 text-redlog-danger border-redlog-danger/25 hover:bg-redlog-danger/20`}
     >
-      <TriangleAlert size={16} strokeWidth={1.5} aria-hidden />
+      <Warning size={16} aria-hidden />
     </button>
   )
 }

@@ -42,7 +42,7 @@ import { commandCaptureBlockers, missingDependencies, shellLabel } from '../lib/
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { ScreenRecordingNotice } from './ScreenRecordingNotice'
 import { commandsVerification, coreCaptureReady, type CommandsVerification } from '../lib/coreCapture'
-import { ChevronRight } from 'lucide-react'
+import { CaretRight } from '@phosphor-icons/react'
 import { settingsTarget } from '../lib/navigation'
 import type { RedLogEvent } from '../../../core/db/events'
 import { visibleInterval } from '../lib/visibleInterval'
@@ -557,7 +557,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
           aria-expanded={showSources}
           className="flex items-center gap-1 min-h-8 text-xs text-redlog-text-dim hover:text-redlog-text"
         >
-          <ChevronRight
+          <CaretRight
             size={14}
             aria-hidden
             className={`transition-transform ${showSources ? 'rotate-90' : ''}`}

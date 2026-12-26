@@ -160,3 +160,60 @@ describe('UIUX §21 · source rules', () => {
     expect(bad).toEqual([])
   })
 })
+
+// Icons are Phosphor, at one weight (DESIGN.md, UIUX-STANDARD): regular,
+// whose stroke matches the 1.5px the interface was drawn with. Lucide is on
+// its way out; only the files below may still import it, and the list only
+// shrinks (UI v2 icon migration, part 2 empties it and drops the package).
+const LUCIDE_REMAINING = new Set([
+  'components/ActivityReader.tsx',
+  'components/ActivityResults.tsx',
+  'components/ActivityRow.tsx',
+  'components/CastResults.tsx',
+  'components/DeliveryExcludedIcon.tsx',
+  'components/EmptyState.tsx',
+  'components/EventMarker.tsx',
+  'components/EvidenceVerify.tsx',
+  'components/ExportMenu.tsx',
+  'components/FilterBar.tsx',
+  'components/HttpDetail.tsx',
+  'components/HttpHistoryPanel.tsx',
+  'components/LootPanel.tsx',
+  'components/PinBasket.tsx',
+  'components/RecordingWorkspace.tsx',
+  'components/ReplayCommand.tsx',
+  'components/ScopeRulesEditor.tsx',
+  'components/ScopeStatus.tsx',
+  'components/ScreenshotsView.tsx',
+  'components/SessionMarkdownExport.tsx',
+  'components/SourceSessionPicker.tsx',
+  'components/TargetsScopeHeader.tsx',
+  'components/TargetView.tsx',
+  'components/TerminalView.tsx',
+  'components/TranscriptView.tsx',
+])
+describe('icon library', () => {
+  it('imports Lucide only in the files not yet moved to Phosphor', () => {
+    const lucide = RENDERER.filter(({ src }) => /from ['"]lucide-react['"]|require\(['"]lucide-react['"]\)/.test(src))
+      .map(({ f }) => f.replace(/^src\/renderer\/src\//, ''))
+    expect(lucide.filter((f) => !LUCIDE_REMAINING.has(f))).toEqual([])
+    // A file that moved comes off the list, so it cannot slide back.
+    expect([...LUCIDE_REMAINING].filter((f) => !lucide.includes(f))).toEqual([])
+  })
+
+  it('draws every Phosphor icon at the regular weight', () => {
+    const offenders: string[] = []
+    for (const { f, src } of RENDERER) {
+      const m = /import \{([^}]*)\} from ['"]@phosphor-icons\/react['"]/.exec(src)
+      if (!m) continue
+      const names = m[1].split(',').map((p) => p.trim()).filter((p) => p && !p.startsWith('type '))
+        .map((p) => p.split(/\s+as\s+/).pop()!)
+      for (const name of names) {
+        const tag = new RegExp(`<${name}\\b[^>]*\\bweight=(?!["']regular["'])`, 'g')
+        if (tag.test(src)) offenders.push(`${f}: <${name} weight=…>`)
+      }
+      if (/IconContext/.test(src)) offenders.push(`${f}: IconContext`)
+    }
+    expect(offenders).toEqual([])
+  })
+})
