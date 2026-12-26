@@ -24,18 +24,35 @@ function entries(): Array<{ name: string; source: string }> {
   return [{ name: 'index', source: 'src/main/index.ts' }, ...workers]
 }
 
-/** The specifier of a source file's first import statement. */
-function firstImport(file: string): string | undefined {
-  const text = fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-  return /^\s*import\s+(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/m.exec(text)?.[1]
+/** The specifier of a source file's first import statement. A Windows
+ *  checkout has CRLF line endings, and an editor may leave a BOM: neither
+ *  changes which statement is first. */
+function firstImportOf(source: string): string | undefined {
+  const text = source.replace(/^\uFEFF/, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '' && !/^\s*\/\//.test(line))
+  // The first statement must be the import: anything before it runs first.
+  return /^\s*import\s+(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/.exec(lines.join('\n'))?.[1]
 }
+const firstImport = (file: string): string | undefined => firstImportOf(fs.readFileSync(path.join(ROOT, file), 'utf8'))
 
+/** Compared as a repository path with forward slashes: on Windows
+ *  path.relative answers with backslashes. */
 const resolvesToEnvModule = (from: string, specifier: string | undefined): boolean =>
-  specifier !== undefined && path.relative(ROOT, path.resolve(ROOT, path.dirname(from), `${specifier}.ts`)) === ENV_MODULE
+  specifier !== undefined
+  && path.relative(ROOT, path.resolve(ROOT, path.dirname(from), `${specifier}.ts`)).split(path.sep).join('/') === ENV_MODULE
 
 describe('SQLite URIs are on before better-sqlite3 loads: the sources', () => {
   it('finds main and the three workers', () => {
     expect(entries().map((e) => e.name)).toEqual(['index', 'export-worker', 'integrity-worker', 'query-worker'])
+  })
+
+  it('reads the first import the same with CRLF line endings and a BOM, and finds none after other code', () => {
+    const lf = "// note\n/* block\n comment */\n\nimport './a'\nimport b from 'b'\n"
+    expect(firstImportOf(lf)).toBe('./a')
+    expect(firstImportOf(`\uFEFF${lf.replace(/\n/g, '\r\n')}`)).toBe('./a')
+    expect(firstImportOf("import {\r\n  x,\r\n  y\r\n} from './c'\r\nimport './a'\r\n")).toBe('./c')
+    expect(firstImportOf("process.env.X = '1'\nimport './a'\n")).toBeUndefined()
+    expect(firstImportOf("export const x = 1\r\nimport './a'\r\n")).toBeUndefined()
   })
 
   it('the module that turns them on imports nothing, so nothing runs before it', () => {
