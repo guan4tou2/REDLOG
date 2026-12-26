@@ -1,3 +1,4 @@
+import { InexactMarker } from '../BundleViewBanner'
 import { Button } from '../Button'
 import { titleWithoutExit } from '../../lib/timelineCard'
 import { writeClipboard } from '../../lib/clipboard'
@@ -228,6 +229,7 @@ export function TimelineEventInspector({
           exit code is a row of this pane's own list below. It was said three
           times within one screen. */}
       <p data-testid="timeline-detail-headline" className="mt-2 font-mono text-sm leading-relaxed text-redlog-text break-all">{titleWithoutExit(titleOf(event), event.data?.exit_code)}</p>
+      <InexactMarker eventId={event.id} />
       {/* The facts, as label/value rather than prose.
           `目標：10.0.4.12` reads as a sentence and scans as nothing: every
           line began with a different word at a different length, so finding

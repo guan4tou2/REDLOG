@@ -15,6 +15,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { importBundleFolder, sweepUnfinishedViews, VIEW_COMPLETE, ImportRefused } from '../src/core/bundle-import/import'
 import { IMPORT_LIMITS, type ImportLimits } from '../src/core/bundle-import/limits'
 import { ViewFiles } from '../src/core/bundle-import/resolver'
+import { readViewSummary, type ViewSummary } from '../src/core/bundle-import/view-summary'
+import { keyFingerprint } from '../src/core/signer-keys'
 import { bundleText } from '../src/core/bundle-import/sanitize'
 import { componentProblem, relativePathProblem, collisionKey } from '../src/core/bundle-import/names'
 import { jsonDepth } from '../src/core/bundle-import/build'
@@ -414,6 +416,19 @@ describeDB('the view and its files (R1, B3, gap 6)', () => {
   it('is never made inside the projects root', () => {
     expect(() => importBundleFolder(bundle, path.join(projects, 'views'), { projectsRoot: projects })).toThrow(/inside the projects root/)
     expect(() => importBundleFolder(bundle, projects, { projectsRoot: projects })).toThrow(/inside the projects root/)
+  })
+
+  it('records the banner facts at import: the verdict, its date and each key the bundle carries (B2c)', () => {
+    const view = importOf(bundle)
+    const written = JSON.parse(fs.readFileSync(path.join(view.dir, VIEW_COMPLETE), 'utf8')) as ViewSummary
+    expect(written).toMatchObject({ v: 2, category: 'verified', inexact: view.inexact })
+    expect(written.rows).toBe(Object.values(view.lines).reduce((n, x) => n + x, 0))
+    const operators = JSON.parse(fs.readFileSync(path.join(bundle, 'operators.json'), 'utf8')) as Array<{ id: string; signerPubKey?: string; signerKeys?: Array<{ publicKey: string }> }>
+    const expected = operators.flatMap((o) => (o.signerKeys?.map((k) => k.publicKey) ?? (o.signerPubKey ? [o.signerPubKey] : [])).map((k) => ({ fingerprint: keyFingerprint(k), operatorId: o.id })))
+    expect(expected.length).toBeGreaterThan(0)
+    expect(written.signers).toEqual(expected)
+    // Read back as the banner reads it: the same facts.
+    expect(readViewSummary(view.dir, VIEW_COMPLETE)).toEqual(written)
   })
 
   it('resolves a file by a SHA-256 the verified manifest lists, and nothing else', async () => {

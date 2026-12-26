@@ -2,6 +2,7 @@
 import '../../core/db/sqlite-uri-env'
 import { parentPort } from 'node:worker_threads'
 import { closeDB, getReadonlyDB, openReadonlyProjectDB } from '../../core/db/index'
+import { ViewFiles } from '../../core/bundle-import/resolver'
 import { aggregateTargets } from '../../core/db/event-aggregates'
 import { browserOwnHostCandidates } from '../../core/http-browser-own'
 import { queryActivityMatchingIds, queryActivityMembers, queryActivityPage } from '../../core/db/activity-queries'
@@ -39,7 +40,10 @@ function start(port: NonNullable<typeof parentPort>): void {
   port.on('message', (command: QueryCommand) => {
     switch (command.t) {
       case 'open':
-        openReadonlyProjectDB(command.context.projectDir, command.context.engagementId, { archived: command.context.archived })
+        openReadonlyProjectDB(command.context.projectDir, command.context.engagementId, {
+          archived: command.context.archived,
+          ...(command.context.viewDir ? { viewFiles: ViewFiles.open(command.context.viewDir) ?? undefined, view: true } : {}),
+        })
         open = command
         reply({ t: 'ready', generation: open.context.generation })
         break

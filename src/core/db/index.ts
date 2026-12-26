@@ -630,7 +630,10 @@ export function openReadOnlyDB(): Database.Database {
  *  the normal read-only open: main may be writing the file meanwhile, and the
  *  marker alone does not say it is not. The export worker's open
  *  (openFrozenProjectDB) passes no flag, so it is always the normal one. */
-export function openReadonlyProjectDB(projectDir: string, engagementId: string, options: { archived?: boolean } = {}): void {
+export function openReadonlyProjectDB(projectDir: string, engagementId: string, options: { archived?: boolean; viewFiles?: ViewFiles; view?: boolean } = {}): void {
+  // A bundle view's worker reads through the view's files or not at all: never
+  // by the paths its rows name (#315 B3).
+  if (options.view && !options.viewFiles) throw new Error('view-files-unreadable')
   closeDB()
   const dbPath = path.join(projectDir, 'timeline.db')
   const archived = options.archived === true && isProjectArchived(projectDir)
@@ -639,7 +642,7 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string, 
   roDb = db
   currentDbPath = dbPath
   currentProjectDir = projectDir
-  bound = { engagement: engagementId, viewFiles: null }
+  bound = { engagement: engagementId, viewFiles: options.viewFiles ?? null }
   generation++
 }
 

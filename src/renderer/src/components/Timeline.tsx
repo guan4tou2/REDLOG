@@ -10,6 +10,7 @@ import { usePanelHeight } from '../hooks/usePanelHeight'
 import { useContainerWidth } from '../hooks/useContainerWidth'
 import { EVENT_NOTE_SAVED } from './timeline/EventNoteField'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
+import { useBundleView } from '../lib/bundleView'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
 import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib/FilterContext'
 import { windowAround } from '../lib/timeRangeInput'
@@ -177,6 +178,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Spec 038: the shared filter is applied where the events are stored, for
   // every page, count and live row. Nothing below filters on it again.
   const { filter: sharedFilter, personalDomains, scopePolicyKey, setTimeRange: setSharedTimeRange, clearAll: clearSharedFilter } = shared
+  // C3.2(a): in a bundle view, the stubs the exporter left in the chain.
+  const bundleView = useBundleView()
   const eventFilter = useMemo(() => toEventFilter(sharedFilter), [sharedFilter])
   const filterKey = JSON.stringify([eventFilter, scopePolicyKey])
   const eventFilterRef = useRef(eventFilter)
@@ -1274,6 +1277,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             selected event opens in the detail pane, and the two strips only
             the log could say stay under the lanes. */}
         <TimelineEventLog
+          withheldAfter={bundleView.info ? bundleView.withheldAfter : undefined}
           hiddenByQuery={hiddenByQuery}
           annotatedIds={annotatedIds}
           deliveryExcludedIds={deliveryExcludedIds}

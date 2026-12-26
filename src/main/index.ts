@@ -915,7 +915,7 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string, options:
   try {
     // A view's bodies, attachments and casts are read through its files only.
     openArchivedProjectDB(projectDir, config.engagement.id, { ...options, viewFiles: files })
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: true }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: true, ...(files ? { viewDir: files.viewDir } : {}) }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
     try { stopProject() } catch (cleanupError) {

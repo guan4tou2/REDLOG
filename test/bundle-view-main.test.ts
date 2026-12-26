@@ -91,12 +91,10 @@ describe('a bundle view in main', () => {
     expect(index).toMatch(/reopenLive: \(meta\) => \{ startProject\(\{ \.\.\.meta \}\) \}/)
   })
 
-  it('the open, close and mark channels are classified, and the renderer cannot reach them yet (PR B2c)', () => {
+  it('the view channels are classified, and the preload exposes each of them (PR B2c)', () => {
     expect(IPC_VIEW_POLICY['bundleView:open']).toBe('deny')
-    for (const ch of ['bundleView:close', 'bundleView:withheld', 'bundleView:inexact'] as const) expect(IPC_VIEW_POLICY[ch], ch).toBe('allow')
-    for (const file of ['src/preload/index.ts', 'src/preload/api-contract.ts']) {
-      const text = fs.readFileSync(path.join(ROOT, file), 'utf8')
-      for (const ch of ['bundleView:open', 'bundleView:close', 'bundleView:withheld', 'bundleView:inexact']) expect(text, file).not.toContain(ch)
-    }
+    for (const ch of ['bundleView:close', 'bundleView:withheld', 'bundleView:inexact', 'bundleView:info'] as const) expect(IPC_VIEW_POLICY[ch], ch).toBe('allow')
+    const preload = fs.readFileSync(path.join(ROOT, 'src/preload/index.ts'), 'utf8')
+    for (const ch of ['bundleView:open', 'bundleView:close', 'bundleView:withheld', 'bundleView:inexact', 'bundleView:info']) expect(preload).toContain(`ipcRenderer.invoke('${ch}'`)
   })
 })

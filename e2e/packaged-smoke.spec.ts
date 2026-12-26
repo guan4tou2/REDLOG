@@ -450,6 +450,31 @@ test.describe('packaged app', () => {
         expect(await call('bundleView:close')).toEqual({ ok: false })
       })
 
+      // C3.2(a) PR B2c: the same import through the screens. Nothing is open
+      // now (the view above closed), so the picker shows after a reload. The
+      // native folder dialog stays stubbed to the exported bundle.
+      await test.step('the picker imports a bundle and opens it read-only: banner, Targets notice, close', async () => {
+        await page.reload()
+        await page.waitForLoadState('domcontentloaded')
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        await page.getByTestId('project-import-bundle').click()
+        await expect(page.getByTestId('import-bundle-notice')).toContainText('Recording stops while you view this bundle.')
+        await page.getByTestId('import-bundle-pick').click()
+        const banner = page.getByTestId('bundle-view-banner')
+        await expect(banner).toBeVisible({ timeout: 60_000 })
+        expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(await banner.getAttribute('data-category'))
+        await expect(page.getByTestId('bundle-view-meta')).toContainText('Verified at import')
+        // The loopback rows are withheld as stubs when the proxy ran (above).
+        if (hasMitmdump) await expect(page.getByTestId('bundle-view-withheld')).toBeVisible()
+        await expect(page.locator('[data-view-btn="timeline"]')).toHaveAttribute('aria-current', 'page')
+        await page.locator('[data-view-btn="targets"]').click()
+        await expect(page.getByTestId('targets-not-in-view')).toBeVisible()
+        await banner.screenshot({ path: test.info().outputPath('bundle-view-banner.png') })
+        await page.getByTestId('bundle-view-close').click()
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        expect(await page.evaluate(async () => window.redlog.project.active())).toBeNull()
+      })
+
       await app.close()
 
       await test.step('after a restart the project, events and recording are still there and searchable', async () => {

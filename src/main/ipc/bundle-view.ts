@@ -1,7 +1,6 @@
 // C3.2(a), #315 revision 3: import a bundle folder as a read-only view, and
 // open and close it (PR B2a). The preload exposes only the import until the
-// renderer's view screens land (PR B2c): nothing in the renderer reaches
-// bundleView:open or bundleView:close yet.
+// renderer's view screens land (PR B2c).
 //
 //   bundleView:pickAndImport  folder dialog, then the import in its worker.
 //                             Answers the outcome; a refusal names its stage
@@ -18,6 +17,9 @@
 //                             withheld, at its position. [] outside a view.
 //   bundleView:inexact        (B2b) which of the given rows hold a value
 //                             accepted on purpose (B1). {} outside a view.
+//   bundleView:info           (B2c) the open view's banner: the verdict
+//                             reached at import and its date, the keys the
+//                             bundle carries, the counts. null outside a view.
 
 import { dialog, type BrowserWindow } from 'electron'
 import type { GatedIpc } from './gate'
@@ -26,13 +28,17 @@ import type { ImportProgress } from '../../core/bundle-import/import'
 import type { BundleViewSession, ViewCloseResult, ViewOpenResult } from '../services/bundle-view-session'
 import { getReadonlyDB, viewFiles } from '../../core/db/index'
 import { inexactRows, withheldStubs } from '../../core/bundle-import/view-marks'
+import { readViewSummary, type ViewSummary } from '../../core/bundle-import/view-summary'
+import { VIEW_COMPLETE } from '../../core/bundle-import/import'
+
+export type BundleViewInfo = { id: string; summary: ViewSummary | null }
 
 export type BundleImportResult = BundleImportOutcome | { ok: false; error: 'busy' | 'not-picked' }
 
 export interface BundleViewIpcDeps {
   getMainWindow: () => BrowserWindow | null
   importer: BundleImporter
-  session: Pick<BundleViewSession<unknown>, 'open' | 'close'>
+  session: Pick<BundleViewSession<unknown>, 'open' | 'close' | 'current'>
   /** Test seam: the folder dialog. */
   pickFolder?: (win: BrowserWindow | null) => Promise<string | null>
 }
@@ -72,6 +78,10 @@ export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): v
     let answer = withheld.get(files)
     if (!answer) withheld.set(files, answer = withheldStubs(getReadonlyDB()))
     return answer
+  })
+  ipc.handle('bundleView:info', (): BundleViewInfo | null => {
+    const view = deps.session.current()
+    return view ? { id: view.id, summary: readViewSummary(view.dir, VIEW_COMPLETE) } : null
   })
   ipc.handle('bundleView:inexact', (_event, ids: unknown) => viewFiles() ? inexactRows(getReadonlyDB(), ids) : {})
 }

@@ -587,6 +587,17 @@ export interface RedLogAPI {
     pickAndImport: () => Promise<import('../main/ipc/bundle-view').BundleImportResult>
     /** Stop the running import; resolves once its folder is gone. */
     cancel: () => Promise<{ ok: boolean }>
+    /** Open a finished import read-only: the live project closes first and
+     *  records the gap. A refusal's problems are sanitized bundle text. */
+    open: (id: string) => Promise<import('../main/services/bundle-view-session').ViewOpenResult>
+    /** Close the open view; the live project does not reopen by itself. */
+    close: () => Promise<import('../main/services/bundle-view-session').ViewCloseResult>
+    /** The open view's banner facts, or null outside a view. */
+    info: () => Promise<import('../main/ipc/bundle-view').BundleViewInfo | null>
+    /** The open view's stubs, where the exporter withheld a row. */
+    withheld: () => Promise<{ stubs: import('../core/bundle-import/view-marks').WithheldStub[]; total: number }>
+    /** Which of these rows hold a value accepted on purpose (B1). */
+    inexact: (ids: string[]) => Promise<Record<string, Array<'integer-beyond-2^53' | 'lone-surrogate'>>>
     /** The stage the running import has started. */
     onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => () => void
   }

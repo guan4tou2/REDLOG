@@ -1424,6 +1424,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'config:get': 'no-event-content:the loaded config, not the record',
   'bundleView:cancel': 'no-event-content:stops the running bundle import; the response is whether one was running',
   'bundleView:close': 'no-event-content:closes the open bundle view; the response is whether one was open, or a fixed error and an errno-style code',
+  'bundleView:info': 'no-event-content:the open view\'s verdict category, import date, key fingerprints, the operator ids the bundle claims (sanitized) and counts, from RedLog\'s own view-complete.json; no row content',
   'bundleView:inexact': 'no-event-content:the ids of the given rows that hold an integer beyond 2^53 or a lone surrogate, with those two fixed reasons; read from the open view\'s own tables',
   'bundleView:withheld': 'no-event-content:the open view\'s stubs: line, sanitized id, the row before and the exporter\'s sanitized reason; no row content',
   'bundleView:open': 'no-event-content:opens a finished bundle view by its id; the response is the id, or a fixed error, an errno-style code and the gate audit\'s sanitized problem lines',

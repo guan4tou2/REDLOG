@@ -7,11 +7,12 @@
 // Cards deliberately do NOT carry `data-timeline-event`: the ruler's dots own
 // the single roving tab stop, and a card is reached by its own tabIndex.
 
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { foldByCause, statusSummary } from '../../lib/timelineFold'
 import { buildCard } from '../../lib/timelineCard'
 import type { RedLogEvent } from '../../../../core/db/event-types'
+import type { WithheldStub } from '../../../../core/bundle-import/view-marks'
 import { LANE_COLORS, type PluginEventType } from '../../lib/timelineDomain'
 import { exitSignalHint } from '../../lib/commandStatus'
 import { DeliveryExcludedIcon } from '../DeliveryExcludedIcon'
@@ -138,13 +139,30 @@ function RailCard({ evt, nested, shared }: { evt: RedLogEvent; nested: boolean; 
   )
 }
 
+/** C3.2(a): where the exporter withheld rows of a bundle view, right after
+ *  the row each followed (#315 B2). The reason is the bundle's, as text. */
+function WithheldRows({ stubs, t }: { stubs: readonly WithheldStub[] | undefined; t: Translate }): JSX.Element | null {
+  if (!stubs?.length) return null
+  return (
+    <>
+      {stubs.map((s) => (
+        <p key={`${s.line}:${s.id}`} data-testid="timeline-withheld" className="px-4 py-1 pl-8 text-xs text-redlog-text-faint [overflow-wrap:anywhere]">
+          {t('bundleView.withheldRow', { reason: s.reason })}
+        </p>
+      ))}
+    </>
+  )
+}
+
 export function TimelineEventRail({
-  events, annotatedIds, ...shared
+  events, annotatedIds, withheldAfter, ...shared
 }: CardShared & {
   /** Oldest first. */
   events: readonly RedLogEvent[]
   /** Events carrying an operator note; those never fold. */
   annotatedIds?: ReadonlySet<string>
+  /** A bundle view's stubs, by the row each follows. */
+  withheldAfter?: ReadonlyMap<string, readonly WithheldStub[]>
 }): JSX.Element {
   const { selectedId, titleOf, t } = shared
   // Folds start closed and the operator opens the ones they want. Expansion
@@ -164,7 +182,12 @@ export function TimelineEventRail({
   return (
     <>
       {rows.map((row) => {
-        if (row.kind !== 'fold') return <RailCard key={row.event.id} evt={row.event} nested={false} shared={shared} />
+        if (row.kind !== 'fold') return (
+          <Fragment key={row.event.id}>
+            <RailCard evt={row.event} nested={false} shared={shared} />
+            <WithheldRows stubs={withheldAfter?.get(row.event.id)} t={t} />
+          </Fragment>
+        )
         const { parent, children } = row.fold
         const open = expanded.has(parent.id)
         return (
@@ -196,10 +219,12 @@ export function TimelineEventRail({
                 came from that command, and a reader is entitled to know what
                 it is asserting it from — here, the socket's owning process,
                 which is recorded rather than inferred. */}
+            <WithheldRows stubs={withheldAfter?.get(parent.id)} t={t} />
             {open && (
               <p className="px-4 py-1 text-xs text-redlog-text-faint">{t('timeline.fold.basis')}</p>
             )}
-            {open && children.map((c) => <RailCard key={c.id} evt={c} nested shared={shared} />)}
+            {open && children.map((c) => <Fragment key={c.id}><RailCard evt={c} nested shared={shared} /><WithheldRows stubs={withheldAfter?.get(c.id)} t={t} /></Fragment>)}
+            {!open && <WithheldRows stubs={children.flatMap((c) => withheldAfter?.get(c.id) ?? [])} t={t} />}
           </div>
         )
       })}

@@ -118,6 +118,10 @@ export interface QueryOpen {
    *  FR-032). With the archive marker it makes the worker's open immutable;
    *  the marker alone does not. */
   archived: boolean
+  /** C3.2(a): the bundle view's folder, when the project is a view. The
+   *  worker opens the view's files from it, so a body it reads is found by
+   *  SHA-256 among the verified manifest's files only (#315 B3). */
+  viewDir?: string
 }
 
 export type QueryCommand =

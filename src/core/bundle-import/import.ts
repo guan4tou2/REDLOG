@@ -17,6 +17,7 @@ import { stageBundleFolder } from './stage'
 import { buildView, type BuiltView } from './build'
 import { IMPORT_LIMITS, type ImportLimits } from './limits'
 import { ImportRefused } from './refusal'
+import { viewSummary } from './view-summary'
 
 /** Written last: a view without it is an import that did not finish. */
 export const VIEW_COMPLETE = 'view-complete.json'
@@ -73,7 +74,9 @@ export function importBundleFolder(src: string, viewsRoot: string, opts: {
     const built = buildView(staging, path.join(dir, 'project'), limits, opts._beforeRecheck, () => opts.onProgress?.('recheck'))
     fs.renameSync(staging, path.join(dir, 'bundle'))
     restrictTree(dir)
-    writePrivateFileAtomic(path.join(dir, VIEW_COMPLETE), JSON.stringify({ v: 1, completedAt: Date.now(), category: built.verdict.category }) + '\n')
+    // The banner's facts (B2c), from the verified copy now under bundle/.
+    const rows = Object.values(built.lines).reduce((n, x) => n + x, 0)
+    writePrivateFileAtomic(path.join(dir, VIEW_COMPLETE), JSON.stringify(viewSummary(built.verdict, path.join(dir, 'bundle'), { rows, inexact: built.inexact })) + '\n')
     return { id, dir, ...built }
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true })

@@ -73,6 +73,8 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'bundleView:close': allow,
   // The view's own tables, read-only: its stubs and flagged values.
   'bundleView:inexact': allow,
+  // The open view's banner, from its own view-complete.json.
+  'bundleView:info': allow,
   // Opening another view from a view: close this one first.
   'bundleView:open': deny,
   'bundleView:pickAndImport': deny,

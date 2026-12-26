@@ -1,3 +1,4 @@
+import { InexactMarker } from './BundleViewBanner'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PinToggle } from './PinBasket'
 import { togglePin, useIsPinned, usePinBasket } from '../lib/pinBasket'
@@ -253,6 +254,7 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
       <div className="mt-2">
         <ActivityRowStatic item={item} filtering={filtering} place="reader" />
       </div>
+      <InexactMarker eventId={current?.id} />
       <div className="mt-3 min-w-0">
         <ReaderSources key={item.id} item={item} request={request} snapshot={snapshot} active={active} filtering={filtering} onChoose={(event) => setChosen({ itemId: item.id, event })} />
       </div>

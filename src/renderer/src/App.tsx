@@ -28,6 +28,8 @@ import { reopenDay0, useDay0Choices } from './lib/day0Store'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
 import { toast } from './components/Toast'
 import { installRejectionToast } from './lib/unhandledRejection'
+import { BundleViewProvider, InBundleView } from './lib/bundleView'
+import { BundleViewBanner, TargetsNotInView } from './components/BundleViewBanner'
 
 // Heavy views loaded lazily — keeps the initial bundle small.
 // These are lazy so the first paint does not carry xterm and the settings
@@ -171,7 +173,7 @@ export default function App(): JSX.Element {
   // Installed here rather than in main.tsx: the toast needs `t` and this
   // component's ToastContainer. The overlay has no toast surface, so there an
   // unhandled rejection stays a devtools log.
-  useEffect(() => installRejectionToast(() => t('common.unexpectedError')), [t])
+  useEffect(() => installRejectionToast(() => t('common.unexpectedError'), () => t('bundleView.notInView')), [t])
 
   // What the first launch after an update found, said once. It is taken (and so
   // cleared) in main; asked at mount for an outcome that was ready before this
@@ -523,7 +525,7 @@ export default function App(): JSX.Element {
     return (
       <>
         <div className="h-full flex flex-col">
-          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject(p); setView('dashboard') }} /></div>
+          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject({ id: p.id, name: p.name, readOnly: p.readOnly }); setView(p.bundleView ? 'timeline' : 'dashboard') }} /></div>
           <PickerTerminals />
         </div>
         <ToastContainer />
@@ -546,6 +548,7 @@ export default function App(): JSX.Element {
 
   return (
     <FilterProvider>
+    <BundleViewProvider projectId={project.id}>
     <div
       className="h-full flex flex-col relative"
       // Files dropped anywhere on the window are offered as evidence; the
@@ -580,6 +583,9 @@ export default function App(): JSX.Element {
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenScopeSettings={() => jump(settingsTarget('scope'))}
       />
+      {/* Closing a view writes nothing and stops no recording, so it does not
+          ask first; pending saves still go through leaveProject. */}
+      <BundleViewBanner onClose={() => { void leaveProject(t, () => flushSync(() => setProject(null))) }} />
       <ShellBanner onOpenNetwork={() => jump(settingsTarget('network'))} onNavigate={link} />
       <ContextRow view={view} projectId={project.id} onNavigate={navigate}
         status={tinyShell ? <ShellStatus recording={recordingOn} readOnly={!!project.readOnly} compact onNavigate={link} /> : undefined} />
@@ -617,10 +623,12 @@ export default function App(): JSX.Element {
               so it is one origin whichever of their ids is on screen or kept. */}
           {targetsShown && <div key={`targets:${project.id}`} ref={(el) => { for (const id of TARGETS_VIEW_IDS) originRoots.current[id] = el }} data-origin="targets" hidden={!isTargetsView(view)} inert={!isTargetsView(view)} className="h-full min-h-0">
             <ErrorBoundary label={targetsShown} onGoHome={() => setView('dashboard')}>
+              <InBundleView view={<TargetsNotInView />}>
               <TargetsView view={targetsShown} active={isTargetsView(view)} projectId={project.id} onNavigate={navigate}
                 onOpenInTimeline={openInTimeline} onOpenActivity={() => jump('search')} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow}
                 onOpenScopeSettings={(candidate) => jump(settingsTarget('scope', { candidate }))}
                 renderHttp={(on) => <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={on} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>} />
+              </InBundleView>
             </ErrorBoundary>
           </div>}
           </div>
@@ -651,6 +659,7 @@ export default function App(): JSX.Element {
       <ToastContainer />
       <ConfirmDialogContainer />
     </div>
+    </BundleViewProvider>
     </FilterProvider>
   )
 }
