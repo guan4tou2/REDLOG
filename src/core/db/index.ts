@@ -1,3 +1,5 @@
+// First: SQLite reads URI filenames only if this ran before the addon loaded.
+import './sqlite-uri-env'
 import Database from 'better-sqlite3'
 import { BODY_SOURCE_PREDICATE } from '../content-contract'
 import { FTS_TOKENIZE } from '../query/fts-match'
@@ -10,6 +12,7 @@ import { isProjectArchived } from '../project-archive'
 import { ProjectArchivedError } from '../project-archive-marker'
 import { checkOnOpen } from './integrity'
 import { registerCleanupTodoFunction } from '../marker-category'
+import { archivedOpenTarget } from './sqlite-uri'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -606,16 +609,22 @@ export function ensureOperatorKeys(database: Database.Database): void {
  *  on demand and closed by closeDB. */
 export function openReadOnlyDB(): Database.Database {
   if (!currentDbPath) throw new Error('Database not initialized')
-  const handle = new Database(currentDbPath, { readonly: true })
+  // An archived session's file has no writer, so this open creates nothing
+  // either (FR-032). A live project's stays the normal one: a writer has it.
+  const archived = dbReadOnly() && currentProjectDir !== null && isProjectArchived(currentProjectDir)
+  const handle = new Database(archived ? archivedOpenTarget(currentDbPath) : currentDbPath, { readonly: true })
   registerCleanupTodoFunction(handle)
   return handle
 }
 
-/** A worker may inspect an existing project but cannot migrate or append to it. */
+/** A worker may inspect an existing project but cannot migrate or append to it.
+ *  An archived project's open creates no file (FR-032, sqlite-uri.ts); a live
+ *  one's is the normal read-only open, since main writes it meanwhile. */
 export function openReadonlyProjectDB(projectDir: string, engagementId: string): void {
   closeDB()
   const dbPath = path.join(projectDir, 'timeline.db')
-  db = new Database(dbPath, { readonly: true, fileMustExist: true })
+  const archived = isProjectArchived(projectDir)
+  db = new Database(archived ? archivedOpenTarget(dbPath) : dbPath, { readonly: true, fileMustExist: true })
   registerCleanupTodoFunction(db)
   roDb = db
   currentDbPath = dbPath
@@ -627,14 +636,17 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
 /** Spec 073 FR-032: the read-only session of an archived project. The handle
  *  is SQLite read-only, so every write through getDB() fails in SQLite itself;
  *  insertEvent and the sweeps refuse before that (dbReadOnly). Nothing is
- *  created, restricted or migrated: the database and WAL keep their bytes. A
- *  database older than this build's columns is refused rather than migrated,
+ *  created, restricted or migrated: the database and WAL keep their bytes. The
+ *  open is `immutable=1`, so SQLite makes no -wal or -shm either; the one known
+ *  exception is a -wal that still holds frames after a crash, opened the
+ *  normal way so its rows are read, and SQLite then creates -shm (sqlite-uri.ts).
+ *  A database older than this build's columns is refused rather than migrated,
  *  since migrating is a write. */
 export function openArchivedProjectDB(projectDir: string, engagementId: string, options: OpenOptions = {}): void {
   closeDB()
   resetSession()
   const dbPath = path.join(projectDir, 'timeline.db')
-  const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
+  const handle = new Database(archivedOpenTarget(dbPath), { readonly: true, fileMustExist: true })
   registerCleanupTodoFunction(handle)
   try {
     // Spec 073 FR-039a: read-only, so a damaged one is refused, never reindexed.

@@ -2,6 +2,12 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 
+/** As in electron.vite.config.ts: the module that turns on SQLite URIs gets a
+ *  chunk of its own, which each worker requires before better-sqlite3. */
+function sqliteUriEnvChunk(id: string): string | undefined {
+  return /[\\/]src[\\/]core[\\/]db[\\/]sqlite-uri-env\.ts$/.test(id) ? 'sqlite-uri-env' : undefined
+}
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -14,7 +20,7 @@ export default defineConfig({
           'integrity-worker': resolve('src/main/services/integrity-worker.ts'),
           'query-worker': resolve('src/main/services/query-worker.ts')
         },
-        output: { strict: true }
+        output: { strict: true, manualChunks: sqliteUriEnvChunk }
       }
     }
   }

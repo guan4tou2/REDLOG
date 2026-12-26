@@ -1,3 +1,5 @@
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../../core/db/sqlite-uri-env'
 import { parentPort, workerData, receiveMessageOnPort, type MessagePort } from 'node:worker_threads'
 import { openFrozenProjectDB, closeDB, getDB } from '../../core/db/index'
 import { executeExportTask, type ExportTask } from '../../core/export-task'

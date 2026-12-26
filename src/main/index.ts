@@ -1,3 +1,5 @@
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../core/db/sqlite-uri-env'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
