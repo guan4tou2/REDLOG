@@ -1269,6 +1269,26 @@ def _iter_lines(path: Path, malformed, unreadable):
         unreadable(f"{path.name}: {exc}")
 
 
+_DRIVE_RE = re.compile(r"[A-Za-z]:")
+
+
+def _in_bundle(bundle_dir: Path, rel: str) -> Optional[Path]:
+    """`rel` under `bundle_dir`, or None when it would leave it.
+
+    Absolute, drive-letter, UNC and `..` paths are refused from the string
+    alone, before any filesystem call, so none of them is ever opened or
+    looked up. What passes is resolved and must stay inside the bundle.
+    """
+    if rel.startswith(("/", "\\")) or _DRIVE_RE.match(rel) or ".." in re.split(r"[\\/]", rel):
+        return None
+    target = bundle_dir / rel
+    try:
+        target.resolve().relative_to(bundle_dir.resolve())
+    except (ValueError, OSError, RuntimeError):
+        return None
+    return target
+
+
 def _file_mode(path: Path) -> int:
     """Distinguish an absent path from a path we could not inspect."""
     try:
@@ -1397,7 +1417,9 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             listed.add(rel)
         if not rel or not want or rel in SELF:
             continue
-        result = read_path(bundle_dir / rel, _hash_file, missing=())
+        target = _in_bundle(bundle_dir, rel)
+        # A path outside the bundle is treated as missing, and never opened.
+        result = read_path(target, _hash_file, missing=()) if target is not None else ()
         if result is None:
             files_unreadable.add(rel)
         elif not result:

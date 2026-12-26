@@ -139,7 +139,24 @@ function isGatedIpcType(t: ts.TypeNode | undefined): boolean {
   return false
 }
 
+/** Text a file must hold, somewhere, for any rule here to find something in
+ *  it: each rule reads a name or a string that contains one of these words,
+ *  in any case. A file with none of them, and no escape that could spell one
+ *  (`\u0069pcMain`, `'\x69pcMain'`, an octal escape, a line continuation, a
+ *  JSX entity), is not parsed. This is what keeps the scan inside its time on
+ *  a loaded runner: about a quarter of src/ is skipped unparsed. */
+const MAY_VIOLATE = /ipc|electron|protocol|message|console|invoke|ports|\\[ux0-7\r\n\u2028\u2029]|&#/i
+
+/** The node kinds each pass reads; every other node is only walked through. */
+const COLLECTED = new Set([ts.SyntaxKind.ImportDeclaration, ts.SyntaxKind.ImportEqualsDeclaration, ts.SyntaxKind.VariableDeclaration])
+const VISITED = new Set([
+  ts.SyntaxKind.Identifier, ts.SyntaxKind.PrivateIdentifier, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateExpression, ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.VariableDeclaration, ts.SyntaxKind.CallExpression,
+  ts.SyntaxKind.ElementAccessExpression, ts.SyntaxKind.Parameter
+])
+
 function violations(file: string, source: string): string[] {
+  if (!MAY_VIOLATE.test(source)) return []
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true,
     /x$/.test(file) ? (file.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.TSX) : /\.[mc]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS)
   const out: string[] = []
@@ -180,15 +197,26 @@ function violations(file: string, source: string): string[] {
       const b = n.importClause?.namedBindings
       if (b && ts.isNamedImports(b)) for (const el of b.elements) if ((el.propertyName ?? el.name).text === 'protocol') protocolNames.add(el.name.text)
     }
-    ts.forEachChild(n, collect)
   }
-  collect(sf)
+  // One walk: the nodes each pass reads, in source order. The passes below
+  // then read these lists, not the whole tree again.
+  const collected: ts.Node[] = []
+  const visited: ts.Node[] = []
+  const declarations: ts.VariableDeclaration[] = []
+  const gather = (n: ts.Node): void => {
+    if (COLLECTED.has(n.kind)) collected.push(n)
+    if (VISITED.has(n.kind)) visited.push(n)
+    if (n.kind === ts.SyntaxKind.VariableDeclaration) declarations.push(n as ts.VariableDeclaration)
+    ts.forEachChild(n, gather)
+  }
+  gather(sf)
+  for (const n of collected) collect(n)
   // Variables bound from a protocol object, to a fixed point:
   // `const p = session.defaultSession.protocol`, `const { protocol: p } = x`, `const q = p`.
   for (let grew = true; grew;) {
     grew = false
-    const bind = (n: ts.Node): void => {
-      if (ts.isVariableDeclaration(n) && n.initializer) {
+    for (const n of declarations) {
+      if (n.initializer) {
         const add = (name: string): void => { if (!protocolNames.has(name)) { protocolNames.add(name); grew = true } }
         if (ts.isIdentifier(n.name) && isProtocol(n.initializer)) add(n.name.text)
         if (ts.isObjectBindingPattern(n.name)) {
@@ -198,9 +226,7 @@ function violations(file: string, source: string): string[] {
           }
         }
       }
-      ts.forEachChild(n, bind)
     }
-    bind(sf)
   }
   /** Whether an expression reads from an Electron binding: the binding, a
    *  property chain off one, or the module call itself. */
@@ -294,9 +320,8 @@ function violations(file: string, source: string): string[] {
       && ts.isIdentifier(n.initializer.expression) && FACTORIES.has(n.initializer.expression.text) && n.name.getText(sf) !== 'ipc') {
       at(n, 'the gate must be held in a variable named ipc')
     }
-    ts.forEachChild(n, visit)
   }
-  visit(sf)
+  for (const n of visited) visit(n)
   if (registers) for (const n of ipcMainTypeImports) at(n, 'registers channels and imports type IpcMain')
   return out
 }
@@ -397,6 +422,23 @@ describe('the IPC gate ratchet (#315 gap 3)', () => {
     expect(violations('src/main/x.ts', "export function r(bus: GatedIpc) { bus.handle('a:b', f) }")).not.toEqual([])
     expect(violations('src/main/x.ts', "export function r(bus: Pick<GatedIpc, 'handle'>) {}")).not.toEqual([])
     expect(violations('src/main/index.ts', "const gate = gateMainIpc({ mode: () => 'live' })")).not.toEqual([])
+  })
+
+  // MAY_VIOLATE skips a file with none of the rules' words in it. A name or
+  // a string spelled with escapes holds none of them in its source text, and
+  // is read all the same.
+  it('reads a file that spells a name only through escapes', () => {
+    for (const src of [
+      'const \\u0069pcMain = load()',
+      'const \\u{69}pcMain = load()',
+      "load()['\\x69pcMain'].handle('a:b', f)",
+      "load()['\\151pcMain']",
+      "load()['ip\\\ncMain']",
+      "wc.on('\\u0069pc-m\\u0065ssage', f)"
+    ]) {
+      expect(MAY_VIOLATE.test(src.replace(/\\[ux0-7\n].*/s, '')), `the plain part of ${src} holds no rule word`).toBe(false)
+      expect(violations('src/main/x.ts', src).length, src).toBeGreaterThan(0)
+    }
   })
 
   it('what it allows', () => {
