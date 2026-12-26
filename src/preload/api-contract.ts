@@ -263,6 +263,7 @@ export interface RedLogAPI {
   localApi: {
     status: () => Promise<import('../core/api-prefs').LocalApiStatus>
     setPort: (port: number) => Promise<import('../core/api-prefs').LocalApiMove>
+    rotateToken: () => Promise<import('../core/api-server').TokenRotation>
   }
   ui: {
     contextMenu: (

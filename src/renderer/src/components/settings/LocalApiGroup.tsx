@@ -1,10 +1,61 @@
 import { useEffect, useState } from 'react'
 import { Field, FieldGroup } from './SettingsShared'
 import { Button } from '../Button'
+import { confirmGraded } from '../ConfirmDialog'
 import type { LocalApiStatus } from '../../../../core/api-prefs'
 
 type T = (key: string, vars?: Record<string, string | number>) => string
 type MoveError = 'invalid-port' | 'in-use' | 'not-running' | 'failed'
+type Rotation = Awaited<ReturnType<Window['redlog']['localApi']['rotateToken']>>
+
+/** C3.2: a new operator token for the open project. The old one, and the
+ *  legacy one from before the upgrade, are refused from then on. Copies
+ *  outside this machine stop recording, so the operator confirms that first;
+ *  afterwards the page says where the new token is, never the token itself. */
+function TokenRotation({ t }: { t: T }): JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<Rotation | null>(null)
+  const rotate = async (): Promise<void> => {
+    if (busy) return
+    const ok = await confirmGraded({
+      title: t('settings.localApiRotateTitle'),
+      message: t('settings.localApiRotateMessage'),
+      level: 'irreversible',
+      consequences: [
+        t('settings.localApiRotateLocal'),
+        t('settings.localApiRotateCopies'),
+        t('settings.localApiRotateLost')
+      ],
+      ackLabel: t('settings.localApiRotateAck'),
+      confirmLabel: t('settings.localApiRotateConfirm')
+    })
+    if (!ok) return
+    setBusy(true)
+    setResult(null)
+    try { setResult(await window.redlog.localApi.rotateToken()) }
+    catch { setResult({ ok: false, error: 'failed' }) }
+    finally { setBusy(false) }
+  }
+  return (
+    <div className="space-y-2" data-testid="local-api-token">
+      <Button size="compact" data-testid="local-api-rotate" aria-disabled={busy} className="aria-disabled:opacity-40"
+        onClick={() => { void rotate() }}>{t('settings.localApiRotate')}</Button>
+      {result?.ok === true && (
+        <div role="status" data-testid="local-api-rotated" className="space-y-1 text-xs text-redlog-text-dim">
+          <p>{t('settings.localApiRotated')}</p>
+          <p className="font-mono text-redlog-text break-all select-text cursor-text">{result.machineFile}</p>
+          <p>{t('settings.localApiRotatedCopy')}</p>
+        </div>
+      )}
+      {result && !result.ok && (
+        <p role="alert" data-testid="local-api-rotate-error" className="text-xs text-redlog-danger">
+          {t(result.error === 'mirror-failed' ? 'settings.localApiRotateMirrorFailed'
+            : result.error === 'no-project' ? 'settings.localApiRotateNoProject' : 'settings.localApiRotateFailed')}
+        </p>
+      )}
+    </div>
+  )
+}
 
 /** C3.2: where the hooks, the CLI and the plugins reach RedLog on this
  *  machine. The port moves when Move is pressed, not on every keystroke or
@@ -71,6 +122,7 @@ export function LocalApiGroup({ t, cliPath }: { t: T; cliPath: string | null }):
           )}
         </div>
       )}
+      {api && <TokenRotation t={t} />}
       {cliPath && (
         <div className="space-y-1">
           <p className="text-xs text-redlog-text-dim">{t('settings.cli')}</p>

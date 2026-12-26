@@ -52,7 +52,8 @@ const api: RedLogAPI = {
   },
   localApi: {
     status: () => ipcRenderer.invoke('localApi:status'),
-    setPort: (port: number) => ipcRenderer.invoke('localApi:setPort', port)
+    setPort: (port: number) => ipcRenderer.invoke('localApi:setPort', port),
+    rotateToken: () => ipcRenderer.invoke('localApi:rotateToken')
   },
   ui: {
     // Pops a native menu at the cursor and resolves with the clicked item's id

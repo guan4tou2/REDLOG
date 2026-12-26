@@ -1,6 +1,6 @@
 import type { GatedIpc } from './gate'
 import { API_BIND_HOST, isApiPort, MAX_API_PORT, MIN_API_PORT, type LocalApiMove, type LocalApiStatus } from '../../core/api-prefs'
-import { getApiPort, moveApiServer } from '../../core/api-server'
+import { getApiPort, moveApiServer, rotateOperatorToken } from '../../core/api-server'
 import { readApiPrefs, writeApiPrefs } from '../services/api-prefs'
 
 export interface LocalApiIpcDeps {
@@ -39,4 +39,8 @@ export function registerLocalApiIpc(ipc: GatedIpc, deps: LocalApiIpcDeps): void 
     moving = run.catch(() => {})
     return run
   })
+  // C3.2: the open project's operator token. The renderer asks only after
+  // the operator confirmed what it costs; the answer names the files the new
+  // value is in, never the value.
+  ipcMain.handle('localApi:rotateToken', () => rotateOperatorToken())
 }
