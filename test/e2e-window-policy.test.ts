@@ -16,8 +16,12 @@ describe('windowPolicy', () => {
 
   it('by default under the harness: no window shown, no focus taken, no Dock icon on macOS', () => {
     expect(windowPolicy({ e2e: true, windows: 'hidden' }, 'darwin')).toEqual({ quiet: true, hidden: true, hideDock: true })
-    for (const platform of ['linux', 'win32'] as const) {
-      expect(windowPolicy({ e2e: true, windows: 'hidden' }, platform)).toEqual({ quiet: true, hidden: true, hideDock: false })
+    expect(windowPolicy({ e2e: true, windows: 'hidden' }, 'win32')).toEqual({ quiet: true, hidden: true, hideDock: false })
+  })
+
+  it('on Linux (CI under xvfb) windows behave as for an operator', () => {
+    for (const windows of ['hidden', 'inactive', 'normal'] as const) {
+      expect(windowPolicy({ e2e: true, windows }, 'linux')).toEqual(NORMAL_WINDOWS)
     }
   })
 
