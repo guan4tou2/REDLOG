@@ -2,7 +2,7 @@
 
 > **Status:** current  
 > **Scope:** what RedLog protects, whom it does not trust, and which changes need extra care  
-> **Last verified:** 2026-12-25 at `main@fa46fbfb`, by reading the files named below. No runtime test was run for this page
+> **Last verified:** 2026-12-25 at `main@fa46fbfb`, by reading the files named below; the API row re-checked after #284. No runtime test was run for this page
 
 RedLog is a local record of authorized red-team work. It stores real client
 secrets on purpose, so the two failures that matter most are **evidence that is
@@ -20,7 +20,7 @@ wrong** and **evidence that leaves the machine unmasked**.
 | Source | Assume | Boundary |
 |---|---|---|
 | Captured content | Hostile. A target can put markup, escape sequences or prompt injection in it | Sandboxed, context-isolated renderer without Node; CSP; new windows denied |
-| Web pages in a local browser | Can send requests to localhost, including by DNS rebinding | API binds `127.0.0.1`, checks `Host`, never sends a wildcard CORS origin, requires a bearer token outside `/api/health` |
+| Web pages in a local browser | Can send requests to localhost, including by DNS rebinding | API binds `127.0.0.1`. It refuses any request carrying an `Origin` or a cross-site `Sec-Fetch-Site`, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, all before `/api/health` and before the token check. It sends no CORS headers, and requires a bearer token outside `/api/health` (`test/api-cross-site.test.ts`) |
 | Capture sources | May be buggy or compromised | One credential per source, revocable; a source is not an operator |
 | Third-party plugins | May be malicious | Declarative only. Anything that hooks a shell or changes terminal profiles waits for approval |
 | Export recipients | Must not receive what policy masks | Every exit masks by the current policy at delivery |
