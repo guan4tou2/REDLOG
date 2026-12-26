@@ -403,7 +403,14 @@ jobs:
         run: xvfb-run --auto-servernum npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload screenshots + report on failure
-        if: failure()
+        # test-results/ holds e2e-junit.xml and, under e2e-traces/, the
+        # Playwright trace and last window screenshots of every Electron launch
+        # in a failing spec file (e2e/helpers.ts traceElectronApp); open a trace
+        # with `npx playwright show-trace <zip>` or at trace.playwright.dev.
+        # Also on a green run that kept traces: the trace reporter deletes
+        # those of passing files, so any left belong to a test that passed only
+        # on the retry, which is the trace most worth having.
+        if: ${{ failure() || hashFiles('test-results/e2e-traces/**') != '' }}
         uses: actions/upload-artifact@v7
         with:
           # Per-shard name: the shards would otherwise overwrite each other.
@@ -414,6 +421,18 @@ jobs:
             playwright-report/
           if-no-files-found: ignore
           retention-days: 7
+
+      # The tests that failed the first attempt and passed the one retry CI
+      # allows (e2e/flaky-reporter.ts). Every run, so a run with flaky tests is
+      # visible beside the green check, and an empty list is a record too.
+      - name: Upload the flaky-test list
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-flaky-${{ matrix.shard }}
+          path: test-results/e2e-flaky.json
+          if-no-files-found: warn
+          retention-days: 30
 
       # e2e/visual-reference.spec.ts writes the main pages at desktop, narrow
       # and large-text sizes for a person to compare with the Stitch
@@ -428,3 +447,52 @@ jobs:
             test-results/**/tab-order.json
           if-no-files-found: ignore
           retention-days: 14
+
+  firefox-isolation:
+    # RedLog's isolated Firefox (src/main/services/firefox-profile.ts) against
+    # a real headless Firefox, a real proxy and a real mitmdump: the generated
+    # user.js sends traffic through the proxy, and the capture CA trusted by
+    # a certutil import into the temp profile, and only there, is what lets an
+    # HTTPS origin load. CI only (vitest.firefox.config.ts): it starts a
+    # browser, which a developer's machine must not be made to do.
+    name: firefox isolation
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Install NSS certutil
+        timeout-minutes: 10
+        run: bash scripts/ci-apt-install.sh libnss3-tools
+
+      - name: Install mitmproxy
+        run: |
+          python -m pip install --quiet mitmproxy
+          mitmdump --version
+
+      - name: Firefox on the runner
+        # The runner image ships Firefox outside snap, so it can read a
+        # profile under /tmp. Printed so a failure says which Firefox it was.
+        run: |
+          readlink -f "$(command -v firefox)"
+          firefox --version
+          echo "REDLOG_FIREFOX=$(readlink -f "$(command -v firefox)")" >> "$GITHUB_ENV"
+
+      - name: Firefox through the proxy, with and without the CA import
+        run: npx vitest run --config vitest.firefox.config.ts

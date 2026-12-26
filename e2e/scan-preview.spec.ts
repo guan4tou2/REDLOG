@@ -3,27 +3,26 @@
 // recorded command that named it with -oA. The file is the synthetic fixture
 // from test/fixtures/scan-output; the attach, the copy, the hash check and the
 // read are the app's own.
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { copyFileSync, mkdirSync, readFileSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, setTimelineMode, timelineMode } from './helpers'
+import { openTestProject, openView, resizeMainWindow, setTimelineMode, timelineMode } from './helpers'
 
 test.describe('scan output preview', () => {
   let app: ElectronApplication
   let page: Page
   let tmpHome: string
 
-  test.beforeAll(async () => {
-    const launched = await launchWithTempHome()
-    app = launched.app
-    page = launched.page
-    tmpHome = launched.tmpHome
+  test.beforeAll(async ({ sharedApp }) => {
+    await resetShared(sharedApp)
+    app = sharedApp.app
+    page = sharedApp.page
+    tmpHome = sharedApp.tmpHome
     await openTestProject(page, 'scan-preview')
   })
 
-  test.afterAll(async () => {
-    if (app) await app.close()
-  })
+  test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
   test('an attached Nmap file shows its rows and the command that named it', async ({}, testInfo) => {
     test.setTimeout(120_000)

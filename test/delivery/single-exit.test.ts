@@ -1250,8 +1250,8 @@ interface Channel {
 /** #179: `handle(ipcMain, '<channel>', …)` (src/main/ipc/handle.ts) is a
  *  registration too. The wrapper's own `ipcMain.handle(channel, …)` is the one
  *  call with a computed name, and it registers nothing by itself. */
-const REGISTRATION = /\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,/g
-const REGISTERED_NAME = /(?:\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,)\s*'([^']+)'/
+const REGISTRATION = /\bipc(?:Main)?\.handle\(|(?<![.\w])handle\(\s*ipc(?:Main)?\s*,/g
+const REGISTERED_NAME = /(?:\bipc(?:Main)?\.handle\(|(?<![.\w])handle\(\s*ipc(?:Main)?\s*,)\s*'([^']+)'/
 const WRAPPER = 'src/main/ipc/handle.ts'
 
 function extractChannels(): { channels: Channel[]; calls: number } {
@@ -1387,6 +1387,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'app:updateStatus': 'no-event-content:the app update\'s state, no rows',
   'artifacts:reveal': 'no-event-content:opens the file manager on an evidence file; the response is a boolean',
   'browser:detect': 'no-event-content:the detected browser\'s name, or null',
+  'browser:list': 'no-event-content:the browsers installed here, with their paths and whether RedLog can run them',
   'browser:launch': 'no-event-content:launches the capture browser; the response is its state',
   'browser:status': 'no-event-content:a boolean: whether the capture browser is running',
   'browser:stop': 'no-event-content:stops the capture browser; the response is whether it stopped',
@@ -1445,7 +1446,10 @@ const CHANNELS: Record<string, IpcLabel> = {
   'hooks:setTerminalApp': 'no-event-content:writes the terminal-app preference file; the response is the value written',
   'hooks:terminalPolicy': 'no-event-content:the terminal mode, app and class policy, no rows',
   'hooks:uninstall': 'no-event-content:removes a shell hook and logs a system:config_changed row; the response is the uninstall result',
-  'local:footprint': 'no-event-content:lists the files that carry a RedLog hook line and the mitmproxy CA fingerprint, no rows',
+  'local:footprint': 'no-event-content:lists the files that carry a RedLog hook line and the mitmproxy CA fingerprint, and the system CA installs RedLog recorded, no rows',
+  'local:caInstall': 'no-event-content:installs the capture CA in the system store behind the administrator prompt; the response is the ledger entry or why not',
+  'local:caRemove': 'no-event-content:removes the system CA install RedLog recorded; the response is the entry or why not',
+  'local:caExport': 'no-event-content:saves the capture CA as a .pem; the response is the path or why not',
   'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
   'localApi:setPort': 'no-event-content:moves the local API to another port on 127.0.0.1; the response is where it listens',
   'localApi:status': 'no-event-content:the local API\'s address, its port and the port it asks for at start',
@@ -1583,8 +1587,8 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
     }
     // The wrapper is left out of the scan, so it may hold its one generic
     // registration and nothing else: a channel written there would be unlisted.
-    expect([...stripComments(read(WRAPPER)).matchAll(/\bipcMain\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
-    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipcMain\.handle\(\s*'/)
+    expect([...stripComments(read(WRAPPER)).matchAll(/\bipc(?:Main)?\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
+    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipc(?:Main)?\.handle\(\s*'/)
     // Every registration is in a file under src/, which is what the scan covers.
     for (const ch of channels) expect(ch.file.startsWith('src/'), `${ch.name} is registered outside src/: ${ch.file}`).toBe(true)
   })

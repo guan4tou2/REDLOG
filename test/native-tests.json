@@ -45,6 +45,7 @@
     "test/container-share.test.ts",
     "test/contract-coverage-manifest.test.ts",
     "test/delivery/key-change-exemption.test.ts",
+    "test/delivery/masking-corpus-files.test.ts",
     "test/delivery/mutations.test.ts",
     "test/delivery/no-withheld-api.property.test.ts",
     "test/depth-vectors.test.ts",

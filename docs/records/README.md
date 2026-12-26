@@ -232,6 +232,7 @@
 | 紀錄 | 用途 |
 |---|---|
 | [rc.4 安裝版人工驗收清單](2026-12-26/RC4-SMOKE.md) | `v0.20.0-rc.4` 發行前在 macOS、Windows 11（PowerShell、WSL）、Linux 實機逐項操作的清單，尚無結果：安裝與從 rc.3 升級，以及 rc.3 之後合併的操作者看得到的路徑；每項寫步驟、預期結果、實際走的 shell／PTY／代理與 CI 是否覆蓋。標出沒有 CI 的項目，含 rc.2 錄到 0 B 的 Windows 內建終端輸出（#94） |
+| [系統信任區、獨立 Firefox 與 keychain 人工驗證](2026-12-26/PATH-B-HAND-CHECK.md) | macOS 與 Windows 11 實機逐步操作的清單，尚無結果：#385 系統信任區的安裝、取消、未確認、偽造項目與移除；#383 RedLog 自己的 Firefox（`user.js`、只在設定檔裡的 CA、`-no-remote`）；#275 獨立 Chromium 不叫出 keychain 提示。每步寫動作、預期與復原，只用 RedLog 自己的 mitmproxy CA，最後一節核對全部還原 |
 
 ## 放置與維護
 

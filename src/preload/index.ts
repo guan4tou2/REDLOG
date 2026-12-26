@@ -172,7 +172,7 @@ const api: RedLogAPI = {
     getCount: (tier: import('../core/db/events').EventTierFilter) => ipcRenderer.invoke('events:getCount', tier),
     // Spec 017: the renderer parses, so a parse failure never crosses the bridge.
     runQuery: (req: import('../core/db/events').EventQueryRequest) =>
-      ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult>,
+      ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult | import('../core/ipc-outcome').ProjectChanged>,
     sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => ipcRenderer.invoke('events:sourceSessions', req) as Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>,
     activityPage: (req: import('../core/activity-contract').ActivityRequest) =>
       ipcRenderer.invoke('events:activityPage', req) as Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>,
@@ -315,6 +315,7 @@ const api: RedLogAPI = {
   },
   browser: {
     detect: () => ipcRenderer.invoke('browser:detect'),
+    list: () => ipcRenderer.invoke('browser:list'),
     status: () => ipcRenderer.invoke('browser:status'),
     launch: () => ipcRenderer.invoke('browser:launch'),
     stop: () => ipcRenderer.invoke('browser:stop'),
@@ -357,6 +358,9 @@ const api: RedLogAPI = {
     uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId),
     footprint: () => ipcRenderer.invoke('local:footprint'),
     restoreFootprint: () => ipcRenderer.invoke('local:restore'),
+    installSystemCa: (sha1: string) => ipcRenderer.invoke('local:caInstall', sha1),
+    removeSystemCa: (sha1: string) => ipcRenderer.invoke('local:caRemove', sha1),
+    exportCa: () => ipcRenderer.invoke('local:caExport'),
     removeRetiredLines: (hookId: string) => ipcRenderer.invoke('hooks:removeRetiredLines', hookId)
   },
   tools: {

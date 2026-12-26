@@ -1,4 +1,4 @@
-import type { IpcMain } from 'electron'
+import type { GatedIpc } from './gate'
 import { API_BIND_HOST, isApiPort, MAX_API_PORT, MIN_API_PORT, type LocalApiMove, type LocalApiStatus } from '../../core/api-prefs'
 import { getApiPort, moveApiServer } from '../../core/api-server'
 import { readApiPrefs, writeApiPrefs } from '../services/api-prefs'
@@ -16,11 +16,11 @@ function status(prefsDir: string): LocalApiStatus {
 
 /** C3.2: Settings → the local API. The renderer gives a number; the address is
  *  never the renderer's to choose. */
-export function registerLocalApiIpc(ipcMain: IpcMain, deps: LocalApiIpcDeps): void {
+export function registerLocalApiIpc(ipc: GatedIpc, deps: LocalApiIpcDeps): void {
   // One move at a time: a second Save waits for the first to bind or fail.
   let moving: Promise<unknown> = Promise.resolve()
-  ipcMain.handle('localApi:status', () => status(deps.prefsDir))
-  ipcMain.handle('localApi:setPort', (_e, raw: unknown) => {
+  ipc.handle('localApi:status', () => status(deps.prefsDir))
+  ipc.handle('localApi:setPort', (_e, raw: unknown) => {
     const run = moving.then(async (): Promise<LocalApiMove> => {
       if (!isApiPort(raw)) return { ok: false, port: getApiPort(), error: 'invalid-port', status: status(deps.prefsDir) }
       const moved = await moveApiServer(raw)

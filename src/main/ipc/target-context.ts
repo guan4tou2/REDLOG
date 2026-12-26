@@ -1,8 +1,8 @@
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import { getProjectDir } from '../../core/project-manager'
 import { loadConfig, type RedLogConfig } from '../../core/config'
 import { ingestEvent } from '../../core/ingest'
+import type { GatedIpc } from './gate'
 
 function cleanTarget(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -39,15 +39,15 @@ export interface TargetContextDeps {
   commit: (next: RedLogConfig, prev: RedLogConfig) => boolean
 }
 
-export function registerTargetContextIpc(ipcMain: IpcMain, ctx: IpcContext, deps: TargetContextDeps): void {
-  ipcMain.handle('targetContext:get', () => {
+export function registerTargetContextIpc(ipc: GatedIpc, ctx: IpcContext, deps: TargetContextDeps): void {
+  ipc.handle('targetContext:get', () => {
     // What the in-app actions will use: the applied selection, not the file.
     // Opening a project applies its config in the same synchronous run that
     // begins it, so no request can see the project without it.
     return ctx.getActiveProject() ? ctx.getSelectedTarget() : null
   })
 
-  ipcMain.handle('targetContext:set', (_event, requested: unknown) => {
+  ipc.handle('targetContext:set', (_event, requested: unknown) => {
     const project = ctx.getActiveProject()
     const engagementId = ctx.getCurrentEngagementId()
     const operatorId = ctx.getCurrentOperatorId()
