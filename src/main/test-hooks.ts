@@ -16,6 +16,11 @@ export interface TestHooks {
   e2e: boolean
   /** Start with the HUD hidden. Implies e2e. */
   hideHud: boolean
+  /** How the harness's windows appear (e2e-window-policy.ts). 'hidden' unless
+   *  REDLOG_E2E_SHOW says otherwise: '1' is a real show with focus, for a spec
+   *  that needs OS focus; 'inactive' is on screen without taking focus.
+   *  'normal' outside the harness. */
+  windows: 'normal' | 'hidden' | 'inactive'
   /** The integrity worker pauses this long before each phase, so the picker's
    *  checking state can be seen. Implies e2e; 0 otherwise. */
   integrityHoldMs: number
@@ -33,9 +38,12 @@ const E2E_EXTERNAL_IP = '203.0.113.254'
 export function resolveTestHooks(env: NodeJS.ProcessEnv, isPackaged: boolean, smokeBuild: boolean): TestHooks {
   const e2e = (!isPackaged || smokeBuild) && env.REDLOG_E2E === '1'
   const hold = Number(env.REDLOG_E2E_INTEGRITY_HOLD_MS)
+  const show = env.REDLOG_E2E_SHOW
+  const windows = !e2e || show === '1' ? 'normal' : show === 'inactive' ? 'inactive' : 'hidden'
   return {
     e2e,
     hideHud: e2e && env.REDLOG_E2E_HIDE_HUD === '1',
+    windows,
     integrityHoldMs: e2e && Number.isFinite(hold) && hold > 0 ? Math.min(hold, 60_000) : 0,
     fixedExternalIp: e2e && env.REDLOG_E2E_REAL_IP !== '1' ? E2E_EXTERNAL_IP : null,
   }

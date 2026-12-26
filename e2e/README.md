@@ -30,6 +30,26 @@ in the E2E process. HUD acceptance opts in with
 launches retain their normal display. The app's HUD default stays on and the
 project config is not changed by this fixture.
 
+Under `REDLOG_E2E=1` RedLog puts no window on the screen, takes no focus and
+has no macOS Dock icon (#275): a local run does not interrupt whoever is
+typing on that machine. The page still renders and can be driven and
+measured. `REDLOG_E2E_SHOW=1` (or `launchWithTempHome(path, { show: '1' })`)
+shows and focuses the windows as for an operator, for a spec that needs real
+OS focus; `REDLOG_E2E_SHOW=inactive` shows them without focus. `showHud: true`
+implies `REDLOG_E2E_SHOW=1`. Specs that set it: `hud-overlay` (through
+`showHud`), `terminal-session-rotation`, `packaged-smoke`.
+
+This applies on macOS and Windows. On Linux, where e2e runs only on CI under
+xvfb, windows behave as for an operator: a never-shown window stalled
+Playwright's stability checks, a timeline drag and a `Ctrl+,` shortcut in CI
+run 51894019574. A spec that passes on CI can therefore still fail on a Mac
+in quiet mode; give such a spec `show: '1'` rather than loosening it.
+
+Specs shown for that reason (drag, real OS focus for a keyboard shortcut, or
+Playwright's stability check): `app-shell`, `capture-settings-interaction`
+(the settings journey), `timeline-track`, `timeline-density` (the drag test),
+`ui-closeout`. Each launch says why beside its `show: '1'`.
+
 ## What it covers
 
 A spec is a journey, and journeys that only need a seeded project share one
