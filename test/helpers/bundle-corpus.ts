@@ -52,10 +52,23 @@ export function exportRealBundle(root: string): { bundle: string; project: strin
   return { bundle, project, markerId: (marker as { id: string }).id }
 }
 
-/** A fresh copy of `bundle` to change. */
-export function copyBundle(bundle: string): string {
+const made: string[] = []
+
+/** A new temporary folder, removed by removeCorpusFolders. */
+export function corpusFolder(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-corpus-'))
-  const out = path.join(dir, 'bundle')
+  made.push(dir)
+  return dir
+}
+
+/** Remove every folder copyBundle and corpusFolder made. Call it in afterEach. */
+export function removeCorpusFolders(): void {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+}
+
+/** A fresh copy of `bundle` to change, under a folder removeCorpusFolders removes. */
+export function copyBundle(bundle: string): string {
+  const out = path.join(corpusFolder(), 'bundle')
   fs.cpSync(bundle, out, { recursive: true })
   return out
 }

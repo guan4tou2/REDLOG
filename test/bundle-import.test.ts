@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { importBundleFolder, sweepUnfinishedViews, VIEW_COMPLETE, ImportRefused } from '../src/core/bundle-import/import'
 import { IMPORT_LIMITS, type ImportLimits } from '../src/core/bundle-import/limits'
 import { resolveViewFile } from '../src/core/bundle-import/resolver'
@@ -21,7 +21,7 @@ import { jsonDepth } from '../src/core/bundle-import/build'
 import { ARCHIVE_MARKER } from '../src/core/project-archive-marker'
 import { initDB, closeDB } from '../src/core/db/index'
 import { requires } from './helpers/requires'
-import { exportRealBundle, copyBundle, editManifest, editLine } from './helpers/bundle-corpus'
+import { exportRealBundle, copyBundle, corpusFolder, removeCorpusFolders, editManifest, editLine } from './helpers/bundle-corpus'
 
 const sqlite = requires('better-sqlite3')
 const describeDB = sqlite.ok ? describe : describe.skip
@@ -44,6 +44,8 @@ beforeAll(() => {
   const made = exportRealBundle(path.join(root, 'src'))
   bundle = made.bundle; markerId = made.markerId
 }, 60_000)
+
+afterEach(removeCorpusFolders)
 
 afterAll(() => {
   if (keysEnv === undefined) delete process.env.REDLOG_KEYS_DIR
@@ -162,7 +164,7 @@ describeDB('the copy refuses (gap 1)', () => {
     const dir = copyBundle(bundle)
     fs.mkdirSync(path.join(dir, 'sub'))
     fs.writeFileSync(path.join(dir, 'sub', 'a.txt'), 'a')
-    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-outside-'))
+    const outside = corpusFolder()
     fs.writeFileSync(path.join(outside, 'a.txt'), 'secret outside the bundle')
     const r = refusal(() => importOf(dir, {
       _afterOpenDir: (rel, abs) => { if (rel === 'sub') { fs.renameSync(abs, `${abs}-moved`); fs.symlinkSync(outside, abs) } }
@@ -325,6 +327,38 @@ describeDB('the verify and build stages refuse (B1)', () => {
     expect([r.stage, r.reason]).toEqual(['build', 'json-too-deep'])
   })
 
+  // 200,000 levels: deep enough to overflow a recursive parser's stack.
+  const DEEP = 200_000
+  it('a line nested 200,000 deep: json-too-deep, before any parser recurses', () => {
+    const dir = copyBundle(bundle)
+    const n = lineOf(dir, 'events.jsonl', (row) => row.id === markerId)
+    editLine(dir, 'events.jsonl', n, { text: `{"id":"deep","x":${'['.repeat(DEEP)}${']'.repeat(DEEP)}}` })
+    const r = refusal(() => importOf(dir))
+    expect([r.stage, r.reason]).toEqual(['build', 'json-too-deep'])
+    expect(r.detail).toContain(`events.jsonl line ${n} nests deeper`)
+  })
+
+  it('data nested 200,000 deep: json-too-deep, before the verifier reads it', () => {
+    const dir = copyBundle(bundle)
+    const n = lineOf(dir, 'events.jsonl', (row) => row.id === markerId)
+    const row = JSON.parse(editLine(dir, 'events.jsonl', n, {})) as Record<string, unknown>
+    editLine(dir, 'events.jsonl', n, { text: JSON.stringify({ ...row, data: '['.repeat(DEEP) + ']'.repeat(DEEP) }) })
+    const r = refusal(() => importOf(dir))
+    expect([r.stage, r.reason]).toEqual(['build', 'json-too-deep'])
+    expect(r.detail).toContain('has data nested deeper')
+  })
+
+  it('a stack overflow the depth checks did not foresee is refused as json-too-deep too', () => {
+    const dir = copyBundle(bundle)
+    const n = lineOf(dir, 'events.jsonl', (row) => row.id === markerId)
+    const row = JSON.parse(editLine(dir, 'events.jsonl', n, {})) as Record<string, unknown>
+    editLine(dir, 'events.jsonl', n, { text: JSON.stringify({ ...row, data: '['.repeat(DEEP) + ']'.repeat(DEEP) }) })
+    // With the cap lifted, the depth reaches a recursive reader.
+    const r = refusal(() => importOf(dir, { limits: { jsonDepth: Infinity } }))
+    expect([r.stage, r.reason]).toEqual(['build', 'json-too-deep'])
+    expect(r.detail).toContain('deeper than the import can read')
+  })
+
   it('the defaults are the ones #315 set', () => {
     expect(IMPORT_LIMITS).toEqual({ totalBytes: 2 * 1024 ** 3, files: 200_000, depth: 16, rows: 1_000_000, lineBytes: 64 * 1024 ** 2, jsonDepth: 64, problems: 200 })
   })
@@ -378,6 +412,9 @@ describeDB('the view and its files (R1, B3, gap 6)', () => {
 describe('names and strings from a bundle (gap 1, gap 5)', () => {
   it('refuses unsafe components and paths, and keys collisions', () => {
     for (const bad of ['', '.', '..', 'a:b', 'a\\b', 'a/b', 'NUL', 'com1.log', 'x.', 'x ', 'e\u0301', '\u0000', 'x'.repeat(256)]) expect(componentProblem(bad), JSON.stringify(bad)).not.toBeNull()
+    for (const device of ['CONIN$', 'conout$.txt', 'COM\u00b9', 'com\u00b2.log', 'LPT\u00b3', 'lpt\u00b9.txt']) expect(componentProblem(device), device).toBe('a Windows reserved name')
+    expect(componentProblem('CONINX')).toBeNull()
+    expect(componentProblem('com10')).toBeNull()
     expect(componentProblem('2026-12-25T10-12-00-000Z_manual.jpg')).toBeNull()
     for (const bad of ['/abs', 'c:/x', 'a/../b', 'a//b']) expect(relativePathProblem(bad, 16), bad).not.toBeNull()
     expect(relativePathProblem('a/b/c', 1)).toContain('folder levels')
@@ -392,6 +429,14 @@ describe('names and strings from a bundle (gap 1, gap 5)', () => {
     expect(shown).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u0007]/)
     expect(bundleText('a\ud800b')).toBe('a\ufffdb')
     expect(bundleText('plain')).toBe('plain')
+    // Invisible characters that hide or join text.
+    for (const c of ['\u061c', '\u200b', '\u200c', '\u200d', '\ufeff', '\u180e', '\u{e0000}', '\u{e0041}', '\u{e007f}']) {
+      expect(bundleText(`a${c}b`), `U+${c.codePointAt(0)!.toString(16)}`).toBe('ab')
+    }
+    // Combining marks: four per character are kept, the rest dropped.
+    const zalgo = `e${'\u0301'.repeat(50)}x`
+    expect(bundleText(zalgo)).toBe(`e${'\u0301'.repeat(4)}x`)
+    expect(bundleText(`e\u0301\u0302`)).toBe('e\u0301\u0302')
   })
 
   it('measures JSON nesting outside strings only', () => {

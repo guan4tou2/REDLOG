@@ -1,7 +1,9 @@
 // #315 revision 3, gap 1: the names a bundle's files may have. Checked on each
 // path component before anything of that name is opened or written.
 
-const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+// Device names Windows opens instead of a file, with or without an extension.
+// COM and LPT include the superscript digits 1 to 3, which Windows also maps.
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(\..*)?$/iu
 // C0 and C1 controls, and the separators a component may not hold.
 const FORBIDDEN = /[\u0000-\u001f\u007f-\u009f:\\/]/u
 

@@ -49,8 +49,12 @@ export function jsonDepth(text: string): number {
   return max
 }
 
-/** Before the verifier: each event file is strict UTF-8, and within the line,
- *  row and depth caps. Bytes only; no line is parsed here. */
+/** Before the verifier: each event file is strict UTF-8, within the line and
+ *  row caps, and nested no deeper than the cap, in the line and in its `data`.
+ *  The depth is counted without recursion, so a line of 200,000 `[` is refused
+ *  here instead of overflowing the stack of a recursive parser later. A line is
+ *  parsed here only to reach its `data` string; what is built comes from the
+ *  verifier's own reading (gap 2). */
 function checkEventBytes(staging: string, limits: ImportLimits): void {
   let rows = 0
   for (const file of EVENT_FILES) {
@@ -60,21 +64,38 @@ function checkEventBytes(staging: string, limits: ImportLimits): void {
     const fd = fs.openSync(abs, 'r')
     const buf = Buffer.allocUnsafe(1 << 20)
     let line = 1, lineBytes = 0
+    let parts: Buffer[] = []
+    // A newline byte is never inside a UTF-8 sequence, so each line decodes alone.
+    const endLine = (): void => {
+      const bytes = Buffer.concat(parts)
+      parts = []
+      if (bytes.length > 0) {
+        if (++rows > limits.rows) fail('build', 'too-many-rows', `more than ${limits.rows} rows`)
+        let text: string
+        try { text = decoder.decode(bytes) } catch { return fail('build', 'not-utf8', `${file} line ${line} is not valid UTF-8`) }
+        if (jsonDepth(text) > limits.jsonDepth) fail('build', 'json-too-deep', `${file} line ${line} nests deeper than ${limits.jsonDepth}`)
+        let row: unknown
+        try { row = JSON.parse(text) } catch { row = null } // the verifier reports a line that is not JSON
+        const data = row && typeof row === 'object' ? (row as Record<string, unknown>).data : undefined
+        if (typeof data === 'string' && jsonDepth(data) > limits.jsonDepth) fail('build', 'json-too-deep', `${file} line ${line} has data nested deeper than ${limits.jsonDepth}`)
+      }
+      line++; lineBytes = 0
+    }
     try {
       for (;;) {
         const n = fs.readSync(fd, buf, 0, buf.length, null)
         if (n <= 0) break
-        const chunk = buf.subarray(0, n)
-        try { decoder.decode(chunk, { stream: true }) } catch { fail('build', 'not-utf8', `${file} near line ${line} is not valid UTF-8`) }
+        let from = 0
         for (let i = 0; i < n; i++) {
-          if (chunk[i] === 0x0a) {
-            if (lineBytes > 0 && ++rows > limits.rows) fail('build', 'too-many-rows', `more than ${limits.rows} rows`)
-            line++; lineBytes = 0
+          if (buf[i] === 0x0a) {
+            parts.push(Buffer.from(buf.subarray(from, i)))
+            from = i + 1
+            endLine()
           } else if (++lineBytes > limits.lineBytes) fail('build', 'line-too-long', `${file} line ${line} is longer than ${limits.lineBytes} bytes`)
         }
+        if (from < n) parts.push(Buffer.from(buf.subarray(from, n)))
       }
-      try { decoder.decode() } catch { fail('build', 'not-utf8', `${file} ends inside a UTF-8 sequence`) }
-      if (lineBytes > 0 && ++rows > limits.rows) fail('build', 'too-many-rows', `more than ${limits.rows} rows`)
+      endLine()
     } finally { fs.closeSync(fd) }
   }
 }
@@ -172,15 +193,19 @@ export function buildView(staging: string, projectDir: string, limits: ImportLim
       insertLine.run(l.file, l.n, l.kind, id, JSON.stringify(keys))
     }
     let verdict!: BundleVerdict
-    // One transaction: a refused bundle leaves no row behind.
-    db.transaction(() => {
+    // One transaction: a refused bundle leaves no row behind. A RangeError is
+    // a recursion the depth checks above did not foresee: refused the same way.
+    try { db.transaction(() => {
       verdict = verifyBundleDir(staging, { confine: true, onLine })
       if (!OPENS.has(verdict.category)) {
         const shown = verdict.problems.slice(0, limits.problems).map((p) => bundleText(p))
         const more = verdict.problems.length - shown.length
         fail('verify', 'verify-failed', `${verdict.category} (exit ${verdict.exitCode}): ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`)
       }
-    }).immediate()
+    }).immediate() } catch (e) {
+      if (e instanceof RangeError) fail('build', 'json-too-deep', 'the bundle nests deeper than the import can read')
+      throw e
+    }
     _beforeRecheck?.(db)
     recheck(staging, lines)
     writeArchiveMarker(projectDir, 'bundle-view')

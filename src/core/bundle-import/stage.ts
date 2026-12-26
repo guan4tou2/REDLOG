@@ -8,6 +8,14 @@
 // directory it holds open. A directory swapped for a link mid-walk fails that
 // recheck. On Windows there is no O_NOFOLLOW; lstat reports a symlink and a
 // junction as a link there, and the walk refuses what it reports that way.
+//
+// Every folder and file must also be on the bundle folder's own volume, so a
+// mount point inside the bundle, or a swap that reaches another volume, is
+// refused. What is left: a local process that swaps a folder for a link to
+// elsewhere on the same volume and back again, between the open of a file and
+// the recheck after it, could make the copy read that one file. It takes a
+// process on the operator's machine writing in the folder they chose during
+// the import; nothing in the bundle's content can do it.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -110,6 +118,7 @@ export function stageBundleFolder(src: string, dest: string, limits: ImportLimit
         if (st.isDirectory()) {
           if (depth + 1 > limits.depth) refuse('too-deep', `${bundleText(childRel)} is more than ${limits.depth} folders deep`)
           const dir = openSame(childAbs, childRel, DIR_FLAGS, 'dir')
+          if (dir.st.dev !== root.st.dev) { fs.closeSync(dir.fd); refuse('other-volume', `${bundleText(childRel)} is on another volume than the bundle folder`) }
           held.push({ abs: childAbs, dev: dir.st.dev, ino: dir.st.ino })
           try {
             _afterOpenDir?.(childRel, childAbs)
@@ -124,6 +133,7 @@ export function stageBundleFolder(src: string, dest: string, limits: ImportLimit
         const file = openSame(childAbs, childRel, FILE_FLAGS, 'file')
         try {
           if (file.st.nlink > 1) refuse('hard-link', `${bundleText(childRel)} has more than one name (a hard link)`)
+          if (file.st.dev !== root.st.dev) refuse('other-volume', `${bundleText(childRel)} is on another volume than the bundle folder`)
           recheckHeld(held, childRel)
           const target = fs.openSync(path.join(out, name), 'wx', 0o600)
           try {
