@@ -146,6 +146,10 @@
       "class": "app",
       "reason": "Set once at startup; the exporter resolves the open project at call time and holds no project data."
     },
+    "src/core/api-server.ts#eventSearchRef": {
+      "class": "app",
+      "reason": "Set at each open to the same reader; it resolves the open project at call time and holds no project data."
+    },
     "src/core/api-server.ts#castProbe": {
       "class": "project-legacy",
       "reason": "Cast probe of the open project."
