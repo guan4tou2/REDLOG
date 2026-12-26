@@ -79,6 +79,45 @@ suite('WSL shell directory selection', () => {
       }, 15_000)
     }
 
+    // #302: RedLog's API binds 127.0.0.1 and refuses any other Host (#284), so
+    // the WSL2 gateway is never RedLog. With RedLog not answering, the hook
+    // once asked `ip route` for the gateway and probed it, up to two more
+    // curl timeouts per shell. It now asks 127.0.0.1 only, and no inherited
+    // _REDLOG_HOST can point it, and the token it carries, elsewhere.
+    it(`${entry}: under WSL, asks 127.0.0.1 only and never the gateway`, async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-wsl-gateway-'))
+      temporary.push(root)
+      const dir = path.join(root, '.redlog'), bin = path.join(root, 'bin'), log = path.join(root, 'calls.log')
+      fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(bin)
+      fs.writeFileSync(path.join(dir, 'api-token'), 'wsl-token')
+      fs.writeFileSync(path.join(dir, 'api-port'), '1')
+      fs.writeFileSync(path.join(dir, 'active-identity.json'), '{"engagementId":"eng-1","operatorId":"op-1"}')
+      const realCurl = fs.existsSync('/usr/bin/curl') ? '/usr/bin/curl' : 'curl'
+      fs.writeFileSync(path.join(bin, 'ip'), `#!/bin/sh\necho "ip $*" >> ${quote(log)}\necho 'default via 10.255.255.1 dev eth0'\n`, { mode: 0o755 })
+      fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/sh\nfor a in "$@"; do case "$a" in http://*) echo "curl $a" >> ${quote(log)};; esac; done\nexec ${realCurl} "$@"\n`, { mode: 0o755 })
+      const script = entry === 'common'
+        ? `source ${quote(path.resolve('hooks/shell-common.sh'))}; _redlog_send_event command_start wsl-gateway-probe; redlog status >/dev/null 2>&1; true`
+        : `source ${quote(path.resolve('hooks/redlog-send.sh'))} wsl-gateway-probe command_start; wait`
+      // Once with nothing inherited (the resolve runs), once with a host
+      // inherited from an older hook or a direnv file.
+      for (const inherited of [undefined, '10.255.255.1']) {
+        const env: NodeJS.ProcessEnv = {
+          ...process.env, HOME: root, PATH: `${bin}:${process.env.PATH}`, WSL_DISTRO_NAME: 'test-kali', REDLOG_SHELL: 'bash',
+          _REDLOG_DIR: dir, REDLOG_SENDER: 'off'
+        }
+        delete env.REDLOG_EXTERNAL_SESSION; delete env._REDLOG_HOST
+        if (inherited) env._REDLOG_HOST = inherited
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn('bash', ['--norc', '-c', script], { env, stdio: ['ignore', 'ignore', 'ignore'] })
+          const timer = setTimeout(() => { child.kill(); reject(new Error('gateway probe exceeded 10s')) }, 10_000)
+          child.on('error', reject); child.on('close', () => { clearTimeout(timer); resolve() })
+        })
+      }
+      const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : []
+      expect(calls.filter((c) => c.startsWith('ip ')), calls.join('\n')).toEqual([])
+      expect(calls.filter((c) => c.startsWith('curl ') && !c.startsWith('curl http://127.0.0.1:')), calls.join('\n')).toEqual([])
+    }, 15_000)
+
     // WSL interop hands the shell's stdin to cmd.exe. The common adapter asks
     // cmd.exe for %USERPROFILE% while the hook is being sourced, so a script
     // piped into an interactive shell lost every line to it, and the bash
