@@ -377,9 +377,14 @@ function _RedLogWarnUnsaved {
 # even when a bash-hook writer (`date +%s%N`) and a PowerShell writer land in
 # the same ~/.redlog/pending/ directory. Main-process drain uses .sort() over
 # the directory listing.
+# Strictly increasing in a runspace: two events kept in the same millisecond
+# were otherwise ordered by their random suffix, and a command's end could be
+# replayed before its start.
 function _RedLogTimestamp {
-    $ms = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    ([int64]$ms * 1000000).ToString('D19')
+    $ns = [int64][DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 1000000
+    if ((Test-Path variable:script:_RedLogLastStamp) -and $ns -le $script:_RedLogLastStamp) { $ns = $script:_RedLogLastStamp + 1 }
+    $script:_RedLogLastStamp = $ns
+    $ns.ToString('D19')
 }
 
 # v0.6.94 A: spool the payload to disk when RedLog is unreachable so events
@@ -554,6 +559,11 @@ function _RedLogOutboxStart {
             Done     = 0
             Signal   = [System.Threading.AutoResetEvent]::new($false)
             Current  = ''
+            # Set at exit: what is left is kept in `pending/`, not sent.
+            Stop     = $false
+            # Tests only, 0 otherwise: how long the sender holds an event it
+            # has taken before it marks it `Current`.
+            TakePauseMs = 0
             # How long the exit waits past the sender's last answer.
             ExitIdleMs = 2500
             # `_RedLogSlowFailureMs` for the sender, read on every send: the
@@ -583,14 +593,20 @@ function _RedLogOutboxStart {
             $file = $null
             while (-not $State.Queue.IsCompleted) {
                 if (-not $State.Queue.TryTake([ref]$file, 200)) { continue }
+                if ($State.TakePauseMs -gt 0) { Start-Sleep -Milliseconds $State.TakePauseMs }
                 $outcome = ''
                 $State.Current = $file
                 try {
                     $body = [System.IO.File]::ReadAllText($file)
                     $script:_RedLogUnsaved = ''
-                    $script:_RedLogSlowFailureMs = $State.SlowFailureMs
-                    _RedLogDeliver -Body $body
-                    $outcome = $script:_RedLogUnsaved
+                    if ($State.Stop) {
+                        # The shell is exiting: kept as a failed POST keeps it.
+                        _RedLogSpoolPayload -Json $body
+                    } else {
+                        $script:_RedLogSlowFailureMs = $State.SlowFailureMs
+                        _RedLogDeliver -Body $body
+                        $outcome = $script:_RedLogUnsaved
+                    }
                 } catch { }
                 try { [System.IO.File]::Delete($file) } catch { }
                 $State.Current = ''
@@ -606,10 +622,18 @@ function _RedLogOutboxStart {
         # The send it is in is waited for, not timed: the first POST of a
         # shell also loads the web stack, and on a loaded Windows runner that
         # POST outlived the 2.5 s, so the process ended under it and the row
-        # was left in the outbox for some later shell's sweep. What the sender
-        # has not reached by then is taken from it and moved into `pending/`
-        # here, as a failed POST would have put it there. Only a send still
-        # running at 10 s is left to it, or to the next shell's sweep.
+        # was left in the outbox for some later shell's sweep. Then the sender
+        # is told to stop sending, and keeps what it has not reached in
+        # `pending/` itself, as a failed POST would have put it there.
+        #
+        # The sender is the only one that touches a file it may have taken.
+        # The exit once swept this shell's outbox while the sender ran, and a
+        # file the sender had taken but not yet marked as `Current` was kept
+        # twice, by the sweep and by the sender, or out of order. Only what
+        # the exit takes out of the queue itself, which the sender can no
+        # longer take, is moved here: that is left only when a send is still
+        # running at 10 s, and that send is left to the sender, or to the next
+        # shell's sweep.
         #
         # The state is read from a global: an Exiting action gets no
         # `$Event.MessageData` (measured, pwsh 7.7), and does not see this
@@ -625,12 +649,13 @@ function _RedLogOutboxStart {
                 [void]$s.Signal.WaitOne(20)
                 if ($s.Done -ne $seen) { $seen = $s.Done; $idle.Restart() }
             }
+            $s.Stop = $true
+            while ($s.Done -lt $s.Posted -and $all.ElapsedMilliseconds -lt 10000) { [void]$s.Signal.WaitOne(20) }
             # Ends the sender's loop, which would otherwise keep the process
             # from exiting, and takes back what it has not started.
             try { $s.Queue.CompleteAdding() } catch { }
             $left = $null
-            while ($s.Queue.TryTake([ref]$left)) { }
-            if ($s.Done -lt $s.Posted) { _RedLogOutboxSweep -Mine -Skip $s.Current }
+            while ($s.Queue.TryTake([ref]$left)) { _RedLogOutboxKeep $left }
         } | Out-Null
     } catch {
         $script:_RedLogSender = $null
@@ -678,39 +703,37 @@ function _RedLogOutboxTake {
     }
 }
 
-# What a shell that has gone left in the outbox: kept in `pending/` when it
-# names a project, as `_RedLogSpoolPayload` would have kept it, and removed
-# otherwise. RedLog replays `pending/`; nothing is sent from here.
-#
-# `-Mine`: this shell's own files instead, at its exit, but `-Skip`, the one
-# its sender is sending.
+# One outbox file of `$Owner`, kept in `pending/` when it names a project, as
+# `_RedLogSpoolPayload` would have kept it, and removed otherwise.
+function _RedLogOutboxKeep {
+    param([string]$Path, [int]$Owner = $PID)
+    try {
+        $json = [System.IO.File]::ReadAllText($Path)
+        if ($json -match '"_identity"\s*:\s*\{[^}]*"engagementId"') {
+            if (-not (Test-Path $script:_RedLogSpoolDir)) { New-Item -ItemType Directory -Path $script:_RedLogSpoolDir -Force | Out-Null }
+            $count = @(Get-ChildItem -Path $script:_RedLogSpoolDir -Filter '*.json' -ErrorAction SilentlyContinue).Count
+            if ($count -lt $script:_RedLogSpoolCap) {
+                $dest = Join-Path $script:_RedLogSpoolDir "$(_RedLogTimestamp).$Owner.$([guid]::NewGuid().ToString('N')).json"
+                [System.IO.File]::Move($Path, $dest)
+                return
+            }
+        }
+        [System.IO.File]::Delete($Path)
+    } catch { }
+}
+
+# What a shell that has gone left in the outbox, kept or removed by
+# `_RedLogOutboxKeep`. RedLog replays `pending/`; nothing is sent from here.
 function _RedLogOutboxSweep {
-    param([switch]$Mine, [string]$Skip = '')
     try {
         if (-not (Test-Path $script:_RedLogOutboxDir)) { return }
         foreach ($f in @(Get-ChildItem -Path $script:_RedLogOutboxDir -Filter 'ps.*.json' -ErrorAction SilentlyContinue)) {
             $parts = $f.Name.Split('.')
             $owner = 0
             if ($parts.Count -lt 5 -or -not [int]::TryParse($parts[1], [ref]$owner)) { continue }
-            if ($Mine) {
-                if ($owner -ne $PID -or $f.FullName -eq $Skip) { continue }
-            } else {
-                if ($owner -eq $PID) { continue }
-                if (Get-Process -Id $owner -ErrorAction SilentlyContinue) { continue }
-            }
-            try {
-                $json = [System.IO.File]::ReadAllText($f.FullName)
-                if ($json -match '"_identity"\s*:\s*\{[^}]*"engagementId"') {
-                    if (-not (Test-Path $script:_RedLogSpoolDir)) { New-Item -ItemType Directory -Path $script:_RedLogSpoolDir -Force | Out-Null }
-                    $count = @(Get-ChildItem -Path $script:_RedLogSpoolDir -Filter '*.json' -ErrorAction SilentlyContinue).Count
-                    if ($count -lt $script:_RedLogSpoolCap) {
-                        $dest = Join-Path $script:_RedLogSpoolDir "$(_RedLogTimestamp).$owner.$([guid]::NewGuid().ToString('N')).json"
-                        [System.IO.File]::Move($f.FullName, $dest)
-                        continue
-                    }
-                }
-                [System.IO.File]::Delete($f.FullName)
-            } catch { }
+            if ($owner -eq $PID) { continue }
+            if (Get-Process -Id $owner -ErrorAction SilentlyContinue) { continue }
+            _RedLogOutboxKeep -Path $f.FullName -Owner $owner
         }
     } catch { }
 }
