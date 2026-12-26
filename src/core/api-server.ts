@@ -7,7 +7,7 @@ import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
-import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
+import { looksLikeSourceBearer, registerLegacyToken, revokeProjectLegacy, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessionEnd, queryCommandRowsOfRecording, queryPreviousBuiltinCommandEndAt, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
@@ -20,6 +20,7 @@ import {
   listOperators,
   generateToken,
   getPrimaryOperator,
+  updateOperatorToken,
   type Operator
 } from './db/operators'
 import { eventBus } from './event-bus'
@@ -1674,6 +1675,72 @@ export function onApiProjectClose(): void {
   // Before stopProject closes the database: refusals counted in this project
   // are written to it (ingest/nesting-ceiling.ts).
   try { flushNestingRefusals() } catch (e) { console.error('[api] the refusal count could not be written before close:', e) }
+}
+
+export type TokenRotation =
+  | { ok: true; revokedLegacy: number; projectFile: string; machineFile: string }
+  | { ok: false; error: 'no-project' | 'failed' | 'mirror-failed'; detail?: string }
+
+/** C3.2: Settings rotated the open project's operator token. From the moment
+ *  this returns, the old value is refused (401) and so is the project's legacy
+ *  value from before the upgrade, if it has one; no grace period. The order
+ *  keeps every failure on the safe side:
+ *
+ *  1. The legacy value is revoked. If the registry cannot be written, nothing
+ *     else changes and the rotation fails: no old value may stay accepted.
+ *  2. The new value goes into the project's api-token, the file each open
+ *     takes the operator's token from (ensurePrimaryOperator). A crash after
+ *     this step is finished by the next open.
+ *  3. The database takes the new value: the old one is refused from the next
+ *     request on (resolveOperatorByToken). On failure the project file is put
+ *     back and the old token stays in force.
+ *  4. ~/.redlog/api-token and the operator mirror take the new value. The
+ *     hooks, the outbox sender, PowerShell, the CLI and the plugins read it for
+ *     every event. An event sent with the old value between 3 and 4 gets a 401
+ *     and is spooled with its identity and replayed by RedLog itself, which
+ *     needs no token. If this step fails the old token is already refused, and
+ *     the answer says so: rotate again.
+ *
+ *  A request authenticated before step 3 finishes as the principal it was
+ *  authenticated as; none outlives its own response (the API has no streams).
+ *  Source credentials (`rlc1.`) are not touched: each has its own rotation. */
+export function rotateOperatorToken(): TokenRotation {
+  if (!projectOpen || !engagementId || !primaryOperatorId) return { ok: false, error: 'no-project' }
+  const projectFile = path.join(getProjectDir(), 'api-token')
+  const before = primaryToken
+  let revokedLegacy: number
+  try { revokedLegacy = revokeProjectLegacy(engagementId) } catch (e) {
+    return { ok: false, error: 'failed', detail: `the legacy token was not revoked: ${(e as Error).message}` }
+  }
+  const fresh = newOperatorToken()
+  try {
+    writePrivateFileAtomic(projectFile, fresh)
+    try { restrictToOwner(projectFile) } catch { /* best-effort on win32 */ }
+  } catch (e) {
+    return { ok: false, error: 'failed', detail: `the project token file was not written: ${(e as Error).message}` }
+  }
+  let stored = false
+  try { stored = updateOperatorToken(primaryOperatorId, fresh) } catch (e) {
+    console.error('[api] the rotated token was not stored:', (e as Error).message)
+  }
+  if (!stored) {
+    try { writePrivateFileAtomic(projectFile, before) } catch (e) {
+      // The next open takes the file's value: the new one, which is then
+      // finished as a rotation. The old one stays in force until then.
+      console.error('[api] the project token file was not restored:', (e as Error).message)
+    }
+    return { ok: false, error: 'failed', detail: 'the database did not take the new token; the old one is still in force' }
+  }
+  primaryToken = fresh
+  try {
+    mkdirPrivate(path.dirname(TOKEN_PATH))
+    fs.writeFileSync(TOKEN_PATH, fresh, { mode: 0o600 })
+    try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  } catch (e) {
+    return { ok: false, error: 'mirror-failed', detail: (e as Error).message }
+  }
+  mirrorOperatorToken(fresh)
+  return { ok: true, revokedLegacy, projectFile, machineFile: TOKEN_PATH }
 }
 
 export function stopApiServer(): void {

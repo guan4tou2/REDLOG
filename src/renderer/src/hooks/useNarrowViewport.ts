@@ -71,3 +71,14 @@ export function useLayoutBelow(px: number, axis: 'width' | 'height' = 'width'): 
   }, [px, axis]) // eslint-disable-line react-hooks/exhaustive-deps
   return narrow
 }
+
+/** Below this layout height (CSS px, after zoom) the shell's rows keep to one
+ *  line and scroll sideways rather than wrap: at 800 x 500 and 200% zoom (278
+ *  layout pixels) the wrapped rows took the whole window (#360). */
+const SHORT_BELOW_PX = 360
+
+/** True in a window that short: the context row and the Feed's header keep
+ *  to one line each. */
+export function useShortViewport(): boolean {
+  return useLayoutBelow(SHORT_BELOW_PX, 'height')
+}

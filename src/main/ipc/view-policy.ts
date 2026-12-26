@@ -150,7 +150,9 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'debug:status': allow,
 
   // --- the local API (C3.2): the port is read, and moving it rebinds the
-  //     server and saves ~/.redlog/api-prefs.json ---
+  //     server and saves ~/.redlog/api-prefs.json; rotating the token
+  //     replaces it and revokes the project's legacy token ---
+  'localApi:rotateToken': deny,
   'localApi:setPort': deny,
   'localApi:status': allow,
 

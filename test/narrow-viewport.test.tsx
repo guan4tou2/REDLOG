@@ -116,6 +116,52 @@ describe('the view tabs in a narrow layout', () => {
   })
 })
 
+// #360: at 800 x 500 and 200% zoom (400 x 250 viewport, 444 x 278 layout
+// pixels) the wrapped context row took the whole window. Short, it keeps to
+// one line and scrolls sideways; the IP and recording status stay beside it,
+// outside the scroll box, so the recording popover is never clipped by it.
+const sizeTo = (width: number, height: number): void => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+  Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+  act(() => { window.dispatchEvent(new Event('resize')) })
+}
+const wrappingIn = (root: Element): string[] => [...root.querySelectorAll<HTMLElement>('*')]
+  .filter((el) => /(^|\s)flex-wrap(\s|$)/.test(el.className?.toString() ?? ''))
+  .map((el) => el.getAttribute('data-testid') ?? el.getAttribute('role') ?? el.tagName)
+
+describe('the context row in a short window (#360)', () => {
+  afterEach(() => sizeTo(WIDE, 768))
+  const draw = (view: string, status = false): HTMLElement => {
+    render(<I18nProvider><ContextRow view={view} projectId="p1" onNavigate={vi.fn()} status={status ? <span data-testid="probe-status">IP</span> : undefined} /></I18nProvider>)
+    return screen.getByTestId('context-row')
+  }
+
+  for (const view of ['search', 'http_history', 'timeline']) {
+    it(`keeps ${view}'s row to one scrolled line at 800 x 500 and 200%`, () => {
+      sizeTo(400, 250)
+      const row = draw(view, true)
+      expect(row.getAttribute('data-one-line')).toBe('true')
+      expect(row.classList.contains('rl-row-scroll')).toBe(true)
+      expect(row.classList.contains('flex-nowrap')).toBe(true)
+      expect(wrappingIn(row)).toEqual([])
+      // The status is beside the scroll box, not in it, and does not wrap.
+      const status = screen.getByTestId('context-row-status')
+      expect(row.contains(status)).toBe(false)
+      expect(status.classList.contains('flex-wrap')).toBe(false)
+    })
+  }
+
+  it('wraps as before at 1440 x 900 and at 800 x 500 with no zoom', () => {
+    for (const [w, h] of [[1440, 900], [800, 500]] as const) {
+      sizeTo(w, h)
+      const row = draw('http_history')
+      expect(row.getAttribute('data-one-line'), `${w}x${h}`).toBeNull()
+      expect(row.classList.contains('flex-wrap'), `${w}x${h}`).toBe(true)
+      cleanup()
+    }
+  })
+})
+
 // #590: Settings is one column at every width — a list of pages, and a page
 // opened from it with a way back. The 212px category column and the narrow-only
 // select it needed are gone, so there is nothing left to switch between.

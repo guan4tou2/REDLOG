@@ -18,7 +18,7 @@ export interface TabItem<T extends string> {
   trailing?: (selected: boolean) => ReactNode
 }
 
-export function TabBar<T extends string>({ label, tabs, selected, onSelect, idPrefix, viewButtons = false, className = '' }: {
+export function TabBar<T extends string>({ label, tabs, selected, onSelect, idPrefix, viewButtons = false, wrap = true, className = '' }: {
   /** Accessible name of the tab list. */
   label: string
   tabs: ReadonlyArray<TabItem<T>>
@@ -29,6 +29,8 @@ export function TabBar<T extends string>({ label, tabs, selected, onSelect, idPr
   /** Mark each tab with `data-view-btn`, for tabs that stand for a sidebar view. */
   viewButtons?: boolean
   /** Layout only. */
+  /** False keeps the tabs on one line (a short window's scrolling row, #360). */
+  wrap?: boolean
   className?: string
 }): JSX.Element {
   const move = (index: number, key: string): T | undefined => {
@@ -40,7 +42,7 @@ export function TabBar<T extends string>({ label, tabs, selected, onSelect, idPr
     return undefined
   }
   return (
-    <div role="tablist" aria-label={label} className={`flex flex-wrap gap-x-6 gap-y-1 ${className}`}>
+    <div role="tablist" aria-label={label} className={`flex ${wrap ? 'flex-wrap' : 'flex-nowrap'} gap-x-6 gap-y-1 ${className}`}>
       {tabs.map((tab, index) => {
         const isSelected = tab.id === selected
         return (

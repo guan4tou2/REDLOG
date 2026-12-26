@@ -76,7 +76,7 @@
     }
   },
   "win32": {
-    "skippedCases": 1024,
+    "skippedCases": 1025,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -187,7 +187,8 @@
       "test/terminal-activation-reload.pty.test.ts": 3,
       "test/local-footprint.test.ts": 5,
       "test/spool-not-regular.test.ts": 4,
-      "test/container-share.test.ts": 5
+      "test/container-share.test.ts": 5,
+      "test/token-rotation.test.ts": 1
     }
   }
 }
