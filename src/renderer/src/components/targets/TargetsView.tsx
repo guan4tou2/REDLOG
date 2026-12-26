@@ -4,6 +4,8 @@ import { useI18n } from '../../i18n'
 import { useSharedFilter } from '../../lib/FilterContext'
 import { useLayoutBelow } from '../../hooks/useNarrowViewport'
 import { SCROLL_GUTTER } from '../../lib/pageLayout'
+import { useEscapeLayer } from '../../lib/escapeStack'
+import { useShell } from '../../lib/shellStore'
 import { tabsFor, targetsPlaceFor, type FactsSection, type TargetsTab, type TargetsViewId } from '../../lib/targetsRoute'
 import { INSPECTOR_OVERLAY_BELOW_PX } from '../shell/Inspector'
 import { Button } from '../Button'
@@ -129,6 +131,14 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
   const back = (): void => setPane('list')
   const showMaster = !narrow || pane === 'list'
   const showDetail = !narrow || pane === 'detail'
+  // Narrow, Escape on the detail goes back to the list: one layer of the
+  // Escape stack (spec §12.3) at step 6, the right-hand pane's step. Menus,
+  // dialogs and the popover (1-3), a focused field (4) and a selection (5)
+  // answer first. It is not on the stack while the Inspector is open, so the
+  // Inspector, also step 6, always closes before the detail does, whichever
+  // of the two opened last.
+  const inspectorOpen = useShell((s) => s.inspector !== null)
+  useEscapeLayer(6, active && narrow && pane === 'detail' && !inspectorOpen, back)
   useLayoutEffect(() => {
     if (!narrow || pane !== 'list' || !masterRef.current) return
     masterRef.current.scrollTop = masterScroll.current
@@ -174,15 +184,7 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
             <TabBar<TargetsTab> label={t('shell.targets')} idPrefix="targets-detail-tab" className="border-b border-redlog-border"
               selected={tab} onSelect={chooseTab} tabs={tabs.map((id) => ({ id, label: t(TAB_LABEL[id]) }))} />
           </div>}
-          <div className="min-h-0 flex-1" onKeyDown={(e) => {
-            // Narrow, Escape on the detail goes back to the list: one layer,
-            // after any field, menu or Inspector that answered it first.
-            if (!narrow || e.key !== 'Escape' || e.defaultPrevented) return
-            const el = e.target as HTMLElement
-            if (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
-            e.preventDefault()
-            back()
-          }}>
+          <div className="min-h-0 flex-1">
             {row === 'observations' && <ScopeStatus onOpenInTimeline={onOpenInTimeline} onOpenSettings={onOpenScopeSettings} />}
             {row === 'target' && <div ref={setActivityEl} hidden={tab !== 'activity'} className={`h-full overflow-auto p-pad ${SCROLL_GUTTER}`} />}
             {tab === 'http' && renderHttp(detailActive)}

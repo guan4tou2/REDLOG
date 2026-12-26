@@ -7,9 +7,12 @@
 
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { installTimelineBridge } from './helpers/timeline-bridge'
 import { renderTargetsView } from './helpers/renderTargetsView'
+import { InspectorColumn } from '../src/renderer/src/components/shell/Inspector'
+import { _getShellState, claimInspector, closeInspector } from '../src/renderer/src/lib/shellStore'
+import { I18nProvider } from '../src/renderer/src/i18n'
 
 type Redlog = Record<string, Record<string, unknown>>
 const redlog = (): Redlog => (window as unknown as { redlog: Redlog }).redlog
@@ -34,7 +37,7 @@ const detail = (): HTMLElement => screen.getByTestId('targets-detail')
 const master = (): HTMLElement => screen.getByTestId('targets-master')
 
 beforeEach(() => { window.localStorage.setItem('redlog-locale', 'en'); install(); resizeTo(1440) })
-afterEach(() => { cleanup(); window.localStorage.clear(); vi.restoreAllMocks() })
+afterEach(() => { act(() => { closeInspector() }); cleanup(); window.localStorage.clear(); vi.restoreAllMocks() })
 
 describe('each old Targets id opens its place', () => {
   it('targets and http_history: All targets, HTTP, with the HTTP history active', async () => {
@@ -164,18 +167,58 @@ describe('below 960px, one pane at a time', () => {
     expect(document.activeElement).toBe(master().querySelector('[data-target-row="10.0.0.1"]'))
   })
 
-  it('Escape on the detail goes back, unless a field took it', async () => {
+  // On the Escape stack (spec §12.3), at step 6: a focused field gives up
+  // focus first (step 4), then the detail goes back.
+  it('Escape on the detail goes back, after a focused field gives up focus', () => {
     resizeTo(800)
     renderTargetsView('scope')
     const field = document.createElement('input')
     detail().lastElementChild?.appendChild(field)
+    field.focus()
     fireEvent.keyDown(field, { key: 'Escape' })
     expect(view().dataset.pane).toBe('detail')
+    expect(document.activeElement).not.toBe(field)
     field.remove()
-    fireEvent.keyDown(detail().lastElementChild as HTMLElement, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'Escape' })
     expect(view().dataset.pane).toBe('list')
     expect(document.activeElement).toBe(screen.getByTestId('targets-row-observations'))
     expect(detail().hidden).toBe(true)
+  })
+
+  it('with the Inspector open, Escape closes the Inspector first, then returns to the list', () => {
+    resizeTo(800)
+    renderTargetsView('scope')
+    render(<I18nProvider><InspectorColumn /></I18nProvider>)
+    const onClose = vi.fn()
+    act(() => { claimInspector({ owner: 'test', label: 'event', onClose }) })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(_getShellState().inspector).toBeNull()
+    expect(view().dataset.pane).toBe('detail')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(view().dataset.pane).toBe('list')
+  })
+
+  it('also when the Inspector was open before the narrow detail was', async () => {
+    renderTargetsView('targets')
+    render(<I18nProvider><InspectorColumn /></I18nProvider>)
+    const onClose = vi.fn()
+    act(() => { claimInspector({ owner: 'test', label: 'event', onClose }) })
+    resizeTo(800)
+    fireEvent.click(await screen.findByText('10.0.0.1'))
+    expect(view().dataset.pane).toBe('detail')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(view().dataset.pane).toBe('detail')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(view().dataset.pane).toBe('list')
+  })
+
+  it('a hidden view puts nothing on the stack', () => {
+    resizeTo(800)
+    renderTargetsView('scope', { active: false })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(view().dataset.pane).toBe('detail')
   })
 
   it('wide, both panes show and there is no way back to draw', () => {
