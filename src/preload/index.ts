@@ -363,6 +363,8 @@ const api: RedLogAPI = {
     info: () => ipcRenderer.invoke('bundleView:info'),
     withheld: () => ipcRenderer.invoke('bundleView:withheld'),
     inexact: (ids: string[]) => ipcRenderer.invoke('bundleView:inexact', ids),
+    list: () => ipcRenderer.invoke('bundleView:list'),
+    delete: (id: string) => ipcRenderer.invoke('bundleView:delete', id),
     onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => {
       const handler = (_e: unknown, progress: { stage: import('../core/bundle-import/import').ImportProgress }): void => cb(progress)
       ipcRenderer.on('bundleView:progress', handler)

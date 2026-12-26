@@ -122,6 +122,7 @@ import { registerBundleViewIpc } from './ipc/bundle-view'
 import { BundleImporter, type SpawnImportProcess } from './services/bundle-import-service'
 import { importProcessEnv } from './services/bundle-import-protocol'
 import { sweepUnfinishedViews } from '../core/bundle-import/import'
+import { sweepDeletingViews } from '../core/bundle-import/views'
 import { ViewFiles } from '../core/bundle-import/resolver'
 import { viewEngagement, MIXED_ENGAGEMENTS_PROBLEM } from '../core/bundle-import/view-engagement'
 import { BundleViewSession, bundleViewGap } from './services/bundle-view-session'
@@ -1791,6 +1792,8 @@ app.whenReady().then(() => {
   // mid-import, which ends the worker with the app) is deleted here.
   const viewsRoot = path.join(app.getPath('userData'), 'views')
   try { sweepUnfinishedViews(viewsRoot) } catch (e) { console.warn(`[bundle-view] the startup sweep failed (${(e as NodeJS.ErrnoException).code ?? 'error'})`) }
+  // B2e: what a delete left between its rename and its removal; off main's path.
+  void sweepDeletingViews(viewsRoot).catch(() => {})
   // The import runs in a separate process: an Electron utility process with a
   // capped heap, its own database handle, only the import protocol for IPC,
   // and none of main's environment (bundle-import-protocol.ts).

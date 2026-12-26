@@ -29,10 +29,13 @@ import type { IpcMode } from '../ipc/gate'
 import { isViewId, VIEW_COMPLETE } from '../../core/bundle-import/import'
 import { bundleText } from '../../core/bundle-import/sanitize'
 import { gapErrorCode } from '../../core/gap-contract'
+import { deleteViewFolder, listViews, type ListedView } from '../../core/bundle-import/views'
 
 export type ViewOpenError = 'not-found' | 'busy' | 'gate' | 'gap-failed' | 'open-failed' | 'mixed-engagements'
 export type ViewOpenResult = { ok: true; id: string } | { ok: false; error: ViewOpenError; code?: string; problems?: string[] }
 export type ViewCloseResult = { ok: true } | { ok: false; error?: 'close-failed'; code?: string }
+/** B2e: a delete answers codes only, never a path. */
+export type ViewDeleteResult = { ok: true } | { ok: false; error: 'not-found' | 'busy' | 'in-view' | 'failed'; code?: string }
 
 export interface OpenViewState { id: string; dir: string; projectDir: string }
 
@@ -68,6 +71,8 @@ const MAX_PROBLEMS = 200
 
 export class BundleViewSession<F = unknown> {
   private open_: OpenViewState | null = null
+  /** B2e: the ids being deleted now; open on one of them answers busy. */
+  private readonly deleting = new Set<string>()
 
   constructor(private readonly deps: ViewSessionDeps<F>) {}
 
@@ -95,6 +100,7 @@ export class BundleViewSession<F = unknown> {
   open(id: unknown): ViewOpenResult {
     if (this.open_) return { ok: false, error: 'busy' }
     if (this.deps.importBusy()) return { ok: false, error: 'busy' }
+    if (typeof id === 'string' && this.deleting.has(id)) return { ok: false, error: 'busy' }
     const view = this.find(id)
     if (!view) return { ok: false, error: 'not-found' }
     let inspected: ViewInspection<F>
@@ -127,6 +133,27 @@ export class BundleViewSession<F = unknown> {
     }
     this.deps.afterSwitch?.()
     return { ok: true, id: view.id }
+  }
+
+  /** B2e: the finished views, for the project picker. */
+  list(): ListedView[] { return listViews(this.deps.viewsRoot) }
+
+  /** B2e: delete a finished view's folder, only outside a view and while no
+   *  import runs (views.ts says what is checked). */
+  async delete(id: unknown): Promise<ViewDeleteResult> {
+    if (this.open_) return { ok: false, error: 'in-view' }
+    if (this.deps.importBusy()) return { ok: false, error: 'busy' }
+    if (!isViewId(id)) return { ok: false, error: 'not-found' }
+    if (this.deleting.has(id)) return { ok: false, error: 'busy' }
+    this.deleting.add(id)
+    try {
+      const done = await deleteViewFolder(this.deps.viewsRoot, id)
+      if (done.ok) this.deps.log?.(`[bundle-view] deleted ${id}`)
+      else this.deps.log?.(`[bundle-view] a view was not deleted (${done.code ?? done.error})`)
+      return done
+    } finally {
+      this.deleting.delete(id)
+    }
   }
 
   /** Close the open view. `{ ok: false }` with no error when none is open. */

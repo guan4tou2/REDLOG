@@ -598,6 +598,10 @@ export interface RedLogAPI {
     withheld: () => Promise<{ stubs: import('../core/bundle-import/view-marks').WithheldStub[]; total: number }>
     /** Which of these rows hold a value accepted on purpose (B1). */
     inexact: (ids: string[]) => Promise<Record<string, Array<'integer-beyond-2^53' | 'lone-surrogate'>>>
+    /** B2e: the finished views, newest import first. */
+    list: () => Promise<import('../core/bundle-import/views').ListedView[]>
+    /** B2e: delete a finished view's folder; refused in a view. Codes only. */
+    delete: (id: string) => Promise<import('../main/services/bundle-view-session').ViewDeleteResult>
     /** The stage the running import has started. */
     onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => () => void
   }

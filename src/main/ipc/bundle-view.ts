@@ -20,12 +20,17 @@
 //   bundleView:info           (B2c) the open view's banner: the verdict
 //                             reached at import and its date, the keys the
 //                             bundle carries, the counts. null outside a view.
+//   bundleView:list           (B2e) the finished views, for the project
+//                             picker: each id and its view-complete.json.
+//   bundleView:delete         (id, B2e) removes a finished view's folder;
+//                             denied in a view. Answers codes only.
 
 import { dialog, type BrowserWindow } from 'electron'
 import type { GatedIpc } from './gate'
 import type { BundleImporter, BundleImportOutcome } from '../services/bundle-import-service'
 import type { ImportProgress } from '../../core/bundle-import/import'
-import type { BundleViewSession, ViewCloseResult, ViewOpenResult } from '../services/bundle-view-session'
+import type { BundleViewSession, ViewCloseResult, ViewDeleteResult, ViewOpenResult } from '../services/bundle-view-session'
+import type { ListedView } from '../../core/bundle-import/views'
 import { getReadonlyDB, viewFiles } from '../../core/db/index'
 import { inexactRows, withheldStubs } from '../../core/bundle-import/view-marks'
 import { readViewSummary, type ViewSummary } from '../../core/bundle-import/view-summary'
@@ -38,7 +43,7 @@ export type BundleImportResult = BundleImportOutcome | { ok: false; error: 'busy
 export interface BundleViewIpcDeps {
   getMainWindow: () => BrowserWindow | null
   importer: BundleImporter
-  session: Pick<BundleViewSession<unknown>, 'open' | 'close' | 'current'>
+  session: Pick<BundleViewSession<unknown>, 'open' | 'close' | 'current' | 'list' | 'delete'>
   /** Test seam: the folder dialog. */
   pickFolder?: (win: BrowserWindow | null) => Promise<string | null>
 }
@@ -83,5 +88,7 @@ export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): v
     const view = deps.session.current()
     return view ? { id: view.id, summary: readViewSummary(view.dir, VIEW_COMPLETE) } : null
   })
+  ipc.handle('bundleView:list', (): ListedView[] => deps.session.list())
+  ipc.handle('bundleView:delete', (_event, id: unknown): Promise<ViewDeleteResult> => deps.session.delete(id))
   ipc.handle('bundleView:inexact', (_event, ids: unknown) => viewFiles() ? inexactRows(getReadonlyDB(), ids) : {})
 }
