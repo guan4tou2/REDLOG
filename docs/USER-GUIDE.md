@@ -174,7 +174,7 @@ AI 擷取是獨立的選用整合：在設定 ▸ AI Agent 擷取，按 Claude C
 
 AI 擷取除了結構化事件，還會把每段已授權的對話原樣存成 `agent-transcripts/*.jsonl`。這份原始副本是 agent 寫下的對話記錄，不是已遮蔽的事件預覽，可能含有 thinking、未遮蔽的憑證、工具輸入與輸出，以及 agent 讀取的工作目錄外檔案內容。設定中的「包含 thinking blocks」只決定 thinking 要不要成為結構化事件，原始副本不論如何都保留。暫停或停用期間不會儲存任何內容，恢復後也不會補錄。保存、顯示與匯出各自授權：預設沒有任何匯出包含原始副本，也沒有「一律附上」的設定。只有整個專案的證據包能帶它，而且要先看過以證據包事件同一套規則遮蔽後的預覽，再由操作者對這一份匯出核准選入的 session；只要這份匯出扣下任何一列（任何種類），就不能選入任何 session；核准在主視窗的原生確認對話裡進行，它列出每個 session 與計數，預設按鈕是「取消」。只有匯出快照記下的部分會出去。核准是鏈上一列簽章事件，記下 session、SHA-256 與遮蔽政策版本；`manifest.json` 的 `rawAgentTranscripts` 重複同樣的內容，兩個 verifier 遇到沒有相符核准的對話記錄都判定失敗（Spec 080）。
 
-**閱讀 AI 對話**：AI 閱讀分回合與 session，標出誰說了什麼並讀工具輸入；thinking 預設折疊；子代理掛在啟動它的工具呼叫下。檢視切換（隱藏思考／只看指令／完整對話）每個專案記住。
+**閱讀 AI 對話**：AI 閱讀分回合與 session，標出誰說了什麼並讀工具輸入；thinking 預設折疊；子 Agent 掛在啟動它的工具呼叫下。檢視切換（隱藏思考／只看指令／完整對話）每個專案記住。
 
 **指令與工具呼叫的關聯（選用，只有 Claude Code）**：安裝 Claude Code 整合後，該列有「將 Claude Code 執行的指令關聯到它的工具呼叫」，預設不勾，Windows 尚未支援。勾選後 RedLog 在 `~/.claude/settings.json` 加入 hook，把工具呼叫的 ID 匯出到那次 Bash 指令的 shell，RedLog 的 shell 擷取把它記成 `agent_cause`。hook 不輸出、一律結束碼 0。只有被 RedLog shell 擷取記到的指令才會帶上關聯。
 
