@@ -1,4 +1,4 @@
-import { Bot, Package, Puzzle, TriangleAlert, ChevronRight } from 'lucide-react'
+import { CaretRight, Package, PuzzlePiece, Robot, Warning } from '@phosphor-icons/react'
 import type { PluginKind, PluginTone, PluginView, PluginViewModel } from '../../lib/pluginViewModel'
 import { pluginKind, pluginTone } from '../../lib/pluginViewModel'
 
@@ -21,8 +21,8 @@ export const TONE_DOT: Record<PluginTone, string> = {
 /** The plugin's mark. A fault replaces the kind's icon, so the row says so
  *  before anything is read. */
 export function PluginIcon({ kind, tone, size = 18 }: { kind: PluginKind; tone: PluginTone; size?: number }): JSX.Element {
-  const Icon = tone === 'bad' ? TriangleAlert : kind === 'official' ? Bot : kind === 'builtin' ? Package : Puzzle
-  return <Icon size={size} strokeWidth={1.75} aria-hidden className={tone === 'bad' ? 'text-redlog-danger' : 'text-redlog-text-dim'} />
+  const Icon = tone === 'bad' ? Warning : kind === 'official' ? Robot : kind === 'builtin' ? Package : PuzzlePiece
+  return <Icon size={size} aria-hidden className={tone === 'bad' ? 'text-redlog-danger' : 'text-redlog-text-dim'} />
 }
 
 /** One plugin in the list: the whole row opens its detail. Every control
@@ -66,7 +66,7 @@ export function PluginRow({ p, vm, t, description, onSelect }: {
           </span>
         </span>
       </span>
-      <ChevronRight size={18} aria-hidden className="shrink-0 text-redlog-text-faint group-hover:text-redlog-text" />
+      <CaretRight size={18} aria-hidden className="shrink-0 text-redlog-text-faint group-hover:text-redlog-text" />
     </button>
   )
 }

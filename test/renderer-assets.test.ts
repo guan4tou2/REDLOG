@@ -9,11 +9,16 @@ it('packages the notices for renderer-only fonts and icons without duplicating t
   const { extraResources } = load(read('electron-builder.yml')) as {
     extraResources: Array<{ from: string; to: string }>
   }
-  for (const name of ['@fontsource/jetbrains-mono', '@fontsource/noto-sans-tc', 'lucide-react']) {
+  // The notice file is named for the package; a scoped name keeps its scope
+  // (`@phosphor-icons/react` would otherwise read as React's own notice).
+  for (const [name, notice] of [
+    ['@fontsource/jetbrains-mono', 'jetbrains-mono'], ['@fontsource/noto-sans-tc', 'noto-sans-tc'],
+    ['lucide-react', 'lucide-react'], ['@phosphor-icons/react', 'phosphor-icons-react']
+  ] as const) {
     const dir = 'node_modules/' + name
     expect(packages[dir].dev, name).toBe(true)
     const from = dir + '/LICENSE'
     expect(statSync(resolve(__dirname, '..', from)).size).toBeGreaterThan(0)
-    expect(extraResources).toContainEqual({ from, to: 'licenses/' + name.split('/').pop() + '.txt' })
+    expect(extraResources).toContainEqual({ from, to: 'licenses/' + notice + '.txt' })
   }
 })

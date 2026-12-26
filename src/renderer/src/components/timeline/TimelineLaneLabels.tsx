@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { BANDS, LANE_COLORS, type BandId, type LaneId } from '../../lib/timelineDomain'
 import { laneCountText } from './TimelineLanesHeader'
 
@@ -45,7 +45,7 @@ export function TimelineLaneLabels({ rows, width, laneH, labels, counts, partial
               title={t(expanded ? 'timeline.band.collapseHint' : 'timeline.band.expandHint', { band: t(`timeline.band.${band.id}`) })}
               aria-expanded={expanded}
             >
-              {expanded ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />}
+              {expanded ? <CaretDown size={16} aria-hidden className="text-redlog-text-faint shrink-0" /> : <CaretRight size={16} aria-hidden className="text-redlog-text-faint shrink-0" />}
               <span title={t(`timeline.band.${band.id}`)} className="text-redlog-text truncate">{t(`timeline.band.${band.id}`)}</span>
               {!expanded && <span className="text-redlog-text-faint tabular-nums ml-auto shrink-0">{popCount}</span>}
             </button>

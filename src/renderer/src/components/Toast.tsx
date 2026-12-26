@@ -1,4 +1,4 @@
-import { Check, Info, TriangleAlert, X } from 'lucide-react'
+import { Check, Info, Warning, X } from '@phosphor-icons/react'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useI18n } from '../i18n'
 
@@ -131,7 +131,7 @@ const TYPE_ICONS: Record<ToastType, JSX.Element> = {
   success: <Check {...ICON} />,
   info: <Info {...ICON} />,
   error: <X {...ICON} />,
-  warning: <TriangleAlert {...ICON} />
+  warning: <Warning {...ICON} />
 }
 
 export function ToastContainer(): JSX.Element | null {
