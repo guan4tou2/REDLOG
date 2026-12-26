@@ -27,8 +27,8 @@ const tmux = (args) => wsl(`tmux -L ${SOCKET} ${args}`)
 const rcDir = path.join(home, 'rc')
 fs.mkdirSync(path.join(rcDir, 'zsh'), { recursive: true })
 const dir = `${mnt(home)}/.redlog`
-fs.writeFileSync(path.join(rcDir, 'bashrc'), `export _REDLOG_DIR='${dir}'\nPS1='\\$ '\nsource '${mnt(repo)}/hooks/shell-bash-hook.sh'\n`)
-fs.writeFileSync(path.join(rcDir, 'zsh', '.zshrc'), `export _REDLOG_DIR='${dir}'\nPS1='%# '\nsource '${mnt(repo)}/hooks/shell-zsh-hook.zsh'\n`)
+fs.writeFileSync(path.join(rcDir, 'bashrc'), `export _REDLOG_DIR='${dir}'\nHISTFILE=/dev/null\nPS1='\\$ '\nsource '${mnt(repo)}/hooks/shell-bash-hook.sh'\n`)
+fs.writeFileSync(path.join(rcDir, 'zsh', '.zshrc'), `export _REDLOG_DIR='${dir}'\nHISTFILE=/dev/null\nPS1='%# '\nsource '${mnt(repo)}/hooks/shell-zsh-hook.zsh'\n`)
 const bash = `bash --rcfile '${mnt(rcDir)}/bashrc' -i`
 const zsh = `env ZDOTDIR='${mnt(rcDir)}/zsh' zsh -i`
 
