@@ -507,3 +507,12 @@ export async function answerPendingViaBridge(
     throw new Error('answerPendingViaBridge: still pending after 5 rounds')
   }, { req: request, withhold: options.withhold ?? [] })
 }
+
+/** What an e2e spec reaches inside `app.evaluate` to replace an invoke
+ *  handler with a fixture. It goes through the IPC gate (src/main/index.ts
+ *  installs it only under REDLOG_E2E); a removeHandler + handle on ipcMain
+ *  itself is a gate bypass, and the audit stops the app. Use it as
+ *  `(globalThis as unknown as IpcOverride).redlogOverrideIpc(channel, fn)`. */
+export interface IpcOverride {
+  redlogOverrideIpc(channel: string, listener: (...args: unknown[]) => unknown): void
+}

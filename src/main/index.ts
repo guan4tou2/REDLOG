@@ -41,7 +41,7 @@ import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
 import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
-import { gateMainIpc } from './ipc/gate'
+import { allContents, gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
@@ -198,6 +198,17 @@ const dependencyInstalls = new Map<PreflightCommand, AbortController>()
 // module variable of its own used to be set and cleared at moments of its own.
 const projectRuntime = new ProjectRuntime()
 const projectQueries = new ProjectQueryService()
+
+/** A read in the open project's query worker. A failure throws its allowed
+ *  message or 'failed'; a project that closed or changed throws 'project-changed'. */
+const readProjectQuery: IpcContext['readQuery'] = async (kind, params) => {
+  const open = projectRuntime.current()
+  if (!open) throw new Error('project-changed')
+  const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
+  if (!result.ok) throw new Error(result.message ?? result.error)
+  if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
+  return result.value
+}
 
 /** A `recording_paused` / `recording_resumed` row: the whole record of a pause.
  *  Bypasses the paused gate (system rows always land). `occurredAt` for a
@@ -1187,6 +1198,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
     harExporter: apiHarExporter,
+    eventSearch: (request) => readProjectQuery('eventQuery', request),
     alertRuntime,
     // #220: capture checks go to the screen that asked for them, not to the
     // record.
@@ -1634,7 +1646,26 @@ app.whenReady().then(() => {
   // #315: every channel is registered through the one gate (ipc/gate.ts).
   // Nothing opens a bundle view yet, so the mode is always 'live' and every
   // channel runs as before; view PR 1 supplies the view's mode here.
-  const ipc = gateMainIpc({ mode: () => 'live' })
+  // The runtime audit (gate.ts) catches a channel registered around the gate.
+  // In dev and CI it stops the app (fail closed); a packaged build logs it,
+  // keeps running live, and will refuse to open a view.
+  const ipcStrict = !app.isPackaged || !!process.env.CI
+  const ipc = gateMainIpc({
+    mode: () => 'live',
+    onBreach: (problems) => {
+      if (!ipcStrict) return
+      console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)
+      app.exit(70)
+    },
+    testOverrides: testHooks.e2e
+  })
+  // e2e specs replace a handler with a fixture through the gate, never on
+  // ipcMain itself (the audit would stop the app): e2e/helpers.ts IpcOverride.
+  if (testHooks.e2e) {
+    ;(globalThis as unknown as { redlogOverrideIpc?: typeof ipc.overrideForTest }).redlogOverrideIpc = (channel, listener) => { ipc.overrideForTest(channel, listener) }
+  }
+  app.on('web-contents-created', (_event, contents) => { ipc.watchContents(contents) })
+  for (const contents of allContents()) ipc.watchContents(contents)
   registerCapturePrerequisitesIpc(ipc)
 
   // Renderer-requested native menus (the terminal's right-click — xterm owns
@@ -1664,14 +1695,7 @@ app.whenReady().then(() => {
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
-    readQuery: async (kind, params) => {
-      const open = projectRuntime.current()
-      if (!open) throw new Error('project-changed')
-      const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
-      if (!result.ok) throw new Error(result.message ?? result.error)
-      if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
-      return result.value
-    },
+    readQuery: readProjectQuery,
     getCurrentOperatorId: () => projectRuntime.current()?.operatorId ?? null,
     getSelectedTarget: selectedTarget,
     send,
@@ -1782,7 +1806,7 @@ app.whenReady().then(() => {
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
-  registerHooksIpc(ipc, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
+  registerHooksIpc(ipc, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config'), userDataDir: app.getPath('userData') })
   // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
   registerCaptureIpc(ipc, {
     hasProject: () => !!projectRuntime.project(),
@@ -1854,6 +1878,8 @@ app.whenReady().then(() => {
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
   registerAppIpc(ipc, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  // Every channel is registered by now: nothing may sit on ipcMain beside them.
+  ipc.audit(allContents())
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the

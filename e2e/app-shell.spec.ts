@@ -98,6 +98,52 @@ test.describe.serial('project-flow: project flow', () => {
     await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
 
+  test('`m` opens the marker form on the Feed, but not from the search field or the terminal (spec §13.6)', async () => {
+    await openView(page, 'search')
+    const form = page.getByTestId('mark-line')
+    await page.locator('body').click({ position: { x: 5, y: 300 } })
+    await page.keyboard.press('m')
+    await expect(form).toBeVisible()
+    // The letter goes nowhere: the form opens empty.
+    await expect(form.getByRole('textbox').first()).toHaveValue('')
+    await page.keyboard.press('Escape')
+    await expect(form).toHaveCount(0)
+
+    const search = page.getByTestId('search-input')
+    await search.click()
+    await page.keyboard.type('m')
+    await expect(search).toHaveValue('m')
+    await expect(form).toHaveCount(0)
+    await search.fill('')
+
+    await page.keyboard.press('Control+Backquote')
+    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    const term = page.locator('.xterm-helper-textarea').first()
+    await term.focus()
+    await page.keyboard.press('m')
+    await expect(form).toHaveCount(0)
+    await page.getByTestId('terminal-drawer-close').click()
+  })
+
+  test('the `m` form writes a cleanup to-do as a chained marker with category cleanup (spec §13.7)', async () => {
+    await openView(page, 'search')
+    await page.locator('body').click({ position: { x: 5, y: 300 } })
+    await page.keyboard.press('m')
+    const form = page.getByTestId('mark-line')
+    await expect(form.getByRole('radio', { name: 'Mark', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await form.getByRole('radio', { name: 'Cleanup to-do', exact: true }).click()
+    await form.getByRole('textbox').first().fill('Delete /var/www/html/shell.php')
+    await form.getByRole('textbox').first().press('Enter')
+    await expect(form).toHaveCount(0)
+    const row = await page.evaluate(async () => (await window.redlog.events.query({ limit: 50 })).find((e) => e.agentType === 'marker' && e.data.title === 'Delete /var/www/html/shell.php'))
+    expect(row?.data).toMatchObject({ category: 'cleanup' })
+    expect(row?.data.subtype).toBeUndefined()
+    // The next opening starts on a plain mark again.
+    await page.keyboard.press('m')
+    await expect(form.getByRole('radio', { name: 'Mark', exact: true })).toHaveAttribute('aria-checked', 'true')
+    await page.keyboard.press('Escape')
+  })
+
   test('chain.verify() is ok on a fresh project', async () => {
     // A freshly opened project has only system events (api_started,
     // session_start, …) appended by the main process. Those are hashed into
@@ -198,8 +244,8 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('activity-title')).toHaveText('Activity')
     // 2026-11-18: the zone left the page header for the status bar (wide only).
     await expect(page.getByTestId('statusbar-zone')).toHaveText(/^(UTC|local \(UTC[+-]\d)/)
-    await expect(page.getByTestId('activity-source').getByRole('button')).toHaveText(['Commands', 'AI', 'Files', 'Markers'])
-    await expect(page.getByTestId('activity-source').locator('[aria-pressed="true"]')).toHaveCount(0)
+    await expect(page.getByTestId('activity-source').getByRole('button')).toHaveText(['All', 'Commands', 'Browser', 'AI', 'Markers', 'Other'])
+    await expect(page.getByTestId('activity-source').locator('[aria-pressed="true"]')).toHaveText('All')
     // The collapsed "more filters" entrance is the existing shared FilterBar.
     await expect(page.getByRole('button', { name: /Filters?/ }).first()).toHaveAttribute('aria-expanded', 'false')
   })
@@ -264,6 +310,35 @@ test.describe.serial('view-reachability', () => {
         expect(geo.clipped, at).toBe(0)
       }
     } finally {
+      await resizeMainWindow(app, ...initialSize)
+    }
+  })
+
+  test('at 800 × 500 and 200% zoom the IP and recording status stay whole while the context row scrolls', async () => {
+    const win = await app.browserWindow(page)
+    try {
+      await resizeMainWindow(app, 800, 500)
+      await win.evaluate((w) => w.webContents.setZoomFactor(2))
+      for (const view of ['targets', 'search'] as const) {
+        await openView(page, view)
+        const status = page.getByTestId('context-row-status')
+        await expect(status, view).toBeVisible()
+        const geo = await status.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          const wrap = el.parentElement!.getBoundingClientRect()
+          // Not inside the row's scroll box, and nothing cuts it.
+          const scrolled = !!el.closest('[data-testid="context-row"]')
+          const kids = [...el.querySelectorAll('[data-testid="titlebar-ip"], [data-testid="recording-status"]')].map((k) => k.getBoundingClientRect())
+          return { scrolled, kids: kids.length, inside: kids.every((k) => k.top >= wrap.top - 0.5 && k.bottom <= wrap.bottom + 0.5 && k.right <= innerWidth + 0.5 && k.left >= -0.5), h: r.height }
+        })
+        expect(geo, view).toMatchObject({ scrolled: false, kids: 2, inside: true })
+      }
+      // #346 review: in a window this short the Feed's reading controls stay
+      // in the page, not in the context row's scroll box, where they were cut.
+      expect(await page.getByTestId('context-row').locator('#reading-tab-io').count(), 'the presentation toggle is not in the context row').toBe(0)
+      await expect(page.locator('#reading-tab-io')).toBeVisible()
+    } finally {
+      await win.evaluate((w) => w.webContents.setZoomFactor(1))
       await resizeMainWindow(app, ...initialSize)
     }
   })
@@ -366,7 +441,7 @@ test.describe.serial('view-reachability', () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await page.locator('#reading-tab-io').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
-    await expect(page.locator('#reading-tab-io')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.locator('#reading-tab-io')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#reading-panel-io')).toBeVisible()
   })
 

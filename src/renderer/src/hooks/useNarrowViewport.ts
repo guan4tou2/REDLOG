@@ -24,13 +24,17 @@ import { useShell } from '../lib/shellStore'
  *  room. */
 const NARROW_BELOW_PX = 760
 
-function layoutWidth(): number {
+function bodyZoom(): number {
   let zoom = BASE_ZOOM
   try {
     const z = parseFloat(getComputedStyle(document.body).zoom)
     if (Number.isFinite(z) && z > 0) zoom = z
   } catch { /* no layout engine (tests): the default zoom */ }
-  return window.innerWidth / zoom
+  return zoom
+}
+
+function layoutWidth(): number {
+  return window.innerWidth / bodyZoom()
 }
 
 /** True while the layout is narrower than the chrome can share. Read on
@@ -51,10 +55,11 @@ export function useCompactShell(): boolean {
 /** True while the layout (CSS px, after zoom) is narrower than `px`. The top
  *  bar uses a wider threshold than the rest of the chrome: it has to fit one
  *  row at the 800px window floor (UI v2 spec §8.5). */
-export function useLayoutBelow(px: number): boolean {
-  const [narrow, setNarrow] = useState(() => layoutWidth() < px)
+export function useLayoutBelow(px: number, axis: 'width' | 'height' = 'width'): boolean {
+  const measure = (): number => axis === 'width' ? layoutWidth() : window.innerHeight / bodyZoom()
+  const [narrow, setNarrow] = useState(() => measure() < px)
   useEffect(() => {
-    const update = (): void => setNarrow(layoutWidth() < px)
+    const update = (): void => setNarrow(measure() < px)
     update()
     window.addEventListener('resize', update)
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
@@ -63,6 +68,6 @@ export function useLayoutBelow(px: number): boolean {
       window.removeEventListener('resize', update)
       observer?.disconnect()
     }
-  }, [px])
+  }, [px, axis]) // eslint-disable-line react-hooks/exhaustive-deps
   return narrow
 }

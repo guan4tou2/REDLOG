@@ -46,6 +46,8 @@ export interface ListKeyboard {
   /** Spread onto the scroll container. */
   containerProps: {
     role: 'listbox'
+    /** A page's list, not a popup's: app keys such as `m` work in it. */
+    'data-list-keyboard': ''
     tabIndex: number
     onKeyDown: (e: React.KeyboardEvent) => void
   }
@@ -146,7 +148,7 @@ export function useListKeyboard(opts: ListKeyboardOptions): ListKeyboard {
     index,
     setIndex,
     retarget,
-    containerProps: { role: 'listbox', tabIndex: index >= 0 ? -1 : 0, onKeyDown },
+    containerProps: { role: 'listbox', 'data-list-keyboard': '', tabIndex: index >= 0 ? -1 : 0, onKeyDown },
     itemProps
   }
 }

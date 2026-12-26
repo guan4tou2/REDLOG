@@ -52,7 +52,7 @@
 每一項：先加「經 worker 與直接呼叫 deep-equal」的等價測試；改通道為代理；T011／T012 的基準下降；T010 對應的 `it.fails` 若因此翻正則翻正。
 
 - [ ] T030 [US1] `executeEventQuery`（`events:runQuery` 與 `GET /api/events/search`，`heavy`，`supersedes` = 搜尋框）。
-  - 2026-12-26（#19）：`events:runQuery` 已移到 `heavy` lane；主行程只加上作用中範圍、事後填 `bodyCoverage.projectId`。沒有設 `supersedes`：Search、Timeline、逐字稿各自呼叫同一個 channel，以 kind 互相取代會讓一個畫面的讀取被另一個畫面作廢。`GET /api/events/search` 仍在主行程。等價：`test/search-query-worker.test.ts`；量測：`test/main-thread-stall-200k.test.ts`（`REDLOG_PERF=1`）。
+  - 2026-12-26（#19）：`events:runQuery` 已移到 `heavy` lane；主行程只加上作用中範圍、事後填 `bodyCoverage.projectId`。沒有設 `supersedes`：Search、Timeline、逐字稿各自呼叫同一個 channel，以 kind 互相取代會讓一個畫面的讀取被另一個畫面作廢。`GET /api/events/search` 也已移到同一條路徑（main 的 `readProjectQuery`，與 IPC 共用）：狀態碼與回應與在主行程時相同，worker 允許清單上的拒絕訊息原文保留，其他失敗的 `detail` 為 `failed` 或 `project-changed`，不再帶內部錯誤文字；`deliver()` 仍在主行程。API 等價：`test/api-search-worker.test.ts`。等價：`test/search-query-worker.test.ts`；量測：`test/main-thread-stall-200k.test.ts`（`REDLOG_PERF=1`）。
 - [ ] T031 [US1] `queryActivityPage`／`Members`、`querySourceSessions`（`heavy`；TEMP 投影固定在 `heavy` 的讀取連線，FR-007）。
   - 2026-12-25（#19）：`queryActivityPage`、`queryActivityMembers` 與排除用的 `queryActivityMatchingIds` 已移到 `heavy` lane；主行程只組請求、寫排除標記。等價：`test/activity-query-worker.test.ts`；量測：`test/main-thread-stall-200k.test.ts`（`REDLOG_PERF=1`）。`querySourceSessions` 於 2026-12-26 也移到 `heavy`（`events:sourceSessions`）。
 - [ ] T032 [P] [US1] `distinctHosts`、`distinctAgentTypes`、`getLootCount`、`casts:search`（含 `backfillCastIndex`）。

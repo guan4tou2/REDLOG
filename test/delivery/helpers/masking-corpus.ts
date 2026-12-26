@@ -49,6 +49,9 @@ const awsTable = (secret: string): string => [
 const BASIC = b64(nm('svc-demo:', 'Winter2026!'))
 const CURL_PW = nm('Winter', '2026!x')
 const SESS = nm('sv', 'sess0123456789')
+const FORM_PW = nm('sv-form-', 'pass-0123456789')
+const ARGV_PW = nm('sv-argv-', 'pass-0123456789')
+const CLIENT_SECRET = nm('sv-client-', 'secret-0123456789')
 const SID = nm('sv', 'sid0123456789')
 const FOLD = nm('sv-fold', '-0123456789abcdef')
 const JSON_PW = nm('Spr', 'ing2026-x9')
@@ -141,6 +144,23 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'basic-proxy', input: `Proxy-${AUTH}: Basic ${BASIC}`, expected: 'Proxy-[REDACTED:loot]', secrets: [BASIC] },
   { id: 'basic-curl-u', input: `curl -u svc-demo:${CURL_PW} https://app.example.test/`, expected: 'curl -u svc-demo:[REDACTED:password-flag] https://app.example.test/', secrets: [CURL_PW] },
   { id: 'x-api-key', input: `X-Api-Key: ${API_KEY}`, expected: 'X-Api-Key: [REDACTED:header]', secrets: [API_KEY] },
+  // Form bodies (application/x-www-form-urlencoded), in a line and after an
+  // HTTP request's headers. What follows the masked value is not kept.
+  { id: 'form-body', input: `user=svc-demo&${PW}=${FORM_PW}&remember=1`, expected: `user=svc-demo&${PW}=[REDACTED:named]`, secrets: [FORM_PW] },
+  {
+    id: 'form-http-request', input: `POST /login HTTP/1.1\nContent-Type: application/x-www-form-urlencoded\n\nusername=svc-demo&passwd=${FORM_PW}`,
+    expected: 'POST /login HTTP/1.1\nContent-Type: application/x-www-form-urlencoded\n\nusername=svc-demo&passwd=[REDACTED:named]', secrets: [FORM_PW]
+  },
+  { id: 'form-client-secret', input: `${nm('client', '_secret')}=${CLIENT_SECRET}&grant_type=client_credentials`, expected: `${nm('client', '_secret')}=[REDACTED:named]`, secrets: [CLIENT_SECRET] },
+  // A password on a command line: glued to -p, after -p, after --password,
+  // with =, and in an environment assignment. ARGV_CASES puts these in a
+  // row's command as well.
+  { id: 'argv-mysql-p', input: `mysql -u root -p${ARGV_PW} -h db.example.test`, expected: 'mysql -u root -p[REDACTED:password-flag] -h db.example.test', secrets: [ARGV_PW] },
+  { id: 'argv-sshpass', input: `sshpass -p ${ARGV_PW} ssh svc-demo@198.51.100.7`, expected: 'sshpass -p [REDACTED:password-flag] ssh svc-demo@198.51.100.7', secrets: [ARGV_PW] },
+  { id: 'argv-hydra', input: `hydra -l svc-demo -p ${ARGV_PW} ssh://198.51.100.7`, expected: 'hydra -l svc-demo -p [REDACTED:password-flag] ssh://198.51.100.7', secrets: [ARGV_PW] },
+  { id: 'argv-long-flag', input: `tool --${PW} ${ARGV_PW} --host x`, expected: `tool --${PW} [REDACTED:password-flag] --host x`, secrets: [ARGV_PW] },
+  { id: 'argv-long-flag-eq', input: `tool --${PW}=${ARGV_PW} --host x`, expected: `tool --${PW}=[REDACTED:password-flag] --host x`, secrets: [ARGV_PW] },
+  { id: 'argv-env', input: `export DB_${PW.toUpperCase()}=${ARGV_PW}`, expected: `export DB_${PW.toUpperCase()}=[REDACTED:named]`, secrets: [ARGV_PW] },
   // Cookies.
   { id: 'cookie-header', input: `Cookie: PHPSESSID=${SESS}; theme=dark`, expected: 'Cookie: [REDACTED:cookie]', secrets: [SESS] },
   { id: 'cookie-multiline', input: `Cookie: a=1; ${nm('sess', 'ion')}=${SESS}\nUser-Agent: x`, expected: 'Cookie: [REDACTED:cookie]\nUser-Agent: x', secrets: [SESS] },
@@ -262,6 +282,10 @@ export const MUST_STAY: ReadonlyArray<{ id: string; input: string }> = [
   // A whole JWT is not joined to the word that starts the next line.
   { id: 'jwt-then-word', input: `${nm('eyJhbGciOiJub25lIn0', '.eyJzdWIiOiJ4In0.')}\nNext` }
 ]
+
+/** The cases that are a command line, which a surface also carries as a
+ *  row's `command`. */
+export const ARGV_CASES: readonly MaskCase[] = MUST_MASK.filter((c) => c.id.startsWith('argv-') || c.id === 'basic-curl-u' || c.id === 'split-curl-continuation')
 
 /** The forms of a secret a surface could carry it in. */
 export function secretForms(secret: string): string[] {
