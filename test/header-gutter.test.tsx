@@ -15,7 +15,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { HEADER_GUTTER, SCROLL_GUTTER } from '../src/renderer/src/lib/pageLayout'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { EvidenceHeader } from '../src/renderer/src/components/EvidenceHeader'
-import { TargetsScopeHeader } from '../src/renderer/src/components/TargetsScopeHeader'
+import { TargetsRulesStrip } from '../src/renderer/src/components/TargetsScopeHeader'
 
 vi.mock('../src/renderer/src/lib/useAppCounts', () => ({ useAppCounts: () => ({ scopeObservations: 0 }) }))
 
@@ -46,10 +46,12 @@ describe('a fixed header keeps the scrolling body\'s right edge', () => {
     expect(HEADER_GUTTER).toContain('overflow-y-hidden')
   })
 
-  it('Targets & Scope', () => {
+  // UI v2 PR 3a: the Targets view's rules strip replaced the Targets & Scope header.
+  it('Targets rules strip', () => {
     bridge()
-    render(<I18nProvider><TargetsScopeHeader page="targets" onNavigate={vi.fn()} onOpenSettings={vi.fn()} /></I18nProvider>)
-    expectGutterLast(screen.getByTestId('targets-scope-header'))
+    const rules = { state: { phase: 'loaded' as const, value: { allow: [], exclude: [], configured: false, absent: { allow: true, exclude: true } } }, retry: vi.fn(), update: vi.fn() }
+    render(<I18nProvider><TargetsRulesStrip rules={rules} onOpenSettings={vi.fn()} /></I18nProvider>)
+    expectGutterLast(screen.getByTestId('targets-rules-strip'))
   })
 
   it('Evidence', () => {
@@ -62,6 +64,7 @@ describe('a fixed header keeps the scrolling body\'s right edge', () => {
   const COMPONENTS = path.join(__dirname, '..', 'src', 'renderer', 'src', 'components')
   it.each([
     ['TargetView.tsx', 'p-pad h-full overflow-auto ${SCROLL_GUTTER}'],
+    ['targets/TargetsView.tsx', 'min-h-0 flex-1 overflow-auto p-pad ${SCROLL_GUTTER}'],
     ['ScopeStatus.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['ScreenshotsView.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
     ['LootPanel.tsx', 'p-pad overflow-auto h-full ${SCROLL_GUTTER}'],
