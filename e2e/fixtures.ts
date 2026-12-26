@@ -21,7 +21,7 @@ import { launchWithTempHome, mainWindowSize, openTestProject, resetSharedApp } f
 // What it cannot put back, and so what keeps a spec on its own launch
 // (launchWithTempHome):
 // - cold start, restart or crash recovery: the launch is what is tested;
-// - IPC fault injection (`ipcMain.removeHandler`) or a patched `dialog`:
+// - IPC fault injection (`redlogOverrideIpc`, e2e/helpers.ts IpcOverride) or a patched `dialog`:
 //   Electron gives no handle on the handler that was replaced;
 // - files written into the home before the app starts, or global files under
 //   ~/.redlog or ~/.claude a test edits behind the app's back;

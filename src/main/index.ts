@@ -1644,8 +1644,14 @@ app.whenReady().then(() => {
       if (!ipcStrict) return
       console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)
       app.exit(70)
-    }
+    },
+    testOverrides: testHooks.e2e
   })
+  // e2e specs replace a handler with a fixture through the gate, never on
+  // ipcMain itself (the audit would stop the app): e2e/helpers.ts IpcOverride.
+  if (testHooks.e2e) {
+    ;(globalThis as unknown as { redlogOverrideIpc?: typeof ipc.overrideForTest }).redlogOverrideIpc = (channel, listener) => { ipc.overrideForTest(channel, listener) }
+  }
   app.on('web-contents-created', (_event, contents) => { ipc.watchContents(contents) })
   for (const contents of allContents()) ipc.watchContents(contents)
   registerCapturePrerequisitesIpc(ipc)

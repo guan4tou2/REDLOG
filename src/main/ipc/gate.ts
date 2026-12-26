@@ -69,6 +69,8 @@ export interface GateOptions {
   log?: (line: string) => void
   /** Called once per audit that finds something, with what it found. */
   onBreach?: (problems: string[]) => void
+  /** Whether overrideForTest works: index.ts passes the e2e test hook. */
+  testOverrides?: boolean
 }
 
 /** What the audit reads off a webContents: Electron's own shape, narrowed. */
@@ -92,6 +94,10 @@ export interface GateControl extends GatedIpc {
   watchContents(contents: AuditableContents): void
   /** Whether a view may open: a full audit finds nothing and none ever did. */
   canEnterView(contents?: Iterable<AuditableContents>): { ok: true } | { ok: false; problems: string[] }
+  /** e2e only (REDLOG_E2E): replace a channel's invoke handler with a
+   *  fixture, through the gate, so the audit sees the gate's own wrapper and
+   *  the channel keeps its policy. Throws outside an e2e launch. */
+  overrideForTest(channel: string, listener: InvokeListener): void
 }
 
 /** Whether a call on `channel` may run now: 'run', or the reason it may not. */
@@ -248,6 +254,12 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
     handle(channel, listener) { classified(channel); real.handle(channel, invoke(channel, listener)) },
     handleOnce(channel, listener) { classified(channel); real.handleOnce(channel, invoke(channel, listener)) },
     removeHandler(channel) { real.removeHandler(channel) },
+    overrideForTest(channel, listener) {
+      if (!opts.testOverrides) throw new Error('overrideForTest is for an e2e launch only (testOverrides off)')
+      classified(channel)
+      real.removeHandler(channel)
+      real.handle(channel, invoke(channel, listener))
+    },
     on(channel, listener) { classified(channel); real.on(channel, message(channel, listener, false)); return gated },
     once(channel, listener) { classified(channel); real.once(channel, message(channel, listener, true)); return gated },
     removeListener(channel, listener) {
