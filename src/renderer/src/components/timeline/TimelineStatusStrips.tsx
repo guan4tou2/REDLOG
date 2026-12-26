@@ -119,12 +119,9 @@ export function HighlightInput({ value, onChange, inputRef, onFocus, onBlur, t }
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocus}
         onBlur={onBlur}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            if (value) { onChange(''); e.preventDefault() }
-            else inputRef.current?.blur()
-          }
-        }}
+        // Escape clears it, then takes focus out of it (the Escape stack's
+        // step 4, lib/escapeStack.ts).
+        data-escape-clears=""
         placeholder={t('timeline.search.placeholder')}
         title={t('timeline.search.hint')}
         aria-label={t('timeline.search.label')}

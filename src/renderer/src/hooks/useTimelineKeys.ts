@@ -1,6 +1,5 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from 'react'
 import type { RedLogEvent } from '../../../core/db/events'
-import { escapeBelongsAbove } from '../lib/escapeLayer'
 import { STANDARD_ROW } from '../lib/timelineFilters'
 import { displayTs, toLane, type LaneId, type PluginEventType } from '../lib/timelineDomain'
 import type { TimelineInterval } from '../lib/timelineIntervals'
@@ -50,8 +49,8 @@ export interface TimelineKeyContext {
 
 /** #179: the Timeline's window keydown listener. One listener for every
  *  shortcut; resolveTimelineKey (pure, test/timeline-keys.test.ts) decides
- *  which action a key is, with a modal first, then focus mode, then the
- *  detail panel, so one Escape peels one layer. */
+ *  which action a key is. Escape is not one: the Timeline's layers are on the
+ *  Escape stack (Timeline.tsx, lib/escapeStack.ts). */
 export function useTimelineKeys(active: boolean, context: TimelineKeyContext): void {
   const ctx = useRef(context)
   ctx.current = context
@@ -61,7 +60,6 @@ export function useTimelineKeys(active: boolean, context: TimelineKeyContext): v
       const {
         selectedEvent, detailOpen, showHelp, focusAnchorId, searchInputRef, setShowHelp, focusStore, setDetailOpen, setShowJson, setSelectedEvent, onOpenInActivity, timelineMode, intervalSet, eventsMapRef, standardTrack, events, listHiddenLanes, pluginTypes, visibleRows, rowKeyOf, restoreTrackFocus, scrollRef, toX, TRACK_W, laneScrollRef, rowOf, axisH, laneH, updateView, pendingZoomAnchor, setZoom, maxZoomRef, MIN_ZOOM, hoveredEventRef
       } = ctx.current
-      if (e.key === 'Escape' && escapeBelongsAbove(e)) return
       const el = e.target as HTMLElement | null
       const tag = el?.tagName?.toLowerCase()
       const inField = tag === 'input' || tag === 'textarea' || !!el?.isContentEditable
@@ -83,20 +81,6 @@ export function useTimelineKeys(active: boolean, context: TimelineKeyContext): v
         case 'toggle-help':
           e.preventDefault()
           setShowHelp((s) => !s)
-          break
-        case 'close-help':
-          e.preventDefault()
-          setShowHelp(false)
-          break
-        case 'exit-focus':
-          focusStore.setAnchor(null)
-          break
-        case 'close-detail':
-          setDetailOpen(false)
-          setShowJson(false)
-          break
-        case 'clear-selection':
-          setSelectedEvent(null)
           break
         case 'toggle-detail':
           // Enter on a focused control belongs to that control: the dots and

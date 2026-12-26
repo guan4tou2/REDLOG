@@ -34,10 +34,6 @@ export type TimelineKeyAction =
   | 'none'
   | 'focus-filter' // '/'  → focus the header filter input
   | 'toggle-help' // '?'  → toggle the shortcut cheatsheet
-  | 'close-help' // Escape, help modal open (highest precedence)
-  | 'exit-focus' // Escape, focus-chain active
-  | 'close-detail' // Escape, detail panel open
-  | 'clear-selection' // Escape, an event selected but no panel open
   | 'nav-prev' // ←  previous event in time, across lanes
   | 'nav-next' // →  next event in time, across lanes
   | 'nav-lane-prev' // ⌥← previous event from the same producer
@@ -68,18 +64,10 @@ export function resolveTimelineKey(e: KeyLike, ctx: TimelineKeyContext): Timelin
   // operator is typing, none of these shortcuts exist.
   if (ctx.inField) return 'none'
 
-  // Escape: exactly one action, chosen by precedence. A modal overlay wins over
-  // an in-canvas mode, which wins over the detail side-panel — so the operator
-  // dismisses the top-most thing first and a second Escape peels the next layer.
-  if (e.key === 'Escape') {
-    if (ctx.helpOpen) return 'close-help'
-    if (ctx.focusActive) return 'exit-focus'
-    if (ctx.hasDetail) return 'close-detail'
-    // §5.7 peels one layer at a time, and the selection is now a layer of its
-    // own: closing the Inspector leaves the ring, and the next Escape drops it.
-    if (ctx.hasSelection) return 'clear-selection'
-    return 'none'
-  }
+  // Escape is not a Timeline key: the help, the focus chain, the detail pane
+  // and the selection are layers on the Escape stack (lib/escapeStack.ts,
+  // UI v2 §12.3), which closes one per press in the shell's order.
+  if (e.key === 'Escape') return 'none'
 
   // §6 movement. Arrows navigate the *selection*, which exists independently
   // of the Inspector now — the two used to be the same thing, so an operator
