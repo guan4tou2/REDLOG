@@ -339,3 +339,14 @@ describe('the capture browser with REDLOG_E2E unset (#275)', () => {
     expect(buildArgs(cfg({ isolateProfile: false }), PROFILE, { platform: 'darwin', e2e: false })).toEqual([])
   })
 })
+
+describe('launch refusals carry a code for the UI (browser choice)', () => {
+  it('names a missing chosen browser by its catalogue name', async () => {
+    const { launchBrowser } = await import('../src/main/services/browser-launcher')
+    const r = launchBrowser({ binary: '', choice: 'vivaldi-not-a-real-id', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [] }, '/nonexistent-project')
+    expect(r.ok).toBe(false)
+    expect(r.code).toBe('chosen-missing')
+    const missing = launchBrowser({ binary: '/nonexistent/bin/chrome', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [] }, '/nonexistent-project')
+    expect(missing).toMatchObject({ ok: false, code: 'binary-missing', name: '/nonexistent/bin/chrome' })
+  })
+})

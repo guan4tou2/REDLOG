@@ -447,3 +447,52 @@ jobs:
             test-results/**/tab-order.json
           if-no-files-found: ignore
           retention-days: 14
+
+  firefox-isolation:
+    # RedLog's isolated Firefox (src/main/services/firefox-profile.ts) against
+    # a real headless Firefox, a real proxy and a real mitmdump: the generated
+    # user.js sends traffic through the proxy, and the capture CA trusted by
+    # a certutil import into the temp profile, and only there, is what lets an
+    # HTTPS origin load. CI only (vitest.firefox.config.ts): it starts a
+    # browser, which a developer's machine must not be made to do.
+    name: firefox isolation
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Install NSS certutil
+        timeout-minutes: 10
+        run: bash scripts/ci-apt-install.sh libnss3-tools
+
+      - name: Install mitmproxy
+        run: |
+          python -m pip install --quiet mitmproxy
+          mitmdump --version
+
+      - name: Firefox on the runner
+        # The runner image ships Firefox outside snap, so it can read a
+        # profile under /tmp. Printed so a failure says which Firefox it was.
+        run: |
+          readlink -f "$(command -v firefox)"
+          firefox --version
+          echo "REDLOG_FIREFOX=$(readlink -f "$(command -v firefox)")" >> "$GITHUB_ENV"
+
+      - name: Firefox through the proxy, with and without the CA import
+        run: npx vitest run --config vitest.firefox.config.ts

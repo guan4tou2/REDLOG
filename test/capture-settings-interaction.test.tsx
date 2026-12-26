@@ -26,7 +26,7 @@ beforeEach(() => {
   detect = vi.fn().mockResolvedValue([])
   health = vi.fn().mockResolvedValue({ sources: [] })
   Object.assign(window, { redlog: {
-    browser: { detect: async () => null }, httpCapture: { status, start, stop },
+    browser: { detect: async () => null, list: async () => [] }, httpCapture: { status, start, stop },
     hooks: { detect }, capture: { health }
   } })
 })

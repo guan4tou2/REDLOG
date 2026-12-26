@@ -13,7 +13,7 @@ const FP = { sha1: 'AA'.repeat(20), sha256: 'BB'.repeat(32) }
 
 const draw = (status: Record<string, unknown>): void => {
   ;(window as unknown as { redlog: unknown }).redlog = {
-    browser: { detect: async () => null },
+    browser: { detect: async () => null, list: async () => [] },
     httpCapture: { status: async () => status }
   }
   render(<I18nProvider><BrowserPanel t={t} config={{} as never} setConfig={() => {}} /></I18nProvider>)

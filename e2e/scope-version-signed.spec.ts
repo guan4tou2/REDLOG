@@ -1,7 +1,8 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { launchWithTempHome, openTestProject, answerPendingViaBridge } from './helpers'
+import { openTestProject, answerPendingViaBridge } from './helpers'
 import { verifyBundleDir } from '../src/core/bundle-verify'
 
 // Spec 077 FR-115: the `observed` scope version a project's first open writes is
@@ -17,16 +18,17 @@ test.describe.serial('a new project\'s scope version is signed', () => {
   let app: ElectronApplication
   let page: Page
 
-  test.beforeAll(async () => {
-    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  test.beforeAll(async ({ sharedApp }) => {
+    await resetShared(sharedApp)
+    const launched = sharedApp
     app = launched.app
     page = launched.page
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(page, 'e2e-scope-version-signed', { scope: { targets: ['10.0.0.0/24'] } })
   })
 
-  test.afterAll(async () => {
-    if (app) await app.close()
+  test.afterAll(async ({ sharedApp }) => {
+    await resetShared(sharedApp)
   })
 
   test('the bundle holds the observed version, signed, and both verifiers authenticate it', async () => {

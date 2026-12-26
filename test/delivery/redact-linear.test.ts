@@ -74,6 +74,18 @@ const INPUTS: Array<[string, string]> = [
   ['a user, 32 hex, a colon and a word', `u:${HEX32}:a\\n`],
   ['an indent, 32 hex and a colon', `  ${HEX32}:a`],
   ['a quoted JWT line', 'eyJabc.\n> '],
+  // Follow-up scans: a cracked-hash line after a string's quote or an escaped
+  // tab, an AWS table, AWS `name= value`, and URL-encoded runs decoded twice.
+  ['an array string, 32 hex and a colon', `,"${HEX32}:a`],
+  ['an escaped tab, 32 hex and a colon', `\\t${HEX32}:a`],
+  ['an AWS table header cell', '| SecretAccessKey |'],
+  ['an AWS table header cell and an escaped break', '| SecretAccessKey |\\n'],
+  ['an AWS table name and a rule line', 'SessionToken |\n+-+\n'],
+  ['an AWS name, = and a blank', 'aws_session_token= '],
+  ['a percent run', '%25e6%a9'],
+  ['a JSON string, an escaped quote and 32 hex', `:"\\"${HEX32}:a`],
+  ['nested JSON string openings', ':"\\":\\"'],
+  ['a broken percent run', '%e6%'],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
   ['a:$', 'a:$'],

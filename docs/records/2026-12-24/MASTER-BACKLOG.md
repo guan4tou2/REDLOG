@@ -75,6 +75,7 @@
   - 同步整理 GitHub Wiki（`REDLOG.wiki.git`，目前停在 2026-12-09 共 17 頁），以 `docs/` 為唯一真實來源，並在 `docs/RELEASE_CHECKLIST.md` 加上 Wiki 同步檢查點。
 - [ ] **C4.3 三平台安裝包真機煙霧驗收**：
   - 整理 `#1`、`#12`、`#22`、`#28`、`#111`、`#163`、`#265` 清單，切出 `v0.20.0-rc.4` 供 macOS / Windows 11 / Kali Linux 實機走查。
+  - 系統信任區（#385）、獨立 Firefox（#383）與 keychain（#275）的逐步清單見 [PATH-B-HAND-CHECK](../2026-12-26/PATH-B-HAND-CHECK.md)。
 
 ---
 
