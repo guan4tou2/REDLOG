@@ -152,6 +152,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'events:attributionStats': allow,
   'events:bodyIndexStatus': allow,
   'events:causalChain': allow,
+  'events:cleanupTodoIds': allow,
   'events:commandEnds': allow,
   'events:commandEvidence': allow,
   'events:commandOutput': allow,
@@ -230,6 +231,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'screenshot:paste': deny,
 
   // --- operators ---
+  'operator:signingKey': deny, // reads this machine's key store for the open config's operator id: in a view, the bundle's claim
   'operators:list': allow,
 
   // --- plugins ---

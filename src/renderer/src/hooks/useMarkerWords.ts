@@ -1,7 +1,8 @@
-import { useCallback, type MutableRefObject } from 'react'
+import { useCallback, useMemo, type MutableRefObject } from 'react'
 import type { RedLogEvent } from '../../../core/db/events'
 import { eventTitle } from '../lib/eventTitle'
-import { AMENDMENT_READ_FIELDS, isMarkerAmendment, markerHeadline } from '../lib/markerFold'
+import { AMENDMENT_READ_FIELDS, isMarkerAmendment, isMarkerOriginal, markerHeadline } from '../lib/markerFold'
+import { useCleanupTodoIds } from './useCleanupTodoIds'
 import {
   badgeIndex, effectsIndex, foldIndex, observationStanding as observationStandingOf
 } from '../lib/timelineIncremental'
@@ -42,6 +43,9 @@ export function useMarkerWords({ events, rawEvents, standard, eventsMapRef, unfi
   // One walk of `events`, whose body is a type test — the marker lane is a
   // rounding error next to a scan's traffic, and this memo runs on every flush.
   const foldById = useTimelineDerived(foldIndex, events).folds
+  // UI v2 §13.7: the main process says which markers are cleanup to-dos.
+  const markerIds = useMemo(() => events.filter(isMarkerOriginal).map((e) => e.id), [events])
+  const cleanupIds = useCleanupTodoIds(events[0]?.engagementId, markerIds)
 
   // The one place a marker's displayed text is decided. Every consumer calls
   // this rather than `eventTitle` so a corrected finding never shows the words
@@ -57,9 +61,13 @@ export function useMarkerWords({ events, rawEvents, standard, eventsMapRef, unfi
       return t('marker.amendmentRow', { title: of, fields })
     }
     const fold = foldById.get(e.id)
-    if (!fold) return unfinishedIds.has(e.id) ? `${eventTitle(e, t)} · ${t('timeline.command.unfinished')}` : eventTitle(e, t)
-    return markerHeadline(fold.effective.severity, fold.effective.title)
-  }, [foldById, t, unfinishedIds])
+    if (!fold) {
+      const title = unfinishedIds.has(e.id) ? `${eventTitle(e, t)} · ${t('timeline.command.unfinished')}` : eventTitle(e, t)
+      return cleanupIds.has(e.id) ? t('marker.cleanupTitle', { title }) : title
+    }
+    const headline = markerHeadline(fold.effective.severity, fold.effective.title)
+    return cleanupIds.has(e.id) ? t('marker.cleanupTitle', { title: headline }) : headline
+  }, [foldById, t, unfinishedIds, cleanupIds])
 
   // The hover suffix that says a finding has been corrected. Empty for
   // everything else, so it composes into an existing title without a branch.

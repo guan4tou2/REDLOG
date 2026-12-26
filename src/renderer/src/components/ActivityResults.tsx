@@ -17,6 +17,8 @@ import { fromLocalInputValue, toLocalInputValue } from '../lib/timeRangeInput'
 import { Button } from './Button'
 import { ActivityReader } from './ActivityReader'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
+import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
+import { isMarkerOriginal } from '../lib/markerFold'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
@@ -234,6 +236,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   })
   const anchors = useMemo(() => page?.items.map(item => item.anchor.id) ?? [], [page?.items])
   const excludedIds = useDeliveryExclusions(active ? request.projectId : undefined, anchors, deliveryRevision)
+  const markerAnchors = useMemo(() => page?.items.filter(item => isMarkerOriginal(item.anchor)).map(item => item.anchor.id) ?? [], [page?.items])
+  const cleanupIds = useCleanupTodoIds(active ? request.projectId : undefined, markerAnchors)
   const [deliveryRange, setDeliveryRange] = useState<{ ids: string[]; from: number; minimum: number; end: string } | null>(null)
   const [selectionStart, setSelectionStart] = useState<string | null>(null)
   const [deliveryNotice, setDeliveryNotice] = useState<string | null>(null)
@@ -448,7 +452,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
               if (index >= 0) listNav.setIndex(index)
               setExpanded(expanded === item.id ? null : item.id)
             }}>
-            <ActivityRowCells item={item} filtering={filtering} place="list" excluded={excludedIds.has(item.anchor.id)} />
+            <ActivityRowCells item={item} filtering={filtering} place="list" excluded={excludedIds.has(item.anchor.id)} cleanupTodo={cleanupIds.has(item.anchor.id)} />
           </button>
           {expanded === item.id && <div data-testid="activity-summary" className="pb-3 space-y-2">
             <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
