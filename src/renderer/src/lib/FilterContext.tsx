@@ -19,6 +19,9 @@ export interface SharedFilter {
   /** UI v2: the Feed's source chip (core/event-source.ts). Absent or null
    *  is "All". */
   source?: EventSource | null
+  /** UI v2 §13.7: the Markers chip's sub-filter, cleanup to-dos only. Set
+   *  only with `source: 'marker'`; leaving that chip clears it. */
+  cleanupTodo?: boolean
   timeRange: TimeRange | null
   inScopeOnly: boolean
   hidePersonal: boolean
@@ -42,6 +45,7 @@ export function toEventFilter(filter: SharedFilter): EventFilter {
     ...(filter.targetId ? { targetId: filter.targetId } : {}),
     ...(filter.agentType ? { agentType: filter.agentType } : {}),
     ...(filter.source ? { source: filter.source } : {}),
+    ...(filter.source === 'marker' && filter.cleanupTodo ? { cleanupTodo: true } : {}),
     ...(filter.timeRange?.since != null ? { since: filter.timeRange.since } : {}),
     ...(filter.timeRange?.before != null ? { before: filter.timeRange.before } : {}),
     ...(filter.inScopeOnly ? { inScopeOnly: true } : {}),
@@ -95,7 +99,7 @@ export function conditionLabels(filter: SharedFilter, t: Translate, opts: { pers
     ...(filter.targetId ? { target: `${t('filter.target')}: ${filter.targetId}` } : {}),
     // "Type: Shell", not the stored `shell` (Spec 034); the FilterBar puts the stored type in the tooltip.
     ...(filter.agentType ? { type: `${t('filter.type')}: ${agentTypeLabel(filter.agentType, t)}` } : {}),
-    ...(filter.source ? { source: `${t('activity.sourceLabel')}: ${t(SOURCE_LABEL[filter.source])}` } : {}),
+    ...(filter.source ? { source: `${t('activity.sourceLabel')}: ${t(filter.source === 'marker' && filter.cleanupTodo ? 'filter.source.cleanupTodo' : SOURCE_LABEL[filter.source])}` } : {}),
     ...(filter.timeRange ? { time: `${t('filter.time')}: ${formatTimeRange(filter.timeRange, t)}` } : {}),
     ...(filter.inScopeOnly ? { inScope: t('filter.inScopeOnly') } : {}),
     ...(filter.tier === 'chained' ? { tier: t('filter.chainedOnly') } : {}),
@@ -125,6 +129,8 @@ interface FilterContextValue {
   setTargetId: (id: string | null) => void
   setAgentType: (type: string | null) => void
   setSource: (source: EventSource | null) => void
+  /** On selects the Markers chip too; off keeps it. */
+  setCleanupTodo: (v: boolean) => void
   setTimeRange: (range: TimeRange | null) => void
   setInScopeOnly: (v: boolean) => void
   setHidePersonal: (v: boolean) => void
@@ -152,6 +158,7 @@ const FilterContext = createContext<FilterContextValue>({
   setTargetId: () => {},
   setAgentType: () => {},
   setSource: () => {},
+  setCleanupTodo: () => {},
   setTimeRange: () => {},
   setInScopeOnly: () => {},
   setHidePersonal: () => {},
@@ -267,7 +274,10 @@ export function FilterProvider({ children }: { children: ReactNode }): JSX.Eleme
     setFilter((prev) => ({ ...prev, agentType: type }))
   }, [])
   const setSource = useCallback((source: EventSource | null) => {
-    setFilter((prev) => ({ ...prev, source }))
+    setFilter((prev) => ({ ...prev, source, cleanupTodo: source === 'marker' ? prev.cleanupTodo : false }))
+  }, [])
+  const setCleanupTodo = useCallback((v: boolean) => {
+    setFilter((prev) => ({ ...prev, cleanupTodo: v, source: v ? 'marker' : prev.source }))
   }, [])
   const setTimeRange = useCallback((range: TimeRange | null) => {
     setFilter((prev) => ({ ...prev, timeRange: range }))
@@ -315,10 +325,10 @@ export function FilterProvider({ children }: { children: ReactNode }): JSX.Eleme
   const scopePolicyKey = String(policySeen?.changes ?? 0)
 
   const value = useMemo(() => ({
-    filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
+    filter, setTargetId, setAgentType, setSource, setCleanupTodo, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
     activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains, scopePolicyKey,
     listsStatus, scopeStatus, retryLists
-  }), [filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
+  }), [filter, setTargetId, setAgentType, setSource, setCleanupTodo, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
        activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains, scopePolicyKey,
        listsStatus, scopeStatus, retryLists])
 

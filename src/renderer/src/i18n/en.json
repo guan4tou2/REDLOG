@@ -817,6 +817,7 @@
   "filter.source.ai": "AI",
   "filter.source.all": "All",
   "filter.source.browser": "Browser",
+  "filter.source.cleanupTodo": "Cleanup to-dos",
   "filter.source.command": "Commands",
   "filter.source.marker": "Markers",
   "filter.source.other": "Other",

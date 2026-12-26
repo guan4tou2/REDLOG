@@ -817,6 +817,7 @@
   "filter.source.ai": "AI",
   "filter.source.all": "全部",
   "filter.source.browser": "瀏覽器",
+  "filter.source.cleanupTodo": "事後清理待辦",
   "filter.source.command": "指令",
   "filter.source.marker": "標記",
   "filter.source.other": "其他",
