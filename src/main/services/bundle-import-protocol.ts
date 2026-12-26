@@ -4,6 +4,8 @@ import type { ImportProgress } from '../../core/bundle-import/import'
 import { REFUSAL_REASONS, type ImportStage, type RefusalReason } from '../../core/bundle-import/refusal'
 
 export interface BundleImportJob {
+  /** The new view's id, chosen by main; `created` and `done` must name it. */
+  viewId: string
   /** The folder the operator picked. */
   source: string
   viewsRoot: string
@@ -28,7 +30,8 @@ const STAGES = new Set(['staging', 'verifying', 'recheck'])
 const IMPORT_STAGES = new Set(['stage', 'verify', 'build', 'recheck'])
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const REASONS = new Set<string>(REFUSAL_REASONS)
-const CATEGORY = /^[A-Za-z]{1,40}$/
+/** The verdicts a view opens with: the only ones `done` may carry. */
+const OPEN_CATEGORIES = new Set(['verified', 'notAuthenticated', 'keyChangeUnendorsed'])
 /** The largest reply: a refusal quoting 200 sanitized problem lines. */
 export const MAX_REPLY_BYTES = 256 * 1024
 
@@ -47,7 +50,7 @@ export function parseImportReply(m: unknown): BundleImportReply | null {
     case 'created': return only(r, ['t', 'id']) && typeof r.id === 'string' && ID.test(r.id) ? { t: 'created', id: r.id } : null
     case 'progress': return only(r, ['t', 'stage']) && typeof r.stage === 'string' && STAGES.has(r.stage) ? { t: 'progress', stage: r.stage as ImportProgress } : null
     case 'done':
-      return only(r, ['t', 'id', 'category', 'rows', 'inexact']) && typeof r.id === 'string' && ID.test(r.id) && typeof r.category === 'string' && CATEGORY.test(r.category) && count(r.rows) && count(r.inexact)
+      return only(r, ['t', 'id', 'category', 'rows', 'inexact']) && typeof r.id === 'string' && ID.test(r.id) && typeof r.category === 'string' && OPEN_CATEGORIES.has(r.category) && count(r.rows) && count(r.inexact)
         ? { t: 'done', id: r.id, category: r.category, rows: r.rows, inexact: r.inexact } : null
     case 'refused':
       return only(r, ['t', 'stage', 'reason', 'detail']) && typeof r.stage === 'string' && IMPORT_STAGES.has(r.stage) && typeof r.reason === 'string' && REASONS.has(r.reason) && typeof r.detail === 'string'

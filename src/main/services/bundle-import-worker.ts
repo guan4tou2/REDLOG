@@ -31,6 +31,7 @@ function run(job: BundleImportJob, send: (reply: BundleImportReply) => void): vo
   try {
     const view = importBundleFolder(job.source, job.viewsRoot, {
       projectsRoot: job.projectsRoot,
+      id: job.viewId,
       freeBytes,
       onCreated: (id) => send({ t: 'created', id }),
       onProgress: (stage) => {

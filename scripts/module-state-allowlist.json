@@ -198,6 +198,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/main/services/bundle-import-protocol.ts#OPEN_CATEGORIES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/main/services/bundle-import-protocol.ts#REASONS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

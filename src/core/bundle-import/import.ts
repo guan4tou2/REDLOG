@@ -32,8 +32,18 @@ export interface ImportedView extends BuiltView {
 /** Import the bundle folder `src` into a new view under `viewsRoot`, which
  *  must not be inside `projectsRoot`. Throws ImportRefused with the stage and
  *  reason when a rule refuses the bundle. */
+const VIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/** Whether `name` is a view folder's name: the UUID an import gave it. */
+export function isViewId(name: unknown): name is string {
+  return typeof name === 'string' && VIEW_ID.test(name)
+}
+
 export function importBundleFolder(src: string, viewsRoot: string, opts: {
   projectsRoot: string
+  /** The new view's id, chosen by the caller (main) so it knows what to
+   *  delete; a random one when absent. */
+  id?: string
   limits?: ImportLimits
   freeBytes?: (dir: string) => number | null
   /** Called with the new view's id once its folder exists, before anything
@@ -49,7 +59,8 @@ export function importBundleFolder(src: string, viewsRoot: string, opts: {
   if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) throw new Error('importBundleFolder: the views root is inside the projects root')
   const limits = opts.limits ?? IMPORT_LIMITS
   mkdirPrivate(root)
-  const id = crypto.randomUUID()
+  const id = opts.id ?? crypto.randomUUID()
+  if (!isViewId(id)) throw new Error('importBundleFolder: the view id is not a UUID')
   const dir = path.join(root, id)
   // Exclusive: fails if anything of that name is there.
   fs.mkdirSync(dir, { mode: 0o700 })
@@ -71,12 +82,14 @@ export function importBundleFolder(src: string, viewsRoot: string, opts: {
 }
 
 /** At startup: delete every view an import left unfinished (a crash, a quit
- *  mid-import). Returns the ids removed. */
+ *  mid-import). Only folders named as a view is (a UUID) are touched; anything
+ *  else under the root is left alone. Returns the ids removed. */
 export function sweepUnfinishedViews(viewsRoot: string): string[] {
   let names: string[]
   try { names = fs.readdirSync(viewsRoot) } catch { return [] }
   const removed: string[] = []
   for (const name of names) {
+    if (!isViewId(name)) continue
     const dir = path.join(viewsRoot, name)
     const st = fs.lstatSync(dir, { throwIfNoEntry: false })
     if (!st?.isDirectory() || st.isSymbolicLink()) continue
