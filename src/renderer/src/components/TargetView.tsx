@@ -267,9 +267,10 @@ export function TargetView({ onOpenInTimeline, onOpenActivity }: TargetViewProps
         }
         window.redlog.scope.addTarget(tgt.target, { expectProjectId: projectId })
           .then((ok) => {
-            // `{ ok: false, error: 'project-changed' }` is a refusal too.
+            // `{ ok: false, error: 'project-changed' }` is a refusal too; an
+            // archived project's says why in the read-only words.
             if (ok === true) window.dispatchEvent(new CustomEvent('redlog:config-saved'))
-            else failed(t('targets.addToScopeFailedWhy'))
+            else failed(typeof ok === 'object' && ok.error === 'project-archived' ? t('shell.readOnlyBlocked') : t('targets.addToScopeFailedWhy'))
           })
           .catch((err) => failed(err instanceof Error ? err.message : String(err)))
       },

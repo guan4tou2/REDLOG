@@ -103,7 +103,10 @@ test('archive: read-only open refuses API, settings and handoff writes, bytes un
     // and a screenshot. The config's bytes are checked again at close.
     expect(await page.evaluate(() => window.redlog.targetContext.set('10.0.0.9'))).toEqual({ ok: false, target: null, error: 'project-archived' })
     expect(await page.evaluate(() => window.redlog.targetContext.set(null))).toEqual({ ok: false, target: null, error: 'project-archived' })
-    expect(await page.evaluate(() => window.redlog.scope.addTarget('10.0.1.7'))).toBe(false)
+    // TargetView names the open project; a call that does not is refused by
+    // the identity check before the archive is looked at.
+    expect(await page.evaluate((id) => window.redlog.scope.addTarget('10.0.1.7', { expectProjectId: id }), project.id)).toEqual({ ok: false, error: 'project-archived' })
+    expect(await page.evaluate(() => window.redlog.scope.addTarget('10.0.1.7'))).toEqual({ ok: false, error: 'project-changed' })
     expect(await page.evaluate(() => window.redlog.screenshot.capture())).toBeNull()
     expect(existsSync(join(project.path, 'screenshots')) ? readdirSync(join(project.path, 'screenshots')) : []).toEqual([])
     await openView(page, 'dashboard')

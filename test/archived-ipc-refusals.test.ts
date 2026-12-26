@@ -109,9 +109,14 @@ sqlite.describe('an archived project refuses the Targets and Screenshots writes 
     expect(rowCount()).toBe(n)
   })
 
-  sqlite.it('scope:addTarget answers false and the scope on disk keeps its targets', async () => {
+  sqlite.it('scope:addTarget refuses by name, and a call that names no project is refused as project-changed first', async () => {
     const before = fs.readFileSync(configPath())
-    expect(await handlers.get('scope:addTarget')!({}, '10.0.1.7', { expectProjectId: ENG })).toBe(false)
+    // What TargetView sends: the open project's id.
+    expect(await handlers.get('scope:addTarget')!({}, '10.0.1.7', { expectProjectId: ENG })).toEqual({ ok: false, error: 'project-archived' })
+    // The identity check runs before the handler: no claim, or another
+    // project's, is PROJECT_CHANGED whatever the open project's state.
+    expect(await handlers.get('scope:addTarget')!({}, '10.0.1.7')).toEqual({ ok: false, error: 'project-changed' })
+    expect(await handlers.get('scope:addTarget')!({}, '10.0.1.7', { expectProjectId: 'other' })).toEqual({ ok: false, error: 'project-changed' })
     expect(fs.readFileSync(configPath())).toEqual(before)
   })
 
