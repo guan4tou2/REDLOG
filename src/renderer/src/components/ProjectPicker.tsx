@@ -667,7 +667,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
               {p.archivedAt !== undefined && <span data-testid="project-archived" className="whitespace-nowrap text-xs text-redlog-text-dim">{t('project.archived')}</span>}
               <ScopeBadge summary={scopeFor(p.id)} t={t} />
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-faint">
-                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened} · ${openedDay}` : opened}
+                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened}, ${openedDay}` : opened}
               </span>
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-dim @min-[40rem]:w-16 @min-[40rem]:text-right">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
             </div>

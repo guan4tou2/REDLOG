@@ -113,7 +113,7 @@ export default function PluginDetailPanel({ p, vm, t, busy, onEnable, onDisable,
             {/* With no loaded plugin behind an integration, its status is its
                 install state: said once, by the install-state span. */}
             {(trust.applicable || !official) && <span data-testid={`plugin-status-${p.id}`}>{statusLabel}</span>}
-            {official && <>{trust.applicable && <span className="text-redlog-text-faint">·</span>}<span data-testid={`plugin-install-state-${p.id}`} className="text-redlog-text-dim">{t(`plugins.installState.${official.state}`)}</span></>}
+            {official && <><span data-testid={`plugin-install-state-${p.id}`} className="text-redlog-text-dim">{t(`plugins.installState.${official.state}`)}</span></>}
           </p>
         </div>
 

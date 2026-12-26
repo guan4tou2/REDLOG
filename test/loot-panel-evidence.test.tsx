@@ -62,8 +62,10 @@ it('opens a row in place instead of leaving for the Timeline, and locates from i
   // The row opened here; that a hit is not proof is said over the list.
   expect(detail.textContent).not.toContain('not proof')
   const locate = screen.getByTestId('loot-locate')
-  // The label carries its own ↗; the JSX used to add a second arrow after it.
-  expect(locate.textContent?.match(/[→↗]/g)).toEqual(['↗'])
+  // No decorative arrow (UI v2 design bans): not in the label, and not one
+  // added after it by the JSX, which once drew a second.
+  expect(locate.textContent?.match(/[→↗]/g)).toBeNull()
+  expect(locate.textContent).toContain('Locate the source event in the timeline')
   fireEvent.click(locate)
   expect(onOpen).toHaveBeenCalledWith('l1', 3)
   fireEvent.click(screen.getByText('eyJ-first-token'))

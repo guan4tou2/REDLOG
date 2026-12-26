@@ -150,10 +150,10 @@ describe('the Settings home', () => {
   it('shows the current value where it is known', async () => {
     await home()
     // The merged page says both of its counts: the loot rules on, the days kept.
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-retention').textContent).toBe('2 on · 30 days'))
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-retention').textContent).toBe('2 on, 30 days'))
     await waitFor(() => expect(row('plugins').textContent).toContain('2 installed'))
     expect(row('about').textContent).toMatch(/v\d+\.\d+\.\d+/)
-    expect(row('scope').textContent).toContain('2 targets · 1 excluded')
+    expect(row('scope').textContent).toContain('2 targets, 1 excluded')
     for (const id of PAGES) expect(row(id).textContent?.trim().endsWith('›'), id).toBe(true)
   })
 
@@ -162,9 +162,9 @@ describe('the Settings home', () => {
   it('says on the row whether the shell and HTTP capture are connected', async () => {
     await home()
     await waitFor(() => expect(screen.getByTestId('settings-home-value-hooks').textContent).toBe('Zsh installed'))
-    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture running · 127.0.0.1:6661'))
+    await waitFor(() => expect(screen.getByTestId('settings-home-value-browser').textContent).toBe('HTTP capture running, 127.0.0.1:6661'))
     for (const id of ['hooks', 'browser']) expect(screen.getByTestId(`settings-home-value-${id}`).className).not.toContain('text-redlog-warn')
-    expect(screen.getByTestId('settings-home-value-network').textContent).toBe('0 safe · 0 exposed IPs')
+    expect(screen.getByTestId('settings-home-value-network').textContent).toBe('0 safe, 0 exposed IPs')
     // From this project's own file: nothing switched on here.
     expect(screen.getByTestId('settings-home-value-agents').textContent).toBe('Off in this project')
   })

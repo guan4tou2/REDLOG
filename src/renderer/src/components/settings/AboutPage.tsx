@@ -217,7 +217,7 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
     <div className="space-y-1.5" data-testid="update-block">
       <p className="text-xs text-redlog-text-dim" data-testid="update-method">
         {methodText(status, window.redlog.platform, t)}
-        {status.packaged ? '' : ` · ${t('update.devBuild')}`}
+        {status.packaged ? '' : `, ${t('update.devBuild')}`}
       </p>
       <p className="text-sm text-redlog-text" role="status" data-testid="update-state">{text}</p>
       {showAirgap && (
@@ -314,7 +314,7 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
     <div className="space-y-4">
       <FieldGroup title={t('settings.aboutVersion')}>
         <p className="font-mono text-sm text-redlog-text select-text cursor-text">
-          RedLog v{__APP_VERSION__} · {__APP_BUILD__}
+          RedLog v{__APP_VERSION__} ({__APP_BUILD__})
         </p>
         {/* Reserve a method line, a status line and the action while the
             status is pending. Longer translations can still grow. */}

@@ -56,9 +56,6 @@ spacing:
   gap: 12px
   section-gap: 24px
 motion:
-  pulse-slow:
-    duration: 3000ms
-    timingFunction: ease-in-out
   toast-in:
     duration: 250ms
     timingFunction: ease-out
@@ -168,7 +165,7 @@ components:
 
 ## Motion
 
-- 動畫只有三種：脈動（錄製指示用慢的那一種，`{motion.pulse-slow.duration}`）、toast 進場、spinner。UI v2 外殼的錄製狀態用靜止圓點加文字，不脈動。
+- 動畫只有兩種：toast 進場與 spinner。不用脈動：載入骨架是靜止的，高度與載入後相同；狀態圓點用顏色或外圈（ring）強調，錄製狀態用靜止圓點加文字。
 - 載入：300ms 內不顯示，2 秒內行內 spinner，超過 2 秒骨架屏加進度文字（§4）。
 - 尊重 `prefers-reduced-motion`。
 

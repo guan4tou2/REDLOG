@@ -533,7 +533,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
         <div className="w-full space-y-2">
           {showBuiltin && (
             <div ref={builtinPane} onKeyDownCapture={onTerminalKey} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
-              <Suspense fallback={<div className="h-full bg-redlog-surface animate-pulse" />}><TerminalView /></Suspense>
+              <Suspense fallback={<div className="h-full bg-redlog-surface" aria-hidden />}><TerminalView /></Suspense>
             </div>
           )}
         </div>

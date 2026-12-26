@@ -300,7 +300,7 @@ export function EventContentReader({ projectId, eventId, active = true, anchor, 
       {streamOutput && <>
         <p className="text-xs text-redlog-text-dim">
           {t(STREAM_STATUS_KEY[streamOutput.state])}
-          {streamOutput.lostBytes > 0 && <> · {t('timeline.detail.lateLost', { bytes: `${streamOutput.lostBytes.toLocaleString()} B` })}</>}
+          {streamOutput.lostBytes > 0 && <>, {t('timeline.detail.lateLost', { bytes: `${streamOutput.lostBytes.toLocaleString()} B` })}</>}
         </p>
         <pre tabIndex={0} className={`${expanded ? 'max-h-[70vh]' : 'max-h-80'} overflow-auto whitespace-pre-wrap break-words bg-redlog-elevated p-3 text-xs font-mono`}>{safeDisplay(commandStreamText(streamOutput, t('content.outputGap')))}</pre>
       </>}

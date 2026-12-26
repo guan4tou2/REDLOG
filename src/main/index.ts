@@ -1407,6 +1407,9 @@ function stopProject(): void {
       console.error('[project] cleanup failed:', error)
     }
   }
+  // C3.4: pastes still inside their Undo window are written while this
+  // project's database is open, synchronously; no Undo came for them.
+  clean(() => screenshotAgent.commitPendingPastesSync())
   // First, so nothing this open started can begin anything new while the
   // rest of it is taken down: aborts its signal and stops its timers.
   clean(() => projectRuntime.close())

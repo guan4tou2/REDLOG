@@ -73,7 +73,7 @@ describe('screenshots', () => {
 
   it('does not pass a partial page off as the whole: it says more is available', async () => {
     install(true)
-    expect((await screen.findByTestId('screenshots-summary')).textContent).toBe('2 loaded, more available · newest first')
+    expect((await screen.findByTestId('screenshots-summary')).textContent).toBe('2 loaded, more available, newest first')
   })
 
   // B9: a delete is undone, not confirmed. The preview closes, the tile goes,

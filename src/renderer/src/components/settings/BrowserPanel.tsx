@@ -193,7 +193,7 @@ export default function BrowserPanel({
       <FieldGroup title={t('settings.httpCaptureGroup')}>
         <div className="flex items-center gap-2 text-xs">
           <span className={proxyKnown && proxyStatus.state === 'running' ? 'text-redlog-safe' : proxyRead.state.phase === 'failed' || proxyStatus.state === 'failed' || proxyStatus.state === 'unavailable' ? 'text-redlog-danger' : 'text-redlog-text-faint'}>
-            {proxyRead.state.phase === 'loading' ? t('common.loading') : !proxyKnown ? t('httpCapture.statusUnknown') : t(`httpCapture.state.${proxyStatus.state}`)}{proxyKnown && proxyStatus.url ? ` · ${proxyStatus.url}` : ''}
+            {proxyRead.state.phase === 'loading' ? t('common.loading') : !proxyKnown ? t('httpCapture.statusUnknown') : t(`httpCapture.state.${proxyStatus.state}`)}{proxyKnown && proxyStatus.url ? `, ${proxyStatus.url}` : ''}
           </span>
           <button
             data-testid="http-capture-toggle"
@@ -212,7 +212,7 @@ export default function BrowserPanel({
         {proxyKnown && proxyStatus.verificationState && (proxyStatus.verificationEvidence || proxyStatus.verificationState === 'unknown') && (
           <p data-testid="http-verification-history" className="text-xs text-redlog-text-dim">
             {t(`httpVerification.${proxyStatus.verificationState}`)}
-            {proxyStatus.verificationEvidence && <> · {proxyStatus.verificationEvidence.clientLabel} · <time dateTime={new Date(proxyStatus.verificationEvidence.verifiedAt).toISOString()}>{formatDateTime(proxyStatus.verificationEvidence.verifiedAt)}</time></>}
+            {proxyStatus.verificationEvidence && <>, {proxyStatus.verificationEvidence.clientLabel}, <time dateTime={new Date(proxyStatus.verificationEvidence.verifiedAt).toISOString()}>{formatDateTime(proxyStatus.verificationEvidence.verifiedAt)}</time></>}
           </p>
         )}
         {proxyRead.state.phase === 'failed' && <p role="alert" className="text-xs text-redlog-danger break-all">{proxyRead.state.error}</p>}

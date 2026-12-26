@@ -94,7 +94,7 @@ function opsecChange(d: Record<string, unknown>, t: Translate): string {
   else if (c.primaryMac) parts.push(`MAC ${change(c.primaryMac)}`)
   if (c.dns) parts.push(`DNS ${list(c.dns.from).join(',') || '∅'} → ${list(c.dns.to).join(',') || '∅'}`)
   if (c.hostname) parts.push(t('eventTitle.opsecHostname', { change: change(c.hostname) }))
-  return parts.join(' · ') || String(d.description || t('eventTitle.opsecChangedDefault'))
+  return parts.join(', ') || String(d.description || t('eventTitle.opsecChangedDefault'))
 }
 
 export function eventTitle(event: RedLogEvent, t: Translate = englishTitle): string {
@@ -250,7 +250,7 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
           size: formatBytes(typeof d.size === 'number' ? d.size : 0),
           hash: typeof d.sha256 === 'string' ? d.sha256.slice(0, 8) : '?'
         })
-        const again = d.duplicate ? `${title} ${t('eventTitle.artifactAgain')}` : title
+        const again = d.duplicate ? `${title}${t('eventTitle.artifactAgain')}` : title
         return d.source === 'terminal' ? `${again} ${t('eventTitle.artifactFromTerminal')}` : again
       }
       const label = String(d.subtype || d.direction || 'transfer')
@@ -275,7 +275,7 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       return t('eventTitle.cleanup', { tool: String(d.tool ?? ''), rest: `${d.subtype || ''}${d.target ? ` → ${d.target}` : ''}` }).trim()
     case 'marker': {
       if (d.subtype === 'amended') {
-        return AMENDMENT_READ_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(' · ')
+        return AMENDMENT_READ_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(', ')
       }
       return markerHeadline(d.severity, d.title)
     }

@@ -495,6 +495,7 @@ export interface RedLogAPI {
     onShortcutResult: (cb: (r: { ok: boolean }) => void) => () => void
     deleteFile: (eventId: string, filePath: string) => Promise<{ ok: boolean; error?: string }>
     paste: () => Promise<import('../main/services/screenshot-agent').PasteResult>
+    discardPaste: (token: string) => Promise<import('../main/services/screenshot-agent').DiscardPasteResult>
   }
   scope: {
     policy: () => Promise<{ targets: string[]; excludeTargets: string[] } | null>

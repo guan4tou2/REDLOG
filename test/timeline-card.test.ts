@@ -59,7 +59,7 @@ describe('buildCard', () => {
   it('loot: "signature match" and the matched types, never a flag claim', () => {
     const c = buildCard(ev('loot', { matches: [{ type: 'aws_key', confidence: 'high' }, { type: 'jwt', confidence: 'low' }, { type: 'aws_key', confidence: 'low' }] }), ctx)
     expect(c.typeTag).toBe('timeline.card.lootHit')
-    expect(c.detail).toBe('aws key · jwt')
+    expect(c.detail).toBe('aws key, jwt')
   })
 
   it('an out-of-scope observation is tagged as one; an in-scope tally is not', () => {

@@ -171,7 +171,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
   }
 
   const appliedText = imported
-    ? profileSummary(imported).map((p) => t(p.key, { count: p.count })).join(' · ') || t('project.appliedNothing')
+    ? profileSummary(imported).map((p) => t(p.key, { count: p.count })).join(', ') || t('project.appliedNothing')
     : null
   const failureText = importFailure ? describeImportFailure(importFailure, t) : null
   const confirmForeign = (): void => {

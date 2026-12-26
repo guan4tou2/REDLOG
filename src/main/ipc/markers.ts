@@ -184,6 +184,10 @@ export function registerMarkersIpc(
     return screenshotAgent.importClipboardImage(operatorSelectedTarget(ctx.getSelectedTarget()).targetId)
   })
 
+  // C3.4: Undo of a paste inside its window. Main checks the token is one of
+  // this project's waiting pastes; anything else is refused.
+  ipc.handle('screenshot:discardPaste', (_e, token: unknown) => screenshotAgent.discardPaste(token))
+
   ipc.handle('screenshot:deleteFile', (_e, eventId: string, filePath: string) => {
     try {
       return deleteScreenshotFile(eventId, filePath, {

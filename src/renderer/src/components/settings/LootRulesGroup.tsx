@@ -54,7 +54,7 @@ export default function LootRulesGroup({
           label={<>
             <span className="font-mono">{r.type}</span>
             <span className="text-redlog-text-faint">
-              {' · '}{r.confidence}{' · '}{r.pluginId ?? t('settings.lootBuiltin')}
+              {', '}{r.confidence}{', '}{r.pluginId ?? t('settings.lootBuiltin')}
             </span>
             {/* What it matches, as text rather than a hover. */}
             {r.description && (

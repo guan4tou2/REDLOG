@@ -72,7 +72,7 @@ it('names the source in the relay heading and adds no caveat sentence under the 
   install(async () => two); await expanded()
   const block = await screen.findByTestId('hud-pivot-nodes')
   const text = block.textContent ?? ''
-  expect(text).toContain('Relay nodes 2 · detected from commands')
+  expect(text).toContain('Relay nodes 2, detected from commands')
   expect(text).not.toMatch(/not verified|not checked|Seen in commands only/)
   expect(text).not.toMatch(/[→▸]/)
 })

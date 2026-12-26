@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatDateTime } from '../../lib/time'
 import { runMutation } from '../../lib/mutation'
 import { Button, FIELD_FOCUS_RING } from '../Button'
+import { useProjectReadOnly } from '../../lib/shellStore'
 
 // What the operator made of this event.
 //
@@ -26,6 +27,9 @@ export function EventNoteField({ eventId, t }: {
   eventId: string
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element {
+  // An archived project writes nothing (UI v2 §10.2): the note is shown,
+  // read-only, and the field says why.
+  const readOnly = useProjectReadOnly()
   const [text, setText] = useState('')
   const [saved, setSaved] = useState<{ note: string; updatedAt: number } | null>(null)
   // A note that could not be read is not an empty note: the field is not
@@ -91,7 +95,10 @@ export function EventNoteField({ eventId, t }: {
           data-testid="event-note"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          onBlur={() => { void commit() }}
+          onBlur={() => { if (!readOnly) void commit() }}
+          readOnly={readOnly}
+          aria-readonly={readOnly || undefined}
+          title={readOnly ? t('shell.readOnlyBlocked') : undefined}
           rows={2}
           maxLength={4000}
           className={`w-full resize-y rounded border border-redlog-border bg-redlog-bg px-2 py-1.5 text-xs text-redlog-text focus:border-redlog-accent/60 ${FIELD_FOCUS_RING}`}

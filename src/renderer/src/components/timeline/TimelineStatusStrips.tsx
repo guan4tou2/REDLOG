@@ -84,9 +84,9 @@ export function FocusChainBadge({ size, active, meta, onExit, t }: {
           : meta.failed
             ? t('timeline.focusChain.failed')
             : t('timeline.focusChain.badge', { count: size })}
-        {settled && meta.unavailable > 0 ? ` · ${t('timeline.focusChain.unavailable', { count: meta.unavailable })}` : ''}
-        {settled && meta.truncated ? ` · ${t('timeline.focusChain.truncated')}` : ''}
-        {settled && (meta.excluded ?? 0) > 0 ? ` · ${t('timeline.focusChain.outsideFilter', { count: meta.excluded ?? 0 })}` : ''}
+        {settled && meta.unavailable > 0 ? `, ${t('timeline.focusChain.unavailable', { count: meta.unavailable })}` : ''}
+        {settled && meta.truncated ? `, ${t('timeline.focusChain.truncated')}` : ''}
+        {settled && (meta.excluded ?? 0) > 0 ? `, ${t('timeline.focusChain.outsideFilter', { count: meta.excluded ?? 0 })}` : ''}
       </span>
       <button
         onClick={onExit}
