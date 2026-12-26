@@ -120,6 +120,8 @@ export interface CommandPaletteProps {
   onProjectClosed?: () => void
   /** An archived project: no terminal and no capture browser (UI v2 P0-5). */
   readOnly?: boolean
+  /** UI v2 §11: bring the Day-0 cards back to the Feed. */
+  onShowSetup?: () => void
 }
 
 
@@ -162,7 +164,7 @@ export async function switchProject(
 const NO_EVENTS: RedLogEvent[] = []
 
 export function CommandPalette({
-  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed, readOnly = false
+  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed, readOnly = false, onShowSetup
 }: CommandPaletteProps): JSX.Element | null {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -279,6 +281,7 @@ export function CommandPalette({
     if (!readOnly) add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
     // The marker left the title bar (B5); its shortcut stays, and so does a way
     // to it that does not need one.
+    if (!readOnly && onShowSetup) add({ id: 'action:showSetup', kind: 'action', label: t('day0.reopen'), run: onShowSetup })
     if (!readOnly) add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
     if (!readOnly && recording !== null) add({
       id: 'action:recording', kind: 'action',

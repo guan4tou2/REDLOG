@@ -1,3 +1,4 @@
+import { useLayoutBelow } from '../hooks/useNarrowViewport'
 import { PAGE_BODY } from '../lib/pageLayout'
 // The first screen of a new engagement (docs/UIUX-STANDARD.md §22, design turn
 // 9a).
@@ -32,7 +33,10 @@ import { isEvidence } from '../lib/housekeeping'
 import { eventTitle } from '../lib/eventTitle'
 import { Button } from './Button'
 import { RecordTerminalFlow, ExecutionPolicyBlocker, type RecordTarget } from './RecordTerminalFlow'
-import { HttpCaptureStep } from './HttpCaptureStep'
+import { HttpCaptureStep, type HttpStepProgress } from './HttpCaptureStep'
+import { aiState, browserState, commandsState, day0Done, COMMANDS_TIMEOUT_MS, DAY0_CARDS, type Day0Card, type Day0State } from '../lib/day0'
+import { useDay0Choices } from '../lib/day0Store'
+import { sourceHoldsAgentType, type EventSource } from '../../../core/event-source'
 import { CapturePreparation, preparationChecks } from './CapturePreparation'
 import { commandCaptureBlockers, missingDependencies, shellLabel } from '../lib/terminalActivation'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
@@ -54,12 +58,25 @@ const PROGRESS_BLEED = { top: 'calc(var(--pad) * -1)', marginInline: 'calc(var(-
 
 /** How long to wait after the operator starts typing before admitting that
  *  nothing is arriving — used only once preflight has found every dependency,
- *  so the message can no longer be "python3 or curl" by guesswork. Long enough
- *  that a slow first command is not called a failure. */
-const STUCK_AFTER_MS = 10_000
+ *  so the message can no longer be "python3 or curl" by guesswork. UI v2 §11
+ *  sets it at 60 s, the reason the card gives; it was 10 s before. */
+const STUCK_AFTER_MS = COMMANDS_TIMEOUT_MS
 
-export function FirstRunView({ onNavigate, renderCaptureCard }: {
+/** Which source chip's types prove each card (UI v2 §9.1 sources). */
+const CARD_SOURCE: Record<Day0Card, EventSource> = { commands: 'command', browser: 'browser', ai: 'ai' }
+
+/** Below this many layout px of height the header gives its room to the cards. */
+const SHORT_BELOW_PX = 360
+
+export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone, aiConfigured = false }: {
   onNavigate: (view: string) => void
+  /** Keys the operator's 稍後處理 choices (lib/day0Store). */
+  projectId: string
+  /** Every card is verified or put off: the Feed shows its live list. */
+  onDone?: () => void
+  /** An AI agent's capture is set up (its source reports ready): the AI card
+   *  waits for data rather than saying it is not set up (§11). */
+  aiConfigured?: boolean
   /** The existing capture card, injected so this file does not have to know how
    *  the dashboard builds it — and so it stays exactly the component the
    *  capture tests already cover. */
@@ -81,6 +98,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   }, [])
   const readGeneration = useRef(0)
   const [showSources, setShowSources] = useState(false)
+  const short = useLayoutBelow(SHORT_BELOW_PX, 'height')
   const [stuck, setStuck] = useState(false)
   const waitingSince = useRef<number | null>(null)
   const [preflight, setPreflight] = useState<RuntimePreflight | null>(null)
@@ -103,6 +121,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   const builtinPane = useRef<HTMLDivElement>(null)
   useEffect(() => { if (showBuiltin) builtinPane.current?.scrollIntoView?.({ block: 'nearest' }) }, [showBuiltin])
   const onHttpVerified = useCallback((verified: boolean) => setHttpVerified(verified), [])
+  const [httpProgress, setHttpProgress] = useState<HttpStepProgress | null>(null)
+  const [typed, setTyped] = useState(false)
+  const [choices, setChoices] = useDay0Choices(projectId)
 
   // "The check failed" is not "everything is fine". Swallowing the rejection
   // left `preflight` null, and a null preflight reports no missing
@@ -204,15 +225,21 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
   // few seconds and completely different after ten. A missing dependency is
   // known up front from preflight and shown without waiting; this timer only
   // covers what preflight cannot see.
+  //
+  // The clock starts on the first key typed into the built-in terminal, and
+  // nowhere else: a Tab, a ⌘K or a word typed in the palette is not an attempt
+  // to record a command, and once started the clock gave a warn-coloured
+  // 逾時 to someone who had never opened a terminal (#397 review).
   useEffect(() => {
     if (commands !== 'none') { setStuck(false); return }
-    const onKey = (): void => { if (waitingSince.current === null) waitingSince.current = Date.now() }
-    window.addEventListener('keydown', onKey)
     const stop = visibleInterval(() => {
       if (waitingSince.current !== null && Date.now() - waitingSince.current > STUCK_AFTER_MS) setStuck(true)
     }, 1000)
-    return () => { window.removeEventListener('keydown', onKey); stop() }
+    return stop
   }, [commands])
+  const onTerminalKey = (): void => { if (waitingSince.current === null) { waitingSince.current = Date.now(); setTyped(true) } }
+  /** 逾時's retry: the clock starts again on the next key in the terminal. */
+  const retryCommands = (): void => { waitingSince.current = null; setStuck(false); setTyped(false) }
 
   const ready = coreCaptureReady({ commands, http: httpVerified })
   const missing = missingDependencies(preflight)
@@ -227,6 +254,93 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
     ? { kind: 'wsl', distro: wsl.name, shell: wsl.hookStatus.zsh !== 'no-shell' ? 'zsh' : 'bash', label: `WSL ${wsl.name}` }
     : null
 
+  // UI v2 §11: each card's state, and the event that verified it.
+  // The terminal the commands card is waiting on, by name (§11: the command to run, and where).
+  const commandsTerminal = showBuiltin ? t('firstRun.paths.builtin')
+    : recording ? recording.label : hostShellLabel ?? hostTarget?.label ?? t('firstRun.record.externalTerminal')
+  const firstOf = (card: Day0Card): RedLogEvent | undefined =>
+    [...rows].reverse().find((e) => sourceHoldsAgentType(CARD_SOURCE[card], e.agentType))
+  const states: Record<Day0Card, Day0State> = {
+    commands: commandsState({
+      verified: commands !== 'none', readFailed: rowsFailed, preflightFailed, blocked: blockers.length > 0,
+      working: preparingFor('commands'), attempted: typed || showBuiltin || recording !== null, timedOut: stuck
+    }),
+    browser: browserState(httpProgress),
+    ai: aiState({ verified: rows.some((e) => sourceHoldsAgentType('ai', e.agentType)), readFailed: rowsFailed, configured: aiConfigured })
+  }
+  const done = day0Done(states, choices.later)
+  useEffect(() => { if (done) onDone?.() }, [done, onDone])
+  const putOff = (card: Day0Card, off: boolean): void => {
+    const later = off ? [...new Set([...choices.later, card])] : choices.later.filter((c) => c !== card)
+    setChoices({ ...choices, later })
+  }
+  const cardStatus = (card: Day0Card, http: HttpStepProgress | null = httpProgress): JSX.Element => {
+    const state = card === 'browser' ? browserState(http) : states[card]
+    const later = choices.later.includes(card) && state !== 'verified'
+    const proof = state === 'verified' ? firstOf(card) : undefined
+    // The browser card's pass says whether the CA trust was proven too (§11:
+    // 已擷取但 CA 未驗證), in the one status line rather than a second badge.
+    const trustUnproven = card === 'browser' && state === 'verified' && http?.trustVerified === false
+    const word = later ? t('day0.laterSet') : trustUnproven ? t('day0.verifiedTrustUnproven') : t(`day0.state.${state}`)
+    const tone = trustUnproven || state === 'failed' || state === 'timeout' ? 'text-redlog-warn' : state === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-dim'
+    return (
+      <div data-testid={`day0-${card}`} data-state={state} data-later={later ? 'true' : 'false'}
+        data-ca-trust={card === 'browser' && state === 'verified' ? (trustUnproven ? 'unproven' : 'proven') : undefined}
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        {/* One live region, the status text only: the buttons beside it are
+            not read out each time the state changes. */}
+        <p role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span data-testid={card === 'commands' ? 'first-run-commands-status' : `day0-${card}-status`} className={tone}>{word}</span>
+          {proof && (() => {
+            // Cut to the line, with the whole sentence on hover.
+            const said = t('day0.verifiedBy', { time: formatTime(proof.timestamp, { seconds: true }), title: eventTitle(proof, t) })
+            return <span data-testid={`day0-${card}-proof`} title={said} className="min-w-0 truncate text-redlog-text-dim">{said}</span>
+          })()}
+          {!later && state === 'timeout' && card === 'commands' && <span className="text-redlog-text-dim">{t('day0.timeout.commands')}</span>}
+          {!later && state === 'waiting' && <span className="text-redlog-text-faint">{card === 'commands' ? t('day0.waiting.commands', { terminal: commandsTerminal }) : t(`day0.waiting.${card}`)}</span>}
+        </p>
+        {!later && state === 'timeout' && card === 'commands' && <>
+          <Button size="compact" level="secondary" data-testid="day0-commands-retry" onClick={retryCommands}>{t('common.retry')}</Button>
+          <Button size="compact" level="quiet" data-testid="day0-commands-help" onClick={() => onNavigate(settingsTarget('hooks'))}>{t('day0.timeout.help')}</Button>
+        </>}
+        {state !== 'verified' && (
+          <Button size="compact" level="quiet" data-testid={`day0-${card}-later`} className="ms-auto" onClick={() => putOff(card, !later)}>
+            {t(later ? 'day0.undoLater' : 'day0.later')}
+          </Button>
+        )}
+      </div>
+    )
+  }
+
+  // The header's sentence and its 全部稍後處理: under the title, or, in a
+  // short window (800 x 500 at 200%), after the cards, so the first card is
+  // on the first screen (#397 review: en's longer copy put it at 284 of 250).
+  const coreFooter = (
+        <div data-testid="first-run-core-footer" className="flex flex-col items-start gap-1.5 text-xs sm:items-end sm:max-w-sm">
+          {commands !== 'none' && (
+            <Button level="primary" onClick={() => onNavigate('timeline')} data-testid="first-run-start-work">
+              {t('firstRun.core.viewRecord')}
+            </Button>
+          )}
+          {ready ? (
+            <>
+              <p data-testid="first-run-core-ready" className="text-redlog-safe font-medium">{t('firstRun.core.ready')}</p>
+            </>
+          ) : (
+            <>
+              <p className="text-redlog-text-faint">{t('firstRun.core.laterWhy')}</p>
+              {/* While hidden behind the preparation panel, that panel has the exit. */}
+              {commands === 'none' && !preparing && <button
+                onClick={() => setChoices({ ...choices, later: [...DAY0_CARDS] })}
+                data-testid="first-run-later"
+                className="inline-flex items-center min-h-8 text-redlog-text-dim hover:text-redlog-text underline"
+              >
+                {t('day0.laterAll')}
+              </button>}
+            </>
+          )}
+        </div>
+  )
   const preparation = preparing ? (
     <div className="h-full overflow-auto p-pad"><div className={`${PAGE_BODY} space-y-4`}>
       <div>
@@ -250,49 +364,20 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
           at the top for as long as the terminal is open. */}
       {showBuiltin && (
         <div data-testid="first-run-progress" role="status" style={PROGRESS_BLEED} className="sticky z-10 flex flex-wrap gap-x-6 gap-y-1 border-b border-redlog-border-subtle bg-redlog-bg px-pad py-2 text-xs">
-          <span className="text-redlog-text-dim">{t('firstRun.commands.title')} <span className={commands !== 'none' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{commands !== 'none' ? t('firstRun.core.verified') : t('firstRun.core.pending')}</span></span>
-          <span className="text-redlog-text-dim">{t('firstRun.http.title')} <span className={httpVerified ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{httpVerified ? t('firstRun.core.verified') : t('firstRun.core.pending')}</span></span>
+          <span className="text-redlog-text-dim">{t('firstRun.commands.title')} <span className={states.commands === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{t(`day0.state.${states.commands}`)}</span></span>
+          <span className="text-redlog-text-dim">{t('firstRun.http.title')} <span className={states.browser === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{t(`day0.state.${states.browser}`)}</span></span>
         </div>
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-redlog-text">{t('firstRun.title')}</h1>
+          <h1 className={`${short ? 'text-sm' : 'text-lg'} font-semibold text-redlog-text`}>{t('firstRun.title')}</h1>
         </div>
-        <div data-testid="first-run-core-footer" className="flex flex-col items-start gap-1.5 text-xs sm:items-end sm:max-w-sm">
-          {commands !== 'none' && (
-            <Button level="primary" onClick={() => onNavigate('timeline')} data-testid="first-run-start-work">
-              {t('firstRun.core.viewRecord')}
-            </Button>
-          )}
-          {ready ? (
-            <>
-              <p data-testid="first-run-core-ready" className="text-redlog-safe font-medium">{t('firstRun.core.ready')}</p>
-            </>
-          ) : (
-            <>
-              <p className="text-redlog-text-faint">{t('firstRun.core.laterWhy')}</p>
-              {/* While hidden behind the preparation panel, that panel has the exit. */}
-              {commands === 'none' && !preparing && <button
-                onClick={() => onNavigate('timeline')}
-                data-testid="first-run-later"
-                className="inline-flex items-center min-h-8 text-redlog-text-dim hover:text-redlog-text underline"
-              >
-                {t('firstRun.core.later')}
-              </button>}
-            </>
-          )}
-        </div>
+        {!short && coreFooter}
 
       </div>
 
       <ScreenRecordingNotice preflight={preflight} />
 
-      {/* C2.1: what this machine already has, each with the flow below or in
-          Settings that sets it up. Read-only, scanned once on open. */}
-      <section data-testid="first-run-environment" aria-labelledby="first-run-environment-title" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad space-y-2 shadow-card">
-        <h2 id="first-run-environment-title" className="text-xs font-semibold text-redlog-text">{t('environmentScan.title')}</h2>
-        <EnvironmentScanList t={t} onOpen={onNavigate} />
-      </section>
 
       <div className="space-y-3">
         <div
@@ -304,15 +389,8 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
           <div className="grid grid-cols-1 items-start gap-gap [&>*]:min-w-0">
             <div className="min-w-0 space-y-4">
               <section data-testid="first-run-commands" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">01</span>{t('firstRun.commands.title')}</p>
-                  <span
-                    data-testid="first-run-commands-status"
-                    className={commands !== 'none' ? 'text-redlog-safe' : 'text-redlog-text-faint'}
-                  >
-                    {commands !== 'none' ? t('firstRun.core.verified') : t('firstRun.core.pending')}
-                  </span>
-                </div>
+                <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">01</span>{t('firstRun.commands.title')}</p>
+                {cardStatus('commands')}
 
                 {rowsFailed ? (
                   // Read failure, not silence. Saying "nothing recorded" here would
@@ -362,9 +440,11 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                     )}
                   </div>
                 ) : stuck ? (
-                  <div data-testid="first-run-stuck" role="status" className="space-y-2">
-                    <p className="font-semibold text-redlog-text">{t('firstRun.stuckTitle')}</p>
-                    <p className="text-redlog-text-dim">{t('firstRun.stuckWhy')}</p>
+                  <div data-testid="first-run-stuck" className="space-y-2">
+                    <div role="status" className="space-y-2">
+                      <p className="font-semibold text-redlog-text">{t('firstRun.stuckTitle')}</p>
+                      <p className="text-redlog-text-dim">{t('firstRun.stuckWhy')}</p>
+                    </div>
                     <Button level="secondary" onClick={() => setShowSources(true)}>{t('firstRun.stuckAction')}</Button>
                   </div>
                 ) : null}
@@ -415,13 +495,18 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
                 </div>
               </section>
             </div>
-            {!preparingFor('web') && <HttpCaptureStep onVerified={onHttpVerified} onPrepare={() => openPreparation('web')} paused={recordingOn === false} />}
+            <div data-testid="day0-browser-card" className="space-y-2">
+              {preparingFor('web')
+                ? cardStatus('browser')
+                : <HttpCaptureStep onVerified={onHttpVerified} onProgress={setHttpProgress} onPrepare={() => openPreparation('web')} paused={recordingOn === false} status={(p) => cardStatus('browser', p)} />}
+            </div>
             {/* An AI agent operator's way in, on the first screen rather than
                 inside the collapsed list of sources below (#135). Not a core
                 step: nothing waits on it. */}
             <section data-testid="first-run-ai" className="flex flex-wrap items-center justify-between gap-2 bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs shadow-card">
               <p className="font-semibold text-redlog-text">{t('firstRun.ai.title')}</p>
               <Button level="secondary" size="compact" data-testid="first-run-ai-connect" onClick={() => onNavigate(settingsTarget('agents'))}>{t('firstRun.ai.connect')}</Button>
+              <div className="w-full">{cardStatus('ai')}</div>
             </section>
             {/* After both steps: in one column, rows between 01 and 02 split the setup in two. */}
             {rows.length > 0 && (
@@ -445,12 +530,23 @@ export function FirstRunView({ onNavigate, renderCaptureCard }: {
         </div>
         <div className="w-full space-y-2">
           {showBuiltin && (
-            <div ref={builtinPane} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
+            <div ref={builtinPane} onKeyDownCapture={onTerminalKey} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
               <Suspense fallback={<div className="h-full bg-redlog-surface animate-pulse" />}><TerminalView /></Suspense>
             </div>
           )}
         </div>
       </div>
+
+      {short && coreFooter}
+
+      {/* C2.1: what this machine already has, each with the flow below or in
+          Settings that sets it up. Read-only, scanned once on open. After the
+          cards: at 800 x 500 and 200% it came first and no card was on the
+          first screen (#397 review). */}
+      <section data-testid="first-run-environment" aria-labelledby="first-run-environment-title" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad space-y-2 shadow-card">
+        <h2 id="first-run-environment-title" className="text-xs font-semibold text-redlog-text">{t('environmentScan.title')}</h2>
+        <EnvironmentScanList t={t} onOpen={onNavigate} />
+      </section>
 
       <div>
         <button

@@ -56,7 +56,7 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
-    await openTestProject(page, 'managed-http')
+    await openTestProject(page, 'managed-http', undefined, { day0: true })
 
     // Opening a project starts no capture, with mitmdump on PATH (the fake
     // one is) or without. Starting is the operator's action: this toggle, the
@@ -102,9 +102,9 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
       })
       return r.status
     }
-    // Back to the dashboard: the verification card is on first run, and the
-    // toggle above left us in Settings.
-    await openView(page, 'dashboard')
+    // Back to the Feed: the verification card is on its Day-0 cards (UI v2
+    // §11), and the toggle above left us in Settings.
+    await openView(page, 'search')
     await openCaptureProof(page)
     // The nonce comes off the card's own `data-nonce`, not off the per-tool
     // commands. Those commands are the fallback for a check that has not

@@ -88,7 +88,7 @@ test.describe.serial('enrolling this machine’s terminals', () => {
     page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
-    await openTestProject(page, 'terminal-enrollment')
+    await openTestProject(page, 'terminal-enrollment', undefined, { day0: true })
     if (process.env.REDLOG_PACKAGED_APP) expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
     await openCaptureProof(page)
     await page.waitForTimeout(2000)

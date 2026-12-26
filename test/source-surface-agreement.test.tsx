@@ -261,9 +261,9 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
     expect(said['plugin.health']).toBe('Nothing received yet')
   })
 
-  it('7 first run: commands and HTTPS both "○ Not verified"', async () => {
+  it('7 first run: commands "Not set up", HTTPS "○ Not verified"', async () => {
     await firstRun()
-    expect(said['firstRun.commands']).toBe('○ Not verified')
+    expect(said['firstRun.commands']).toBe('Not set up')
     expect(said['firstRun.http']).toBe('HTTPS○ Not verified')
   })
 
@@ -288,7 +288,7 @@ describe('do the surfaces agree about the same source? (Spec 075 T005, US2)', ()
   it('the commands source is unfinished everywhere it is named', async () => {
     await card(); cleanup(); await firstRun(); cleanup(); await paneBadge()
     expect(said['card.ownShell']).toContain('run a command to finish setup')
-    expect(said['firstRun.commands']).toBe('○ Not verified')
+    expect(said['firstRun.commands']).toBe('Not set up')
   })
 
   it('HTTPS is unverified everywhere it is named', async () => {

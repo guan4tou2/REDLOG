@@ -481,6 +481,9 @@ test.describe('activity-return-state', () => {
       const bridge = (window as unknown as { redlog: { project: { create: (n: string) => Promise<{ id: string }>; open: (id: string) => Promise<unknown> } } }).redlog
       const created = await bridge.project.create('switch-b')
       await bridge.project.open(created.id)
+      // A new project's Feed opens on the Day-0 cards (UI v2 §11); this test is
+      // about the reading context, so B's cards are put off, as openTestProject does.
+      localStorage.setItem(`redlog-day0:${created.id}`, 'commands,browser,ai|1|0')
     })
     await page.reload()
     await page.waitForSelector('[data-testid="view-root"]')

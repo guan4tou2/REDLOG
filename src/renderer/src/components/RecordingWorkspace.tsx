@@ -77,7 +77,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const { t } = useI18n()
   // The source choice is the filter context's own agent type, not a second
   // state: the FilterBar's chip, every other view and these buttons read one value.
-  const { filter, setAgentType, setSource, knownAgentTypes } = useSharedFilter()
+  const { filter, setAgentType, setSource, setCleanupTodo, knownAgentTypes } = useSharedFilter()
   const [reading, setReading] = useState<Reading>('activities')
   // The list reading to return to when the AI chip or the input/output
   // presentation is left (UI v2 §9.2).
@@ -206,6 +206,11 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
           onClick={() => { if (reading === 'ai') choose(listReading); else { setSource(null); choose('ai') } }}>{t(SOURCE_LABEL[source])}</Button>
       : <Button key={source} data-testid={`source-chip-${source}`} level="quiet" size="compact" aria-pressed={filter.source === source && reading !== 'ai'}
           onClick={() => { const on = filter.source === source && reading !== 'ai'; setSource(on ? null : source); if (reading === 'ai') choose(listReading) }}>{t(SOURCE_LABEL[source])}</Button>)}
+    {/* §13.7: the Markers chip's one sub-filter, shown while it is on. */}
+    {filter.source === 'marker' && reading !== 'ai' && (
+      <Button level="quiet" size="compact" data-testid="activity-source-cleanup" aria-pressed={!!filter.cleanupTodo}
+        onClick={() => setCleanupTodo(!filter.cleanupTodo)}>{t('filter.source.cleanupTodo')}</Button>
+    )}
   </div>
   // The activity count lands in the slot (ActivityResults portals it in),
   // beside the way to the Timeline, rather than on a row of its own.

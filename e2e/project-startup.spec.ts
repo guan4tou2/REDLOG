@@ -22,7 +22,8 @@ test('startup: keyboard create, draft focus, search, narrow layout and restart p
     await trigger.click()
     await expect(name).toHaveValue('Startup Lab')
     await name.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: an empty project opens on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     // Six projects, so the filter has something to hide (the box is always shown, Spec 068 D1′).
     const saved = await page.evaluate(async () => {
       for (let i = 1; i <= 5; i++) await window.redlog.project.create(`Filler ${i}`)

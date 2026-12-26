@@ -6,7 +6,6 @@ import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './But
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { SectionLabel } from './SectionLabel'
 import IPStatusCard from './IPStatusCard'
-import { FirstRunView } from './FirstRunView'
 import { CaptureHealthCard } from './CaptureHealth'
 import { DashboardIssues } from './DashboardIssues'
 import { useI18n } from '../i18n'
@@ -190,7 +189,7 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
   )
 }
 
-export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; firstRun?: boolean; projectName: string }): JSX.Element {
+export function DashboardView({ onNavigate, onOpenEvent }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; projectName: string }): JSX.Element {
   const { eventCount, loggedCount, chainLen, countsUnknown, loading: countsLoading } = useAppCounts()
   const [config, setConfig] = useState<Record<string, Record<string, unknown>> | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
@@ -272,28 +271,6 @@ export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { o
           </div>
         ))}
       </div></div>
-    )
-  }
-
-  // §22 / turn 9a. Nothing has been captured yet, so the dashboard's three
-  // empty stat cards and ten-source checklist have nothing to describe. Same
-  // view id, so every route and every spec that says `dashboard` still works.
-  if (firstRun) {
-    return (
-      <FirstRunView
-        onNavigate={onNavigate}
-        renderCaptureCard={() => (
-          capture
-            ? <CaptureHealthCard
-                capture={capture}
-                unknown={unknown}
-                projectId={projectId}
-                onNavigate={onNavigate}
-                onRefresh={refreshCapture}
-              />
-            : <></>
-        )}
-      />
     )
   }
 

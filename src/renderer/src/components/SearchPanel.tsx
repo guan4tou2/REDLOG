@@ -197,7 +197,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
 
   const buildSearchOpts = useCallback(() => {
     return toEventFilter(sharedFilter)
-  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
+  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.cleanupTodo, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
 
   const doSearch = useCallback((q: string) => {
     abortRef.current?.abort()
@@ -382,7 +382,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     // search already uses the new one, so the old one must not land after it.
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null }
     if (active && (query.length >= 1 || browse)) doSearch(query)
-  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
+  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.cleanupTodo, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
 
   useEffect(() => () => { abortRef.current?.abort(); ++searchSeqRef.current; if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
 
