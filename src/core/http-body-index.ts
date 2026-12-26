@@ -5,6 +5,7 @@ import fs, { existsSync } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { getDB, getProjectDir } from './db/index'
+import { marked } from './perf-marks'
 import { rowsThrough } from './db/dataset-snapshot'
 import type { RedLogEvent } from './db/events'
 import type { ExportSnapshot } from './export-plan'
@@ -109,7 +110,7 @@ function getIndex(projectDir = getProjectDir()): Database.Database {
     // A reader that opened before the writer had written the file looks again,
     // so it does not keep reading every row from its source for the session.
     if (indexState.standIn) {
-      const file = openCurrentIndexToRead(projectDir)
+      const file = marked('index: reader looks for the file', () => openCurrentIndexToRead(projectDir))
       if (file) {
         try { indexState.db.close() } catch { }
         // Statements are cached by their text alone; those of the closed one go with it.
@@ -121,7 +122,7 @@ function getIndex(projectDir = getProjectDir()): Database.Database {
     return indexState.db
   }
   if (indexState.db || (indexState.catchUp && indexState.catchUp.projectDir !== projectDir)) closeHttpBodyIndex()
-  const db = indexWriter() ? openIndexToWrite(projectDir) : openIndexToRead(projectDir)
+  const db = indexWriter() ? openIndexToWrite(projectDir) : marked('index: reader opens', () => openIndexToRead(projectDir))
   indexState.dir = projectDir
   return indexState.db = db
 }
@@ -1063,6 +1064,9 @@ function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link
  *  link table rather than a scan of `events`. Only events the index has been
  *  told about appear: `ingest` links scanner rows, and a search links the rest. */
 export function eventIdsReferencingBody(sha256: string, projectDir = getProjectDir()): string[] {
+  return marked('index: bodies referencing', () => referencing(sha256, projectDir))
+}
+function referencing(sha256: string, projectDir: string): string[] {
   const db = getIndex(projectDir)
   const ids = (db.prepare("SELECT event_id FROM body_event_refs WHERE sha256=? AND kind='body' AND file=?")
     .all(sha256, `${sha256}.body`) as { event_id: string }[]).map(row => row.event_id)
@@ -1313,6 +1317,9 @@ export function bodySearchCoverage(snapshot?: ExportSnapshot, projectId?: string
  *  would keep the progress line up indefinitely during capture. This read
  *  never opens the index, syncs or writes. */
 export function httpBodyIndexProgress(projectDir = getProjectDir()): { rows: number; total: number } {
+  return marked('index: progress', () => progress(projectDir))
+}
+function progress(projectDir: string): { rows: number; total: number } {
   // The writer knows when it is behind. A reader (main, since T045) reads the
   // writer's watermark from the file: the rows above it are still to index.
   const db = !indexWriter() ? getIndex(projectDir) : indexState.dir === projectDir && indexState.behind ? indexState.db : null

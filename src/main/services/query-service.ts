@@ -3,6 +3,7 @@ import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { ProjectionStatus, QueryLane, ReadFailure, ReadRequest, ReadResult } from '../../core/read-contract'
 import type { DerivedOp } from '../../core/derived-ops'
+import { point } from '../../core/perf-marks'
 import { wellFormed, type QueryOpen, type QueryCommand, type QueryKind, type QueryParams, type QueryReply, type QueryResult, type QueryValues } from './query-protocol'
 
 type Pending = { request: ReadRequest; resolve: (result: QueryResult) => void }
@@ -177,6 +178,8 @@ export class ProjectQueryService {
     worker.once('error', fail)
     worker.once('exit', fail)
     worker.on('message', (message: QueryReply) => {
+      // Arrived, and cloned: a long delay ending here is the clone.
+      if (message.t === 'res') point(`query reply ${lane.active?.request.kind ?? '?'}`)
       if (this.open !== open || lane.worker !== worker || open.signal.aborted ||
         message.generation !== open.context.generation) return
       if (message.t === 'ready') {

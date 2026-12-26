@@ -1,4 +1,5 @@
 import { ipcMain, webContents, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { marked } from '../../core/perf-marks'
 import { viewPolicyOf } from './view-policy'
 
 /**
@@ -188,7 +189,7 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   const invoke = (channel: string, listener: InvokeListener): InvokeListener => {
     const wrapper: InvokeListener = (event, ...args) => {
       const verdict = decide(channel, opts.mode(), breached)
-      return verdict === 'run' ? listener(event, ...args) : refusal(verdict)
+      return verdict === 'run' ? marked(`ipc ${channel}`, () => listener(event, ...args)) : refusal(verdict)
     }
     ours.add(wrapper)
     return wrapper
