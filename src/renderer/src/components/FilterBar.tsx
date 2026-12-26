@@ -8,8 +8,11 @@ import { useI18n } from '../i18n'
 import { agentTypeLabel } from '../lib/timelineDomain'
 import { escapeBelongsAbove } from '../lib/escapeLayer'
 
-export function FilterBar(): JSX.Element | null {
-  const { filter, setTargetId, setAgentType, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
+/** `inline`: drawn inside the shell's context row (UI v2 spec §9.1). The
+ *  chips stay on the row and the panel opens below it, over the view, so the
+ *  row keeps its height. */
+export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
+  const { filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
     activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains,
     listsStatus, scopeStatus, retryLists } = useSharedFilter()
   const { t } = useI18n()
@@ -25,8 +28,8 @@ export function FilterBar(): JSX.Element | null {
   }, [expanded])
 
   return (
-    <div ref={barRef} className="shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50">
-      <div className="flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs">
+    <div ref={barRef} data-testid="filter-bar" className={inline ? 'flex min-w-0 flex-[1_1_14rem] items-center' : 'shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50'}>
+      <div className={inline ? 'flex min-w-0 flex-1 flex-wrap items-center gap-2 py-1 pl-1.5 pr-4 text-xs' : 'flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs'}>
         <button
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
@@ -50,6 +53,9 @@ export function FilterBar(): JSX.Element | null {
         )}
         {filter.agentType && (
           <Chip label={labels.type ?? ''} title={filter.agentType} onClear={() => setAgentType(null)} />
+        )}
+        {filter.source && (
+          <Chip label={labels.source ?? ''} onClear={() => setSource(null)} />
         )}
         {filter.timeRange && (
           <Chip
@@ -94,7 +100,9 @@ export function FilterBar(): JSX.Element | null {
       </div>
 
       {expanded && (
-        <div id="filter-bar-panel" className="px-4 pb-2 flex flex-wrap gap-3">
+        <div id="filter-bar-panel" className={inline
+          ? 'absolute inset-x-0 top-full z-30 flex max-h-[50vh] flex-wrap gap-3 overflow-y-auto border-b border-redlog-border bg-redlog-surface px-pad py-2 shadow-card'
+          : 'px-4 pb-2 flex flex-wrap gap-3'}>
           {/* An empty menu and a menu that failed to load look identical, and
               the difference matters: one says this project has no targets, the
               other says we do not know. Whatever loaded before is kept and

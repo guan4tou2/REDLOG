@@ -56,10 +56,10 @@ function listen(server: net.Server, attempts: () => number): Promise<Listener> {
   })))
 }
 
-/** Holds the port and answers nothing. */
-function deadPort(): Promise<Listener> {
+/** Holds the port and answers nothing. `onAttempt` runs on each connection. */
+function deadPort(onAttempt: () => void = () => undefined): Promise<Listener> {
   const held: net.Socket[] = []
-  const server = net.createServer((socket) => { held.push(socket); socket.on('error', () => undefined) })
+  const server = net.createServer((socket) => { held.push(socket); socket.on('error', () => undefined); onAttempt() })
   return listen(server, () => held.length).then((l) => ({
     ...l,
     close: () => { for (const socket of held) socket.destroy(); return l.close() }
@@ -77,6 +77,13 @@ function noProject(): Promise<Listener> {
   let n = 0
   return listen(http.createServer((_req, res) => { n += 1; res.writeHead(503, { Connection: 'close' }); res.end('{}') }), () => n)
 }
+
+// Set after the hook is loaded, so it must reach the sender's runspace, which
+// is started at load: through the sender state, read on every send. Set on
+// the prompt's own copy as well, for REDLOG_SENDER=off.
+const threshold = (ms: number): string =>
+  `; $script:_RedLogSlowFailureMs = ${ms}; $global:_RedLogSenderState.SlowFailureMs = ${ms}`
+const NO_THRESHOLD = threshold(0)
 
 const describePowerShell = canListen.ok ? pwsh.describe : describe.skip
 describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)', (ps) => {
@@ -112,13 +119,56 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     expect(commandsOf(events, 'command_end')).toEqual(typed)
   }, 120_000)
 
-  it('asks again as soon as the port file is written again', async () => {
+  it('keeps the row it is still sending when the shell exits', async () => {
+    // The shell exits while its first POST is still waiting on the dead port.
+    // On a loaded Windows runner that POST (2 s, plus loading the web stack)
+    // outlived the 2.5 s the exit waited past the last answer, and the row was
+    // left in the outbox for a next shell to sweep: `Write-Output one` was
+    // missing from the spool. A 100 ms wait makes that case happen every run.
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))
+    const typed = ['Write-Output one', 'Write-Output two', 'Write-Output three']
+    const events = await runShell(ps, home, typed, '; $global:_RedLogSenderState.ExitIdleMs = 100')
+    expect(listener.attempts()).toBe(1)
+    expect(commandsOf(events, 'command_start')).toEqual(typed)
+    expect(commandsOf(events, 'command_end')).toEqual(typed)
+    // Nothing is left behind for another shell, and the spool is in order.
+    expect(fs.readdirSync(path.join(home, '.redlog', 'outbox')).filter((f) => f.endsWith('.json'))).toEqual([])
+    expect(events.map((e) => e.subtype).slice(0, 2)).toEqual(['command_start', 'command_end'])
+  }, 120_000)
+
+  it('keeps each row once, in order, when the exit stops waiting while the sender holds one', async () => {
+    // The window of #329: the sender has taken an event but not yet marked it
+    // `Current`, and the exit's wait runs out. The exit once swept the outbox
+    // then and kept that event twice, or out of order. Here every take is held
+    // 300 ms, past a 100 ms exit wait, so the exit stops waiting in that
+    // window on every run.
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const typed = ['Write-Output one', 'Write-Output two', 'Write-Output three']
+    const events = await runShell(ps, home, typed,
+      '; $global:_RedLogSenderState.ExitIdleMs = 100; $global:_RedLogSenderState.TakePauseMs = 300')
+    expect(events.map((e) => `${e.subtype} ${e.command}`)).toEqual(
+      typed.flatMap((c) => [`command_start ${c}`, `command_end ${c}`]))
+    expect(fs.readdirSync(path.join(home, '.redlog', 'outbox')).filter((f) => f.endsWith('.json'))).toEqual([])
+  }, 120_000)
+
+  it('asks again as soon as the port file is written again', async () => {
+    // The stand-in marks the first attempt, which the rewrite waits for: the
+    // sender runs beside the prompt, so a rewrite made before the sender first
+    // asked was simply the file that ask read, and there was nothing to ask
+    // again (main CI, 3977b3e8 and dfd99d64). The pause makes the sender that
+    // late every time, so the rewrite has to wait for the attempt.
+    const asked = path.join(home, 'first-attempt')
+    listener = await deadPort(() => { if (!fs.existsSync(asked)) fs.writeFileSync(asked, '') })
+    fs.writeFileSync(portFile, String(listener.port))
     // RedLog starting writes the file. Here the second command does, with the
-    // same port, so the stand-in can count the attempt that follows.
-    const rewrite = `Set-Content -LiteralPath '${portFile}' -Value '${listener.port}'`
-    const events = await runShell(ps, home, ['Write-Output one', rewrite, 'Write-Output three'])
+    // same port, once the first attempt is waiting, so the stand-in can count
+    // the attempt that follows. 30 s only bounds a hook that never asks.
+    const rewrite = `$until = [DateTime]::UtcNow.AddSeconds(30); ` +
+      `while (-not (Test-Path -LiteralPath '${asked}') -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 20 }; ` +
+      `Set-Content -LiteralPath '${portFile}' -Value '${listener.port}'`
+    const events = await runShell(ps, home, ['Write-Output one', rewrite, 'Write-Output three'], '; $global:_RedLogSenderState.TakePauseMs = 300')
     expect(listener.attempts()).toBe(2)
     expect(commandsOf(events, 'command_end')).toHaveLength(3)
   }, 120_000)
@@ -141,7 +191,7 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     // threshold at all every failure is slow, so this is that case every time.
     listener = await droppingPort()
     fs.writeFileSync(portFile, String(listener.port))
-    const events = await runShell(ps, home, ['Write-Output one', 'Write-Output two'], '; $script:_RedLogSlowFailureMs = 0')
+    const events = await runShell(ps, home, ['Write-Output one', 'Write-Output two'], NO_THRESHOLD)
     expect(listener.attempts()).toBeGreaterThanOrEqual(4)
     expect(commandsOf(events, 'command_end')).toHaveLength(2)
   }, 120_000)
@@ -152,9 +202,21 @@ describePowerShell.each(shells)('the %s hook and a port nobody answers on (#25)'
     listener = await deadPort()
     fs.writeFileSync(portFile, String(listener.port))
     const typed = ['Write-Output one', 'Write-Output two']
-    const events = await runShell(ps, home, typed, '; $script:_RedLogSlowFailureMs = 0')
+    const events = await runShell(ps, home, typed, NO_THRESHOLD)
     expect(listener.attempts()).toBe(1)
     expect(commandsOf(events, 'command_end')).toEqual(typed)
+  }, 120_000)
+
+  it('the threshold set after load is the one the sender uses', async () => {
+    // Under a threshold longer than the 2 s deadline, even a wait is quick, so
+    // a port that never answers is asked for both rows. A sender that kept the
+    // 1000 ms it was started with asks once, and the two cases above would not
+    // test what they say.
+    listener = await deadPort()
+    fs.writeFileSync(portFile, String(listener.port))
+    const events = await runShell(ps, home, ['Write-Output one'], threshold(60_000))
+    expect(listener.attempts()).toBe(2)
+    expect(commandsOf(events, 'command_end')).toEqual(['Write-Output one'])
   }, 120_000)
 
   it('takes a cancelled request for a wait, whatever the socket says under it', () => {

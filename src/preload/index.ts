@@ -50,6 +50,10 @@ const api: RedLogAPI = {
     set: (on: boolean) => ipcRenderer.invoke('debug:set', on),
     reveal: () => ipcRenderer.invoke('debug:reveal')
   },
+  localApi: {
+    status: () => ipcRenderer.invoke('localApi:status'),
+    setPort: (port: number) => ipcRenderer.invoke('localApi:setPort', port)
+  },
   ui: {
     // Pops a native menu at the cursor and resolves with the clicked item's id
     // (null if dismissed). Only the renderer knows what a right-click means
@@ -105,6 +109,13 @@ const api: RedLogAPI = {
     exportProfile: () => ipcRenderer.invoke('config:exportProfile'),
     importProfile: (opts?: { scopeOnly?: boolean }) => ipcRenderer.invoke('config:importProfile', opts)
   },
+  operator: {
+    signingKey: () => ipcRenderer.invoke('operator:signingKey')
+  },
+  redaction: {
+    testWords: (text: string, words: string[]) => ipcRenderer.invoke('redaction:testWords', text, words),
+    stopped: () => ipcRenderer.invoke('redaction:stopped')
+  },
   targetContext: {
     get: () => ipcRenderer.invoke('targetContext:get') as Promise<string | null>,
     set: (target: string | null) => ipcRenderer.invoke('targetContext:set', target) as Promise<{ ok: boolean; target: string | null }>,
@@ -127,6 +138,9 @@ const api: RedLogAPI = {
     sources: (roots?: Record<string, string>) => ipcRenderer.invoke('agents:sources', roots) as Promise<Array<{ id: string; label: string; root: string; detected: boolean }>>,
     causeBridge: () => ipcRenderer.invoke('agents:causeBridge') as Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>,
     setCauseBridge: (on: boolean) => ipcRenderer.invoke('agents:setCauseBridge', on) as Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
+  },
+  environment: {
+    scan: () => ipcRenderer.invoke('environment:scan') as Promise<import('../core/environment-scan').EnvironmentScan>
   },
   hookConfig: {
     get: () => ipcRenderer.invoke('hookConfig:get') as Promise<{ excludedPaths: string[] }>,
@@ -158,7 +172,7 @@ const api: RedLogAPI = {
     getCount: (tier: import('../core/db/events').EventTierFilter) => ipcRenderer.invoke('events:getCount', tier),
     // Spec 017: the renderer parses, so a parse failure never crosses the bridge.
     runQuery: (req: import('../core/db/events').EventQueryRequest) =>
-      ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult>,
+      ipcRenderer.invoke('events:runQuery', req) as Promise<import('../core/db/events').EventQueryResult | import('../core/ipc-outcome').ProjectChanged>,
     sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => ipcRenderer.invoke('events:sourceSessions', req) as Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>,
     activityPage: (req: import('../core/activity-contract').ActivityRequest) =>
       ipcRenderer.invoke('events:activityPage', req) as Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>,
@@ -204,6 +218,8 @@ const api: RedLogAPI = {
     commandOutput: (commandId: string) => ipcRenderer.invoke('events:commandOutput', commandId) as Promise<import('../core/db/events').CommandOutputPage>,
     commandEnds: (commandIds: string[]) => ipcRenderer.invoke('events:commandEnds', commandIds) as Promise<RedLogEvent[]>,
     getById: (ids: string[]) => ipcRenderer.invoke('events:getById', ids) as Promise<RedLogEvent[]>,
+    /** Which of these rows are cleanup to-dos (UI v2 §13.7), at most 500. */
+    cleanupTodoIds: (ids: string[]) => ipcRenderer.invoke('events:cleanupTodoIds', ids) as Promise<string[]>,
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) =>
       ipcRenderer.invoke('events:causalChain', anchorId, opts) as Promise<import('../core/db/events').EventCausalChain>,
     // The main process coalesces burst traffic into one delivery per turn;
@@ -214,6 +230,9 @@ const api: RedLogAPI = {
     getNote: (eventId: string) =>
       ipcRenderer.invoke('events:getNote', eventId) as Promise<EventNote | null>,
     annotatedIds: () => ipcRenderer.invoke('events:annotatedIds') as Promise<string[]>,
+    pins: () => ipcRenderer.invoke('events:pins') as Promise<import('./api-contract').PinsState>,
+    setPinned: (ids: string[], pinned: boolean) =>
+      ipcRenderer.invoke('events:setPinned', ids, pinned) as Promise<import('./api-contract').PinChange>,
     attributionStats: () =>
       ipcRenderer.invoke('events:attributionStats') as Promise<{ attempted: number; resolved: number }>
   },
@@ -236,7 +255,7 @@ const api: RedLogAPI = {
       ipcRenderer.invoke('httpBody:read', ref) as Promise<string | null>
   },
   marker: {
-    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => ipcRenderer.invoke('marker:create', data),
+    create: (data: { title: string; notes?: string; category?: 'cleanup'; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => ipcRenderer.invoke('marker:create', data),
     amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       ipcRenderer.invoke('marker:amend', markerId, changes),
     amendments: (ids: string[]) => ipcRenderer.invoke('marker:amendments', ids) as Promise<RedLogEvent[]>,
@@ -296,6 +315,7 @@ const api: RedLogAPI = {
   },
   browser: {
     detect: () => ipcRenderer.invoke('browser:detect'),
+    list: () => ipcRenderer.invoke('browser:list'),
     status: () => ipcRenderer.invoke('browser:status'),
     launch: () => ipcRenderer.invoke('browser:launch'),
     stop: () => ipcRenderer.invoke('browser:stop'),
@@ -338,6 +358,9 @@ const api: RedLogAPI = {
     uninstall: (hookId: string) => ipcRenderer.invoke('hooks:uninstall', hookId),
     footprint: () => ipcRenderer.invoke('local:footprint'),
     restoreFootprint: () => ipcRenderer.invoke('local:restore'),
+    installSystemCa: (sha1: string) => ipcRenderer.invoke('local:caInstall', sha1),
+    removeSystemCa: (sha1: string) => ipcRenderer.invoke('local:caRemove', sha1),
+    exportCa: () => ipcRenderer.invoke('local:caExport'),
     removeRetiredLines: (hookId: string) => ipcRenderer.invoke('hooks:removeRetiredLines', hookId)
   },
   tools: {

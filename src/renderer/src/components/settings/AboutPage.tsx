@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FieldGroup } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import { LocalApiGroup } from './LocalApiGroup'
 import { Button, FIELD_FOCUS_RING } from '../Button'
 import { StagedLoading } from '../Feedback'
 import { LocalPath } from '../LocalPath'
@@ -16,6 +17,39 @@ import type { UpdateStatus } from '../../../../main/services/update-status'
 // The version stays selectable: a bug report starts with someone copying it.
 
 type T = (key: string, vars?: Record<string, string | number>) => string
+
+/** This machine's signing key for the open project's operator ID, read only.
+ *  The ID and the name are set in Scope and project; the key belongs to this
+ *  machine, so its fingerprint is shown here, to compare out of band. A
+ *  machine that holds no key for the ID says so; nothing creates one here. */
+function SigningKeyBlock({ t }: { t: T }): JSX.Element | null {
+  const [key, setKey] = useState<{ operatorId: string | null; fingerprint: string | null } | null>(null)
+  const [failed, setFailed] = useState(false)
+  // A window whose preload predates the channel has nothing to read; it shows
+  // no block rather than an error the operator cannot act on.
+  const bridged = typeof window.redlog.operator?.signingKey === 'function'
+  useEffect(() => {
+    if (!bridged) return
+    let live = true
+    window.redlog.operator.signingKey().then((k) => { if (live) setKey(k) }, () => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [bridged])
+  if (!bridged) return null
+  return (
+    <div data-testid="signing-key" className="mt-3 border-t border-redlog-border pt-2 text-xs">
+      <p className="font-semibold text-redlog-text">{t('settings.signingKey')}</p>
+      {failed ? <p role="alert" className="text-redlog-danger">{t('settings.signingKeyFailed')}</p>
+        : !key ? <p className="text-redlog-text-faint">{t('common.loading')}</p>
+        : key.operatorId === null ? <p className="text-redlog-text-faint">{t('settings.signingKeyNoProject')}</p>
+        : <>
+            <p className="text-redlog-text-dim">{t('settings.signingKeyFor', { id: key.operatorId })}</p>
+            {key.fingerprint
+              ? <p data-testid="signing-key-fingerprint" className="font-mono text-redlog-text select-text cursor-text [overflow-wrap:anywhere]">{key.fingerprint}</p>
+              : <p data-testid="signing-key-none" className="text-redlog-warn">{t('settings.signingKeyNone')}</p>}
+          </>}
+    </div>
+  )
+}
 
 /** What the last check found, in one sentence. A failed or inapplicable check
  *  is never worded as "up to date". Module scope: a component declared inside
@@ -213,9 +247,10 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
 
 /** The command-line client that ships beside the app. An installed RedLog
  *  cannot run it — its RunAsNode fuse is off — so the line names the
- *  operator's own `node`. The call starts inside a promise: a window whose
- *  preload predates it draws nothing instead of throwing. */
-function CliGroup({ t }: { t: T }): JSX.Element | null {
+ *  operator's own `node`. It shares a group with the local API it talks to
+ *  (LocalApiGroup). The call starts inside a promise: a window whose preload
+ *  predates it draws no line instead of throwing. */
+function useCliPath(): string | null {
   const [cliPath, setCliPath] = useState<string | null>(null)
   useEffect(() => {
     let live = true
@@ -223,13 +258,7 @@ function CliGroup({ t }: { t: T }): JSX.Element | null {
       .then((found) => { if (live) setCliPath(found) }).catch(() => {})
     return () => { live = false }
   }, [])
-  if (!cliPath) return null
-  return (
-    <FieldGroup title={t('settings.cli')}>
-      <p className="text-xs text-redlog-text font-mono break-all select-text cursor-text" data-testid="cli-command">{`node "${cliPath}" help`}</p>
-      <p className="text-xs text-redlog-text-faint">{t('settings.cliHint')}</p>
-    </FieldGroup>
-  )
+  return cliPath
 }
 
 type DebugPreference = Awaited<ReturnType<Window['redlog']['debug']['status']>>
@@ -258,6 +287,7 @@ function RevealLogFolder({ t }: { t: T }): JSX.Element {
 }
 
 export default function AboutPage({ t }: { t: T }): JSX.Element {
+  const cliPath = useCliPath()
   // The switch is machine-wide and lives in main (a flag file the zsh helper
   // also reads), so it is read from there rather than from project config.
   const { state, retry, update } = useReadState(async () => validPreference(await window.redlog.debug.status()))
@@ -291,8 +321,9 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
         <div className="min-h-[calc(1.25rem+1.6rem+0.75rem+var(--control-h))]">
           <UpdateBlock t={t} />
         </div>
+        <SigningKeyBlock t={t} />
       </FieldGroup>
-      <CliGroup t={t} />
+      <LocalApiGroup t={t} cliPath={cliPath} />
       <FieldGroup title={t('settings.debugLog')}>
         {state.phase === 'failed' ? (
           <>

@@ -62,7 +62,8 @@ describe('no timed or on-command screenshots', () => {
     agent.configure({ identity: { projectId: 'p', engagementId: 'e', operatorId: 'op' } })
     expect(await agent.captureNow('api')).not.toBeNull()
     expect(await agent.captureNow('api')).not.toBeNull()
-    // No caller sends another trigger; one that did is not deduped away.
+    // `periodic` is the timer's own trigger (test/periodic-screenshot-agent.test.ts);
+    // it is compared with the last periodic frame only, never with these.
     expect(await agent.captureNow('periodic')).not.toBeNull()
     expect(h.events).toHaveLength(3)
   })
@@ -96,8 +97,9 @@ describe('an old project file with the removed keys', () => {
     expect(back).toMatch(/captureOnCommand: true/)
   })
 
-  it('a new project gets none of them', () => {
-    expect(Object.keys(DEFAULT_CONFIG.screenshot)).toEqual(['quality'])
+  it('a new project gets none of them; periodic capture is its own block, off (ruling of 2026-12-25 §3)', () => {
+    expect(Object.keys(DEFAULT_CONFIG.screenshot)).toEqual(['quality', 'periodic'])
+    expect(DEFAULT_CONFIG.screenshot.periodic.enabled).toBe(false)
   })
 })
 
@@ -110,14 +112,14 @@ describe('the update check runs when the window asks, never on a timer', () => {
     // The handlers live in ipc/app.ts (#179); index.ts calls neither check.
     const index = read('src/main/index.ts')
     expect(index).not.toMatch(/(?<![A-Za-z])(auto)?[cC]heckForUpdates\(/)
-    expect(index).toMatch(/registerAppIpc\(ipcMain, ipcCtx, \{ e2e: testHooks\.e2e,/)
+    expect(index).toMatch(/registerAppIpc\(ipc, ipcCtx, \{ e2e: testHooks\.e2e,/)
     const ipc = read('src/main/ipc/app.ts')
     const pressed = [...ipc.matchAll(/(?<![A-Za-z])checkForUpdates\(/g)].map((m) => ipc.slice(Math.max(0, m.index! - 60), m.index))
     expect(pressed).toHaveLength(1)
-    expect(pressed[0]).toContain("ipcMain.handle('app:checkForUpdates'")
+    expect(pressed[0]).toContain("ipc.handle('app:checkForUpdates'")
     const unasked = [...ipc.matchAll(/autoCheckForUpdates\(/g)].map((m) => ipc.slice(Math.max(0, m.index! - 120), m.index))
     expect(unasked).toHaveLength(1)
-    expect(unasked[0]).toContain("ipcMain.handle('app:autoCheckForUpdates'")
+    expect(unasked[0]).toContain("ipc.handle('app:autoCheckForUpdates'")
     expect(unasked[0]).toContain('deps.e2e')
   })
 })

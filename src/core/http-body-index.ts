@@ -25,7 +25,7 @@ const INDEX_VERSION = 11
 // ftsWriter writes at most one document per part it is given, and a read
 // gives each stream one part per INDEX_CHUNK_BYTES of source plus a tail and
 // a final call: a body of B bytes makes at most ceil(B / 1 MiB) + 2 of each
-// kind, 12 at the default capture cap (REDLOG_MAX_BODY, 10 MiB). KIND_SPAN
+// kind, 12 at the highest capture cap (httpCapture.maxBodyBytes, 10 MiB). KIND_SPAN
 // leaves room for a raised cap or none (0 is unlimited), for an artifact
 // added from the app (200 MiB by default, DEFAULT_ARTIFACT_MAX_BYTES), and
 // for a transcript or an artifact that arrives through ingest, which no cap
@@ -784,6 +784,11 @@ export interface BodyIndexCatchUp {
   isCurrent: () => boolean
   schedule?: (run: () => void) => void
   now?: () => number
+  /** The row-loop budget of one background slice. The clock starts at the
+   *  first row, so the work before it (transcript snapshots, the content-ref
+   *  counts) and the commit after it come on top: 5–25 ms on a ~200k-row
+   *  project. There 50 gave slices of 64 ms (median) and up to 89; 30 gives
+   *  38 and up to 54; in probes the longest was the first, whose pre-row work is 20 ms. */
   sliceMs?: number
   inlineMs?: number
   onError?: (error: unknown) => void
@@ -791,7 +796,7 @@ export interface BodyIndexCatchUp {
 /** Attach one driver to the project and queue its first turn. */
 export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndexCatchUp): void {
   if (indexState.catchUp?.projectDir === projectDir) { indexState.catchUp.wake(); return }
-  const { isCurrent, schedule = setImmediate, now = () => performance.now(), sliceMs = 50, inlineMs = 100, onError } = options
+  const { isCurrent, schedule = setImmediate, now = () => performance.now(), sliceMs = 30, inlineMs = 100, onError } = options
   let running = false
   const driver = indexState.catchUp = { projectDir, inlineBudget: () => deadline(inlineMs), wake }
   function deadline(ms: number): () => boolean {

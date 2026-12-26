@@ -1,13 +1,17 @@
 import type { MarkEventAnchor } from '../lib/markAnchor'
+import { EVENT_SOURCES } from '../../../core/event-source'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { TabBar } from './TabBar'
 import { SearchInput } from './SearchInput'
 import SourceSessionPicker from './SourceSessionPicker'
 import type { SourceSession } from '../../../core/source-sessions'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useShell } from '../lib/shellStore'
+import { useLayoutBelow } from '../hooks/useNarrowViewport'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
-import { useSharedFilter } from '../lib/FilterContext'
+import { useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
 import { ArrowUpRight } from 'lucide-react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { HEADER_GUTTER } from '../lib/pageLayout'
@@ -43,12 +47,6 @@ function SourceAlert({ onFilter, knownAgentTypes }: { onFilter: (agentType: stri
  *  connection and C2 rows, and browser navigation is a type of its own. Every
  *  other source stays in the FilterBar panel's full type list, whose chip shows
  *  it while none of these is pressed. */
-const SOURCE_KINDS: ReadonlyArray<{ agentType: string; label: string }> = [
-  { agentType: 'shell', label: 'activity.filter.command' },
-  { agentType: 'agent', label: 'timeline.agent' },
-  { agentType: 'file_transfer', label: 'timeline.files' },
-  { agentType: 'marker', label: 'timeline.markers' }
-]
 
 const TranscriptView = lazy(() => import('./TranscriptView'))
 /** AI sessions kept open beside "All sessions", each with its own place. */
@@ -57,7 +55,9 @@ const ALL_SESSIONS = 'all'
 /** A session's tab id: its token, kept to what an element id holds. */
 const sessionKey = (session: SourceSession | null): string => session ? `s-${session.token.replace(/[^A-Za-z0-9_-]/g, '_')}` : ALL_SESSIONS
 type Reading = 'activities' | 'io' | 'ai' | 'events'
-const READINGS: Reading[] = ['activities', 'io', 'ai', 'events']
+const LIST_READINGS = ['activities', 'events'] as const
+/** Below this layout height the reading controls stay in the page. */
+const SHORT_BELOW_PX = 360
 
 /** Reading modes share a query; visited readers retain their own position. */
 export default function RecordingWorkspace({ active = true, onOpenInTimeline, onOpenTimeline, onSelectEvent, externalQuery, requestedReading, requestedKind }: {
@@ -78,8 +78,15 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const { t } = useI18n()
   // The source choice is the filter context's own agent type, not a second
   // state: the FilterBar's chip, every other view and these buttons read one value.
-  const { filter, setAgentType, knownAgentTypes } = useSharedFilter()
+  const { filter, setAgentType, setSource, knownAgentTypes } = useSharedFilter()
   const [reading, setReading] = useState<Reading>('activities')
+  // The list reading to return to when the AI chip or the input/output
+  // presentation is left (UI v2 §9.2).
+  const [listReading, setListReading] = useState<'activities' | 'events'>('activities')
+  const feedSlot = useShell((s) => s.feedSlot)
+  // A short window (800x500 at 200%) has no room for them in the context
+  // row's capped height: it scrolled and cut them in half. They stay here.
+  const short = useLayoutBelow(SHORT_BELOW_PX, 'height')
   const [query, setQuery] = useState('')
   const [provider,setProvider]=useState('')
   // The AI sources this project has a conversation from, as the Session
@@ -140,6 +147,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     setVisited(previous => new Set([...previous, requestedReading.mode]))
   }, [requestedReading])
   const choose = (next: Reading): void => {
+    if (next === 'activities' || next === 'events') setListReading(next)
     setReading(next)
     setVisited(prev => new Set([...prev, next]))
   }
@@ -149,6 +157,8 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     if (!requestedKind) return
     endLocating()
     setQuery('')
+    // A source chip left on would intersect with the type and hide it.
+    setSource(null)
     setAgentType(requestedKind.agentType)
     choose('activities')
   }, [requestedKind?.at]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -159,6 +169,26 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     return () => window.removeEventListener('redlog:find-in-page', focus)
   }, [active])
   const searching = reading === 'activities' || reading === 'events'
+  const readingControls = <div data-testid="feed-reading" className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    {reading !== 'ai' && <>
+      <TabBar label={t('activity.view')} idPrefix="reading-tab" selected={reading === 'io' ? listReading : reading} onSelect={choose}
+        tabs={LIST_READINGS.map((mode) => ({ id: mode, label: t(`workspace.reading.${mode}`), controls: 'reading-panel-search' }))} />
+      {/* 呈現: the commands' input and output, each command with what it printed. */}
+      <Button id="reading-tab-io" level="quiet" size="compact" aria-pressed={reading === 'io'} aria-controls="reading-panel-io"
+        onClick={() => choose(reading === 'io' ? listReading : 'io')}>{t('workspace.presentation', { mode: t('workspace.reading.io') })}</Button>
+    </>}
+    {reading === 'ai' && <select aria-label={t('workspace.provider')} value={provider} onChange={e=>{setProvider(e.target.value);setSessions(prev=>({...prev,ai:null}))}} className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs">
+      <option value="">{t('workspace.allProviders')}</option>{providerOptions.map(id=><option key={id} value={id}>{agentSourceName(id)}</option>)}
+    </select>}
+    {(reading === 'io' || reading === 'ai') && <SourceSessionPicker kind={reading==='ai'?'agent':'shell'} provider={reading==='ai'?provider||undefined:undefined} onSources={reading==='ai'?setAiSources:undefined} value={sessions[reading]} onChange={session=>chooseSession(reading,session)} />}
+    {reading==='ai' && openAi.length>0 && <div data-testid="ai-session-tabs">
+      <TabBar label={t('workspace.openSessions')} idPrefix="ai-session-tab" selected={currentAi}
+        onSelect={key=>chooseSession('ai',openAi.find(s=>sessionKey(s)===key) ?? null)}
+        tabs={[{id:ALL_SESSIONS,label:t('workspace.allSessions'),controls:`ai-session-panel-${ALL_SESSIONS}`},
+          ...openAi.map(s=>({id:sessionKey(s),controls:`ai-session-panel-${sessionKey(s)}`,
+            label:<span title={`${s.sessionId} ${s.captureSessionId}`}>{t('workspace.sessionTab',{source:agentSourceName(s.source),time:formatDateTime(s.lastAt),id:s.sessionId.slice(0,8)})}</span>}))]} />
+    </div>}
+  </div>
   return <div className="h-full min-h-0 min-w-0 flex flex-col" data-testid="recording-workspace">
     <div className="flex px-pad pt-3 shrink-0">
     <div className="min-w-0 flex-1 space-y-3">
@@ -168,16 +198,24 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         <h1 data-testid="activity-title" className="text-lg font-semibold text-redlog-text">{t('activity.pageTitle')}</h1>
         <SearchInput ref={field} size="normal" data-testid="search-input" className="flex-1 basis-60" label={t('search.placeholder')}
           value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
-        {searching && <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className="flex flex-wrap items-center gap-1">
-          {SOURCE_KINDS.map(({ agentType, label }) => <Button key={agentType} level="quiet" size="compact" aria-pressed={filter.agentType === agentType}
-            onClick={() => setAgentType(filter.agentType === agentType ? null : agentType)}>{t(label)}</Button>)}
-        </div>}
+        <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className="flex flex-wrap items-center gap-1">
+          {/* UI v2 source chips: one at a time, "All" clears it. "Other" is
+              every type the named chips leave out (core/event-source.ts).
+              AI opens the AI conversations reading (§9.2), whose controls
+              then take the context row; any other chip leaves it. */}
+          <Button level="quiet" size="compact" aria-pressed={!filter.source && reading !== 'ai'} onClick={() => { setSource(null); if (reading === 'ai') choose(listReading) }}>{t('filter.source.all')}</Button>
+          {EVENT_SOURCES.map((source) => source === 'ai'
+            ? <Button key={source} id="reading-tab-ai" level="quiet" size="compact" aria-pressed={reading === 'ai'} aria-controls="reading-panel-ai"
+                onClick={() => { if (reading === 'ai') choose(listReading); else { setSource(null); choose('ai') } }}>{t(SOURCE_LABEL[source])}</Button>
+            : <Button key={source} level="quiet" size="compact" aria-pressed={filter.source === source && reading !== 'ai'}
+                onClick={() => { const on = filter.source === source && reading !== 'ai'; setSource(on ? null : source); if (reading === 'ai') choose(listReading) }}>{t(SOURCE_LABEL[source])}</Button>)}
+        </div>
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>
       <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
-        <TabBar label={t('activity.view')} idPrefix="reading-tab" selected={reading} onSelect={choose}
-          tabs={READINGS.map((mode) => ({ id: mode, label: t(`workspace.reading.${mode}`),
-            controls: mode === 'activities' || mode === 'events' ? 'reading-panel-search' : `reading-panel-${mode}` }))} />
+        {/* The reading controls live in the context row (UI v2 §9.2); without
+            the shell (a test, a detached page) they stay here. */}
+        {active && feedSlot && !short ? createPortal(readingControls, feedSlot) : readingControls}
         {/* The activity count lands here (ActivityResults portals it in),
             beside the way to the Timeline, rather than on a row of its own. */}
         <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ml-auto self-center flex items-center" />
@@ -187,19 +225,6 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
           >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
         )}
       </div>
-      {(reading==='io'||reading==='ai') && <div className="flex flex-wrap gap-2 pb-2">
-        {reading==='ai' && <select aria-label={t('workspace.provider')} value={provider} onChange={e=>{setProvider(e.target.value);setSessions(prev=>({...prev,ai:null}))}} className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs">
-          <option value="">{t('workspace.allProviders')}</option>{providerOptions.map(id=><option key={id} value={id}>{agentSourceName(id)}</option>)}
-        </select>}
-        <SourceSessionPicker kind={reading==='ai'?'agent':'shell'} provider={reading==='ai'?provider||undefined:undefined} onSources={reading==='ai'?setAiSources:undefined} value={sessions[reading]} onChange={session=>chooseSession(reading,session)} />
-      </div>}
-      {reading==='ai' && openAi.length>0 && <div data-testid="ai-session-tabs" className="pb-2">
-        <TabBar label={t('workspace.openSessions')} idPrefix="ai-session-tab" selected={currentAi}
-          onSelect={key=>chooseSession('ai',openAi.find(s=>sessionKey(s)===key) ?? null)}
-          tabs={[{id:ALL_SESSIONS,label:t('workspace.allSessions'),controls:`ai-session-panel-${ALL_SESSIONS}`},
-            ...openAi.map(s=>({id:sessionKey(s),controls:`ai-session-panel-${sessionKey(s)}`,
-              label:<span title={`${s.sessionId} ${s.captureSessionId}`}>{t('workspace.sessionTab',{source:agentSourceName(s.source),time:formatDateTime(s.lastAt),id:s.sessionId.slice(0,8)})}</span>}))]} />
-      </div>}
     </div>
     {/* The results below keep a scrollbar gutter; this keeps the same one. */}
     <span aria-hidden data-scroll-gutter className={HEADER_GUTTER} />

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { describe, it, expect } from 'vitest'
 import { requires } from './helpers/requires'
-import { runZsh, startCollector, hookPath, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, spooledEnds, type ShellTarget } from './helpers/zsh-pty'
+import { runZsh, startCollector, hookPath, SPOOLED_ENDS_RC, SPOOLED_ENDS_COMMAND, spooledEnds, type CapturedEvent, type ShellTarget } from './helpers/zsh-pty'
 
 // Split from bash-auto-capture.pty.test.ts so that a worker runs it beside
 // the other parts instead of after them: the operator's jobs, `$!` and shell state (#851, #852).
@@ -17,6 +17,23 @@ const describeShell = process.platform === 'win32' ? describe.skip : listen.desc
 // `sleep 20 &`, `$!` was the relay of that line, and `kill $!` / `wait $!`
 // acted on the recorder instead of the operator's job. It is started from a
 // command substitution now, which is not the shell's job at all.
+/** What a relayed line printed, where its record keeps it. A line that has
+ *  printed and is still running after a second (or past 16 KiB) has its
+ *  output sent as `command_output` rows with its command_id, and its
+ *  `command_end` says `output_streamed` and holds no `stdout`
+ *  (redlog-relay.py, ForegroundOutput). The interrupted loops below take that
+ *  long on a loaded runner. The rows can arrive after the end, so they are
+ *  waited for until the final one, or 10 s. */
+async function printedBy(events: CapturedEvent[], end: Record<string, unknown>): Promise<string> {
+  if (end.output_streamed !== true) return String(end.stdout)
+  const rows = (): Record<string, unknown>[] => events
+    .filter((e) => e.data.subtype === 'command_output' && e.data.command_id === end.command_id)
+    .map((e) => e.data)
+  const deadline = Date.now() + 10_000
+  while (!rows().some((o) => o.final === true) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25))
+  return rows().sort((a, b) => Number(a.seq) - Number(b.seq)).map((o) => String(o.stdout ?? '')).join('')
+}
+
 describeShell(`the operator's $! and jobs are their own (${target.label})`, () => {
   it('$! on the next line is the job the operator started, and kill and wait act on it', async () => {
     const collector = await startCollector('bang-851')
@@ -56,6 +73,18 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
   // The relay is no longer in a process group of its own by the shell's doing,
   // so it makes one itself: a Ctrl-C at a loop the SHELL is running goes to
   // the shell's group, and must not take the recorder with it.
+  //
+  // Bash 5 itself can lose that Ctrl-C. A SIGINT that lands while a DEBUG
+  // trap runs is sometimes dropped, and the loop goes on; the next one is
+  // acted on. Bare bash in a PTY, no hook, `trap : DEBUG`, a Ctrl-C at a
+  // random point of `while :; do :; done`: 5.2.37 kept looping 9 and 11
+  // times in 200, and every time a second Ctrl-C ended the loop. With no
+  // trap, and on 3.2.57, 0 in 200. A builtin loop spends most of its time in
+  // the trap, so this case met it about once in a few dozen CI runs ("no
+  // prompt after raw '\x03'", the shell still running, state R). The keyboard
+  // case sends a second Ctrl-C, as an operator would; the case after it puts
+  // the same signal on the group from inside the loop, outside the trap,
+  // which bash never drops.
   it('a Ctrl-C at a loop the shell itself runs does not take the relay with it', async () => {
     const collector = await startCollector('bang-851')
     try {
@@ -67,7 +96,7 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
           // prints: a Ctrl-C sent on the line's own echo would reach the line
           // editor, before anything ran.
           { line: 'echo loop-$((1+1))-started; while :; do :; done', until: 'loop-2-started', timeout: 20 },
-          { raw: '\u0003' },
+          { raw: '\u0003', resendEvery: 3 },
           'echo after-interrupt'
         ],
         redlog: { port: collector.port, token: 'bang-851' },
@@ -79,7 +108,7 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
       const interrupted = ends.find((e) => String(e.data.command).startsWith('echo loop-'))
       expect(interrupted, 'no command_end for the interrupted line').toBeTruthy()
       // What it printed before the Ctrl-C was held by a relay that was still there.
-      expect(String(interrupted!.data.stdout)).toContain('loop-2-started')
+      expect(await printedBy(collector.events, interrupted!.data)).toContain('loop-2-started')
       const after = ends.find((e) => e.data.command === 'echo after-interrupt')
       // #942. Everything the collector got for the lines named, so a failure
       // here says which kind it is: a `not-captured` end with a `native` start
@@ -129,6 +158,34 @@ describeShell(`the operator's $! and jobs are their own (${target.label})`, () =
       expect(cut!.data.exit_code, saidTail).not.toBe(0)
       const afterTail = tailEnds.find((e) => e.data.command === 'echo after-trap-interrupt')
       expect(afterTail?.data, saidTail).toMatchObject({ stdout: 'after-trap-interrupt\n', exit_code: 0 })
+    } finally {
+      await collector.close()
+    }
+  }, 120_000)
+
+  it('a SIGINT to the shell\'s whole process group does not take the relay with it', async () => {
+    const collector = await startCollector('bang-851')
+    try {
+      // What a terminal does on Ctrl-C, sent by the loop itself from a
+      // builtin: it is acted on as `kill` returns, never inside the trap.
+      // `-$$`: an interactive shell leads its own process group.
+      const line = 'echo group-$((1+1))-started; i=0; while :; do (( ++i < 2000 )) || kill -INT -$$; done'
+      const run = await runZsh(target, {
+        shellKind: 'bash',
+        rc: `source ${hookPath(target, 'shell-bash-hook.sh')}`,
+        commands: [line, 'echo after-group-interrupt'],
+        redlog: { port: collector.port, token: 'bang-851' },
+        timeoutSeconds: 30
+      })
+      expect(run.ok, run.error).toBe(true)
+      const ends = collector.events.filter((e) => e.data.subtype === 'command_end')
+      const cut = ends.find((e) => e.data.command === line)
+      expect(cut, JSON.stringify(ends.map((e) => e.data.command))).toBeTruthy()
+      expect(cut!.data.exit_code).not.toBe(0)
+      // The relay that held the line's output was still there to send it.
+      expect(await printedBy(collector.events, cut!.data)).toContain('group-2-started')
+      const after = ends.find((e) => e.data.command === 'echo after-group-interrupt')
+      expect(after?.data).toMatchObject({ stdout: 'after-group-interrupt\n', exit_code: 0 })
     } finally {
       await collector.close()
     }

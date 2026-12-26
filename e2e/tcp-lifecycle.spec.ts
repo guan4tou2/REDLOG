@@ -1,7 +1,8 @@
-import { test, expect, type Page } from '@playwright/test'
+import { type Page } from '@playwright/test'
+import { test, expect } from './fixtures'
 import { createServer, type Socket } from 'node:net'
 import { request } from 'node:http'
-import { launchWithTempHome, requireMitmdump } from './helpers'
+import { requireMitmdump } from './helpers'
 
 // #290: a raw TCP stream through the app's own mitmdump keeps its messages
 // and reports how it ended. Non-HTTP bytes inside a CONNECT tunnel are what
@@ -16,7 +17,7 @@ async function tunnel(proxy: URL, port: number): Promise<Socket> {
 const scanner = (page: Page, subtype: string) => page.evaluate(s => window.redlog.events.query({ agentType: 'scanner', limit: -1 })
   .then(rows => rows.filter(row => row.data.subtype === s).map(row => row.data)), subtype)
 
-test('a raw TCP stream keeps its messages and reports a close and a reset', async () => {
+test('a raw TCP stream keeps its messages and reports a close and a reset', async ({ page }) => {
   requireMitmdump()
   test.setTimeout(90_000)
   const peers: Socket[] = []
@@ -24,7 +25,6 @@ test('a raw TCP stream keeps its messages and reports a close and a reset', asyn
   const server = createServer(socket => { peers.push(socket); socket.on('data', data => socket.write(Buffer.concat([Buffer.from([0xfe]), data]))); socket.on('error', () => {}) })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as { port: number }).port
-  const { app, page } = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
   const clients: Socket[] = []
   try {
     await page.evaluate(() => window.redlog.project.create('tcp-lifecycle', { network: { offline: true } }))
@@ -71,6 +71,5 @@ test('a raw TCP stream keeps its messages and reports a close and a reset', asyn
     for (const c of clients) c.destroy()
     for (const p of peers) p.destroy()
     await new Promise<void>(resolve => server.close(() => resolve()))
-    await app.close()
   }
 })

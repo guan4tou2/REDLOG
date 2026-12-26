@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog } from './helpers'
 
 test('Search opens indexed Activity output and returns from original evidence without losing the query', async ({}, testInfo) => {
   test.setTimeout(120_000)
@@ -40,7 +40,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(page.getByRole('option').filter({hasText:'body-search.test'})).toBeVisible()
     await expect(page.getByRole('option').getByText('Network', { exact: true })).toBeVisible()
     await expect(page.getByTestId('search-error')).toHaveCount(0)
-    await page.getByRole('tab', { name: 'Operations', exact: true }).click()
+    await page.getByRole('tab', { name: 'Standard', exact: true }).click()
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
@@ -86,7 +86,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
           && Math.abs(status.right-innerWidth)<=2 && Math.abs(status.bottom-innerHeight)<=2
           && document.documentElement.scrollWidth<=document.documentElement.clientWidth
       })).toBe(true)
-      await page.screenshot({path:testInfo.outputPath(`activity-${name}.png`)})
+      await captureWindow(app,testInfo.outputPath(`activity-${name}.png`))
     }
     // The Reader was left open under the Timeline; close it to search again.
     await page.getByTestId('reader-close').click()
@@ -169,7 +169,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
 
     // The same workspace owns all reading modes and the query. Switching modes
     // must preserve a visited reader instead of reopening the application.
-    await page.getByRole('tab', {name:'Input / output',exact:true}).click()
+    await page.getByRole('button', { name: 'Presentation: Input / output', exact: true }).click()
     await expect(page.locator('[data-block-id]')).toContainText(['shell-e2e-input'])
     const ioBlock = page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]').first()
     await expect(ioBlock.getByTestId('transcript-meta')).toContainText('exit 7')
@@ -186,9 +186,9 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(ioBlock.locator('pre').filter({ hasText: shellMarker })).toHaveCount(1)
     await ioBlock.getByRole('button', { name: 'Saved content', exact: true }).click()
     await page.getByRole('searchbox',{name:'Find in content'}).fill('saved-reader-position')
-    await page.getByRole('tab',{name:'Raw events',exact:true}).click()
+    await page.getByRole('tab', { name: 'Full forensic', exact: true }).click()
     await expect(page.getByTestId('search-input')).toHaveValue('shell-e2e-input')
-    await page.getByRole('tab',{name:'Input / output',exact:true}).click()
+    await page.getByRole('button', { name: 'Presentation: Input / output', exact: true }).click()
     await expect(page.getByRole('searchbox',{name:'Find in content'})).toHaveValue('saved-reader-position')
     await page.getByRole('button',{name:'Expand reader',exact:true}).click()
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -211,7 +211,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(page.getByTestId('mark-line')).toHaveCount(0)
     await pickSourceSession(page,1)
     await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]')).toHaveCount(1)
-    await page.getByRole('tab',{name:'AI conversations',exact:true}).click()
+    await page.locator('#reading-tab-ai').click()
     await page.getByTestId('search-input').fill(aiMarker)
     await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]')).toContainText([aiMarker])
     await page.getByLabel('AI source',{exact:true}).selectOption('claude-code')
@@ -239,7 +239,10 @@ test('Search opens indexed Activity output and returns from original evidence wi
     expect(sessionEvents).toHaveLength(3)
     expect(sessionEvents.every((e:any)=>e.data.agent==='claude-code'&&e.data.session_id==='activity-ai')).toBe(true)
     await page.getByRole('button',{name:'Close',exact:true}).last().click()
-    await page.getByRole('tab',{name:'Raw events',exact:true}).click()
+    // UI v2 §9.2: the AI chip holds the context row; pressing it again gives
+    // the list readings back.
+    await page.locator('#reading-tab-ai').click()
+    await page.getByRole('tab', { name: 'Full forensic', exact: true }).click()
     await page.getByTestId('search-input').fill('Exact saved output fragment')
     await page.getByRole('option').filter({hasText:'Exact saved output fragment'}).click()
     await page.getByRole('button',{name:'Open source fragment',exact:true}).click()
@@ -247,12 +250,12 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByRole('button',{name:/Back to Activity/}).click()
     // Root workspaces own their real secondary routes; no duplicate Sidebar
     // entries or query shortcuts masquerade as the removed primary pages.
-    await expect(page.locator('nav').first().locator('[data-view-btn]')).toHaveCount(8)
+    await expect(page.getByTestId('view-nav').first().locator('[data-view-btn]')).toHaveCount(3)
     await openView(page,'scope')
     await expect(page.getByRole('tab',{name:/^Scope observations/})).toHaveAttribute('aria-selected','true')
     await openView(page,'search')
     await expect(page.getByTestId('search-input')).toHaveValue('Exact saved output fragment')
-    await page.getByRole('tab',{name:'Operations',exact:true}).click()
+    await page.getByRole('tab', { name: 'Standard', exact: true }).click()
     await page.getByTestId('search-input').fill('')
     await expect.poll(()=>page.getByTestId('activity-row').count()).toBeGreaterThanOrEqual(3)
     await page.screenshot({path:testInfo.outputPath('workspace-desktop.png')})
@@ -260,11 +263,11 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await resizeMainWindow(app,800,600)
     await win.evaluate(w=>w.webContents.setZoomFactor(1.5))
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
-    await expect(page.getByRole('tab',{name:'AI conversations',exact:true})).toBeInViewport()
-    await expect.poll(()=>page.locator('nav').first().evaluate(el=>Math.round(parseFloat(getComputedStyle(el).width)))).toBe(48)
+    await expect(page.locator('#reading-tab-ai')).toBeInViewport()
+    // UI v2: narrow, the three views move to the context row (no sidebar rail).
+    await expect(page.getByTestId('context-row').getByTestId('view-nav')).toBeVisible()
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))))
-    const capture=await win.evaluate(async w=>(await w.capturePage()).toPNG().toString('base64'))
-    writeFileSync(testInfo.outputPath('workspace-narrow-150.png'),Buffer.from(capture,'base64'))
+    await captureWindow(app,testInfo.outputPath('workspace-narrow-150.png'))
 
     // The same app searches saved attachment bytes and confirmed AI raw bytes.
     // Only OS file pickers are substituted; copying, indexing and Reader IPC are real.
@@ -276,7 +279,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await openView(page,'evidence')
     await page.getByTestId('evidence-add-file').click()
     await openView(page,'search')
-    await page.getByRole('tab',{name:'Operations',exact:true}).click()
+    await page.getByRole('tab', { name: 'Standard', exact: true }).click()
     await page.getByTestId('search-input').fill('ATTACHMENT-CONTENT-694')
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
     await page.getByTestId('activity-row').click()

@@ -1,4 +1,5 @@
 import { readActivitySnapshot } from './dataset-snapshot'
+import { isEventSource, sourceAgentTypes, sourceHoldsAgentType } from '../event-source'
 import { createHash } from 'node:crypto'
 import type { ActivitySnapshot } from '../activity-contract'
 import { decodeSourceSession } from '../source-sessions'
@@ -20,6 +21,9 @@ import type { ParsedQuery, QueryCondition } from '../query/contract'
 import { toFtsMatch } from '../query/fts-match'
 import { compareCodeUnits } from '../code-unit-order'
 import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
+import { exactKind } from '../kinds/registry'
+import { cleanupTodoPredicate } from '../marker-category'
+import { BUILTIN_TERMINAL_TAG } from '../kinds/types'
 import { httpExchangeSql } from '../activity-projection'
 import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent-tool-target'
 
@@ -28,6 +32,9 @@ import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent
 export interface EventFilter {
   targetId?: string
   agentType?: string
+  /** UI v2 source chip (event-source.ts). A value it does not know matches
+   *  nothing, so a wrong value cannot read as "everything". */
+  source?: string
   since?: number
   before?: number
   inScopeOnly?: boolean
@@ -36,6 +43,9 @@ export interface EventFilter {
   personalDomains?: string[]
   /** Spec 038: `chained` reads the chained tier only; absent reads both. */
   tier?: 'chained'
+  /** UI v2 §13.7: only cleanup to-dos (marker-category isCleanupTodo). The
+   *  caller asks; the main process decides from each stored row. */
+  cleanupTodo?: boolean
 }
 
 const scopeActive = (filter: EventFilter): boolean =>
@@ -127,9 +137,18 @@ function appendEventFilter(
   // rest, so the arm still runs and its count is an honest 0.
   if (filter.tier === 'chained' && arm === 'logged') conditions.push('0 = 1')
   if (filter.agentType) { conditions.push(`${col('agent_type')} = ?`); params.push(filter.agentType) }
+  if (filter.source !== undefined) {
+    if (!isEventSource(filter.source)) conditions.push('0 = 1')
+    else {
+      const types = sourceAgentTypes(filter.source)
+      conditions.push(`${col('agent_type')} ${'in' in types ? 'IN' : 'NOT IN'} (SELECT value FROM json_each(?))`)
+      params.push(JSON.stringify('in' in types ? types.in : types.notIn))
+    }
+  }
   if (filter.since != null) { conditions.push(`${col('timestamp')} >= ?`); params.push(filter.since) }
   if (filter.before != null) { conditions.push(`${col('timestamp')} <= ?`); params.push(filter.before) }
   if (filter.targetId) { conditions.push(targetPredicate(col('target_id'))); params.push(filter.targetId) }
+  if (filter.cleanupTodo === true) { const p = cleanupTodoPredicate(col); conditions.push(p.sql); params.push(...p.params) }
   appendTargetPolicy(filter, col('target_id'), conditions, params, ids, memo)
 }
 
@@ -298,7 +317,9 @@ export interface HttpFlowQueryOptions extends EventFilter {
 }
 
 export function queryHttpFlowPage(opts: HttpFlowQueryOptions): HttpFlowPage {
-  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner')) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
+  // A source chip whose types leave out `scanner` (UI v2: Commands, AI,
+  // Markers, Other) holds no HTTP flow, as a type that is not `scanner` does.
+  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner') || (opts.source !== undefined && !sourceHoldsAgentType(opts.source, 'scanner'))) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
   const db = getReadonlyDB()
   const limit = Math.max(1, opts.limit ?? 200)
   const cursor = decodeHttpFlowCursor(opts.cursor)
@@ -921,12 +942,64 @@ export function queryEventById(id: string): RedLogEvent | null {
 /** A pane can have many recordings in the same project. Resolve the exact
  * recording identity, never whichever pane start happens to fit a page. */
 export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEvent | null {
-  const row = getReadonlyDB().prepare(`SELECT * FROM events
+  const row = getReadonlyDB().prepare(`SELECT *, rowid AS _row FROM events
     WHERE agent_type = 'shell' AND subtype = 'session_start'
       AND ${builtinTerminalRecordingSql()}
       AND json_extract(data, '$.recordingId') = ?
     ORDER BY rowid DESC LIMIT 1`).get(recordingId) as Record<string, unknown> | undefined
   return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
+/** The command rows (start, end, output) of one recording, in both tiers, up
+ *  to `untilMs`: those that name `recordingId`, and those of its pane
+ *  (`terminalId`) inside the recording's time (`fromMs` to `toMs`) whatever
+ *  recording they name, or none. Whatever wrote them: replay asks deliver()
+ *  about each, and a forged row can only make it refuse more (#328). */
+export function queryCommandRowsOfRecording(
+  recording: { recordingId: string; terminalId: string; fromMs: number; toMs: number }, untilMs: number
+): RedLogEvent[] {
+  const ids: string[] = []
+  for (const k of ['shell:command_start', 'shell:command_end', 'shell:command_output'] as const) { const id = exactKind(k)?.id; if (id) ids.push(id) }
+  if (ids.length !== 3) throw new Error('command kinds missing from the registry')
+  const agent = ids[0].slice(0, ids[0].indexOf(':'))
+  const [start, end, output] = ids.map(id => id.slice(id.indexOf(':') + 1))
+  const where = `WHERE agent_type = ? AND (subtype = ? OR subtype = ? OR subtype = ?) AND timestamp <= ?
+      AND (json_extract(data, '$.recordingId') = ?
+        OR (json_extract(data, '$.terminalId') = ? AND timestamp >= ? AND timestamp <= ?))`
+  const args = [agent, start, end, output, untilMs, recording.recordingId, recording.terminalId, recording.fromMs, recording.toMs]
+  const db = getReadonlyDB()
+  const chained = db.prepare(`SELECT *, rowid AS _row FROM events ${where}`).all(...args) as Array<Record<string, unknown>>
+  const logged = db.prepare(`SELECT *, rowid AS _row FROM events_logged ${where}`).all(...args) as Array<Record<string, unknown>>
+  return [...chained.map(row => rowToEvent({ ...row, tier: 'chained' })), ...logged.map(row => rowToEvent({ ...row, tier: 'logged' }))]
+}
+
+/** The in-process session_end of a recording, or null while it is live. */
+export function queryBuiltinTerminalSessionEnd(recordingId: string): RedLogEvent | null {
+  const id = exactKind('shell:session_end')?.id
+  if (!id) return null
+  const cut = id.indexOf(':')
+  const row = getReadonlyDB().prepare(`SELECT * FROM events
+    WHERE agent_type = ? AND subtype = ?
+      AND ${builtinTerminalRecordingSql()}
+      AND json_extract(data, '$.recordingId') = ?
+    ORDER BY rowid DESC LIMIT 1`).get(id.slice(0, cut), id.slice(cut + 1), recordingId) as Record<string, unknown> | undefined
+  return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
+/** The time of the command end stored last before `beforeRow` in one
+ *  built-in terminal recording, after its start at `afterRow` (#328): where a
+ *  replay read by time must begin, so it never takes in the command before. */
+export function queryPreviousBuiltinCommandEndAt(recordingId: string, afterRow: number, beforeRow: number): number | null {
+  // The kind comes from the registry, bound as two parameters.
+  const id = exactKind('shell:command_end')?.id
+  if (!id) return null
+  const cut = id.indexOf(':')
+  const row = getReadonlyDB().prepare(`SELECT timestamp FROM events
+    WHERE rowid > ? AND rowid < ? AND agent_type = ? AND subtype = ?
+      AND json_extract(data, '$.source') = ?
+      AND json_extract(data, '$.recordingId') = ?
+    ORDER BY rowid DESC LIMIT 1`).get(afterRow, beforeRow, id.slice(0, cut), id.slice(cut + 1), BUILTIN_TERMINAL_TAG, recordingId) as { timestamp: number } | undefined
+  return row ? row.timestamp : null
 }
 
 export function queryBuiltinTerminalSessions(): RedLogEvent[] {
@@ -1590,4 +1663,23 @@ export function fetchToolCounterparts(keys: ToolPairKey[]): RedLogEvent[] {
     ) ${CANONICAL_ORDER}`).all(keysJson, keysJson) as Array<Record<string, unknown>>
 
   return rows.map(rowToEvent)
+}
+
+/** The most ids one cleanupTodoIds call may name: one screen of rows. */
+export const CLEANUP_TODO_IDS_MAX = 500
+
+/** UI v2 §13.7: which of these rows are cleanup to-dos, for the 「事後清理」
+ *  label. The renderer names rows; whether each is a to-do is worked out here
+ *  from the stored row, never taken from the caller. A to-do is a chained
+ *  marker, so only the chained tier is read. */
+export function cleanupTodoIds(ids: unknown): string[] {
+  if (!Array.isArray(ids) || ids.length > CLEANUP_TODO_IDS_MAX || ids.some(id => typeof id !== 'string' || id.length === 0 || id.length > 128)) {
+    throw new Error('Invalid cleanup to-do lookup')
+  }
+  if (ids.length === 0) return []
+  const p = cleanupTodoPredicate(name => name)
+  const rows = getReadonlyDB().prepare(
+    `SELECT id FROM events WHERE id IN (${ids.map(() => '?').join(',')}) AND ${p.sql}`
+  ).all(...ids, ...p.params) as Array<{ id: string }>
+  return rows.map(r => r.id)
 }

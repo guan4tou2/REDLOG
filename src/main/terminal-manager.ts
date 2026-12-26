@@ -8,7 +8,7 @@ import { configureIngest, ingestEvent } from '../core/ingest'
 import { fieldText } from '../core/ingest/field-text'
 import type { RedLogEvent } from '../core/db/events'
 import { TerminalRecording, type TerminalRecordingSegment } from './terminal-recording'
-import { TerminalOutputPump } from './terminal-output'
+import { TerminalOutputPump, whenPaneQuiet, TERMINAL_END_DRAIN_MAX_MS } from './terminal-output'
 import { getDB } from '../core/db/index'
 import { eventBus } from '../core/event-bus'
 import { noteDbError, configureBuiltinTerminalHealth } from '../core/capture-health'
@@ -239,6 +239,25 @@ function rememberPaneState(session: TerminalSession, data: Record<string, unknow
   session.lastExit = typeof data.exit_code === 'number' ? data.exit_code : undefined
   const cwd = fieldText(data.cwd)
   if (cwd) session.cwdFull = cwd
+}
+
+/** Quiet this long before a command_end is read against the cast. Never
+ *  longer than TERMINAL_END_DRAIN_MAX_MS: past it the end is read as before. */
+const DRAIN_QUIET_MS = 30
+
+/** Waits until the pane has read what its shell wrote before a command_end
+ *  or a boundary (see `whenPaneQuiet`), so that the end's byte range takes in
+ *  the tail of its output. Nothing else waits. */
+function terminalDrained(data: Record<string, unknown>): Promise<void> {
+  if (typeof data.terminalId !== 'string') return Promise.resolve()
+  if (RECORDED_EFFECT.get(fieldText(data.subtype) ?? '')?.run !== 'stop') return Promise.resolve()
+  const session = sessions.get(data.terminalId)
+  if (!session) return Promise.resolve()
+  return whenPaneQuiet(() => ({
+    gone: session.finalised || !sessions.has(session.id),
+    paused: session.output.paused,
+    lastActivity: session.lastActivity
+  }), { quietMs: DRAIN_QUIET_MS, maxMs: TERMINAL_END_DRAIN_MAX_MS })
 }
 
 function prepareTerminalEvent(data: Record<string, unknown>, incomingEngagement: string): boolean {
@@ -501,7 +520,7 @@ export function getCastPosition(terminalId: string, at?: { ms: number; edge: Cas
 
 export function configureTerminal(opts: { identity: Readonly<ProjectIdentity>; maxCastBytes?: number }): void {
   identity = opts.identity
-  configureIngest({ terminalLifecycle: { prepare: prepareTerminalEvent, recorded: terminalEventRecorded } })
+  configureIngest({ terminalLifecycle: { prepare: prepareTerminalEvent, recorded: terminalEventRecorded, drained: terminalDrained } })
   configureBuiltinTerminalHealth(() => {
     const failed = Array.from(sessions.values()).find(session => session.recordingReason === 'recording-failed')
     return failed ? { at: failed.castStart, message: failed.recordingError ?? 'Terminal recording failed' } : undefined

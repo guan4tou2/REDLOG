@@ -38,6 +38,10 @@
 ### Pillar 3：隔天寫報告與匯入檢視（5 秒出證據）
 - [ ] **C3.1 `#19`（P0）& `#23` 重查詢與匯出 Worker 化**：
   - 將大型專案索引、5MB loot scan、70k HAR/Bundle 匯出與 Activity live catch-up 移入 `worker_threads` 唯讀 SQLite 連線，前端高頻事件流採 250–500ms 微批次合併渲染，確保 20 萬筆事件不卡主執行緒。
+  - 2026-12-26 進度：Activity 讀取（#312）、`GET /api/export/har`（#314）、即時事件 250 ms 合併（#313）、搜尋 `events:runQuery` 與 `events:sourceSessions`（#366）、`GET /api/events/search`（#390）已移出主執行緒。5 MB loot 不需要搬（超過 128 KiB 回 413）。剩下的項目：
+    1. 開專案時 saved-content 索引的 catch-up 仍在主執行緒。#389 把每片的列預算從 50 ms 改為 30 ms：約 20 萬列的合成專案上（macOS），每片中位數由 64 ms 降到 38–39 ms，最長由 79–89 ms 降到 51–54 ms。最長的是第一片，首列前的工作約 20 ms。改由 worker 寫入仍未決定，要先決定 body index 的 IMMEDIATE transaction 由誰持有（Spec 074 T045）。
+    2. ~~新進程第一次匯出時主執行緒有 1.3–49 秒收不到 timer~~ 已解決（#388）：這段停頓來自測試 fixture，不是匯出。fixture 每寫一列就 prepare 一個新 statement，20 萬列 seed 之後，主執行緒在第一次讓出時卡住 7–22 秒（極可能是 native finalize）。純 node 與 vitest 都重現得到。改成共用 statement 後，第一次匯出的最長停頓為 14–22 ms。
+    3. 沒有在 Electron 實機量過 20 萬筆專案，也沒有量 Windows。
 - [ ] **C3.2 匯入他人紀錄包唯讀檢視（Import & Verify Bundle）與核心設定補齊**：
   - 在 `ProjectPicker` 新增「**匯入紀錄包檢視（唯讀）**」，選取他人匯出的 Bundle v5 自動驗證雜湊鏈與簽章，並以唯讀模式直接用 `Feed` / `Targets` / `Timeline` 查閱，不污染本機進行中專案。
   - **單檔 `.redlog` 匯出**（排在匯入檢視的第一張 PR〔#315〕之後）：把 Bundle v5 原樣打包成一個標準壓縮檔。它與 `ProjectPicker` 的「匯入紀錄包檢視（唯讀＋自動驗鏈）」配對。既有的資料夾 Bundle v5 匯出保留。沒有第二種 schema；TS 與 Python verifier 仍是僅有的兩個 verifier。容器格式（zip 或 tar.gz）留給實作的 PR 決定；Windows 使用者多半直接開 zip，所以 zip 極可能是預設。限制：
@@ -71,6 +75,7 @@
   - 同步整理 GitHub Wiki（`REDLOG.wiki.git`，目前停在 2026-12-09 共 17 頁），以 `docs/` 為唯一真實來源，並在 `docs/RELEASE_CHECKLIST.md` 加上 Wiki 同步檢查點。
 - [ ] **C4.3 三平台安裝包真機煙霧驗收**：
   - 整理 `#1`、`#12`、`#22`、`#28`、`#111`、`#163`、`#265` 清單，切出 `v0.20.0-rc.4` 供 macOS / Windows 11 / Kali Linux 實機走查。
+  - 系統信任區（#385）、獨立 Firefox（#383）與 keychain（#275）的逐步清單見 [PATH-B-HAND-CHECK](../2026-12-26/PATH-B-HAND-CHECK.md)。
 
 ---
 

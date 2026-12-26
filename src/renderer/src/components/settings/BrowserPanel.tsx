@@ -1,19 +1,103 @@
-import { useState, useEffect, useId } from 'react'
+import { useState, useEffect, useId, useRef } from 'react'
 import { formatDateTime } from '../../lib/time'
 import { toast } from '../Toast'
 import { DEFAULT_CAPTURE_PORT, DEFAULT_CAPTURE_HOST } from '../../lib/defaults'
 import { FieldGroup, Field, NumberField, type ConfigState } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import { OwnBrowserSection } from './OwnBrowserSection'
 import { followCaptureEndpoint, isLoopbackHost } from '../../../../core/managed-proxy-url'
 import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
+import { captureLimits, MAX_BODY_LIMIT_BYTES, MIN_BODY_LIMIT_BYTES } from '../../../../core/capture-limits'
 import { CaCommand, caTrustCommand, caUntrustCommand, thisOs } from '../HttpCaptureStep'
 import { CopyButton } from '../CopyButton'
+import { Button } from '../Button'
 import { UpstreamChainCheck } from '../UpstreamChainCheck'
 import { proxyErrorText } from '../../lib/httpCaptureState'
 import { useReadState } from '../../lib/readState'
 import { useRevalidateOnFocus } from '../../hooks/useRevalidateOnFocus'
+import { launchedToast, launchErrorText } from '../../lib/browserLaunchOutcome'
+import { BROWSER_CATALOG, resolveBrowser, type DetectedBrowser } from '../../../../core/browser-catalog'
 
 const listenerOf = (url: string): string => { try { return new URL(url).host } catch { return url } }
+
+/** Which browser RedLog starts: every catalogued browser found here, the
+ *  unsupported ones listed with their reason rather than hidden. The note
+ *  under it is for the browser a launch would start (`resolveBrowser`), so a
+ *  custom binary or an automatic pick that is Firefox says what Firefox
+ *  records. */
+function BrowserChoice({ t, cfg, onChange }: {
+  t: (key: string, vars?: Record<string, string | number>) => string
+  cfg: { binary: string; choice?: string; isolateProfile: boolean }
+  onChange: (choice: string) => void
+}): JSX.Element {
+  const id = useId()
+  const statusId = `${id}-status`
+  const choice = cfg.choice ?? ''
+  const list = useReadState(() => window.redlog.browser.list())
+  const found: DetectedBrowser[] = list.state.value ?? []
+  const supported = found.filter((b) => !b.unsupported)
+  const auto = resolveBrowser({ binary: '' }, found)
+  const launch = resolveBrowser(cfg, found)
+  const selected = found.find((b) => b.id === choice)
+  const missing = choice !== '' && list.state.phase === 'loaded' && !selected
+  const missingName = BROWSER_CATALOG.find((b) => b.id === choice)?.name ?? choice
+  const firefoxBlocked = 'path' in launch && launch.family === 'firefox' && !cfg.isolateProfile
+  const unsupportedIds = found.filter((b) => b.unsupported).map((b) => `${id}-unsupported-${b.id}`)
+  // A retry that succeeds removes the retry button, which would drop focus
+  // to the page: move it to the select. One that fails again keeps the
+  // button, and focus stays on it.
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const [retried, setRetried] = useState(false)
+  useEffect(() => {
+    if (!retried || list.state.phase !== 'loaded') return
+    selectRef.current?.focus()
+    setRetried(false)
+  }, [retried, list.state.phase])
+  const status = list.state.phase === 'loading' ? t('settings.browserChoiceLoading')
+    : list.state.phase === 'failed' ? t('settings.browserChoiceFailed', { error: list.state.error ?? '' })
+      : missing ? t('settings.browserChoiceMissingHint')
+        : !cfg.binary && supported.length === 0 ? t('settings.browserNotFound')
+          : firefoxBlocked ? t('settings.browserFirefoxNeedsIsolation')
+            : 'path' in launch && launch.family === 'firefox' ? t('settings.browserFirefoxNote')
+              : t('settings.browserChromiumNote')
+  const alarming = list.state.phase === 'failed' || missing || firefoxBlocked
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs text-redlog-text-dim">{t('settings.browserChoice')}</label>
+      <select
+        id={id}
+        ref={selectRef}
+        data-testid="browser-choice"
+        value={choice}
+        disabled={list.state.phase !== 'loaded'}
+        aria-describedby={[statusId, ...unsupportedIds].join(' ')}
+        onChange={(e) => onChange(e.target.value)}
+        className="min-h-8 rounded border border-redlog-border bg-redlog-surface px-2 text-xs"
+      >
+        <option value="">
+          {'path' in auto ? t('settings.browserChoiceAuto', { name: found.find((b) => b.id === auto.id)?.name ?? auto.path }) : t('settings.browserChoiceAutoNone')}
+        </option>
+        {found.map((b) => (
+          <option key={b.id} value={b.id} disabled={!!b.unsupported}>
+            {b.unsupported ? t('settings.browserChoiceUnsupported', { name: b.name }) : b.name}
+          </option>
+        ))}
+        {missing && <option value={choice}>{t('settings.browserChoiceMissing', { name: missingName })}</option>}
+      </select>
+      <p id={statusId} role="status" data-testid="browser-choice-status" className={`text-xs ${alarming ? 'text-redlog-danger' : 'text-redlog-text-faint'}`}>
+        {status}
+      </p>
+      {list.state.phase === 'failed' && (
+        <Button size="compact" level="quiet" onClick={() => { setRetried(true); list.retry() }}>{t('common.retry')}</Button>
+      )}
+      {found.filter((b) => b.unsupported).map((b) => (
+        <p key={b.id} id={`${id}-unsupported-${b.id}`} data-testid={`browser-unsupported-${b.id}`} className="text-xs text-redlog-text-faint">
+          {t(`settings.browserUnsupported.${b.unsupported}`, { name: b.name })}
+        </p>
+      ))}
+    </div>
+  )
+}
 
 /** `afterState` is drawn at the end of the capture group (the page's
  *  verification step) and `afterListener` between the listener settings and
@@ -32,6 +116,7 @@ export default function BrowserPanel({
   const httpCapture = config.httpCapture ?? { port: DEFAULT_CAPTURE_PORT, listenHost: DEFAULT_CAPTURE_HOST }
   const listenHost = (httpCapture.listenHost ?? DEFAULT_CAPTURE_HOST) || DEFAULT_CAPTURE_HOST
   const exposed = !isLoopbackHost(listenHost)
+  const limits = captureLimits(config as Parameters<typeof captureLimits>[0])
   const [detected, setDetected] = useState<string | null>(null)
   const proxyRead = useReadState(async () => {
     const status = await window.redlog.httpCapture.status()
@@ -191,6 +276,33 @@ export default function BrowserPanel({
             <li>{t('settings.httpCaptureLimitsDns')}</li>
           </ul>
         </details>
+      {/* C3.2: what the proxy keeps of each body. A cut body is marked as cut,
+          with its original size; a skipped one leaves its type, size and
+          SHA-256 on the event. Neither is silent. In this group, not one of its
+          own: the settings page holds its group count (settings-ia). */}
+        <p className="text-xs font-semibold text-redlog-text">{t('settings.captureLimitsGroup')}</p>
+        <NumberField
+          label={t('settings.maxBodyKib')}
+          value={Math.round(limits.maxBodyBytes / 1024)}
+          min={MIN_BODY_LIMIT_BYTES / 1024}
+          max={MAX_BODY_LIMIT_BYTES / 1024}
+          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, maxBodyBytes: kib * 1024 } })}
+          invalid={t('settings.maxBodyKibInvalid', { min: MIN_BODY_LIMIT_BYTES / 1024, max: MAX_BODY_LIMIT_BYTES / 1024 })}
+          pending={t('settings.numberPending')}
+          resetKey={config.engagement?.id}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.maxBodyKibHint')}</p>
+        <NumberField
+          label={t('settings.skipBinaryKib')}
+          value={Math.round(limits.skipBinaryMinBytes / 1024)}
+          min={0}
+          max={MAX_BODY_LIMIT_BYTES / 1024}
+          onCommit={(kib) => setConfig({ ...config, httpCapture: { ...httpCapture, skipBinaryMinBytes: kib === 0 ? 0 : Math.max(kib, MIN_BODY_LIMIT_BYTES / 1024) * 1024 } })}
+          invalid={t('settings.skipBinaryKibInvalid', { max: MAX_BODY_LIMIT_BYTES / 1024 })}
+          pending={t('settings.numberPending')}
+          resetKey={config.engagement?.id}
+        />
+        <p className="text-xs text-redlog-text-faint">{t('settings.skipBinaryKibHint', { min: MIN_BODY_LIMIT_BYTES / 1024 })}</p>
       </FieldGroup>
       <FieldGroup title={t('settings.httpListenerGroup')}>
         <NumberField
@@ -235,24 +347,35 @@ export default function BrowserPanel({
           label={t('settings.routeTerminals')}
         />
         <p className="text-xs text-redlog-text-faint">{t('settings.routeTerminalsHint')}</p>
+        <OwnBrowserSection
+          t={t}
+          url={proxyKnown && proxyStatus.state === 'running' ? proxyStatus.url ?? null : null}
+          caSha1={proxyStatus.caFingerprint?.sha1 ?? null}
+          config={config}
+          setConfig={setConfig}
+        />
       </FieldGroup>
       {afterListener}
       <FieldGroup title={t('settings.browser')}>
         <p className="text-xs text-redlog-text-faint">{t('settings.browserOwnTrafficHint')}</p>
+        <BrowserChoice t={t} cfg={b} onChange={(choice) => patch({ choice })} />
         <button
           onClick={async () => {
             const r = await window.redlog.browser.launch()
-            if (r.ok && r.unrecorded) toast(t('browser.launchedUnrecorded'), 'warning')
-            else toast(r.ok ? t('browser.launched') : (r.error || t('browser.failed')), r.ok ? 'success' : 'error')
+            if (!r.ok) { toast(launchErrorText(r, t), 'error'); return }
+            const said = launchedToast(r)
+            toast(t(said.key), said.level)
           }}
           className="px-3 py-1.5 bg-redlog-elevated text-redlog-text text-xs rounded hover:bg-redlog-elevated-hover"
         >
           {t('browser.launch')}
         </button>
         <Field label={t('settings.browserBinary')} value={b.binary} onChange={(v) => patch({ binary: v })} />
-        <p className="text-xs text-redlog-text-faint font-mono break-all">
-          {detected ? t('settings.browserDetected', { path: detected }) : t('settings.browserNotFound')}
-        </p>
+        {!b.binary && !b.choice && (
+          <p className="text-xs text-redlog-text-faint font-mono break-all">
+            {detected ? t('settings.browserDetected', { path: detected }) : t('settings.browserNotFound')}
+          </p>
+        )}
         <Field label={t('settings.browserStartUrl')} value={b.startUrl} onChange={(v) => patch({ startUrl: v })} />
         <div>
           <CheckRow

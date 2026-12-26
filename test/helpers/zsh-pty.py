@@ -50,6 +50,61 @@ def strip_ansi(text):
     return ANSI.sub("", text)
 
 
+
+def outboxes_settled(home, final):
+    """Whether the hooks' outbox senders (#25) have done what was written.
+
+    Mid-session (`final` false): every sender has read its newest segment to
+    the end. After the shells have gone (`final`): every sender has drained
+    and removed its outbox, which it does once its shell is gone. A test that
+    reads `pending/` or the collector before then reads a sender part-way."""
+    d = os.path.join(home, ".redlog", "outbox")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return True
+    logs = [n for n in names if n.endswith(".log")]
+    if final:
+        return not logs
+    for status in (n for n in names if n.endswith(".status")):
+        base = status[: -len(".status")]
+        try:
+            with open(os.path.join(d, status)) as fh:
+                fields = fh.read().split()
+            gen, offset = int(fields[1]), int(fields[2])
+        except (OSError, ValueError, IndexError):
+            return False
+        gens = [int(n[len(base) + 1:-4]) for n in logs if n.startswith(base + ".") and n[len(base) + 1:-4].isdigit()]
+        if not gens:
+            continue
+        if gen != max(gens):
+            return False
+        try:
+            if os.path.getsize(os.path.join(d, "%s.%d.log" % (base, gen))) != offset:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def read_sender_restarts(home):
+    """The lines `_redlog_outbox_note_restart` wrote: one per sender a shell
+    found gone and started again. Numbers only."""
+    try:
+        with open(os.path.join(home, ".redlog", "outbox", "sender-restarts.txt"), encoding="utf-8") as fh:
+            return [line.rstrip("\n") for line in fh if line.strip()][:50]
+    except OSError:
+        return []
+
+
+def wait_outboxes(home, final, timeout=15.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if outboxes_settled(home, final):
+            return True
+        time.sleep(0.02)
+    return False
+
 class Session:
     def __init__(self, job):
         self.marker = "RLPTY-" + uuid.uuid4().hex[:12]
@@ -197,9 +252,9 @@ class Session:
         else:
             self.read_until_marker(label="startup")
 
-    def read_until_marker(self, label):
+    def read_until_marker(self, label, timeout=None):
         expected = self.marker + ":" + str(self.sequence) + " "
-        deadline = time.time() + self.timeout
+        deadline = time.time() + (timeout or self.timeout)
         while expected not in self.buffer:
             if time.time() > deadline:
                 raise TimeoutError("no prompt after " + label)
@@ -274,6 +329,8 @@ class Session:
     #       `\u001a` is Ctrl-Z, delivered through the pty's own line
     #       discipline, so the kernel turns it into SIGTSTP exactly as a
     #       keyboard would.
+    #   {"raw": "\u0003", "resendEvery": 2}
+    #       the same, sent again every 2 s while no prompt comes.
     #   {"peer": {"port": 4444, "send": "hi\n", "hold": 0.5}}
     #       connect to a port from OUTSIDE the terminal — the other end of a
     #       reverse shell — send something, hold, hang up.
@@ -417,9 +474,28 @@ class Session:
             out = self.read_until_text(spec["until"], spec["line"], spec.get("timeout"))
             return spec["line"], strip_ansi(out)
         if "raw" in spec:
+            label = "raw " + repr(spec["raw"])
+            every = spec.get("resendEvery")
+            if every:
+                # Sent again while no prompt comes, up to the step's timeout.
+                # Bash 5 can lose a keyboard SIGINT that lands while a DEBUG
+                # trap runs (see bash-auto-capture-jobs.pty.test.ts); a second
+                # one is acted on, as an operator's second Ctrl-C would be.
+                deadline = time.time() + self.timeout
+                sends = 0
+                while True:
+                    os.write(self.master, spec["raw"].encode("utf-8"))
+                    sends += 1
+                    try:
+                        out = self.read_until_marker(label=label, timeout=min(every, max(0.1, deadline - time.time())))
+                        break
+                    except TimeoutError:
+                        if time.time() >= deadline:
+                            raise TimeoutError("no prompt after %s, sent %d times" % (label, sends))
+                return label, strip_ansi(out)
             os.write(self.master, spec["raw"].encode("utf-8"))
-            out = self.read_until_marker(label="raw " + repr(spec["raw"]))
-            return "raw " + repr(spec["raw"]), strip_ansi(out)
+            out = self.read_until_marker(label=label)
+            return label, strip_ansi(out)
         if "peer" in spec:
             peer = spec["peer"]
             sock = socket.create_connection((peer.get("host", "127.0.0.1"), peer["port"]), timeout=5)
@@ -482,6 +558,11 @@ class Session:
             except OSError:
                 pass
             if getattr(self, "home", None) and not self.job.get("keep_home"):
+                # The senders read RedLog's port and token from this home for
+                # each event they still hold: removed under them, those
+                # events were never sent.
+                wait_outboxes(self.home, True)
+                self.sender_restarts = read_sender_restarts(self.home)
                 shutil.rmtree(self.home, ignore_errors=True)
         return self.proc.returncode
 
@@ -509,6 +590,7 @@ def main():
                     "prompt_ms": round(session.last_prompt_ms, 1),
                 })
         if job.get("nested_shells"):
+            wait_outboxes(session.home, False)
             pending = glob.glob(os.path.join(session.home, ".redlog", "pending", "*.json"))
             events = []
             for path in pending:
@@ -531,6 +613,7 @@ def main():
         except Exception as exc:
             report["close_error"] = str(exc)
         report["transcript"] = strip_ansi("".join(session.transcript))
+        report["senderRestarts"] = getattr(session, "sender_restarts", [])
         # The relay is started with `--owner <this pid>`, so a caller can ask
         # afterwards whether any relay of this shell outlived it.
         proc = getattr(session, "proc", None)

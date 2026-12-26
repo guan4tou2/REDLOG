@@ -5,10 +5,11 @@ import os from 'os'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
+import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
-import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
+import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessionEnd, queryCommandRowsOfRecording, queryPreviousBuiltinCommandEndAt, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
 import { parseQuery } from './query/contract'
 import { decodeCursor, toQueryPage } from './query-page'
@@ -28,26 +29,27 @@ import { detectCleanup, detectFileTransfer } from './technique-tagger'
 import { tagCommand } from './command-tagger'
 import { anchorNow, listAnchors, verifyLatestAnchor, verifyChainFullAsync, getAnchorById, buildOtsBundle, upgradeAnchor, upgradeAllPending } from './chain-anchor'
 import { getChainLength } from './evidence-chain'
-import { readCastSlice, readCastRange } from './cast-slice'
+import { readCastSlice, readCastRange, type CastSlice } from './cast-slice'
+import { kindOf } from './kinds/registry'
 import { getNtpOffsetMs, getLastNtpQuery } from './clock'
 import { redact, getRules } from './redaction'
 import { loadConfig, snapshotScope } from './config'
 import { exportScopePolicy } from './export-config'
 import { exportBundle } from './bundle-export'
-import { observeEffectiveScope, requireScopeVersion } from './scope-version'
+import { observeEffectiveScope } from './scope-version'
 import type { DirectBundleExporter } from './export-direct-bundle'
+import { writeApiHar, type ApiHarExporter } from './har-export-stream'
+import type { EventQueryRequest, EventQueryResult } from './db/event-queries'
 import { parseVerifyReport, type HttpVerifyReport } from './http-verify'
-import { writeApprovedHar } from './har-export-stream'
 import { sealExportedFile } from './export-file-seal'
 import { fileDeliveryMask } from './delivery/file-mask'
 import { deliver } from './delivery/deliver'
-import type { DeliverySummary, ScopeBasis } from './delivery/deliver'
-import { deliveryBasis } from './delivery/record'
+import type { ScopeBasis } from './delivery/deliver'
 import { collectDelivery, requestForRows } from './delivery/read-answer'
 import { eventIdsReferencingBody } from './http-body-index'
 import { getCaptureHealth, getCaptureError, noteDbError } from './capture-health'
 import { resolveIncomingCauses, noteStartEvent } from './causes-resolver'
-import { committedEventOf, ingest, type LootDetectorLike } from './ingest'
+import { committedEventOf, END_SETTLE_MS, ingest, START_SKEW_MS, terminalReadCaughtUp, type LootDetectorLike } from './ingest'
 import { EVENT_NESTING_CEILING, NESTED_TOO_DEEP } from './ingest/depth'
 import { CEILING_TEXT, flushNestingRefusals, noteNestingRefusal } from './ingest/nesting-ceiling'
 import { LEGACY_API, withEntrance } from './ingest/stamp'
@@ -60,6 +62,7 @@ import { BODY_REF_FIELDS, extractBodyToSidecar, readBodyForDelivery as readHttpB
 import { parseJsonObjectBody, parseRecordingAction, parseLimitParam, parseTimeParam, API_LIMITS, LOOT_SCAN_MAX_CHARS } from './api-request'
 import { resolveContainedFile } from './contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from './marker-text'
+import { DEFAULT_API_PORT, isApiPort } from './api-prefs'
 
 let appVersion = 'dev'
 export function setAppVersion(v: string): void { appVersion = v }
@@ -69,7 +72,7 @@ const PORT_PATH = path.join(os.homedir(), '.redlog', 'api-port')
 
 let server: http.Server | null = null
 let primaryToken = ''
-let listeningPort = 6660
+let listeningPort = DEFAULT_API_PORT
 // Set by configureApi at every open, before onApiProjectOpen lets a request
 // through. Empty until then: a write that named it with no database bound is
 // refused as `no-project` (ingest/stamp.ts engagementForWrite).
@@ -107,6 +110,10 @@ let httpVerifySinkRef: ((report: HttpVerifyReport) => void) | null = null
 /** #695: main runs the bundle's scans in its export worker. Without one (CLI,
  *  tests) the bundle is built in-process. */
 let bundleExporterRef: DirectBundleExporter | null = null
+let harExporterRef: ApiHarExporter | null = null
+/** GET /api/events/search in the query worker (Spec 074 T030), as the app's
+ *  search makes it. Without one (CLI, tests) the search runs here. */
+let eventSearchRef: ((request: EventQueryRequest) => Promise<EventQueryResult>) | null = null
 
 /** Shape a scope-check signal from an incoming event by (agentType, subtype).
  *  Returns null when the event doesn't carry a checkable target — most
@@ -154,6 +161,10 @@ export function configureApi(opts: {
   alertRuntime?: AlertRuntimeSlice
   httpVerifySink?: typeof httpVerifySinkRef
   bundleExporter?: typeof bundleExporterRef
+  /** GET /api/export/har in the export worker; without it the HAR is written here. */
+  harExporter?: typeof harExporterRef
+  /** GET /api/events/search in the query worker; null runs it here again. */
+  eventSearch?: typeof eventSearchRef
 }): void {
   engagementId = opts.engagementId
   primaryOperatorId = opts.operatorId
@@ -165,6 +176,8 @@ export function configureApi(opts: {
   if (opts.alertRuntime) alertRuntimeRef = opts.alertRuntime
   if (opts.httpVerifySink) httpVerifySinkRef = opts.httpVerifySink
   if (opts.bundleExporter) bundleExporterRef = opts.bundleExporter
+  if (opts.harExporter) harExporterRef = opts.harExporter
+  if (opts.eventSearch !== undefined) eventSearchRef = opts.eventSearch
 }
 
 /** Settings changed the operator while the project stays open. The token is
@@ -249,8 +262,14 @@ function upgradeProjectToken(file: string, token: string): string {
   return fresh
 }
 
+/** Written beside itself and renamed over: a reader never sees half a port,
+ *  and a link planted at api-port is replaced, not followed (C3.2 review). */
 function writePort(port: number): void {
-  fs.writeFileSync(PORT_PATH, String(port), { mode: 0o600 })
+  mkdirPrivate(path.dirname(PORT_PATH))
+  // writePrivateFileAtomic checks the target it replaces, through a link; a
+  // link is not ours to check, so it goes first.
+  try { if (!fs.lstatSync(PORT_PATH).isFile()) fs.rmSync(PORT_PATH, { force: true }) } catch { /* not there */ }
+  writePrivateFileAtomic(PORT_PATH, String(port))
   try { restrictToOwner(PORT_PATH) } catch { /* best-effort on win32 */ }
 }
 
@@ -268,7 +287,7 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
 // handler reached is one whose row was matched and authorized.
 
 /** FR-070's closed set. */
-export type Capability = 'append' | 'read' | 'control' | 'export' | 'sanitize' | 'admin' | 'seed'
+export type Capability = 'append' | 'read' | 'control' | 'export' | 'admin' | 'seed'
 
 interface RouteRule {
   readonly method: 'GET' | 'POST'
@@ -352,7 +371,7 @@ type Principal =
   | { kind: 'operator'; operator: Operator }
   | { kind: 'source'; credential: SourceCredential }
 
-const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'sanitize', 'admin']
+const OPERATOR_CAPABILITIES: readonly Capability[] = ['append', 'read', 'control', 'export', 'admin']
 
 /** FR-070. The operator holds every capability but `seed`, and `seed` too
  *  while test hooks are on, which is how e2e plants fixture rows. A source
@@ -595,6 +614,69 @@ function activeReadDelivery(rows: readonly import('./db/events').RedLogEvent[]) 
   return loaded
 }
 
+/** True when a replay slice would carry output of a command deliver()
+ *  withholds (#328). The slice's byte range is the producer's word, so what it
+ *  covers is read from the cast's own frame times, and what fell in that time
+ *  from the command rows' times. The tolerances widen the withheld command, not
+ *  the slice: a command whose rows come within START_SKEW_MS before the last
+ *  frame or END_SETTLE_MS after the first refuses it, so a short one in the
+ *  slice's last moments does too. Frames whose times cannot be placed count as
+ *  all time.
+ *
+ *  How long a withheld command runs: one the operator left out (`do-not-export`)
+ *  or cleared runs from its first withheld row (a start, an end or output)
+ *  until its recording ends, or for ever while
+ *  the recording is live, whatever end rows say, because an end row is the
+ *  producer's word and a forged one would open the rest of its output. Any
+ *  other withheld command runs to its last end row, or for ever when it has
+ *  started and has none. */
+function replayOverlapsWithheld(
+  session: { recordingId: string; terminalId: string; startedAt: number }, slice: CastSlice
+): boolean {
+  if (slice.frameSpanMs === null) return false
+  const first = slice.frameSpanMs ? slice.frameSpanMs.first : -Infinity
+  const last = slice.frameSpanMs ? slice.frameSpanMs.last : Infinity
+  const endedAt = queryBuiltinTerminalSessionEnd(session.recordingId)?.timestamp ?? Infinity
+  const until = Math.min(last + END_SETTLE_MS, Number.MAX_SAFE_INTEGER)
+  const rows = queryCommandRowsOfRecording({
+    recordingId: session.recordingId, terminalId: session.terminalId,
+    fromMs: session.startedAt, toMs: Math.min(endedAt, Number.MAX_SAFE_INTEGER)
+  }, until)
+  if (!rows.length) return false
+  const loaded = activeReadDelivery(rows)
+  const delivered = new Set<string>()
+  const reasonOf = new Map<string, string>()
+  for (const item of deliver(loaded)) {
+    if (item.kind === 'row') delivered.add(item.row.id)
+    else if (item.kind === 'stub') reasonOf.set(item.id, item.withheld)
+  }
+  const ended = new Map<string, number>()
+  const held = new Map<string, { from: number; to: number; started: boolean; strict: boolean }>()
+  for (const row of rows) {
+    const d = row.data as Record<string, unknown>
+    const id = typeof d.command_id === 'string' && d.command_id ? d.command_id : null
+    const kind = kindOf(row)?.id
+    if (id && kind === 'shell:command_end') ended.set(id, Math.max(ended.get(id) ?? -Infinity, row.timestamp))
+    if (delivered.has(row.id)) continue
+    const key = id ?? `row:${row.id}`
+    const group = held.get(key) ?? { from: row.timestamp, to: row.timestamp, started: false, strict: false }
+    group.from = Math.min(group.from, row.timestamp)
+    group.to = Math.max(group.to, row.timestamp)
+    group.started ||= kind === 'shell:command_start'
+    const reason = reasonOf.get(row.id)
+    group.strict ||= reason === 'operator-excluded' || reason === 'cleared'
+    held.set(key, group)
+  }
+  for (const [key, group] of held) {
+    const end = ended.get(key)
+    const to = group.strict ? endedAt
+      : group.started && end === undefined ? Infinity
+        : Math.max(group.to, end ?? -Infinity)
+    if (group.from - START_SKEW_MS < last && to + END_SETTLE_MS > first) return true
+  }
+  return false
+}
+
 // The loopback names a local client writes in Host. A page that DNS-rebinds
 // its own hostname to 127.0.0.1 sends that hostname here, so the name decides.
 // The port is not compared: a remote hook reaches this listener through
@@ -790,6 +872,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (!e2eSeed) {
         const why = appendRefusal(writer, agentType, data)
         if (why) { refuseKind(why); return }
+        // Spec 081 FR-004: a marker's category is written only from the app,
+        // so an outside tool cannot add to the cleanup list a client receives.
+        if (externalMarkerCategory(agentType, data)) {
+          json(res, 400, { error: 'data.category is not accepted on a marker; a cleanup to-do is written only from the app', field: 'category' })
+          return
+        }
       }
       let targetId = bodyTargetId(body)
 
@@ -814,6 +902,16 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // from an in-process producer.
       // A step after the commit that fails does not fail this call: ingest
       // isolates each one and returns the written row (ingest.ts afterCommit).
+      // A built-in terminal's command_end closes its byte range at the cast
+      // size: let the pane read the output its shell already wrote first.
+      // That wait yields to project switching as reading the body does, so
+      // the write boundary is checked again after it.
+      await terminalReadCaughtUp(agentType, data)
+      if (!projectOpen || requestEngagement !== engagementId || (pinnedEngagement != null && pinnedEngagement !== engagementId)
+        || (capturedIdentity?.engagementId != null && capturedIdentity.engagementId !== engagementId)) {
+        json(res, 409, { error: 'engagement changed; session capture refused' })
+        return
+      }
       let result: ReturnType<typeof ingest>
       try {
         result = ingest({ agentType, data, operatorId: actorId, engagementId, targetId, entrance: LEGACY_API })
@@ -939,7 +1037,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const cursor = openCursor(url.searchParams.get('cursor'))
       if (cursor === false) { json(res, 400, { error: CURSOR_REFUSED }); return }
       try {
-        const page = executeEventQuery({ parsed: outcome.parsed, limit, cursor })
+        // Through the worker a refusal keeps its message (the worker's
+        // allowlist, query-protocol.ts READ_MESSAGES); any other failure
+        // arrives as 'failed' or 'project-changed', never as raw error text.
+        const request = { parsed: outcome.parsed, limit, cursor }
+        const page = eventSearchRef ? await eventSearchRef(request) : executeEventQuery(request)
         // Paging is over the rows read; `deliver` judges them at a snapshot taken
         // after the query, which a search is not bounded by.
         const loaded = activeReadDelivery(page.items)
@@ -989,29 +1091,14 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // not the chain's last scope version (Spec 077 FR-115 item 2).
       try { withEntrance(LEGACY_API, () => observeEffectiveScope(config, { engagementId, operatorId: primaryOperatorId })) }
       catch (e) { console.error('[export/har] scope version not recorded:', (e as Error).message); json(res, 500, { error: 'export failed' }); return }
-      const scope = activeExportScope(config)
-      const rows = queryEvents({ agentType: 'scanner', tier: 'logged', limit, since, before, ...(targetId ? { targetId } : {}) })
-      // The whole project, not the closure: the file carries `deliver`'s whole summary and is sealed.
-      const loaded = requestForRows(rows, scope, { snapshot: 'whole', scopeBasis: scopeBasisP.value })
-      // Written to a private temp directory (0700, the file 0600) and removed in `finally`.
+      // Written to a private temp directory (0700, the file 0600) and removed in
+      // `finally`: by the export worker the app gives the server (#19), or here.
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-har-'))
       try {
-        // FR-116: a file is made only from a scope the chain holds (the observed
-        // row above put it there); a read leaves `null` as it is.
-        requireScopeVersion(loaded.scopeVersion)
-        const redact = fileDeliveryMask(config, loaded.basis, false)
-        const includeEventIds = new Set<string>()
-        let summary: DeliverySummary | undefined
-        for (const item of deliver({ ...loaded, redact })) {
-          if (item.kind === 'row') includeEventIds.add(item.row.id)
-          else if (item.kind === 'summary') summary = item
-        }
-        if (!summary) throw new Error('HAR delivery gave no summary')
-        const delivered = summary
-        const file = path.join(workDir, 'redlog-export.har')
-        const { kind: _kind, ...counts } = delivered
-        writeApprovedHar(file, { since, before, targetId, snapshot: loaded.basis, includeEventIds },
-          { ...counts, basis: deliveryBasis(loaded) }, redact)
+        const query = { since, before, targetId, limit, scopeBasis: scopeBasisP.value }
+        const config = activeExportConfig()
+        const written = harExporterRef ? await harExporterRef(query, config, workDir) : writeApiHar(query, config, path.join(workDir, 'redlog-export.har'))
+        const { file, loaded, summary: delivered } = written
         // The file as it was written, read once: the digest the seal names is of
         // these bytes, and these bytes are what is sent.
         const bytes = fs.readFileSync(file)
@@ -1198,9 +1285,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // The project's exclusion rules hold their pattern text and its salt.
       // Neither is delivered content (Spec 077 FR-024, FR-098): with both, the
       // salted hash a delivered rule row carries says which host was withheld.
+      // The redaction lists are left out too: a mask word is, by definition,
+      // a value the operator does not want read, such as a client name.
       const config = configLoaderRef?.getConfig()
       if (config && typeof config === 'object') {
-        const { delivery: _deliveryRules, ...rest } = config as Record<string, unknown>
+        const { delivery: _deliveryRules, redaction: _maskWords, ...rest } = config as Record<string, unknown>
         json(res, 200, rest)
         return
       }
@@ -1290,7 +1379,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const duration = Number(td.duration_sec ?? 0) * 1000
       // Guard against zero-duration events (instantaneous commands still get
       // a small window so echoed prompt/output isn't lost to rounding).
-      const startMs = target.timestamp - Math.max(duration, 100)
+      // #328: never before the previous command's end in this recording. A
+      // window wider than its own command reads the one before, which may be
+      // withheld; one with nothing left between the two ends reads nothing.
+      const floorMs = typeof fd.recordingId === 'string' && typeof sess?.rowId === 'number' && typeof found.rowId === 'number'
+        ? queryPreviousBuiltinCommandEndAt(fd.recordingId, sess.rowId, found.rowId) : null
+      const startMs = Math.max(target.timestamp - Math.max(duration, 100), floorMs ?? -Infinity)
       // v0.9.6 (T2): prefer the byte range stamped at capture time — O(len)
       // instead of streaming the file from 0. Unbracketed pairs use the time window.
       const io = td.io as { off?: number; len?: number } | undefined
@@ -1309,9 +1403,17 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // silently returning nothing is the worst available answer.
       const slice = bracketed && bracketed.bytes > 0
         ? bracketed
-        : await readCastSlice(resolvedCast, startMs, target.timestamp)
+        : startMs >= target.timestamp
+          ? { events: [], text: '', bytes: 0, truncated: false, castStartMs: 0, frameSpanMs: null }
+          : await readCastSlice(resolvedCast, startMs, target.timestamp)
       if (!projectOpen || requestEngagement !== engagementId) { json(res, 409, { error: 'engagement changed; replay refused' }); return }
       if (!slice) { json(res, 500, { error: 'failed to read cast file' }); return }
+      // Both the byte range and the time window answer to the same check.
+      if (typeof fd.recordingId === 'string' && sess && replayOverlapsWithheld({
+        recordingId: fd.recordingId, terminalId: String(sess.data.terminalId ?? fd.terminalId), startedAt: sess.timestamp
+      }, slice)) {
+        json(res, 403, { error: 'replay would carry a withheld command' }); return
+      }
       const replay = { ...target, data: { subtype: td.subtype as string, output: slice.text, castPath } }
       const masked = loaded.redact?.(replay).data ?? replay.data
       if (masked !== replay.data) answer.delivery.result.redacted = 1
@@ -1444,17 +1546,28 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   }
 }
 
-export function startApiServer(port = 6660): Promise<number> {
+function createApiHttpServer(): http.Server {
+  return http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => internalError(res, 'request', err))
+  })
+}
+
+function boundPort(s: http.Server, fallback: number): number {
+  const addr = s.address()
+  return typeof addr === 'object' && addr ? addr.port : fallback
+}
+
+/** At start a port that is taken gives a free one instead: the hooks follow
+ *  `api-port`, so recording works wherever the API landed. The address is
+ *  127.0.0.1 and nothing else (test/api-cross-site.test.ts reads every listen). */
+export function startApiServer(port = DEFAULT_API_PORT): Promise<number> {
   return new Promise((resolve, reject) => {
     writePrimaryToken()
 
-    server = http.createServer((req, res) => {
-      handleRequest(req, res).catch((err) => internalError(res, 'request', err))
-    })
+    server = createApiHttpServer()
 
     server.listen(port, '127.0.0.1', () => {
-      const addr = server!.address()
-      const actualPort = typeof addr === 'object' && addr ? addr.port : port
+      const actualPort = boundPort(server!, port)
       listeningPort = actualPort
       writePort(actualPort)
       resolve(actualPort)
@@ -1466,6 +1579,56 @@ export function startApiServer(port = 6660): Promise<number> {
       } else {
         reject(err)
       }
+    })
+  })
+}
+
+export type ApiMoveResult = { ok: true; port: number } | { ok: false; port: number; error: 'invalid-port' | 'in-use' | 'not-running' | 'failed' }
+
+/** C3.2: Settings moved the API to another port. The new listener is bound,
+ *  on 127.0.0.1 only, before the old one stops, and `api-port` names the
+ *  new port only once it answers. A port that cannot be bound leaves the API
+ *  where it was, and says why: unlike a start, a move does not fall back to a
+ *  free port the operator did not choose.
+ *
+ *  Every reader takes the port from `api-port` per event (the shell hooks,
+ *  the outbox sender, PowerShell, the CLI, the plugins), so the next event
+ *  goes to the new port. One already on its way to the old port is refused
+ *  once the old listener closes, and is spooled and replayed like any event
+ *  sent while RedLog was closed. */
+export function moveApiServer(port: number): Promise<ApiMoveResult> {
+  const from = listeningPort
+  if (!isApiPort(port)) return Promise.resolve({ ok: false, port: from, error: 'invalid-port' })
+  const old = server
+  if (!old) return Promise.resolve({ ok: false, port: from, error: 'not-running' })
+  if (port === from) return Promise.resolve({ ok: true, port })
+  return new Promise((resolve) => {
+    const next = createApiHttpServer()
+    const bindFailed = (err: NodeJS.ErrnoException): void => {
+      next.close()
+      resolve({ ok: false, port: from, error: err.code === 'EADDRINUSE' || err.code === 'EACCES' ? 'in-use' : 'failed' })
+    }
+    next.once('error', bindFailed)
+    next.listen(port, '127.0.0.1', () => {
+      // Bound: an error from here on is the live API's, not this move's, and
+      // must not close it (C3.2 review).
+      next.removeListener('error', bindFailed)
+      next.on('error', (err) => console.error('[api] server error:', err))
+      const actualPort = boundPort(next, port)
+      try {
+        writePort(actualPort)
+      } catch (e) {
+        // The hooks would keep sending to the old port: stay there.
+        console.error('[api] the new port was not written; the API stays on', from, (e as Error).message)
+        next.close()
+        resolve({ ok: false, port: from, error: 'failed' })
+        return
+      }
+      server = next
+      listeningPort = actualPort
+      old.close()
+      old.closeIdleConnections()
+      resolve({ ok: true, port: actualPort })
     })
   })
 }
@@ -1542,9 +1705,7 @@ function selfHealSidecarFiles(): void {
       mkdirPrivate(path.dirname(TOKEN_PATH))
       fs.writeFileSync(TOKEN_PATH, primaryToken, { mode: 0o600 })
     }
-    if (listeningPort && !fs.existsSync(PORT_PATH)) {
-      fs.writeFileSync(PORT_PATH, String(listeningPort), { mode: 0o600 })
-    }
+    if (listeningPort && !fs.existsSync(PORT_PATH)) writePort(listeningPort)
   } catch { /* best effort */ }
 }
 

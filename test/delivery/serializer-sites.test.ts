@@ -211,8 +211,8 @@ const SITES: Record<string, SiteEntry> = {
     why: '`fingerprint()` hashes query, snapshot and cursor values but also each row\'s `data` through the digest SQL function, and the classification SQL function stores a JSON classification of `data`; the other sites are cursors, event-id lists and filter lists bound as SQL parameters.'
   },
   'src/core/db/event-queries.ts': {
-    notEvents: 14,
-    why: 'Event ids, target ids, flow ids, query terms, cursors, tool-call keys and tool-call ids (#15) serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
+    notEvents: 15,
+    why: 'Event ids, target ids, flow ids, query terms, cursors, tool-call keys, tool-call ids (#15) and the agent types of a UI v2 source chip serialized as SQL parameters, cache keys and page cursors; the rows they select are read here but never serialized here.'
   },
   'src/core/db/event-write.ts': {
     internal: 9,
@@ -249,6 +249,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/core/export-plan.ts': {
     internal: 1, notEvents: 2,
     why: '`sequenceFingerprint().add` hashes each redacted event the plan selects; the other two hash the plan\'s own request, ids and counts, and the configuration.'
+  },
+  'src/core/cleanup-markdown.ts': {
+    notEvents: 1,
+    why: 'Spec 081: the cleanup list\'s closing section writes the delivery summary (counts and id-list hashes, FR-045). The to-dos themselves are written as text, after `deliver()` masked them, never as JSON.'
   },
   'src/core/session-markdown.ts': {
     exit: 1, notEvents: 1,
@@ -402,6 +406,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 2,
     why: 'Compares two overlay preference objects by their JSON text.'
   },
+  'src/main/services/api-prefs.ts': {
+    notEvents: 1,
+    why: 'The local API port setting file: one number.'
+  },
   'src/main/services/browser-first-response.ts': {
     notEvents: 1,
     why: 'The one Browser.getVersion command written to the browser pipe to see whether it answers; a protocol message, no events.'
@@ -409,6 +417,14 @@ const SITES: Record<string, SiteEntry> = {
   'src/main/services/cdp-connector.ts': {
     notEvents: 1,
     why: 'Chrome DevTools Protocol commands written to the browser pipe; protocol messages, no events.'
+  },
+  'src/main/services/firefox-profile.ts': {
+    notEvents: 2,
+    why: 'Quotes a pref name and value into the isolated Firefox profile\'s user.js; proxy settings, no events.'
+  },
+  'src/main/services/system-ca-installer.ts': {
+    notEvents: 1,
+    why: 'The ledger of system CA installs RedLog made: a fingerprint, a store and a time.'
   },
   'src/main/services/hook-config.ts': {
     notEvents: 1,
@@ -613,6 +629,15 @@ function sessionMarkdownImporters(root: string): string[] {
   return glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root })
     .filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
 }
+
+describe('the cleanup list writer has one caller (Spec 081)', () => {
+  it('only export-events-file.ts imports cleanup-markdown.ts', () => {
+    const root = path.join(__dirname, '..', '..')
+    const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/cleanup-markdown(?:\.[cm]?[jt]sx?)?['"]/
+    const importers = glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root }).filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+    expect(importers).toEqual(['src/core/export-events-file.ts'])
+  })
+})
 
 describe('the session Markdown row writer has one caller (#317 review)', () => {
   it('only export-events-file.ts imports session-markdown.ts', () => {

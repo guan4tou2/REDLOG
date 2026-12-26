@@ -32,6 +32,7 @@ import { EventContentReader } from './EventContentReader'
 import { agentSourceName } from '../lib/agentSourceName'
 import { filterForMode, groupTranscript, orderEntries, TRANSCRIPT_MODES, useTranscriptMode, type BlockSession, type TranscriptEntry } from '../lib/transcriptTurns'
 import type { ExportRequest } from '../../../core/export-plan'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 /**
  * v0.11.2 (design note T5): the Timeline read vertically.
@@ -627,13 +628,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   // One page of one bucket: the newest when there is no cursor.
   const fetchPage = useCallback(async (bucket: { agentType: string; limit: number }, cursor?: string | null): Promise<EventPage> => (
     backendQuery
-      ? await window.redlog.events.runQuery({
+      ? unlessProjectChanged(await window.redlog.events.runQuery({
         parsed: backendQuery,
         ...(sessionExport ? {snapshot:sessionExport.snapshot} : {}),
         filter: { ...toEventFilter(sharedFilter), agentType: bucket.agentType },
         limit: bucket.limit,
         ...(cursor ? { cursor } : {})
-      })
+      }))
       : await window.redlog.events.queryPage({
         ...toEventFilter(sharedFilter),
         ...bucket,
@@ -1004,7 +1005,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     <div className="h-full flex flex-col">
       <div className="flex flex-wrap items-center gap-2 gap-y-1 px-4 py-2 border-b border-redlog-border-subtle shrink-0">
         {!reading && <h1 className="text-sm font-semibold text-redlog-text">{t('transcript.title')}</h1>}
-        <span className="text-xs text-redlog-text-faint font-mono">{t('transcript.count', { n: shown.length })}</span>
+        <span className="text-xs text-redlog-text-faint font-mono">{t(reading === 'ai' ? 'transcript.countAi' : 'transcript.count', { n: shown.length })}</span>
         {!loading && (!loadError || events.length > 0) && (
           <span data-testid="transcript-completeness" className={`text-xs ${hasMore ? 'text-redlog-warn' : 'text-redlog-safe'}`}>
             {t(backendQuery
@@ -1132,8 +1133,10 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             : (
               <EmptyState
                 icon={AlignLeft}
-                title={t('transcript.empty')}
-                reason={t('transcript.emptyReason')}
+                // The AI reading is empty when no agent worked here, even in a
+                // project full of other activity: say that, not "nothing yet".
+                title={t(reading === 'ai' ? 'transcript.emptyAi' : 'transcript.empty')}
+                reason={t(reading === 'ai' ? 'transcript.emptyAiReason' : 'transcript.emptyReason')}
               />
             )
         )}

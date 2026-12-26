@@ -14,6 +14,7 @@ import type { ActivityPage } from '../src/core/activity-contract'
 import { PROJECT_CHANGED } from '../src/core/ipc-outcome'
 import { seedTimelineFixture } from './helpers/timeline-query-fixture'
 import { parseQuery } from '../src/core/query/contract'
+import { directWorkerRead } from './helpers/direct-worker-read'
 
 type Handler = (_event: unknown, ...args: unknown[]) => unknown
 
@@ -33,7 +34,8 @@ describe('Activity IPC when the project changed', () => {
     const ctx = {
       getActiveProject: () => active,
       getCurrentEngagementId: () => active?.id ?? null,
-      getCurrentOperatorId: () => operator
+      getCurrentOperatorId: () => operator,
+      readQuery: directWorkerRead
     } as unknown as IpcContext
     registerEventsIpc(ipcMain as never, ctx)
     seedTimelineFixture({ total: 20, newestShell: 5 })
@@ -47,11 +49,11 @@ describe('Activity IPC when the project changed', () => {
 
   const call = (channel: string, ...args: unknown[]): unknown => handlers.get(channel)!({}, ...args)
 
-  it('reads the open project', () => {
+  it('reads the open project', async () => {
     const parsed = parseQuery(''); if (!parsed.ok) throw new Error('fixture')
-    const page = call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, limit: 10 }) as ActivityPage
+    const page = await call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, limit: 10 }) as ActivityPage
     expect(page.items.length).toBeGreaterThan(0)
-    expect(call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toHaveProperty('items')
+    expect(await call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toHaveProperty('items')
   })
 
   it('answers PROJECT_CHANGED for a request named for another project', () => {
@@ -68,10 +70,29 @@ describe('Activity IPC when the project changed', () => {
     expect(call('events:sourceSessions', { projectId: 'eng-1', kind: 'shell' })).toEqual(PROJECT_CHANGED)
   })
 
-  it('keeps false for the refusals that are not a project change', () => {
+  it('answers PROJECT_CHANGED for a search whose project closed or was switched during the read', async () => {
+    const parsed = parseQuery('nmap'); if (!parsed.ok) throw new Error('fixture')
+    const ctx = { getActiveProject: () => active, getCurrentEngagementId: () => active?.id ?? null,
+      readQuery: async () => { active = { ...active!, id: 'eng-2' }; throw new Error('project-changed') } } as unknown as IpcContext
+    const own = new Map<string, Handler>()
+    registerEventsIpc({ handle: (name: string, fn: Handler) => { own.set(name, fn) } } as never, ctx)
+    expect(await own.get('events:runQuery')!({}, { parsed: parsed.parsed, limit: 5 })).toEqual(PROJECT_CHANGED)
+    // The same project, reopened (the worker's generation moved on): still PROJECT_CHANGED.
+    const reopened = { ...ctx, readQuery: async () => { throw new Error('project-changed') } } as unknown as IpcContext
+    const again = new Map<string, Handler>()
+    registerEventsIpc({ handle: (name: string, fn: Handler) => { again.set(name, fn) } } as never, reopened)
+    expect(await again.get('events:runQuery')!({}, { parsed: parsed.parsed, limit: 5 })).toEqual(PROJECT_CHANGED)
+    // Any other failure rejects with its message, never an empty page.
+    const failing = { ...ctx, readQuery: async () => { throw new Error('Search query changed; refresh the query') } } as unknown as IpcContext
+    const third = new Map<string, Handler>()
+    registerEventsIpc({ handle: (name: string, fn: Handler) => { third.set(name, fn) } } as never, failing)
+    await expect(third.get('events:runQuery')!({}, { parsed: parsed.parsed, limit: 5 })).rejects.toThrow('Search query changed; refresh the query')
+  })
+
+  it('keeps false for the refusals that are not a project change', async () => {
     operator = null
-    expect(call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 'cmd:nmap')).toBe(false)
+    expect(await call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 'cmd:nmap')).toBe(false)
     operator = 'op-1'
-    expect(call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 42)).toBe(false)
+    expect(await call('events:excludeActivityMatches', { projectId: 'eng-1', filter: {} }, 42)).toBe(false)
   })
 })

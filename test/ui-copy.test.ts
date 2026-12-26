@@ -249,6 +249,27 @@ describe('UI copy: no redundant descriptions', () => {
     expect(offenders).toEqual([])
   })
 
+  // #294: a hint that sends the operator to another control names it in
+  // curly quotes, and the name must be that control's label as it reads now.
+  // "Replay stdout" outlived the button it named. English only: the zh-TW
+  // corner brackets also quote paths, OS settings and plain words.
+  it('names another control in curly quotes only by a label it has', () => {
+    const en = load('en')
+    const labels = new Set<string>()
+    for (const value of Object.values(en)) {
+      const bare = value.replace(/^[^\p{L}\p{N}]+/u, '').trim()
+      labels.add(bare)
+      labels.add(bare.replace(/\s*\([^)]*\)$/, ''))
+    }
+    const offenders: string[] = []
+    for (const [key, value] of Object.entries(en)) {
+      for (const [, name] of value.matchAll(/“([^”]+)”/g)) {
+        if (!name.includes('{{') && !labels.has(name)) offenders.push(`${key}: “${name}”`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('documents the layout patterns it does not police', () => {
     // The comment above is the deliverable; this test exists so the file fails
     // to compile if someone deletes it while "simplifying".

@@ -34,6 +34,7 @@
 | 需求 | 文件 |
 |---|---|
 | 程式／檔案架構、責任與查找方式 | [Architecture](ARCHITECTURE.md) |
+| 會重犯的關鍵回歸：根因、守衛與牽涉的模組 | [事故回顧](postmortems/README.md)；改到其中列出的模組前先讀 |
 | 詞彙與穩定領域契約 | [Glossary](domain/glossary.md)、[Capture lifecycle](domain/SPEC-capture-source-lifecycle.md)、[Scope](domain/SPEC-scope-evaluation.md)、[Query](domain/SPEC-search-query-semantics.md)、[Selection](domain/SPEC-export-event-selection.md)、[Target identity](domain/SPEC-target-identity.md)、[Query completeness](domain/INVENTORY-query-completeness.md) |
 | 測試分層、命令與驗收責任 | [Testing](TESTING.md)、[Packaged smoke](PACKAGED-SMOKE.md)、[CLAUDE.md](../CLAUDE.md) |
 | 發布、候選與安裝包檢查 | [Releasing](releasing.md)、[Release checklist](RELEASE_CHECKLIST.md)、[Release smoke](RELEASE-SMOKE-TEST.md)；`RELEASE-v*.md` 是版本紀錄 |
@@ -49,9 +50,9 @@
 
 現行設計（`design/`）：
 
-- [Design principles](design/DESIGN-PRINCIPLES.md)（§1 已被下一份取代）、[Core and capture](design/DESIGN-core-and-capture.md)：產品核心與擷取覆蓋。
+- [Design principles](design/DESIGN-PRINCIPLES.md)（§1 已刪，由下一份的 §1 取代）、[Core and capture](design/DESIGN-core-and-capture.md)：產品核心與擷取覆蓋。
 - [Capture trust](design/DESIGN-capture-trust.md)：擷取與保存的真實性要求，§12 為日期快照。
-- [Project runtime](design/DESIGN-project-runtime.md)：重構順序（R0–R8）與專案生命週期邊界；§4 為日期快照。
+- [Project runtime](design/DESIGN-project-runtime.md)：重構順序（R0–R8）與專案生命週期邊界；§3 表的步驟狀態停在 2026-10-31。
 - [Plugin kernel](design/DESIGN-plugin-kernel.md)、[E1 target extractors](design/DESIGN-E1-target-extractor-plugins.md)：核心＋外掛與 envelope。
 - [Two-tier chain](design/DESIGN-two-tier-chain.md)、[Logged-tier retention](design/DESIGN-logged-tier-retention.md)：chained／logged 兩層與保存期限。
 - [Traffic capture](design/DESIGN-traffic-capture.md)、[Traffic attribution](design/DESIGN-traffic-attribution.md)：HTTP 擷取路徑與依工具歸因。
@@ -67,6 +68,7 @@
 | 使用手冊、工程入口、標準、長期參考 | `docs/` 根目錄 |
 | 仍描述系統應如何運作的設計 | `design/`；不再成立時移到 `archive/`，開頭加一行 superseded-by |
 | 有日期的 audit、重新核對、驗證、同步狀態、當日計畫、issue／spec 檢查、效能量測（含其腳本） | `records/YYYY-MM-DD/`，日期取文件自述的檢查或量測日 |
+| 關鍵回歸的事故回顧，一個事故一份，寫根因、守衛與模組 | `postmortems/`；索引在其 README |
 | 外部產品與方法研究 | `research/` |
 | 某一版的發布說明 | `docs/RELEASE-v<版本>.md`，留在根目錄：`.github/workflows/release.yml` 以此路徑作 release body |
 | feature 的 spec、plan、tasks、verification | `specs/NNN-slug/`；`docs/` 不複製其任務或結果 |

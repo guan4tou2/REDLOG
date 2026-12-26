@@ -47,6 +47,10 @@ const DEFAULTS: Record<string, Check> = {
 
   // 2.4 screenshot
   'screenshot.quality': 85,
+  // Owner ruling 2026-12-25 §3: periodic capture, off by default.
+  'screenshot.periodic.enabled': false,
+  'screenshot.periodic.intervalSec': 60,
+  'screenshot.periodic.diffThreshold': 5,
 
   // 2.6 terminal / retention
   'terminal.maxCastBytes': 52_428_800,

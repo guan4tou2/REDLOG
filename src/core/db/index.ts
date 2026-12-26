@@ -1,3 +1,5 @@
+// First: SQLite reads URI filenames only if this ran before the addon loaded.
+import './sqlite-uri-env'
 import Database from 'better-sqlite3'
 import { BODY_SOURCE_PREDICATE } from '../content-contract'
 import { FTS_TOKENIZE } from '../query/fts-match'
@@ -9,6 +11,8 @@ import { migrateManualReplacements } from './retired-manual-replacements'
 import { isProjectArchived } from '../project-archive'
 import { ProjectArchivedError } from '../project-archive-marker'
 import { checkOnOpen } from './integrity'
+import { registerCleanupTodoFunction } from '../marker-category'
+import { archivedOpenTarget } from './sqlite-uri'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -157,6 +161,7 @@ export function initDB(projectDir: string, options: OpenOptions = {}): Database.
   // SQLite gives -wal and -shm the mode of the main file, so it is made first.
   ensurePrivateFile(dbPath)
   db = new Database(dbPath)
+  registerCleanupTodoFunction(db)
   // Spec 073 FR-039a: checked before anything else reads or writes it. A
   // damaged database is closed again and the open refused.
   if (!options.checked) {
@@ -335,6 +340,18 @@ function applySchema(): void {
       note       TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
+    );
+
+    -- The operator's evidence basket (UI v2 spec section 13.1, DECISIONS
+    -- 2026-12-25 section 4 item 3): which rows they pinned to hand over
+    -- together. Local and private, as event_notes: off the chain, never
+    -- read by an export. A pin is a pick, not a delivery decision; an export
+    -- of the pinned rows still goes through deliver(), so "do not deliver"
+    -- wins over a pin. An archived project opened before this table existed
+    -- has none, and reads as no pins.
+    CREATE TABLE IF NOT EXISTS event_pins (
+      event_id   TEXT PRIMARY KEY,
+      created_at INTEGER NOT NULL
     );
 
     -- v0.13.0 two-tier chain (docs/DESIGN-two-tier-chain.md sec.3): the
@@ -592,14 +609,26 @@ export function ensureOperatorKeys(database: Database.Database): void {
  *  on demand and closed by closeDB. */
 export function openReadOnlyDB(): Database.Database {
   if (!currentDbPath) throw new Error('Database not initialized')
-  return new Database(currentDbPath, { readonly: true })
+  // An archived session's file has no writer, so this open creates nothing
+  // either (FR-032). A live project's stays the normal one: a writer has it.
+  const archived = dbReadOnly() && currentProjectDir !== null && isProjectArchived(currentProjectDir)
+  const handle = new Database(archived ? archivedOpenTarget(currentDbPath) : currentDbPath, { readonly: true })
+  registerCleanupTodoFunction(handle)
+  return handle
 }
 
-/** A worker may inspect an existing project but cannot migrate or append to it. */
-export function openReadonlyProjectDB(projectDir: string, engagementId: string): void {
+/** A worker may inspect an existing project but cannot migrate or append to it.
+ *  `archived`: main opened the project as an archived session. With the marker
+ *  as well, the open creates no file (FR-032, sqlite-uri.ts). Otherwise it is
+ *  the normal read-only open: main may be writing the file meanwhile, and the
+ *  marker alone does not say it is not. The export worker's open
+ *  (openFrozenProjectDB) passes no flag, so it is always the normal one. */
+export function openReadonlyProjectDB(projectDir: string, engagementId: string, options: { archived?: boolean } = {}): void {
   closeDB()
   const dbPath = path.join(projectDir, 'timeline.db')
-  db = new Database(dbPath, { readonly: true, fileMustExist: true })
+  const archived = options.archived === true && isProjectArchived(projectDir)
+  db = new Database(archived ? archivedOpenTarget(dbPath) : dbPath, { readonly: true, fileMustExist: true })
+  registerCleanupTodoFunction(db)
   roDb = db
   currentDbPath = dbPath
   currentProjectDir = projectDir
@@ -610,14 +639,18 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
 /** Spec 073 FR-032: the read-only session of an archived project. The handle
  *  is SQLite read-only, so every write through getDB() fails in SQLite itself;
  *  insertEvent and the sweeps refuse before that (dbReadOnly). Nothing is
- *  created, restricted or migrated: the database and WAL keep their bytes. A
- *  database older than this build's columns is refused rather than migrated,
+ *  created, restricted or migrated: the database and WAL keep their bytes. The
+ *  open is `immutable=1`, so SQLite makes no -wal or -shm either; the one known
+ *  exception is a -wal that still holds frames after a crash, opened the
+ *  normal way so its rows are read, and SQLite then creates -shm (sqlite-uri.ts).
+ *  A database older than this build's columns is refused rather than migrated,
  *  since migrating is a write. */
 export function openArchivedProjectDB(projectDir: string, engagementId: string, options: OpenOptions = {}): void {
   closeDB()
   resetSession()
   const dbPath = path.join(projectDir, 'timeline.db')
-  const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
+  const handle = new Database(archivedOpenTarget(dbPath), { readonly: true, fileMustExist: true })
+  registerCleanupTodoFunction(handle)
   try {
     // Spec 073 FR-039a: read-only, so a damaged one is refused, never reindexed.
     if (!options.checked) checkOnOpen(handle, projectDir)
@@ -681,6 +714,7 @@ export function getReadonlyDB(): Database.Database {
   if (!currentDbPath) throw new Error('Database not initialized')
   if (roDb) return roDb
   roDb = new Database(currentDbPath, { readonly: true })
+  registerCleanupTodoFunction(roDb)
   return roDb
 }
 

@@ -1,4 +1,5 @@
 import type { FileRedactionPreview } from './delivery/redaction-preview'
+import { isEventSource } from './event-source'
 import { capturedContentIsPartial } from './content-contract'
 import { APP_INFERRED_SOURCE } from './interrupted-commands'
 import { kindTagOf } from './kinds/tag'
@@ -38,6 +39,15 @@ export type ExportSubset =
   | { kind: 'session'; projectId: string; anchorEventId: string; snapshot: ActivitySnapshot }
   | { kind: 'all' }
   | { kind: 'time-range'; since: number; before: number; targetId?: string }
+  /** The operator's explicit pick: the evidence basket's ids at the moment
+   *  the dialog opened (UI v2 spec section 13.1). Membership is these rows and
+   *  nothing else; `deliver` still judges each one, so a pin never overrides
+   *  "do not deliver", out of scope or unanswered. Ids are sorted and unique
+   *  once normalized, so the fingerprint does not depend on pin order. */
+  | { kind: 'picked'; projectId: string; eventIds: readonly string[] }
+  /** The project's cleanup to-dos and their amendments, as one Markdown list
+   *  (Spec 081 FR-008). Membership is `isCleanupTodo`; `deliver` judges each. */
+  | { kind: 'cleanup'; projectId: string }
 
 export interface ExportRequest {
   format: ExportFormat
@@ -95,6 +105,9 @@ export interface ExportCounts {
   unanswered: number
   /** Rows withheld because the operator excluded them. */
   operatorExcluded: number
+  /** Of `operatorExcluded`, the automatic screenshots nobody picked (owner
+   *  ruling 2026-12-25 §3). Present only when above 0. */
+  automaticScreenshots?: number
   /** Rows withheld because their content was cleared. */
   cleared: number
   /** Rows reclassified for this export. Always 0: FR-106 is not built. */
@@ -451,14 +464,31 @@ export interface ExportPlan extends Pick<ScopeInForce, 'scopeFile' | 'scopeFileS
   fingerprint: string
 }
 
+/** The most ids one pick carries; the basket holds no more (core/db/event-pins.ts PIN_LIMIT). */
+export const PICKED_EXPORT_LIMIT = 5000
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
 }
 
 export function normalizeExportRequest(request: ExportRequest): NormalizedExportRequest {
   if (!isExportFormat(request.format)) throw new Error('Invalid export format')
+  // An oversized pick is refused before it is copied or put in a set.
+  const raw = request.subset as { kind?: unknown; eventIds?: unknown } | undefined
+  if (raw?.kind === 'picked' && Array.isArray(raw.eventIds) && raw.eventIds.length > PICKED_EXPORT_LIMIT) throw new Error('Invalid picked export')
   const subset = structuredClone(request.subset ?? { kind: 'all' as const })
-  if (!['all', 'time-range', 'selection', 'activity', 'session'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (!['all', 'time-range', 'selection', 'activity', 'session', 'picked', 'cleanup'].includes(subset.kind)) throw new Error('Invalid export subset')
+  if (subset.kind === 'cleanup') {
+    if (typeof subset.projectId !== 'string' || !subset.projectId) throw new Error('Invalid cleanup export')
+    if (request.format !== 'markdown') throw new Error('Unsupported cleanup export format')
+  }
+  if (subset.kind === 'picked') {
+    if (typeof subset.projectId !== 'string' || !subset.projectId || !Array.isArray(subset.eventIds)) throw new Error('Invalid picked export')
+    const ids = [...new Set(subset.eventIds)]
+    if (ids.length === 0 || ids.length > PICKED_EXPORT_LIMIT || !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)) throw new Error('Invalid picked export')
+    if (!['json','ndjson','bundle'].includes(request.format)) throw new Error('Unsupported picked export format')
+    subset.eventIds = Object.freeze(ids.sort())
+  }
   if (subset.kind === 'activity' || subset.kind === 'session') {
     if (typeof subset.projectId !== 'string' || !subset.projectId || typeof subset.anchorEventId !== 'string' || !subset.anchorEventId || !isPlainRecord(subset.snapshot)) throw new Error('Invalid operation export reference')
     for (const key of ['chainedMaxRowId','loggedMaxRowId','chainedCount','loggedCount','takenAt'] as const) {
@@ -472,13 +502,14 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
   }
   if (subset.kind === 'selection') {
     if (!['events', 'http'].includes(subset.projection) || !isPlainRecord(subset.filter)) throw new Error('Invalid export selection')
-    const allowed = new Set(['targetId', 'agentType', 'since', 'before', 'inScopeOnly', 'hidePersonal', 'tier'])
+    const allowed = new Set(['targetId', 'agentType', 'source', 'since', 'before', 'inScopeOnly', 'hidePersonal', 'tier', 'cleanupTodo'])
     for (const [key, value] of Object.entries(subset.filter)) {
       if (!allowed.has(key)) throw new Error('Invalid export filter')
       if (['targetId','agentType'].includes(key) && typeof value !== 'string') throw new Error('Invalid export filter')
       if (['since','before'].includes(key) && !Number.isFinite(value)) throw new Error('Invalid export time range')
-      if (['inScopeOnly','hidePersonal'].includes(key) && typeof value !== 'boolean') throw new Error('Invalid export filter')
+      if (['inScopeOnly','hidePersonal','cleanupTodo'].includes(key) && typeof value !== 'boolean') throw new Error('Invalid export filter')
       if (key === 'tier' && value !== 'chained') throw new Error('Invalid export tier')
+      if (key === 'source' && !isEventSource(value)) throw new Error('Invalid export filter')
     }
     if (subset.filter.since != null && subset.filter.before != null && subset.filter.since > subset.filter.before) throw new Error('Invalid export time range')
     if (subset.query !== undefined && (typeof subset.query !== 'string' || !parseQuery(subset.query).ok)) throw new Error('Invalid export query')
@@ -495,8 +526,10 @@ export function normalizeExportRequest(request: ExportRequest): NormalizedExport
     }
     Object.freeze(subset.filter)
   }
-  // Markdown is one AI session in one reading, and only Markdown has a reading.
-  if (request.format === 'markdown' && (subset.kind !== 'session' || !isSessionMarkdownMode(request.transcriptMode))) throw new Error('Invalid Markdown export')
+  // Markdown is one AI session in one reading, or the cleanup list, which has
+  // no reading. Only a session has a reading.
+  if (request.format === 'markdown' && !(subset.kind === 'session' ? isSessionMarkdownMode(request.transcriptMode)
+    : subset.kind === 'cleanup' && request.transcriptMode === undefined)) throw new Error('Invalid Markdown export')
   if (request.format !== 'markdown' && request.transcriptMode !== undefined) throw new Error('Invalid export reading')
   if (subset.kind === 'time-range' && (!Number.isFinite(subset.since) || !Number.isFinite(subset.before) || subset.since >= subset.before)) {
     throw new Error('Invalid export time range')

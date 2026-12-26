@@ -135,9 +135,16 @@ interface ShellOption {
   id: string
   label: string
   flavour: 'powershell' | 'posix' | 'none'
+  /** The executable; shown when two shells share a name. */
+  command?: string
 }
 
-export default function TerminalView({ allowNew = true }: { allowNew?: boolean }): JSX.Element {
+export default function TerminalView({ allowNew = true, keyScope }: {
+  allowNew?: boolean
+  /** UI v2 drawer: the tab, find and font chords act only while focus is
+   *  inside this element, so ⌘W on the Timeline does not close a shell. */
+  keyScope?: { readonly current: HTMLElement | null }
+}): JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>([])
   const [activeTab, setActiveTab] = useState<string | null>(null)
   // Persist font-size across sessions; ⌘+ / ⌘− step it and ⌘0 resets it.
@@ -382,6 +389,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     const onKeyDown = (e: KeyboardEvent): void => {
       const cmd = e.ctrlKey || e.metaKey
       if (!cmd || e.defaultPrevented || isComposing(e)) return
+      if (keyScope && !(e.target instanceof Node && keyScope.current?.contains(e.target))) return
       // xterm's textarea owns terminal shortcuts; ordinary fields retain their
       // editing/browser commands (including the terminal search input).
       const target = e.target instanceof Element ? e.target : null
@@ -419,10 +427,12 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeTab, addTab, closeTab])
+  }, [activeTab, addTab, closeTab, keyScope])
 
   return (
-    <div className="flex flex-col h-full bg-redlog-bg">
+    // data-terminal-scope: inside it ⌘F is this buffer's search, and the app's
+    // shortcut table leaves the key alone (useAppShortcuts, app:findInPage).
+    <div data-terminal-scope className="flex flex-col h-full bg-redlog-bg">
       {/* Tab bar */}
       <div data-testid="terminal-tabs" className="flex items-center h-9 bg-redlog-bg border-b border-redlog-border px-pad shrink-0 gap-1">
         {/* Many tabs scroll here, sideways, rather than pushing the new-tab
@@ -515,7 +525,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
             )}
             {shellMenuOpen && shells.length > 1 && (
               <>
-                <div className="fixed inset-0 z-40" onClick={() => setShellMenuOpen(false)} />
+                <ShellMenuDismiss onDismiss={() => setShellMenuOpen(false)} />
                 <div
                   role="menu"
                   aria-label={t('terminal.pickShell')}
@@ -534,7 +544,12 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                       className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-redlog-text hover:bg-redlog-elevated-hover focus-visible:outline-none focus-visible:bg-redlog-elevated-hover"
                     >
                       <span className="w-3 shrink-0 text-redlog-accent">{preferredShell === sh.id ? '•' : ''}</span>
-                      <span className="flex-1 truncate" title={sh.label}>{sh.label}</span>
+                      <span className="flex-1 truncate" title={sh.command ?? sh.label}>{sh.label}</span>
+                      {/* Two shells with one name (zsh from /bin and from
+                          Homebrew) are told apart by where they live. */}
+                      {sh.command && shells.some((o) => o !== sh && o.label === sh.label) && (
+                        <span className="max-w-[10rem] shrink truncate font-mono text-xs text-redlog-text-faint" title={sh.command}>{sh.command}</span>
+                      )}
                       {/* The point of the picker: an unhookable shell is
                           labelled as such before it is chosen, not after. */}
                       {sh.flavour === 'none'
@@ -1011,4 +1026,27 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
       <div ref={containerRef} className="flex-1 min-h-0" onContextMenu={showContextMenu} />
     </div>
   )
+}
+
+/** Closes the shell menu on Escape or a press outside it. It used to be a
+ *  transparent full-window layer that ignored Escape and swallowed the first
+ *  click anywhere else (UI v2 friction list). */
+function ShellMenuDismiss({ onDismiss }: { onDismiss: () => void }): null {
+  const latest = useRef(onDismiss)
+  latest.current = onDismiss
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      latest.current()
+    }
+    const onDown = (e: MouseEvent): void => {
+      if (!(e.target instanceof Element) || !e.target.closest('[role="menu"], [aria-haspopup]')) latest.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    document.addEventListener('mousedown', onDown)
+    return () => { window.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onDown) }
+  }, [])
+  return null
 }

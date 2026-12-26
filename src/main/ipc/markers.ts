@@ -3,7 +3,6 @@ import type { ContentAnchor } from '../../core/content-contract'
 import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
-import type { IpcMain } from 'electron'
 import type { IpcContext } from './types'
 import { insertEvent, queryEventById, queryMarkerAmendments, type RedLogEvent } from '../../core/db/events'
 import { ingestEvent, storedTargetVia } from '../../core/ingest'
@@ -17,7 +16,9 @@ import { resolveContainedFile } from '../../core/contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, MARKER_TEXT_FIELDS, capMarkerText } from '../../core/marker-text'
 import { getProjectDir as getOpenProjectDir, dbReadOnly } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
+import { isMarkerCategory, type MarkerCategory } from '../../core/marker-category'
 import type { ScreenshotAgent } from '../services/screenshot-agent'
+import type { GatedIpc } from './gate'
 
 /** Stored title of a HUD mark made without one. A literal on purpose: see `hudMarkerFields`. */
 const HUD_MARK_TITLE = 'HUD mark'
@@ -104,14 +105,20 @@ function markerTarget(cited: RedLogEvent | null, selected: string | null): { tar
 }
 
 export function registerMarkersIpc(
-  ipcMain: IpcMain,
+  ipc: GatedIpc,
   ctx: IpcContext,
   screenshotAgent: ScreenshotAgent
 ): void {
-  ipcMain.handle('marker:create', (_e, data: Record<string, unknown>) => {
+  ipc.handle('marker:create', (_e, data: Record<string, unknown>) => {
     const proj = ctx.getActiveProject()
     if (!proj) return null
     const config = loadConfig(getProjectDir(proj))
+    // An archived project writes nothing (Spec 073, 081 FR-011), said by name
+    // as marker:amend says it, before any read of the request.
+    if (dbReadOnly()) throw new Error('project-archived')
+    // Spec 081 FR-002: the one field this adds, checked rather than dropped.
+    if (data.category !== undefined && !isMarkerCategory(data.category)) throw new Error('invalid-category')
+    const category = data.category as MarkerCategory | undefined
     const anchor=data.contentAnchor as ContentAnchor | undefined
     if(anchor){
       if(anchor.ref?.projectId!==config.engagement.id)throw new Error('Evidence fragment project changed')
@@ -131,6 +138,7 @@ export function registerMarkersIpc(
       ...(anchor ? { contentAnchor: {v:anchor.v,coordinate:anchor.coordinate,ref:{projectId:anchor.ref.projectId,eventId:anchor.ref.eventId,field:anchor.ref.field,version:anchor.ref.version},start:anchor.start,end:anchor.end,sha256:anchor.sha256} } : {}),
       title: capMarkerText(data.title, MARKER_TITLE_MAX),
       notes: capMarkerText(data.notes, MARKER_NOTES_MAX),
+      ...(category ? { category } : {}),
       ...(typeof at === 'number' && Number.isFinite(at) && at > 0 ? { atTimestamp: at } : {}),
       ...(typeof data.url === 'string' && data.url.trim()
         ? { url: data.url.trim().slice(0, 2048) }
@@ -145,7 +153,7 @@ export function registerMarkersIpc(
     return event
   })
 
-  ipcMain.handle('marker:amend', (_e, markerId: string, changes: Record<string, unknown>) => {
+  ipc.handle('marker:amend', (_e, markerId: string, changes: Record<string, unknown>) => {
     const proj = ctx.getActiveProject()
     if (!proj) return { ok: false, error: 'no-active-project' }
     const config = loadConfig(getProjectDir(proj))
@@ -157,10 +165,10 @@ export function registerMarkersIpc(
     return result
   })
 
-  ipcMain.handle('marker:amendments', (_e, ids: string[]) =>
+  ipc.handle('marker:amendments', (_e, ids: string[]) =>
     ctx.getActiveProject() && Array.isArray(ids) ? queryMarkerAmendments(ids.map(String)) : [])
 
-  ipcMain.handle('screenshot:capture', (_e, causeEventId?: string, opts?: { heldFrame?: unknown; hideOwnWindows?: unknown }) => {
+  ipc.handle('screenshot:capture', (_e, causeEventId?: string, opts?: { heldFrame?: unknown; hideOwnWindows?: unknown }) => {
     const proj = ctx.getActiveProject()
     return screenshotAgent.captureNow('manual', typeof causeEventId === 'string' ? causeEventId : undefined, {
       heldFrame: typeof opts?.heldFrame === 'string' ? opts.heldFrame : undefined,
@@ -170,13 +178,13 @@ export function registerMarkersIpc(
   })
 
   // A2: ⌘V / Ctrl+V on the Screenshots or Evidence page.
-  ipcMain.handle('screenshot:paste', () => {
+  ipc.handle('screenshot:paste', () => {
     const proj = ctx.getActiveProject()
     if (!proj) return { ok: false, reason: 'failed' }
     return screenshotAgent.importClipboardImage(operatorSelectedTarget(ctx.getSelectedTarget()).targetId)
   })
 
-  ipcMain.handle('screenshot:deleteFile', (_e, eventId: string, filePath: string) => {
+  ipc.handle('screenshot:deleteFile', (_e, eventId: string, filePath: string) => {
     try {
       return deleteScreenshotFile(eventId, filePath, {
         engagementId: ctx.getCurrentEngagementId(),

@@ -30,6 +30,47 @@ in the E2E process. HUD acceptance opts in with
 launches retain their normal display. The app's HUD default stays on and the
 project config is not changed by this fixture.
 
+Under `REDLOG_E2E=1` RedLog puts no window on the screen, takes no focus and
+has no macOS Dock icon (#275): a local run does not interrupt whoever is
+typing on that machine. The page still renders and can be driven and
+measured. `REDLOG_E2E_SHOW=1` (or `launchWithTempHome(path, { show: '1' })`)
+shows and focuses the windows as for an operator, for a spec that needs real
+OS focus; `REDLOG_E2E_SHOW=inactive` shows them without focus. `showHud: true`
+implies `REDLOG_E2E_SHOW=1`. Specs that set it: `hud-overlay` (through
+`showHud`), `terminal-session-rotation`, `packaged-smoke`.
+
+This applies on macOS and Windows. On Linux, where e2e runs only on CI under
+xvfb, windows behave as for an operator: a never-shown window stalled
+Playwright's stability checks, a timeline drag and a `Ctrl+,` shortcut in CI
+run 51894019574. A spec that passes on CI can therefore still fail on a Mac
+in quiet mode; give such a spec `show: '1'` rather than loosening it.
+
+Specs shown for that reason (drag, real OS focus for a keyboard shortcut, or
+Playwright's stability check): `app-shell`, `capture-settings-interaction`
+(the settings journey), `timeline-track`, `ui-closeout`. Each launch says why beside its `show: '1'`.
+`timeline-density`'s drag test stays on the shared app below. It passed with
+a hidden window on Linux (CI run 51894019574, before Linux was exempted);
+under quiet mode on macOS or Windows it is unverified, since no e2e has run
+there.
+
+## One app per worker
+
+A spec that only needs a project of its own imports `test`, `expect` and
+`resetProject` from `./fixtures` instead of `@playwright/test`. Its tests get
+`sharedApp`, one RedLog per Playwright worker, and start with
+`resetProject(sharedApp, name, { locale })`: the open project closed, the
+window's zoom and size and localStorage put back, a new project opened.
+`e2e/fixtures.ts` lists what that does not reset. A spec that depends on any
+of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
+IPC fault injection, patched main-process objects, global settings under
+`~/.redlog`, the managed HTTP proxy.
+
+Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`, `activity-around`, `mask-words`, `reader-scope-then`, `scope-version-signed`, `source-session-picker`, `export-delivery-counts`, `session-markdown-export`, `tcp-lifecycle`.
+`caption-controls` keeps its own launch: on the shared app its title bar
+kept a button under the OS window buttons that a fresh window lays out clear
+of (CI run of #380 at 0beef8bd). That is a product bug, filed as #387; the
+spec goes back on the shared app once it is fixed.
+
 ## What it covers
 
 A spec is a journey, and journeys that only need a seeded project share one
@@ -117,7 +158,22 @@ CDP clicks and jsdom cannot establish native hit testing or visual quality.
 `.github/workflows/ci.yml` has an `e2e` job on `ubuntu-latest`, sharded three
 ways by spec file (`e2e (1/3)` … `e2e (3/3)`). Each shard runs
 `xvfb-run --auto-servernum npm run e2e -- --shard=<n>/3` against a fresh build
-and uploads `e2e/screenshots/` and the report as `e2e-artifacts-<n>` on failure.
+and uploads `e2e/screenshots/` and `test-results/` as `e2e-artifacts-<n>` on failure.
+
+`test-results/` then holds `e2e-junit.xml` and, under `e2e-traces/<spec>/`, a
+Playwright trace (DOM snapshots and screenshots) of every Electron launch in a
+failing spec file, plus a PNG of each window it had open at close
+(`traceElectronApp` in `helpers.ts`, kept or deleted by `trace-reporter.ts`).
+Open one with `npx playwright show-trace <zip>`. Playwright's own `use.trace`
+does not reach `_electron.launch()`, so the helper starts the trace; a launch
+that is never closed leaves none. `REDLOG_E2E_TRACE=0` turns it off, and a
+run whose `--reporter` replaces the configured ones (the install smokes) records
+no trace, because nothing would delete the passing files' traces. There are
+one retry in CI and none locally (`retries: process.env.CI ? 1 : 0`). A test
+that passes only on the retry is green but is listed by `flaky-reporter.ts`:
+a warning annotation, a table in the job summary, and
+`test-results/e2e-flaky.json`, uploaded on every run as `e2e-flaky-<n>`. A
+test that fails its first attempt in two runs is a regression, not a flake.
 
 It does not wait for the `unit` job. It used to (`needs: unit`), and a red unit
 leg then skipped it — a spec could be red on `main` with nobody seeing it. Now

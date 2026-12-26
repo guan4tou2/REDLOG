@@ -209,11 +209,14 @@ describe('every writer the API reaches is reached under the legacy-api entrance 
     getCaptureHealth: 'reads', getCaptureError: 'reads', noteDbError: 'records an error in memory', LEGACY_API: 'the entrance itself',
     isExternalEventAllowed: 'a predicate', resolveIncomingCauses: 'settles runtime pairs', noteStartEvent: 'notes an id in memory',
     committedEventOf: 'reads the row an error carries',
+    terminalReadCaughtUp: 'waits for a pane to read its pty, writes nothing',
     // RedLog's own record of a refusal, written in-process as the spool's gap
     // rows are (test/ingest-depth-doors.test.ts checks its door).
     noteNestingRefusal: 'writes RedLog\'s own gap row, in-process',
     flushNestingRefusals: 'writes RedLog\'s own gap row, in-process, before the project closes',
     CEILING_TEXT: 'a constant',
+    // Replay's overlap check reads the cast bracket's tolerances (#328).
+    START_SKEW_MS: 'a constant', END_SETTLE_MS: 'a constant',
     requireScopeVersion: 'a check: throws when the scope is not on the chain, writes nothing'
   }
   const INJECTED = ['lootDetectorRef.scan', 'screenshotAgentRef.captureNow', 'bundleExporterRef']

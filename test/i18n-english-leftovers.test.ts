@@ -36,7 +36,13 @@ const SAME_IN_BOTH = new Set([
   'upstreamChain.burpDestination', 'upstreamChain.burpProxyHost', 'upstreamChain.burpProxyPort',
   'upstreamChain.caidoHost', 'upstreamChain.caidoPort',
   // #15: an AI session tab is its source, time and id, all filled in.
-  'workspace.sessionTab'
+  'workspace.sessionTab',
+  // UI v2 Inspector position: two numbers and a slash, a format rather than a word.
+  'shell.inspectorPosition',
+  // C2.1: a tool name.
+  'environmentScan.item.tmux',
+  // Path B: two extension names, and the field as Firefox's zh-TW settings print it.
+  'settings.ownBrowser.client.foxyproxy', 'settings.ownBrowser.client.switchyomega', 'settings.ownBrowser.field.httpProxy'
 ])
 
 /** English JSX text and string-literal labels in renderer components, counted

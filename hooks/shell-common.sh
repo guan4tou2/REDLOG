@@ -195,32 +195,6 @@ _redlog_terminal_wanted() {
   _redlog_wanted=${_redlog_wanted%"${_redlog_wanted##*[![:space:]]}"}
 }
 
-# --- Resolve reachable host ---
-# Both probes are bounded by --max-time, not only by --connect-timeout. A
-# connect timeout expires when nothing *accepts*; a process that accepts the
-# socket and then never answers — RedLog mid-crash, a port inherited by
-# something else, an SSH forward whose far end is gone — satisfies the connect
-# and then waits forever. This runs from preexec on the operator's prompt, so
-# "forever" means the engagement's shell is wedged by its own logger. Bounded,
-# the worst case is 127.0.0.1 and the gateway in turn, once per shell:
-# _REDLOG_HOST is exported after the first resolve.
-_redlog_resolve_host() {
-  local port="$1"
-  if curl --noproxy '*' -sf --connect-timeout 1 --max-time 2 "http://127.0.0.1:${port}/api/health" >/dev/null 2>&1; then
-    echo "127.0.0.1"
-    return
-  fi
-  if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
-    local gw
-    gw=$(ip route show default 2>/dev/null | awk '{print $3; exit}')
-    if [[ -n "$gw" ]] && curl --noproxy '*' -sf --connect-timeout 1 --max-time 2 "http://${gw}:${port}/api/health" >/dev/null 2>&1; then
-      echo "$gw"
-      return
-    fi
-  fi
-  echo "127.0.0.1"
-}
-
 # The correlation key for one command. `command_start`, every `command_output`
 # chunk and `command_end` carry it, and it is the ONLY thing that says which
 # command a chunk belongs to — never a marker in the bytes, which the command's
@@ -242,8 +216,18 @@ _redlog_new_command_id() {
 # minted it. A locale that writes the fraction with a comma is not that shape
 # and goes to `date`, as every shell did before.
 _redlog_mint_command_id() {
+  local stamp
+  if [[ -z "${EPOCHREALTIME:-}" && -n "${_REDLOG_OUTBOX_EPOCH0:-}" ]] && _redlog_outbox_ready; then
+    # bash 3.2 with the outbox (#25): no `date` on the hot path. The id is a
+    # name, never read back as a time, so the clock the shell has (seconds)
+    # and a counter for the nine digits keep its shape and its order.
+    _REDLOG_ID_SEQ=$(( ${_REDLOG_ID_SEQ:-0} + 1 ))
+    stamp="$(( _REDLOG_OUTBOX_EPOCH0 + SECONDS ))00000000$_REDLOG_ID_SEQ"
+    _redlog_id="${stamp:0:10}${stamp:${#stamp}-9}-$$-${RANDOM:-0}"
+    return 0
+  fi
   _redlog_ns_stamp
-  local stamp=$_redlog_ns
+  stamp=$_redlog_ns
   case "$stamp" in
     ''|*N*) stamp="$(date +%s)${RANDOM:-0}" ;;
   esac
@@ -869,6 +853,366 @@ _redlog_with_cause() {
   fi
 }
 
+# --- The outbox: the hot path and the cold path (#25, ARCHITECTURE §4) ---
+#
+# On the operator's prompt the hook only writes. Each event goes to this
+# shell's outbox, `<redlog dir>/outbox/<pid>.<random>.<gen>.log`, as one frame
+# appended with the shell's own `printf`: no process, no network, no python.
+# One sender per shell, `redlog-relay.py sender`, started once as the hook
+# loads, reads the outbox and does what used to be done on the prompt: builds
+# the JSON, POSTs it, keeps it in `pending/` when RedLog cannot take it, drops
+# it with no project open, builds a relayed command's `command_end` from the
+# relay's part file and removes the relay's directory. The frame format is
+# documented beside the sender.
+#
+# What the prompt says about a send — a dropped event, a target the scope
+# excludes — is what the sender wrote to `<base>.status`, read here with
+# `read` at the next prompt. The scope notice waits up to 5 ms for the
+# command's start to be answered; a command faster than RedLog's answer gets
+# its notice at the prompt after.
+#
+# Without a sender (no python3, a relay too old to have one, Git Bash, or
+# REDLOG_SENDER=off) every event is sent on the prompt as before, by the code
+# below this block.
+# Kept when the file is sourced again in the same shell, so a second load
+# does not start a second sender; not exported, so a child shell starts its own.
+_REDLOG_OUTBOX=${_REDLOG_OUTBOX:-} _REDLOG_OUTBOX_FILE=${_REDLOG_OUTBOX_FILE:-} _REDLOG_OUTBOX_BASE=${_REDLOG_OUTBOX_BASE:-}
+_REDLOG_OUTBOX_GEN=${_REDLOG_OUTBOX_GEN:-0} _REDLOG_OUTBOX_BYTES=${_REDLOG_OUTBOX_BYTES:-0}
+_REDLOG_OUTBOX_SEQ=${_REDLOG_OUTBOX_SEQ:-0} _REDLOG_OUTBOX_ACKED=${_REDLOG_OUTBOX_ACKED:-0}
+_REDLOG_OUTBOX_OK_SEEN=${_REDLOG_OUTBOX_OK_SEEN:-0} _REDLOG_OUTBOX_DROP_SEEN=${_REDLOG_OUTBOX_DROP_SEEN:-0}
+_REDLOG_OUTBOX_SCOPE_SEEN=${_REDLOG_OUTBOX_SCOPE_SEEN:-0} _REDLOG_SENDER_PID=${_REDLOG_SENDER_PID:-}
+_REDLOG_OUTBOX_RESTARTS=${_REDLOG_OUTBOX_RESTARTS:-0} _REDLOG_OUTBOX_EPOCH0=${_REDLOG_OUTBOX_EPOCH0:-}
+_REDLOG_OUTBOX_START_SEQ=${_REDLOG_OUTBOX_START_SEQ:-0} _REDLOG_OUTBOX_BEHIND=""
+_REDLOG_RELAY_HANDED="" _redlog_us=0
+# What a relayed command's end hands the sender in place of a body: set by the
+# adapter for one `_redlog_send_command_end`, consumed by the send.
+_REDLOG_SEND_RELAY_DIR="" _REDLOG_SEND_FINISH=""
+# A frame's fields, in the sender's order (OUTBOX_FIELDS in redlog-relay.py).
+_REDLOG_OUTBOX_NFIELDS=17
+# Above this many frames the sender has not taken, an event is dropped and
+# the prompt says RedLog is not reachable: loss over disk fill, as the spool.
+_REDLOG_OUTBOX_CAP=5000
+# A segment is closed for a new one past this many bytes, so a long-lived
+# shell's outbox does not grow without end: the sender removes each segment it
+# has finished.
+_REDLOG_OUTBOX_SEGMENT=4194304
+
+# Starts this shell's sender and, once it has said it is up, points the hot
+# path at the outbox. Called once by each adapter as it loads; `$1` is the
+# sender's process id when only the wait for it is left to do (the adapters
+# start it before their own python3 so the two start-ups overlap).
+_redlog_outbox_spawn() {
+  case "${OSTYPE:-}" in cygwin*|msys*|win32*) return 1 ;; esac
+  [[ "${REDLOG_SENDER:-}" == off ]] && return 1
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}" base
+  [[ -d "$dir" ]] || return 1
+  [[ -z "${_REDLOG_OUTBOX_BASE:-}" ]] && _redlog_outbox_adopt && return 0
+  if [[ -z "${_REDLOG_OUTBOX_BASE:-}" ]]; then
+    [[ -d "$dir/outbox" ]] || mkdir -m 700 -p "$dir/outbox" 2>/dev/null || return 1
+    base="$dir/outbox/$$.${RANDOM}${RANDOM}"
+    ( umask 077; : >>"$base.0.log" ) 2>/dev/null || return 1
+    _REDLOG_OUTBOX_BASE=$base
+  fi
+  base=$_REDLOG_OUTBOX_BASE
+  _REDLOG_SENDER_PID=$(
+    python3 "$_REDLOG_RELAY" sender --spool "$base" --redlog-dir "$dir" --owner $$ \
+      </dev/null >/dev/null 2>&1 &
+    echo $!
+  )
+  [[ -n "$_REDLOG_SENDER_PID" ]]
+}
+
+# `exec zsh` and the like: the same process, a new shell, and the old shell's
+# events still in its outbox. A second outbox with its own sender would race
+# the first, and the new shell's `command_boundary` for the replaced line could
+# reach RedLog before that line's `command_start`. So a shell whose process
+# wrote an outbox before it carries on writing that one, behind what is there,
+# and keeps its sender. Told apart by the pid in the name: a child shell
+# inherits the same variables and is a different process.
+_redlog_outbox_adopt() {
+  local base=${_REDLOG_OUTBOX_XBASE:-} pid=${_REDLOG_OUTBOX_XPID:-} seq=${_REDLOG_OUTBOX_XSEQ:-0} gen=${_REDLOG_OUTBOX_XGEN:-0}
+  [[ -n "$base" && -n "$pid" ]] || return 1
+  local name=${base##*/}
+  [[ "${name%%.*}" == "$$" && -s "$base.status" ]] || return 1
+  [[ "$seq" == [0-9]* && "$seq" != *[!0-9]* && "$gen" == [0-9]* && "$gen" != *[!0-9]* ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  # A segment of its own: the sender reads the old one to its end first.
+  local next="$base.$(( gen + 1 )).log"
+  ( umask 077; : >>"$next" ) 2>/dev/null || return 1
+  _REDLOG_OUTBOX_BASE=$base _REDLOG_SENDER_PID=$pid
+  _REDLOG_OUTBOX_SEQ=$seq _REDLOG_OUTBOX_ACKED=0 _REDLOG_OUTBOX_GEN=$(( gen + 1 )) _REDLOG_OUTBOX_BYTES=0
+  # What the old shell already said, it does not say again.
+  local line="" s g o ok drop reason sseq target
+  { IFS= read -r line <"$base.status"; } 2>/dev/null
+  if [[ -n "$line" ]] && read -r s g o ok drop reason sseq target <<<"$line" \
+     && [[ "$ok$drop$sseq" != *[!0-9]* ]]; then
+    _REDLOG_OUTBOX_OK_SEEN=$ok _REDLOG_OUTBOX_DROP_SEEN=$drop _REDLOG_OUTBOX_SCOPE_SEEN=$sseq
+  fi
+  return 0
+}
+
+# Microseconds since the epoch, in `_redlog_us`, from EPOCHREALTIME (six
+# digits of fraction in bash 5, nine in zsh): only for measuring a wait.
+_redlog_us_now() {
+  local now=$EPOCHREALTIME frac
+  frac="${now#*.}000000"
+  _redlog_us="${now%%.*}${frac:0:6}"
+}
+
+# The sender is up once it has written its status file. Waited for, not
+# assumed: a relay older than the sender exits at once, and frames written
+# for it would never be read. At most two seconds, as the hook loads.
+_redlog_outbox_await() {
+  local base=${_REDLOG_OUTBOX_BASE:-} i=0
+  [[ -n "$base" && -n "$_REDLOG_SENDER_PID" ]] || return 1
+  while [[ ! -s "$base.status" ]]; do
+    kill -0 "$_REDLOG_SENDER_PID" 2>/dev/null || return 1
+    (( i++ >= 200 )) && return 1
+    if [[ -n "${ZSH_VERSION:-}" ]] && (( $+builtins[zselect] )); then zselect -t 1
+    else sleep 0.01 2>/dev/null || return 1
+    fi
+  done
+  _REDLOG_OUTBOX=$base
+  _REDLOG_OUTBOX_FILE="$base.$_REDLOG_OUTBOX_GEN.log"
+  # For a shell this process becomes with `exec` (`_redlog_outbox_adopt`).
+  # Exported, so assigning them later updates what it inherits for free.
+  export _REDLOG_OUTBOX_XBASE=$base _REDLOG_OUTBOX_XPID=$_REDLOG_SENDER_PID
+  export _REDLOG_OUTBOX_XSEQ=$_REDLOG_OUTBOX_SEQ _REDLOG_OUTBOX_XGEN=$_REDLOG_OUTBOX_GEN
+  if [[ -z "${EPOCHREALTIME:-}" && -z "$_REDLOG_OUTBOX_EPOCH0" ]]; then
+    # bash 3.2: the second this shell started, so SECONDS gives the second of
+    # each event without a `date` (see `outbox_payload`).
+    _REDLOG_OUTBOX_EPOCH0=$(( $(date +%s 2>/dev/null || echo 0) - SECONDS ))
+  fi
+  return 0
+}
+
+_redlog_outbox_start() {
+  if [[ -n "$_REDLOG_OUTBOX" ]] && kill -0 "$_REDLOG_SENDER_PID" 2>/dev/null; then return 0; fi
+  _redlog_outbox_spawn && _redlog_outbox_await
+}
+
+# Only the shell itself writes its outbox: a subshell (`( … )`, a pipeline
+# stage) has the same `$$` and the same variables, and a second writer would
+# interleave frames and reuse sequence numbers. It sends the old way.
+_redlog_outbox_ready() {
+  [[ -n "$_REDLOG_OUTBOX" ]] || return 1
+  if [[ -n "${ZSH_VERSION:-}" ]]; then (( ZSH_SUBSHELL == 0 )) || return 1
+  else (( BASH_SUBSHELL == 0 )) || return 1
+  fi
+  return 0
+}
+
+# One event into the outbox. `$1` subtype, `$2` command, `$3` extra (the
+# event's own fields, a JSON object), `$4` the shell's name. The relay
+# directory and `finish` arguments of a relayed end come from
+# `_REDLOG_SEND_RELAY_DIR` / `_REDLOG_SEND_FINISH`. Fails, writing nothing,
+# when the file cannot be appended to.
+_redlog_outbox_put() {
+  local LC_ALL=C
+  [[ -n "${ZSH_VERSION:-}" ]] && setopt localoptions nomultibyte
+  if (( _REDLOG_OUTBOX_SEQ - _REDLOG_OUTBOX_ACKED >= _REDLOG_OUTBOX_CAP )); then
+    _REDLOG_UNSAVED=unreachable
+    return 0
+  fi
+  local now="${EPOCHREALTIME:-}" ms="" secs="" ident="" builtin="" cause=""
+  if [[ "$now" == [0-9]*.[0-9][0-9][0-9]* && "$now" != *[!0-9.]* ]]; then
+    local frac="${now#*.}"
+    ms="${now%.*}${frac:0:3}"
+  else
+    secs=$(( ${_REDLOG_OUTBOX_EPOCH0:-0} + SECONDS ))
+  fi
+  # The identity as it is now: a switch after this event must not move it.
+  local _redlog_text
+  _redlog_read_text "${_REDLOG_DIR:-${HOME:-}/.redlog}/active-identity.json" && ident=$_redlog_text
+  [[ "${REDLOG_TERMINAL:-}" == "1" ]] && builtin=1
+  if [[ -n "$_REDLOG_SEND_RELAY_DIR" ]]; then
+    local _redlog_extra
+    _redlog_with_cause ""
+    cause=$_redlog_extra
+  fi
+  local seq=$(( _REDLOG_OUTBOX_SEQ + 1 ))
+  local tid="${REDLOG_TERMINAL_ID:-${_REDLOG_SESSION_ID:-}}"
+  local f1=$1 f2=$2 f3=$3 f4=$4 f5=$tid f6="${WSL_DISTRO_NAME:-}" f7="${_REDLOG_TMUX_PANE:-}" \
+    f8="${_REDLOG_TMUX_TARGET:-}" f9=$builtin f10=$ms f11=$secs f12=$ident f13=$$ \
+    f14=$_REDLOG_SEND_RELAY_DIR f15=$_REDLOG_SEND_FINISH f16=$cause f17=$seq
+  local frame="@RL1 $_REDLOG_OUTBOX_NFIELDS ${#f1} ${#f2} ${#f3} ${#f4} ${#f5} ${#f6} ${#f7} ${#f8} ${#f9} ${#f10} ${#f11} ${#f12} ${#f13} ${#f14} ${#f15} ${#f16} ${#f17}
+$f1$f2$f3$f4$f5$f6$f7$f8$f9$f10$f11$f12$f13$f14$f15$f16$f17
+"
+  { printf '%s' "$frame" >>"$_REDLOG_OUTBOX_FILE"; } 2>/dev/null || return 1
+  _REDLOG_OUTBOX_SEQ=$seq _REDLOG_OUTBOX_XSEQ=$seq
+  [[ "$1" == command_start ]] && _REDLOG_OUTBOX_START_SEQ=$seq
+  [[ -n "$_REDLOG_SEND_RELAY_DIR" ]] && _REDLOG_RELAY_HANDED=1
+  # Tests that compare this path with the prompt-time one event for event
+  # need the same order of effects: each event answered before the command
+  # goes on. Never set by RedLog.
+  if [[ "${REDLOG_OUTBOX_SYNC:-}" == 1 ]]; then
+    _redlog_outbox_wait "$seq" 1000
+    _redlog_outbox_poll
+  fi
+  _REDLOG_OUTBOX_BYTES=$(( _REDLOG_OUTBOX_BYTES + ${#frame} ))
+  if (( _REDLOG_OUTBOX_BYTES >= _REDLOG_OUTBOX_SEGMENT )); then
+    # The next segment exists before anything is written to it: the sender
+    # moves on when it sees it, after reading this one to its end.
+    local next="$_REDLOG_OUTBOX.$(( _REDLOG_OUTBOX_GEN + 1 )).log"
+    if { : >>"$next"; } 2>/dev/null; then
+      _REDLOG_OUTBOX_GEN=$(( _REDLOG_OUTBOX_GEN + 1 ))
+      _REDLOG_OUTBOX_XGEN=$_REDLOG_OUTBOX_GEN
+      _REDLOG_OUTBOX_FILE=$next
+      _REDLOG_OUTBOX_BYTES=0
+    fi
+  fi
+  return 0
+}
+
+# What the sender has done since the last prompt, into the variables the
+# notices read: `_REDLOG_UNSAVED` for a dropped event and
+# `_REDLOG_SCOPE_EXCLUDED` for a target the scope excludes. `$1`, when given,
+# is a frame the prompt would rather have the answer to: waited for up to
+# 5 ms where the shell has a clock, and not at all when the sender was already
+# behind at the last prompt.
+_redlog_outbox_poll() {
+  [[ -n "$_REDLOG_OUTBOX" ]] || return 0
+  local want=${1:-0} seq gen off ok drop reason sseq target start="" waited=""
+  while :; do
+    # Split as it is read: a here-string is a temporary file per prompt on
+    # bash before 5.1 (#25). An empty or missing file leaves seq empty.
+    seq=""
+    { read -r seq gen off ok drop reason sseq target <"$_REDLOG_OUTBOX.status"; } 2>/dev/null
+    [[ -n "$seq" ]] || { seq=0 ok=0 drop=0 reason=- sseq=0 target=-; }
+    [[ "$seq" == [0-9]* && "$seq" != *[!0-9]* ]] || seq=0
+    (( seq >= want )) && break
+    [[ -n "${EPOCHREALTIME:-}" && -z "${_REDLOG_OUTBOX_BEHIND:-}" ]] || break
+    _redlog_us_now
+    [[ -n "$start" ]] || start=$_redlog_us
+    (( _redlog_us - start >= 5000 )) && { waited=late; break; }
+  done
+  _REDLOG_OUTBOX_BEHIND=$waited
+  [[ "$ok$drop$sseq" == *[!0-9]* ]] && return 0
+  _REDLOG_OUTBOX_ACKED=$seq
+  if (( drop > _REDLOG_OUTBOX_DROP_SEEN && drop > ok )); then
+    # The latest the sender did was to drop one. A delivery between the last
+    # prompt and that drop means the reason is new again.
+    (( ok > _REDLOG_OUTBOX_OK_SEEN )) && _REDLOG_TOLD_REASON=""
+    case "$reason" in no-project|unreachable) _REDLOG_UNSAVED=$reason ;; esac
+  elif (( ok > _REDLOG_OUTBOX_OK_SEEN )); then
+    _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""
+  fi
+  _REDLOG_OUTBOX_OK_SEEN=$ok _REDLOG_OUTBOX_DROP_SEEN=$drop
+  if (( sseq > _REDLOG_OUTBOX_SCOPE_SEEN )); then
+    _REDLOG_OUTBOX_SCOPE_SEEN=$sseq
+    [[ -n "$target" && ${#target} -le 253 && "$target" != *[!A-Za-z0-9._:-]* ]] && _REDLOG_SCOPE_EXCLUDED=$target
+  fi
+  # A sender that has gone is started again on the same outbox; it resumes
+  # where its status says. Three times at most, then this shell sends the old
+  # way and the next shell's sweep drains what is left.
+  if ! kill -0 "$_REDLOG_SENDER_PID" 2>/dev/null; then
+    _redlog_outbox_note_restart
+    if (( _REDLOG_OUTBOX_RESTARTS++ < 3 )) && _redlog_outbox_spawn && _redlog_outbox_await; then :
+    else _REDLOG_OUTBOX=""
+    fi
+  fi
+  return 0
+}
+
+# One line in `outbox/sender-restarts.txt` for each sender found gone: the
+# restart waits for python3 to start, so it is a cause a slow prompt can be
+# traced back to (#25). Numbers only, never a command. The file is emptied
+# when it passes 64 KB.
+_redlog_outbox_note_restart() {
+  local f="${_REDLOG_OUTBOX%/*}/sender-restarts.txt"
+  [[ -L "$f" ]] && return 0
+  [[ -f "$f" && $(( $(wc -c <"$f" 2>/dev/null || echo 0) )) -gt 65536 ]] && { : >|"$f"; } 2>/dev/null
+  { printf '%s shell=%s restart=%s sender=%s seq=%s acked=%s\n' "${EPOCHSECONDS:-$(( ${_REDLOG_OUTBOX_EPOCH0:-0} + SECONDS ))}" "$$" \
+      "$(( _REDLOG_OUTBOX_RESTARTS + 1 ))" "${_REDLOG_SENDER_PID:-}" "${_REDLOG_OUTBOX_SEQ:-0}" "${_REDLOG_OUTBOX_ACKED:-0}" >>"$f"; } 2>/dev/null
+  return 0
+}
+
+# Until the sender has handled frame `$1`, for at most `$2` rounds of 10 ms.
+# Off the hot path only: the exit, and the tests' REDLOG_OUTBOX_SYNC.
+_redlog_outbox_wait() {
+  local i=0 line seq
+  while (( i++ < $2 )); do
+    line=""
+    { IFS= read -r line <"$_REDLOG_OUTBOX.status"; } 2>/dev/null
+    seq=${line%% *}
+    [[ "$seq" == [0-9]* && "$seq" != *[!0-9]* ]] && (( seq >= $1 )) && return 0
+    kill -0 "$_REDLOG_SENDER_PID" 2>/dev/null || return 1
+    if [[ -n "${ZSH_VERSION:-}" ]] && (( $+builtins[zselect] )); then zselect -t 1
+    else sleep 0.01 2>/dev/null || return 1
+    fi
+  done
+  return 1
+}
+
+# As the shell exits: give the sender up to two seconds to take what is left,
+# so a terminal closed right after a command does not leave it for the next
+# shell's sweep. The sender itself goes on after this shell has gone.
+_redlog_outbox_finish() {
+  [[ -n "$_REDLOG_OUTBOX" ]] || return 0
+  _redlog_outbox_ready || return 0
+  _redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 200
+  return 0
+}
+
+# Until the relay has written its part, `$1/stdout.json`: what `finish` waited
+# for on the prompt, without starting it. The relay writes the part once it has
+# copied the command's last bytes to the terminal, so the prompt is not drawn
+# ahead of them. A few hundred checks first, which is where it nearly always
+# is; then 10 ms at a time, up to the drain timeout of 5 s, and not at all for
+# a relay (`$2`, its pid) that has died or a directory that has gone.
+_redlog_relay_await_part() {
+  local part="$1/stdout.json" i=0
+  while (( i++ < 300 )); do
+    [[ -e "$part" || ! -d "$1" ]] && return 0
+  done
+  i=0
+  while (( i++ < 500 )); do
+    [[ -e "$part" || ! -d "$1" ]] && return 0
+    [[ -n "${2:-}" ]] && ! kill -0 "$2" 2>/dev/null && return 0
+    if [[ -n "${ZSH_VERSION:-}" ]] && (( $+builtins[zselect] )); then zselect -t 1
+    else sleep 0.01 2>/dev/null || return 0
+    fi
+  done
+  return 0
+}
+
+# A relayed command's `finish` arguments as one JSON object, in `_redlog_json`:
+# exit status, duration, command id, line, source and, where the adapter
+# knows it, the relay's pid (`$6`). The sender hands them to
+# `finish` with the relay's part file. `$PWD` and the line are the operator's,
+# so escaped; `captured_by` is the adapters' one value.
+_redlog_relay_finish_args() {
+  local cwd line id src
+  _redlog_json_escape "$PWD"; cwd=$_redlog_json
+  _redlog_json_escape "$4"; line=$_redlog_json
+  _redlog_json_escape "$3"; id=$_redlog_json
+  _redlog_json_escape "$5"; src=$_redlog_json
+  local pid=""
+  [[ "${6:-}" == [0-9]* && "${6:-}" != *[!0-9]* ]] && pid=",\"relay_pid\":$6"
+  _redlog_json="{\"exit_code\":$1,\"duration_sec\":${2:-0},\"cwd\":\"$cwd\",\"command_id\":\"$id\",\"command_line\":\"$line\",\"captured_by\":\"auto-relay\",\"source\":\"$src\"$pid}"
+}
+
+# Outboxes whose shell has gone and whose sender went with it (killed with the
+# terminal, a crash) are drained by a sender started for them here, from the
+# background sweep as a shell loads. The sender's lock keeps it to one.
+_redlog_sweep_outboxes() {
+  local dir="${_REDLOG_DIR:-${HOME:-}/.redlog}/outbox" f base name owner seen=" "
+  [[ -d "$dir" ]] || return 0
+  for f in "$dir"/*.log; do
+    [[ -f "$f" ]] || continue
+    base=${f%.log}; base=${base%.*}
+    name=${base##*/}
+    case "$name" in *[!0-9.]*|.*) continue ;; esac
+    [[ "$seen" == *" $base "* ]] && continue
+    seen+="$base "
+    owner=${name%%.*}
+    [[ "$owner" == "$$" ]] && continue
+    kill -0 "$owner" 2>/dev/null && continue
+    python3 "$_REDLOG_RELAY" sender --spool "$base" --redlog-dir "${dir%/outbox}" --owner "$owner" \
+      </dev/null >/dev/null 2>&1 &
+  done
+}
+
 _redlog_send_event() {
   _redlog_terminal_allowed || return 0
   [[ "${REDLOG_EXTERNAL_SESSION:-}" == "1" ]] && return 0
@@ -890,18 +1234,12 @@ _redlog_send_event() {
     _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
     _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
     _redlog_text=""
-    if [[ -z "${_REDLOG_HOST:-}" ]]; then
-      # Outside WSL the answer is 127.0.0.1 whatever the probe says, so the
-      # probe — a curl, and the subshell around it — is only paid where there
-      # is a gateway to choose between. Each is a process, and under Git Bash
-      # starting one costs hundreds of milliseconds on the operator's prompt.
-      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
-        _REDLOG_HOST=$(_redlog_resolve_host "$port")
-      else
-        _REDLOG_HOST=127.0.0.1
-      fi
-      export _REDLOG_HOST
-    fi
+    # RedLog's API binds 127.0.0.1 and refuses any other Host (#284), so that
+    # is where the token goes, whatever an inherited _REDLOG_HOST says. Under
+    # WSL that means mirrored networking or a forward to 127.0.0.1; the
+    # WSL2 gateway is never RedLog (#302).
+    _REDLOG_HOST=127.0.0.1
+    export _REDLOG_HOST
   fi
 
   # Where the spool lives when nothing resolved it. Under WSL the directory
@@ -918,6 +1256,18 @@ _redlog_send_event() {
   # A built-in pane can remain alive at the project picker. Its activity is
   # deliberately unrecorded there, including the transport spool.
   [[ "${REDLOG_TERMINAL:-}" == "1" && ! -s "$redlog_dir/active-identity.json" ]] && return 0
+
+  # Which shell this event is, resolved once and given to BOTH builders, so
+  # the fast path and the reference cannot record different shells for the
+  # same event (#325).
+  _redlog_adapter_shell
+  local shell_name="$_redlog_shell"
+
+  # The hot path: into the outbox, and back to the prompt. Everything below
+  # is the sender's now, and this shell's only when there is no sender.
+  if _redlog_outbox_ready && _redlog_outbox_put "$subtype" "$command" "$extra" "$shell_name"; then
+    return 0
+  fi
 
   # The body never travels as an argument. One argument is capped at 128 KiB
   # by the kernel (MAX_ARG_STRLEN) and a command_end carries up to 8 MiB per
@@ -938,12 +1288,6 @@ _redlog_send_event() {
   # and this falls through to the builder below, which has always been the
   # reference. REDLOG_PAYLOAD_BUILDER=python forces it, for the test that holds
   # the two to the same output.
-
-  # Which shell this event is, resolved once and given to BOTH builders, so
-  # the fast path and the reference cannot record different shells for the
-  # same event (#325).
-  _redlog_adapter_shell
-  local shell_name="$_redlog_shell"
 
   if [[ "${REDLOG_PAYLOAD_BUILDER:-}" != python ]] \
      && _redlog_build_payload_fast "$subtype" "$command" "$extra" "" "$shell_name"; then
@@ -1259,6 +1603,9 @@ redlog-run() {
 # Called once per prompt by both adapters, and the adoption notice goes with
 # it, last: a drop said here happened before the project opened.
 _redlog_warn_unsaved() {
+  # After a command, the answer to its start is worth a moment's wait: it is
+  # what says the target was out of scope.
+  if [[ "${1:-}" == 1 ]]; then _redlog_outbox_poll "$_REDLOG_OUTBOX_START_SEQ"; else _redlog_outbox_poll; fi
   _redlog_warn_dropped "$@"
   _redlog_warn_scope
   _redlog_announce_adoption
@@ -1325,6 +1672,22 @@ sys.stdout.write(name or eid)
   printf '%s\n' "[redlog] project \"$label\" is open in RedLog; this terminal is now being recorded into it" >&2
 }
 
+# What becomes of a spooled command's output, for the two lines that say a
+# command was spooled. The sender spools the text alone. A RedLog tab records
+# the whole pane, and ingest places a late command in that recording by the
+# command's own times (src/main/cast-time-index.ts, #94), so there the output
+# is kept after all. Such a tab closes with the app: "not reachable" inside one
+# is WSL's NAT networking, which RedLog's own NAT notice already describes this
+# way ("From a terminal outside RedLog they arrive without their output",
+# #101). `REDLOG_TERMINAL` reaches a WSL tab through WSLENV.
+_redlog_spooled_output() {
+  if [[ "${REDLOG_TERMINAL:-}" == "1" ]]; then
+    printf '%s' 'their output from this RedLog tab'
+  else
+    printf '%s' 'their output is not'
+  fi
+}
+
 _redlog_warn_dropped() {
   if [[ "${1:-}" == 1 ]]; then
     if _redlog_is_running; then
@@ -1338,7 +1701,7 @@ _redlog_warn_dropped() {
         if [[ ! -s "$(_redlog_identity_file)" ]]; then
           printf '%s\n' "[redlog] RedLog is not reachable — no project is open; commands and output are not being saved" >&2
         else
-          printf '%s\n' "[redlog] RedLog is not reachable — commands are running without live recording; their text is kept for replay, their output is not" >&2
+          printf '%s\n' "[redlog] RedLog is not reachable — commands are running without live recording; their text is kept for replay, $(_redlog_spooled_output)" >&2
         fi
       fi
       # Whatever was dropped meanwhile is the loss that line describes.
@@ -1402,10 +1765,7 @@ _redlog_status() {
     _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
     _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
     _redlog_text=""
-    host=${_REDLOG_HOST:-}
-    if [[ -z "$host" ]]; then
-      if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then host=$(_redlog_resolve_host "$port"); else host=127.0.0.1; fi
-    fi
+    host=127.0.0.1
     if body=$(_redlog_status_get "http://${host}:${port}/api/health"); then
       case "$body" in
         *'"projectOpen":false'*) app=no-project ;;
@@ -1430,9 +1790,10 @@ _redlog_status() {
     unreachable)
       # With a project known, each command is spooled, and RedLog takes the
       # spool in every 30 s while that project is open: "not reachable" alone
-      # read as nothing being kept (#101). The output is not spooled.
+      # read as nothing being kept (#101). The output is not spooled; in a
+      # RedLog tab the tab's own recording has it (`_redlog_spooled_output`).
       if [[ -s "$(_redlog_identity_file)" ]]; then
-        printf '%s' "RedLog not reachable; commands are kept and taken in within a minute while the project is open, their output is not${line#recording enabled}"
+        printf '%s' "RedLog not reachable; commands are kept and taken in within a minute while the project is open, $(_redlog_spooled_output)${line#recording enabled}"
       else
         printf '%s' "RedLog not reachable${line#recording enabled}"
       fi ;;
@@ -1454,10 +1815,7 @@ _redlog_api_endpoint() {
   _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
   _redlog_text=""
   [[ -n "$port" && -n "$token" ]] || return 1
-  host=${_REDLOG_HOST:-}
-  if [[ -z "$host" ]]; then
-    if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then host=$(_redlog_resolve_host "$port"); else host=127.0.0.1; fi
-  fi
+  host=127.0.0.1
   _redlog_api_base="http://${host}:${port}"
   _redlog_api_token=$token
 }

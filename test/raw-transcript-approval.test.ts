@@ -292,6 +292,14 @@ describe('the writer refuses what the approval does not cover', () => {
     const options = { ...U.options, exportPlan: { ...U.options.exportPlan!, id: other.id, fingerprint: other.fingerprint } }
     expect(() => exportBundle('default', { ...options, bundleVersion: 5, rawTranscripts: { approvalEventId: fresh.eventId } })).toThrow(/raw-transcripts-approval-malformed: hash/)
   })
+  it('an approval made under another masking policy (the built-in rules changed since): re-approval, said as such', () => {
+    const other = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
+    const fresh = writeRawTranscriptApproval({ projectDir: U.dir, plan: other, policy: { ...policyOf(U), policyVersion: '000000000000' }, approved: U.approval.approval.files.map((f) => ({ path: f.path, sha256: f.sha256 })), who: { engagementId: 'default', operatorId: 'plain-op' } })
+    const options = { ...U.options, snapshot: other.snapshot, includeEventIds: new Set(other.selectedEventIds),
+      exportPlan: { id: other.id, fingerprint: other.fingerprint, counts: other.counts, request: other.request },
+      delivery: { summary: other.delivery, chainHead: other.chainHead, scopeVersion: other.scopeVersion } }
+    expect(() => exportBundle('default', { ...options, bundleVersion: 5, rawTranscripts: { approvalEventId: fresh.eventId } })).toThrow(/^raw-transcripts-policy-changed$/)
+  })
   it('a transcript that gives other bytes than the approved ones', () => {
     const other = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
     const fresh = writeRawTranscriptApproval({ projectDir: U.dir, plan: other, policy: policyOf(U), approved: U.approval.approval.files.map((f) => ({ path: f.path, sha256: f.sha256 })), who: { engagementId: 'default', operatorId: 'plain-op' } })
@@ -489,9 +497,10 @@ const vectors: Vector[] = [
   // Re-review of #271: JSON.parse and Python's json both keep the last of two
   // equal keys, but the TS check read the text and the Python check the
   // parsed value. Both now refuse a key written twice.
-  { name: 'approval version written twice (unsigned, re-hashed)', expect: 'failed', problem: /approval row has a key written twice: approvalVersion/,
+  // Since every row is held to it (#315 B1), the row-level rule names it first.
+  { name: 'approval version written twice (unsigned, re-hashed)', expect: 'failed', problem: /malformed events\.jsonl at line \d+: a key is written twice: approvalVersion/,
     build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":2,"approvalVersion":1,')) },
-  { name: 'approval version written 1.0, then 1 (unsigned, re-hashed)', expect: 'failed', problem: /RAW TRANSCRIPT APPROVAL MALFORMED/,
+  { name: 'approval version written 1.0, then 1 (unsigned, re-hashed)', expect: 'failed', problem: /a key is written twice: approvalVersion|RAW TRANSCRIPT APPROVAL MALFORMED/,
     build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":1.0,"approvalVersion":1,')) },
   { name: 'manifest with a second rawAgentTranscripts block', expect: 'failed', problem: /manifest has a key written twice: rawAgentTranscripts/, build: () => {
     const d = copy(S.bundle)

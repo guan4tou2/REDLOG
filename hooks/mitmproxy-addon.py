@@ -40,10 +40,19 @@ What gets logged:
     - DNS response:   response_code, answers, duration_ms, _causes ← query event
 
 Environment variables:
-    REDLOG_MAX_BODY       Max body bytes to capture (default 10485760 = 10 MB;
+    REDLOG_MAX_BODY       Max body bytes to capture (default 5242880 = 5 MiB;
                           0 = unlimited). Bodies exceeding this are truncated
-                          on the addon side. The API server may further extract
-                          large bodies to sidecar files on disk.
+                          on the addon side and marked `truncated`, with their
+                          original `size`. RedLog's managed proxy sets it from
+                          Settings (httpCapture.maxBodyBytes). The API server
+                          may further extract large bodies to sidecar files.
+    REDLOG_SKIP_BINARY_MIN
+                          A request or response body of a binary type (image,
+                          audio, video, font, archive) at least this many bytes
+                          is not kept; the event records `skipped:
+                          "binary-type"` with its type, size and SHA-256
+                          instead (default 1048576 = 1 MiB; 0 = keep all).
+                          Set from Settings (httpCapture.skipBinaryMinBytes).
     REDLOG_PREVIEW_BODY   Max body bytes for the inline preview field kept in
                           the event JSON for timeline display (default 4096).
     REDLOG_MAX_HEADERS    Max number of headers to capture per request/response
@@ -91,7 +100,9 @@ REDLOG_TOKEN_FILE = Path.home() / ".redlog" / "api-token"
 SPOOL_DIR = Path.home() / ".redlog" / "pending"
 INFLIGHT_DIR = Path.home() / ".redlog" / "inflight"
 
-MAX_BODY = int(os.environ.get("REDLOG_MAX_BODY", "10485760"))
+# An empty value is the default, as an absent one is.
+MAX_BODY = int(os.environ.get("REDLOG_MAX_BODY") or "5242880")
+SKIP_BINARY_MIN = int(os.environ.get("REDLOG_SKIP_BINARY_MIN") or "1048576")
 PREVIEW_BODY = int(os.environ.get("REDLOG_PREVIEW_BODY", "4096"))
 MAX_HEADERS = int(os.environ.get("REDLOG_MAX_HEADERS", "200"))
 SKIP_STATIC = os.environ.get("REDLOG_SKIP_STATIC", "false").lower() in ("true", "1", "yes")
@@ -756,7 +767,26 @@ def _is_text_content(content_type: str) -> bool:
     return any(t in ct for t in TEXT_CONTENT_TYPES)
 
 
-def _capture_body(content: bytes | None, content_type: str, max_bytes: int) -> dict | None:
+# The binary types whose large bodies REDLOG_SKIP_BINARY_MIN skips: media,
+# fonts and archives. A text type (SVG included) is never skipped, and neither
+# is application/octet-stream, which APIs use for payloads worth reading.
+BINARY_SKIP_PREFIXES = ("image/", "audio/", "video/", "font/")
+BINARY_SKIP_TYPES = (
+    "application/zip", "application/gzip", "application/x-gzip", "application/x-tar",
+    "application/x-7z-compressed", "application/x-rar-compressed", "application/vnd.rar",
+    "application/x-bzip2", "application/x-xz", "application/zstd",
+    "application/font-woff", "application/x-font-ttf", "application/vnd.ms-fontobject",
+)
+
+
+def _skippable_binary(content_type: str) -> bool:
+    ct = content_type.split(";", 1)[0].strip().lower()
+    if _is_text_content(ct):
+        return False
+    return ct.startswith(BINARY_SKIP_PREFIXES) or ct in BINARY_SKIP_TYPES
+
+
+def _capture_body(content: bytes | None, content_type: str, max_bytes: int, skip_binary_min: int = 0) -> dict | None:
     """Capture a request or response body. Returns a dict with the body data,
     encoding info, and sha256, or None if no body.
 
@@ -768,12 +798,28 @@ def _capture_body(content: bytes | None, content_type: str, max_bytes: int) -> d
         "truncated": bool,     # whether data was cut short
         "content_type": str,   # as reported by the server/client
     }
+
+    A binary-type body of at least `skip_binary_min` bytes (when that is
+    above 0) is not kept. The dict says so instead, never dropping it
+    silently: `data` is empty, `skipped` is "binary-type", `size` the
+    original byte count and `sha256` the digest of the whole body.
     """
     if not content or len(content) == 0:
         return None
 
     raw_size = len(content)
     truncated = False
+
+    if skip_binary_min > 0 and raw_size >= skip_binary_min and _skippable_binary(content_type):
+        return {
+            "data": "",
+            "encoding": "base64",
+            "size": raw_size,
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "truncated": False,
+            "skipped": "binary-type",
+            "content_type": content_type,
+        }
 
     if max_bytes > 0 and raw_size > max_bytes:
         content = content[:max_bytes]
@@ -1447,7 +1493,7 @@ class RedLogAddon:
         request_body = None
         request_body_preview = ""
         try:
-            request_body = _capture_body(flow.request.content, content_type, MAX_BODY)
+            request_body = _capture_body(flow.request.content, content_type, MAX_BODY, SKIP_BINARY_MIN)
             if request_body and request_body["encoding"] == "text":
                 request_body_preview = _truncate(request_body["data"], PREVIEW_BODY)
         except Exception as exc:
@@ -1585,7 +1631,7 @@ class RedLogAddon:
         content_length = 0
         try:
             resp_content = flow.response.content if flow.response else None
-            response_body = _capture_body(resp_content, content_type, MAX_BODY)
+            response_body = _capture_body(resp_content, content_type, MAX_BODY, SKIP_BINARY_MIN)
             if response_body and response_body["encoding"] == "text":
                 response_body_preview = _truncate(response_body["data"], PREVIEW_BODY)
             if resp_content:

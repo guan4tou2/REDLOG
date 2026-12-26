@@ -48,7 +48,7 @@ const IDS: Record<RowPlace, { kind?: string; content?: string; target?: string; 
 /** The six cells of one activity row, for the grid that holds them. Module
  *  scope on purpose: the list row and the Reader draw the same cells, and a
  *  component declared inside another would remount on every render. */
-export function ActivityRowCells({ item, filtering, place, excluded }: { item: ActivitySummary; filtering: boolean; place: RowPlace; excluded?: boolean }): JSX.Element {
+export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo }: { item: ActivitySummary; filtering: boolean; place: RowPlace; excluded?: boolean; cleanupTodo?: boolean }): JSX.Element {
   const { t } = useI18n()
   const ids = IDS[place]
   const r = activityResultLabel(item, t)
@@ -61,6 +61,7 @@ export function ActivityRowCells({ item, filtering, place, excluded }: { item: A
     <span data-testid={ids.kind} role="img" aria-label={kind} title={kind} className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH[item.kind] ?? '·'}</span>
     <span data-testid={ids.content} className={listRow.content}>
       {excluded && <DeliveryExcludedIcon testId="activity-delivery-excluded" />}
+      {cleanupTodo && <span data-testid="cleanup-todo-label" className="shrink-0 text-redlog-text-dim">{t('marker.cleanupTag')}</span>}
       <span className={listRow.primary} title={title}>{title}</span>
       {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
     </span>

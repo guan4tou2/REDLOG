@@ -49,6 +49,8 @@ async function launch(home: string): Promise<{ app: ElectronApplication; page: P
       // Windows processes it starts (cmd.exe), so WSL resolves THIS profile.
       WSLENV: `${process.env.WSLENV ? process.env.WSLENV + ':' : ''}USERPROFILE/p`,
       REDLOG_E2E: '1',
+      // #275: it types into a focused terminal, which needs real OS focus.
+      REDLOG_E2E_SHOW: '1',
       NODE_ENV: 'test'
     }
   })
@@ -136,7 +138,7 @@ test.describe('packaged app', () => {
             return
           }
           await expectClearOfCaptionControls(page, 'packaged app, project open')
-          await page.locator('[aria-haspopup="dialog"]').first().click()
+          await page.getByTestId('titlebar-export').click()
           await expect(page.getByTestId('export-dialog')).toBeVisible()
           await expectClearOfCaptionControls(page, 'packaged app, export dialog open')
           await page.keyboard.press('Escape')

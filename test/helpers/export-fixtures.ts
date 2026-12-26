@@ -4,22 +4,37 @@ import { getDB } from '../../src/core/db/index'
 import { loadConfig, snapshotScope } from '../../src/core/config'
 import { effectiveScopeOf } from '../../src/core/scope-version'
 
+// One statement per SQL per database, not one per row. Preparing a fresh
+// statement for every row left ~200k of them behind a large seed, and their
+// release (native finalize, most likely) held the event loop for 7–22 s on the
+// first yield after the seed: the export perf test counted that as the first
+// export's stall. Keyed by the database, so a test that reopens gets new ones.
+const insertStatements = new WeakMap<object, Map<string, ReturnType<ReturnType<typeof getDB>['prepare']>>>()
+function cachedStatement(sql: string) {
+  const db = getDB()
+  let statements = insertStatements.get(db)
+  if (!statements) insertStatements.set(db, statements = new Map())
+  let statement = statements.get(sql)
+  if (!statement) statements.set(sql, statement = db.prepare(sql))
+  return statement
+}
+
 export function addExportEvent(
   table: 'events' | 'events_logged',
   id: string,
   timestamp: number,
-  options: { agentType?: string; subtype?: string; data?: Record<string, unknown>; targetId?: string | null } = {}
+  options: { agentType?: string; subtype?: string; data?: Record<string, unknown>; targetId?: string | null; createdAt?: number } = {}
 ): void {
   const agentType = options.agentType ?? 'shell'
   const subtype = options.subtype ?? 'command_end'
   const data = JSON.stringify({ subtype, ...(options.data ?? {}) })
-  getDB().prepare(`
+  cachedStatement(`
     INSERT INTO ${table} (id, timestamp, engagement_id, session_id, operator_id,
       agent_type, subtype, hostname, source_ip, target_id, data, created_at
       ${table === 'events' ? ', hash, prev_hash, signature' : ''})
     VALUES (?, ?, 'eng-1', 's', 'op', ?, ?, '', '', ?, ?, ?
       ${table === 'events' ? ", 'h', 'p', 's'" : ''})
-  `).run(id, timestamp, agentType, subtype, options.targetId === undefined ? 'example.test' : options.targetId, data, timestamp)
+  `).run(id, timestamp, agentType, subtype, options.targetId === undefined ? 'example.test' : options.targetId, data, options.createdAt ?? timestamp)
 }
 
 export function addExportAttachment(projectDir: string, relativePath: string, content = 'fixture'): string {

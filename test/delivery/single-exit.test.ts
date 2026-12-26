@@ -73,7 +73,7 @@
 //
 // Both directions fail: an unlisted route or subcommand, and a listed one that
 // is gone. A route labelled `deliver` whose block does not call `deliver()`
-// fails unless it is in `DELIVER_BELOW_THE_BLOCK`, the table of the three exits
+// fails unless it is in `DELIVER_BELOW_THE_BLOCK`, the table of the four exits
 // that reach `deliver()` one or more calls deeper (see "Where deliver() sits"
 // below). There is no list of exits that do not call it at all: T016 emptied it.
 //
@@ -99,7 +99,7 @@
 //   - A route's block is text, so a helper the block calls is not followed.
 //     `POST /api/export/bundle` references no read primitive directly; the read
 //     is one call deeper, inside `exportBundle`. The failure message says
-//     "(none)" there rather than pretending otherwise. The three exits whose
+//     "(none)" there rather than pretending otherwise. The four exits whose
 //     `deliver()` is below the block are followed by hand, in
 //     `DELIVER_BELOW_THE_BLOCK`.
 //   - The CLI is followed through `request(` and `requestRaw(`, which take the
@@ -249,6 +249,9 @@ const READ_MODULES = [
   'src/core/db/event-aggregates.ts',
   'src/core/db/dataset-snapshot.ts',
   'src/core/db/stored-links.ts',
+  // The evidence basket's side table. It reads the event tables only to keep
+  // a pin to a stored row; what it hands out is ids (C3.3b).
+  'src/core/db/event-pins.ts',
 ]
 
 /** A barrel of `export * from`. Resolved, never treated as a module of its own. */
@@ -284,7 +287,9 @@ const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/operators.ts': 'the operator table, not the event log',
   'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
   'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row',
-  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row'
+  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row',
+  'src/core/db/sqlite-uri-env.ts': 'turns on SQLite URI filenames before better-sqlite3 loads (Spec 073 FR-032); opens nothing',
+  'src/core/db/sqlite-uri.ts': 'the immutable `file:` URI of an archived project\'s read-only open (Spec 073 FR-032); reads no row'
 }
 
 /** Every read primitive, by the module that defines it. */
@@ -454,7 +459,7 @@ const READERS: Record<string, ReaderEntry> = {
   },
   'src/core/har-export-stream.ts': {
     role: 'exit',
-    why: 'streams the approved HAR to a file; called by export-task and by GET /api/export/har'
+    why: 'streams the approved HAR to a file; called by export-task; for GET /api/export/har also reads the scanner rows (queryEvents) and judges them with deliver() (writeApiHar), in the export worker or in the API server'
   },
   'src/core/har-export.ts': {
     role: 'exit',
@@ -902,7 +907,7 @@ const ROUTES: Record<string, Label> = {
   'POST /api/http-verify': 'no-event-content:a report about the proxy path, validated and handed to the sink, never ingested',
   'GET /api/status': 'no-event-content:an event count, scope-violation count and capture verdicts, no rows',
   'GET /api/capture': 'no-event-content:capture health verdicts per source, no rows',
-  'GET /api/config': 'no-event-content:the loaded config, not the record',
+  'GET /api/config': 'no-event-content:the loaded config less the exclusion rules and the redaction lists, not the record',
   // The declared scope and a count of out-of-scope observations; no observed
   // host and no command text (owner ruling 2026-12-04, Spec 077 Q15).
   'GET /api/scope': 'no-event-content:the declared targets and a count of out-of-scope observations, no observed host and no command text',
@@ -1247,8 +1252,8 @@ interface Channel {
 /** #179: `handle(ipcMain, '<channel>', …)` (src/main/ipc/handle.ts) is a
  *  registration too. The wrapper's own `ipcMain.handle(channel, …)` is the one
  *  call with a computed name, and it registers nothing by itself. */
-const REGISTRATION = /\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,/g
-const REGISTERED_NAME = /(?:\bipcMain\.handle\(|(?<![.\w])handle\(\s*ipcMain\s*,)\s*'([^']+)'/
+const REGISTRATION = /\bipc(?:Main)?\.handle\(|(?<![.\w])handle\(\s*ipc(?:Main)?\s*,/g
+const REGISTERED_NAME = /(?:\bipc(?:Main)?\.handle\(|(?<![.\w])handle\(\s*ipc(?:Main)?\s*,)\s*'([^']+)'/
 const WRAPPER = 'src/main/ipc/handle.ts'
 
 function extractChannels(): { channels: Channel[]; calls: number } {
@@ -1371,6 +1376,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   //    IPC_READS_WITHOUT_CONTENT saying why its response still holds none. ──
   'agents:causeBridge': 'no-event-content:whether Claude Code\'s settings hold the #15 cause bridge hooks, and the settings path, no rows',
   'agents:sessions': 'no-event-content:live capture sessions read from the running tailers — agent kind, session id, working directory and whether each is recording, no rows',
+  'environment:scan': 'no-event-content:C2.1 read-only scan: which shells have a hook, whether tmux is on PATH, whether 127.0.0.1:8080 listens and its holder, and whether the AI tools\' directories exist, no rows',
   'agents:setCauseBridge': 'no-event-content:adds or removes the #15 cause bridge hooks in Claude Code\'s settings and returns the same state, no rows',
   'agents:sources': 'no-event-content:the configured AI source roots and their state, no rows',
   'app:autoCheckForUpdates': 'no-event-content:the unasked app-update check; the response is empty',
@@ -1383,6 +1389,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'app:updateStatus': 'no-event-content:the app update\'s state, no rows',
   'artifacts:reveal': 'no-event-content:opens the file manager on an evidence file; the response is a boolean',
   'browser:detect': 'no-event-content:the detected browser\'s name, or null',
+  'browser:list': 'no-event-content:the browsers installed here, with their paths and whether RedLog can run them',
   'browser:launch': 'no-event-content:launches the capture browser; the response is its state',
   'browser:status': 'no-event-content:a boolean: whether the capture browser is running',
   'browser:stop': 'no-event-content:stops the capture browser; the response is whether it stopped',
@@ -1419,8 +1426,11 @@ const CHANNELS: Record<string, IpcLabel> = {
   'debug:set': 'no-event-content:turns debug logging on or off; the response is its state',
   'debug:status': 'no-event-content:whether debug logging is on and where its file is',
   'events:annotatedIds': 'no-event-content:the ids of rows that carry a note, no rows',
+  'events:pins': 'no-event-content:the ids of pinned rows and whether the project is read-only, no rows',
+  'events:setPinned': 'no-event-content:writes the local pin side table, off the chain; returns the pinned ids, no rows',
   'events:attributionStats': 'no-event-content:attempted and resolved counts, no rows',
   'events:bodyIndexStatus': 'no-event-content:indexed and pending body counts, no rows',
+  'events:cleanupTodoIds': 'no-event-content:which of the named rows are cleanup to-dos (UI v2 §13.7), an id list, no rows',
   'events:commandEvidence': 'no-event-content:two booleans: whether builtin and external shell evidence exist',
   'events:count': 'no-event-content:a count only (countEvents), no rows',
   'events:distinctAgentTypes': 'no-event-content:the distinct agent_type values — the names of source kinds such as shell and http, a vocabulary and not text from a row',
@@ -1438,8 +1448,13 @@ const CHANNELS: Record<string, IpcLabel> = {
   'hooks:setTerminalApp': 'no-event-content:writes the terminal-app preference file; the response is the value written',
   'hooks:terminalPolicy': 'no-event-content:the terminal mode, app and class policy, no rows',
   'hooks:uninstall': 'no-event-content:removes a shell hook and logs a system:config_changed row; the response is the uninstall result',
-  'local:footprint': 'no-event-content:lists the files that carry a RedLog hook line and the mitmproxy CA fingerprint, no rows',
+  'local:footprint': 'no-event-content:lists the files that carry a RedLog hook line and the mitmproxy CA fingerprint, and the system CA installs RedLog recorded, no rows',
+  'local:caInstall': 'no-event-content:installs the capture CA in the system store behind the administrator prompt; the response is the ledger entry or why not',
+  'local:caRemove': 'no-event-content:removes the system CA install RedLog recorded; the response is the entry or why not',
+  'local:caExport': 'no-event-content:saves the capture CA as a .pem; the response is the path or why not',
   'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
+  'localApi:setPort': 'no-event-content:moves the local API to another port on 127.0.0.1; the response is where it listens',
+  'localApi:status': 'no-event-content:the local API\'s address, its port and the port it asks for at start',
   'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
@@ -1451,6 +1466,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'loot:countIsPartial': 'no-event-content:a boolean: whether the loot count was truncated',
   'loot:getCount': 'no-event-content:a count of loot matches (getLootCount), no rows',
   'loot:rules': 'no-event-content:the loot rule definitions — id, type, confidence, plugin id and description, no rows',
+  'operator:signingKey': 'no-event-content:the open project\'s operator id and the SHA-256 of this machine\'s public key for it, read from the key file; never creates a key',
   'operators:list': 'no-event-content:the operator table, not event rows',
   'overlay:beginMarker': 'no-event-content:starts a HUD marker; the response is its draft binding',
   'overlay:getPrefs': 'no-event-content:the overlay\'s display preferences, no rows',
@@ -1487,6 +1503,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'project:inheritableScope': 'no-event-content:the last-opened project\'s exclusions and personal domains, read from its config.yaml, no rows',
   'recording:get': 'no-event-content:a boolean: whether recording is paused',
   'recording:toggle': 'no-event-content:a boolean: whether recording is paused',
+  'redaction:stopped': 'no-event-content:the operator\'s own redaction patterns that capture stopped, from config, no rows',
+  'redaction:testWords': 'no-event-content:runs the mask words the caller supplies over text the caller supplies; the response is that text masked',
   'runtime:cancelInstall': 'no-event-content:cancels an install; the response is a boolean',
   'runtime:install': 'no-event-content:installs a dependency; the response is its progress',
   'runtime:preflight': 'no-event-content:which dependencies are installed and their versions, no rows',
@@ -1520,8 +1538,8 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  stale when its block names no primitive, when the channel is `operator` or
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
-  'events:excludeActivityMatches': 'queryActivityMatchingIds reads only event IDs for a local delivery mark and the handler replies with a boolean or PROJECT_CHANGED',
   // A count, a boolean, an id list or a span taken from the stores.
+  'events:cleanupTodoIds': 'reads the event tables (cleanupTodoIds); the response is the ids, among those named, of cleanup to-dos, no rows',
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
   'events:count': 'reads the event tables (countEvents); the response is a number',
   'events:distinctAgentTypes': 'reads the event tables (distinctAgentTypes); the response is the distinct agent_type values, the names of source kinds and not text from a row',
@@ -1531,6 +1549,8 @@ const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
   'events:streamCompletion': 'reads the stream segments (queryStreamSegments); the response is saved, observed and missing counts for a flow, no rows',
   'loot:countIsPartial': 'reads the loot count (lootCountIsPartial); the response is a boolean, whether the count was truncated',
   'loot:getCount': 'reads the loot table (getLootCount); the response is a count of matches, no rows',
+  'events:pins': 'reads the pin side table, joined to the event tables to drop pins of rows no longer stored (getPinnedIds); the response is the pinned ids and a boolean, no rows',
+  'events:setPinned': 'checks the event tables that a pinned id is a stored row (setPinned) and writes the local pin side table; the response is the pinned ids, no rows',
 
   // The row it just created, read back to stamp the target on it.
   'marker:create': 'reads the cited row (queryEventById) to take its target; the response is the marker row it created'
@@ -1569,8 +1589,8 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
     }
     // The wrapper is left out of the scan, so it may hold its one generic
     // registration and nothing else: a channel written there would be unlisted.
-    expect([...stripComments(read(WRAPPER)).matchAll(/\bipcMain\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
-    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipcMain\.handle\(\s*'/)
+    expect([...stripComments(read(WRAPPER)).matchAll(/\bipc(?:Main)?\.handle\(/g)].length, `${WRAPPER} registers a channel of its own`).toBe(1)
+    expect(stripComments(read(WRAPPER)), `${WRAPPER} registers a literal channel`).not.toMatch(/\bipc(?:Main)?\.handle\(\s*'/)
     // Every registration is in a file under src/, which is what the scan covers.
     for (const ch of channels) expect(ch.file.startsWith('src/'), `${ch.name} is registered outside src/: ${ch.file}`).toBe(true)
   })
@@ -1688,10 +1708,10 @@ describe('the exit table (Spec 077 FR-113 item 2, T021): every IPC channel is li
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Where deliver() sits, for the three exits whose block does not call it
+// Where deliver() sits, for the four exits whose block does not call it
 // ─────────────────────────────────────────────────────────────────────────────
 //
-// Five API routes call `deliver()` in their own block (Part 2). Three exits reach
+// Four API routes call `deliver()` in their own block (Part 2). Four exits reach
 // it deeper, and a text search of the block cannot see that. This table follows
 // each by hand, one link at a time, and the test reads the code to check every
 // link instead of trusting the table:
@@ -1717,7 +1737,21 @@ const BUNDLE_TO_DELIVER: Link[] = [
   { ...PLAN, fn: 'deliverWholeProject', reaches: 'deliver(' }
 ]
 
+const API_HAR = { file: 'src/core/har-export-stream.ts', fn: 'writeApiHar', reaches: 'deliver(' }
 const DELIVER_BELOW_THE_BLOCK: Record<string, Chain[]> = {
+  // In-process (no exporter given), and through the export worker the app
+  // runs (#19). Both are writeApiHar, which masks with fileDeliveryMask.
+  'GET /api/export/har': [
+    { blockCalls: 'writeApiHar(', links: [API_HAR] },
+    {
+      blockCalls: 'harExporterRef(',
+      links: [
+        { file: 'src/core/har-export-stream.ts', fn: 'createApiHarExporter', reaches: "kind: 'api-har'" },
+        { ...TASK, reaches: 'writeApiHar(', enteredBy: "task.kind === 'api-har'" },
+        API_HAR
+      ]
+    }
+  ],
   // In-process (no exporter given), and through the export worker the app runs.
   'POST /api/export/bundle': [
     { blockCalls: 'exportBundle(', links: BUNDLE_TO_DELIVER },
@@ -1782,8 +1816,8 @@ describe('where deliver() sits for the exits whose block does not call it (Spec 
   const byName = new Map(channels.map((c) => [c.name, c]))
   const blockOf = (key: string): string | undefined => blocks.get(key) ?? byName.get(key)?.block
 
-  it('names three exits, each a deliver route or a deliver channel', () => {
-    expect(Object.keys(DELIVER_BELOW_THE_BLOCK).sort()).toEqual(['POST /api/export/bundle', 'data:executeExportPlan', 'data:resolveExportPlan'])
+  it('names four exits, each a deliver route or a deliver channel', () => {
+    expect(Object.keys(DELIVER_BELOW_THE_BLOCK).sort()).toEqual(['GET /api/export/har', 'POST /api/export/bundle', 'data:executeExportPlan', 'data:resolveExportPlan'])
     for (const key of Object.keys(DELIVER_BELOW_THE_BLOCK)) {
       expect([...routeKeys, ...channelNames], `${key} is not a deliver route or channel`).toContain(key)
     }

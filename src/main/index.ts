@@ -1,11 +1,14 @@
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../core/db/sqlite-uri-env'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
 import { airgapEvent, createConfigApplier } from './config-apply'
 import { createConfigStore } from './config-store'
-import { app, BrowserWindow, ipcMain, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
+import { app, BrowserWindow, Menu, Tray, globalShortcut, dialog, screen, session, protocol, powerMonitor } from 'electron'
 import { electronApp, is } from '@electron-toolkit/utils'
 import path from 'path'
 import { homedir } from 'os'
 import { createMainWindow, createOverlayWindow } from './windows'
+import { presentWindow, windowPolicy } from './e2e-window-policy'
 import { visibleWindowBounds } from './window-bounds'
 import { loadOverlayPosition, saveOverlayPosition } from './services/overlay-position'
 import { createTray, refreshTrayMenu, setTrayRecording } from './tray'
@@ -14,6 +17,7 @@ import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
 import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { captureLimits } from '../core/capture-limits'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
@@ -38,12 +42,13 @@ import { QUICK_MARK_ACCELERATOR, QUICK_SHOT_ACCELERATOR } from '../core/shortcut
 import fs from 'fs'
 import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent } from './services/screenshot-agent'
-import { installCapturePrerequisites } from './services/capture-prerequisites'
+import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
+import { allContents, gateMainIpc } from './ipc/gate'
 import { screenshotRequestFile } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
-import { configureRedaction, redactFields } from '../core/redaction'
+import { configureRedaction, pluginDeliveryLiterals, redactFields } from '../core/redaction'
 import { runScopeRecompute } from '../core/scope-recompute-run'
 import { observeEffectiveScope, scopeEffectiveChange, SCOPE_EFFECTIVE_KEY } from '../core/scope-version'
 import { invalidateObservationCount } from '../core/scope-observation-count'
@@ -55,9 +60,10 @@ import { resetBodiesDirCache } from '../core/http-body-store'
 import { getProjectDir as getProjectPath, ProjectMeta } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
+import { createApiHarExporter } from '../core/har-export-stream'
 import { runExportTask } from './services/export-runner'
 import { ProjectQueryService } from './services/query-service'
-import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS } from './services/query-protocol'
+import { AGGREGATE_TARGETS, BROWSER_OWN_HOSTS, QUERY_LANE } from './services/query-protocol'
 import {
   killAllTerminals, detachTerminalRecordings, resumeTerminalRecordings, setTerminalWindow, configureTerminal, configureTerminalProxy, recoverOrphanSessions, discoverShells,
   getCastPosition, listTerminals
@@ -120,6 +126,8 @@ import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
+import { registerLocalApiIpc } from './ipc/local-api'
+import { readApiPrefs } from './services/api-prefs'
 import { registerScopeIpc } from './ipc/scope'
 import { projectGate } from './ipc/handle'
 import { registerHooksIpc } from './ipc/hooks'
@@ -155,6 +163,15 @@ import { SMOKE_BUILD, resolveTestHooks } from './test-hooks'
 // Resolved once, here; nothing else reads REDLOG_E2E* (test/test-hooks-scan.test.ts).
 const testHooks = resolveTestHooks(process.env, app.isPackaged, SMOKE_BUILD)
 
+// #275: the e2e harness runs RedLog under a fake HOME with no login keychain.
+// Electron's own cookie store asks the keychain like Chrome's does, which puts
+// macOS's "keychain not found" dialog on the screen of whoever runs the suite.
+// The capture browser gets the same switch in browser-launcher.ts.
+if (testHooks.e2e && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain')
+// #275: under the harness no window is shown, none takes focus and macOS has
+// no Dock icon, unless the launch asks to see them (e2e-window-policy.ts).
+const windowMode = windowPolicy(testHooks, process.platform)
+
 // macOS routes ⌘C/⌘V/⌘Q through the application menu, so the default menu has
 // to stay there. Windows and Linux don't — and RedLog draws its own title bar
 // (titleBarStyle 'hidden'), so Electron's default File/Edit/View menu bar would
@@ -186,6 +203,17 @@ const dependencyInstalls = new Map<PreflightCommand, AbortController>()
 const projectRuntime = new ProjectRuntime()
 const projectQueries = new ProjectQueryService()
 
+/** A read in the open project's query worker. A failure throws its allowed
+ *  message or 'failed'; a project that closed or changed throws 'project-changed'. */
+const readProjectQuery: IpcContext['readQuery'] = async (kind, params) => {
+  const open = projectRuntime.current()
+  if (!open) throw new Error('project-changed')
+  const result = await projectQueries.query({ kind, lane: QUERY_LANE[kind], generation: open.generation, params, minSeq: 0 })
+  if (!result.ok) throw new Error(result.message ?? result.error)
+  if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
+  return result.value
+}
+
 /** A `recording_paused` / `recording_resumed` row: the whole record of a pause.
  *  Bypasses the paused gate (system rows always land). `occurredAt` for a
  *  retry, or a marker carried from an earlier open, so it lands at the toggle. */
@@ -195,6 +223,7 @@ function writeRecordingMarker(context: NonNullable<ReturnType<typeof projectRunt
 }
 // One for the process, so concurrent API bundle requests queue across opens.
 const apiBundleExporter = createDirectBundleExporter(runExportTask, () => projectRuntime.project())
+const apiHarExporter = createApiHarExporter(runExportTask, () => projectRuntime.project(), pluginDeliveryLiterals)
 
 /** The open project's directory, or null when none is open. */
 function openProjectDir(): string | null {
@@ -325,7 +354,8 @@ async function startManagedHttpCaptureNow(): Promise<ManagedProxyStatus> {
     addonPath,
     port: endpoint.port,
     listenHost: endpoint.host,
-    caPath: path.join(homedir(), '.mitmproxy', 'mitmproxy-ca-cert.pem')
+    caPath: path.join(homedir(), '.mitmproxy', 'mitmproxy-ca-cert.pem'),
+    limits: captureLimits(config)
   })
   if (!stillOpen()) return status
   if (status.state === 'running') {
@@ -462,8 +492,7 @@ function triggerBookmark(): void {
   const hold = fromElsewhere ? screenshotAgent.holdFrame().catch(() => null) : Promise.resolve(null)
   void hold.then((heldFrame) => {
     send(mainWindow, 'shortcut:marker', heldFrame ? { heldFrame } : {})
-    mainWindow?.show()
-    mainWindow?.focus()
+    presentWindow(mainWindow, windowMode, { focus: true })
   })
 }
 
@@ -545,7 +574,17 @@ function debouncedSaveWindowState(win: BrowserWindow): void {
 // Constructed with placeholder ids; real engagement/operator ids land on the
 // first `openProjectHandler` call via `alertRuntime.configure(...)`.
 const alertRuntime = new AlertRuntime({ engagementId: '', operatorId: '' })
+alertRuntime.ipProducer.useFixedExternal(testHooks.fixedExternalIp)
 const screenshotAgent = new ScreenshotAgent()
+// Periodic capture (owner ruling 2026-12-25 §3) writes into the screenshot
+// store between project opens, where `retention.screenshots.maxBytes` is
+// otherwise applied: so the cap is applied after each periodic frame too.
+// Unbounded (0, the default) costs one config read and returns.
+screenshotAgent.setAfterPeriodicCapture((cap) => {
+  const open = projectRuntime.current()
+  if (!open) return
+  sweepArtifactStore('screenshot', cap, { engagementId: open.engagementId, operatorId: open.operatorId })
+})
 // In-app captures must not photograph RedLog (UI/UX audit F2): take every
 // visible RedLog window — main and HUD — off screen for the grab, then put
 // them back without stealing focus from where it was.
@@ -557,7 +596,7 @@ screenshotAgent.setWindowHider(async () => {
   await new Promise((r) => setTimeout(r, 250))
   return () => {
     for (const w of shown) if (!w.isDestroyed()) w.showInactive()
-    if (focused && !focused.isDestroyed()) focused.focus()
+    if (focused && !focused.isDestroyed() && !windowMode.quiet) focused.focus()
   }
 })
 const lootDetector = new LootDetector()
@@ -699,7 +738,7 @@ let linkTimer: ReturnType<typeof setInterval> | null = null
 let keepDockIcon = true
 function applyDock(): void {
   if (process.platform !== 'darwin') return
-  if (keepDockIcon) app.dock?.show()
+  if (keepDockIcon && !windowMode.hideDock) app.dock?.show()
   else app.dock?.hide()
 }
 function startLinkMonitor(): void {
@@ -849,7 +888,7 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string, options:
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
     openArchivedProjectDB(projectDir, config.engagement.id, options)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: true }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
     try { stopProject() } catch (cleanupError) {
@@ -892,7 +931,7 @@ function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
     // unverifiable from there.
     const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
     if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: false }, opening.signal)
     // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
     // ruling 31). A failure keeps the table and the next open tries again; it
     // does not fail the open.
@@ -1162,6 +1201,8 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
     lootDetector: lootDetector,
     screenshotAgent: screenshotAgent,
     bundleExporter: apiBundleExporter,
+    harExporter: apiHarExporter,
+    eventSearch: (request) => readProjectQuery('eventQuery', request),
     alertRuntime,
     // #220: capture checks go to the screen that asked for them, not to the
     // record.
@@ -1298,7 +1339,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
   // the HUD (stopProject), so this is what brings it back.
   const showHud = hud.autoShow && !testHooks.hideHud
   if (!overlayWindow) {
-    overlayWindow = createOverlayWindow(loadOverlayPosition(), { show: showHud })
+    overlayWindow = createOverlayWindow(loadOverlayPosition(), { show: showHud, policy: windowMode })
     bindOverlayReleaseShortcut(overlayWindow.webContents)
     // Every way the HUD is shown or hidden (tray, HUD button, project close)
     // ends in one of these, and the release chord follows its visibility.
@@ -1319,7 +1360,7 @@ function startProjectResources(project: ProjectMeta, projectDir: string, config:
       overlayWindow.on('show', applyDock)
       setTimeout(applyDock, 250)
     }
-  } else if (showHud && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
+  } else if (showHud && !windowMode.hidden && !overlayWindow.isDestroyed() && !overlayWindow.isVisible()) {
     overlayWindow.showInactive()
     send(mainWindow, 'overlay:visibilityChanged', true)
   }
@@ -1430,8 +1471,19 @@ const removingHooks = process.argv.includes('--remove-hooks')
 if (removingHooks) {
   void removeWslHooks()
     .then((wsl) => {
-      debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
-      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
+      const { removed, causeBridge } = removeInstalledHooks()
+      debugLog('hooks', 'removed on uninstall', [...removed, ...wsl].join(',') || 'none')
+      const { unreadable, failed } = causeBridge
+      if (unreadable.length > 0) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; not JSON, left as it was', unreadable.join(','))
+      }
+      for (const f of failed) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; could not write', `${f.file}: ${f.reason}`)
+      }
+      // While its hooks may survive, the bridge's scripts and its record stay,
+      // so those hooks find their script and stay quiet.
+      const keepCauseBridge = unreadable.length > 0 || failed.length > 0
+      debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog'), { keepCauseBridge }).join(',') || 'none')
     })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))
     .finally(() => app.exit(0))
@@ -1466,11 +1518,7 @@ const toolDetector = createToolDetector({
   log: (line) => debugLog('tools', 'scan', line)
 })
 app.on('second-instance', () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-  }
+  presentWindow(mainWindow, windowMode, { focus: true })
 })
 
 // v0.6.97 B: `redlog-screenshot://` privileged scheme — MUST be registered
@@ -1502,7 +1550,8 @@ app.whenReady().then(() => {
   // Behind the login PATH, and not awaited: this must never hold up startup.
   void loginPathReady.then(() => toolDetector.rescan('startup')).catch((e) => debugLog('tools', 'startup detection failed', (e as Error).message))
 
-  startApiServer(6660).catch((err) => console.error('[api] failed to start:', err))
+  // C3.2: the port Settings chose (~/.redlog/api-prefs.json), 6660 by default.
+  startApiServer(readApiPrefs(path.join(homedir(), '.redlog')).port).catch((err) => console.error('[api] failed to start:', err))
 
   // v0.6.97 B: serve screenshots via a custom protocol instead of piping
   // 33%-inflated base64 data URIs through IPC. Renderer uses
@@ -1529,7 +1578,11 @@ app.whenReady().then(() => {
   // Guarantee a Dock presence on macOS. A CLI-launched dev build (electron-vite)
   // registers as an accessory (UIElement) and gets no Dock icon; force 'regular'
   // so RedLog always shows in the Dock, matching the packaged app.
-  if (process.platform === 'darwin') app.dock?.show()
+  // #275: not under the e2e harness, which runs Dock-less (windowMode).
+  if (process.platform === 'darwin') {
+    if (windowMode.hideDock) app.dock?.hide()
+    else app.dock?.show()
+  }
 
   // Content-Security-Policy. windows.ts blocks navigation off our own origin;
   // this caps what the loaded document may fetch/execute, so a captured link or
@@ -1568,7 +1621,8 @@ app.whenReady().then(() => {
   // different desktop geometry, and the window opens off the screen: running,
   // in the task bar, drawing nothing. See window-bounds.ts.
   mainWindow = createMainWindow(
-    visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea))
+    visibleWindowBounds(savedState?.bounds, screen.getAllDisplays().map((d) => d.workArea)),
+    windowMode
   )
   bindOverlayReleaseShortcut(mainWindow.webContents)
   // Read here, ahead of the renderer, so a focused terminal cannot take it.
@@ -1594,10 +1648,35 @@ app.whenReady().then(() => {
 
   tray = createTray(mainWindow, () => overlayWindow, toggleRecording, triggerBookmark, () => setOverlayPassThrough(false), isOverlayPassThrough)
 
+  // #315: every channel is registered through the one gate (ipc/gate.ts).
+  // Nothing opens a bundle view yet, so the mode is always 'live' and every
+  // channel runs as before; view PR 1 supplies the view's mode here.
+  // The runtime audit (gate.ts) catches a channel registered around the gate.
+  // In dev and CI it stops the app (fail closed); a packaged build logs it,
+  // keeps running live, and will refuse to open a view.
+  const ipcStrict = !app.isPackaged || !!process.env.CI
+  const ipc = gateMainIpc({
+    mode: () => 'live',
+    onBreach: (problems) => {
+      if (!ipcStrict) return
+      console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)
+      app.exit(70)
+    },
+    testOverrides: testHooks.e2e
+  })
+  // e2e specs replace a handler with a fixture through the gate, never on
+  // ipcMain itself (the audit would stop the app): e2e/helpers.ts IpcOverride.
+  if (testHooks.e2e) {
+    ;(globalThis as unknown as { redlogOverrideIpc?: typeof ipc.overrideForTest }).redlogOverrideIpc = (channel, listener) => { ipc.overrideForTest(channel, listener) }
+  }
+  app.on('web-contents-created', (_event, contents) => { ipc.watchContents(contents) })
+  for (const contents of allContents()) ipc.watchContents(contents)
+  registerCapturePrerequisitesIpc(ipc)
+
   // Renderer-requested native menus (the terminal's right-click — xterm owns
   // its own selection, so Chromium's context-menu event sees nothing there).
-  registerContextMenuIpc(ipcMain)
-  registerClipboardIpc(ipcMain)
+  registerContextMenuIpc(ipc)
+  registerClipboardIpc(ipc)
 
   // Shared context for extracted IPC handler modules.
   const ipcCtx: IpcContext = {
@@ -1621,6 +1700,7 @@ app.whenReady().then(() => {
       if (!projectRuntime.isCurrent(open)) throw new Error('project-changed')
       return result.value
     },
+    readQuery: readProjectQuery,
     getCurrentOperatorId: () => projectRuntime.current()?.operatorId ?? null,
     getSelectedTarget: selectedTarget,
     send,
@@ -1629,8 +1709,9 @@ app.whenReady().then(() => {
     hudMarkerBinding: () => (projectRuntime.project() ? projectRuntime.current()?.engagementId ?? null : null),
     onPluginsChanged: () => reapplyOpenConfig('plugins-changed')
   }
-  registerOverlayIpc(ipcMain, ipcCtx, {
+  registerOverlayIpc(ipc, ipcCtx, {
     prefsDir: path.join(homedir(), '.redlog'),
+    quiet: windowMode.quiet,
     onPrefsApplied: (p) => {
       keepDockIcon = p.showInDock
       applyDock()
@@ -1639,14 +1720,14 @@ app.whenReady().then(() => {
   })
   // The tray was built before the stored prefs were read.
   refreshTrayMenu(tray)
-  registerDataExportIpc(ipcMain, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
-  registerTerminalIpc(ipcMain, ipcCtx)
-  registerPluginsIpc(ipcMain, ipcCtx)
-  registerOperatorsIpc(ipcMain, ipcCtx)
-  registerEventsIpc(ipcMain, ipcCtx)
-  registerChainIpc(ipcMain, ipcCtx)
-  registerMarkersIpc(ipcMain, ipcCtx, screenshotAgent)
-  registerTargetContextIpc(ipcMain, ipcCtx, {
+  registerDataExportIpc(ipc, ipcCtx, { recentExports: new RecentExportStore(path.join(app.getPath('userData'), 'recent-exports')) })
+  registerTerminalIpc(ipc, ipcCtx)
+  registerPluginsIpc(ipc, ipcCtx)
+  registerOperatorsIpc(ipc, ipcCtx)
+  registerEventsIpc(ipc, ipcCtx)
+  registerChainIpc(ipc, ipcCtx)
+  registerMarkersIpc(ipc, ipcCtx, screenshotAgent)
+  registerTargetContextIpc(ipc, ipcCtx, {
     commit: (next, prev) => {
       const dir = openProjectDir()
       const open = projectRuntime.current()
@@ -1655,21 +1736,21 @@ app.whenReady().then(() => {
       return true
     }
   })
-  registerArtifactsIpc(ipcMain, ipcCtx)
+  registerArtifactsIpc(ipc, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipcMain, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
+  registerProjectIpc(ipc, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
-  registerStatusIpc(ipcMain, {
+  registerStatusIpc(ipc, {
     ipStatus: () => alertRuntime.ipStatus(),
     activePivots: getActivePivots,
     hasProject: () => !!projectRuntime.project(),
     toggleRecording
   })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
-  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
-  registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
+  registerConfigIpc(ipc, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore, openOperatorId: () => projectRuntime.current()?.operatorId ?? null })
+  registerScopeIpc(ipc, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN
   // only sees actual verdict changes; this listener is UI-only.
@@ -1713,7 +1794,7 @@ app.whenReady().then(() => {
   // --- Saved Timeline views (extracted to ipc/views.ts) ---
 
   // --- Proxied browser and CDP (ipc/browser.ts) ---
-  registerBrowserIpc(ipcMain, ipcCtx, {
+  registerBrowserIpc(ipc, ipcCtx, {
     currentProject: () => projectRuntime.current(),
     isCurrent: (open) => projectRuntime.isCurrent(open),
     openProjectDir,
@@ -1725,13 +1806,14 @@ app.whenReady().then(() => {
     httpCaptureStatus,
     startManagedHttpCapture,
     stopManagedHttpCapture: () => stopManagedHttpCapture(),
-    managedProxyEndpoint
+    managedProxyEndpoint,
+    e2e: testHooks.e2e
   })
 
   // --- Hooks, hook config, local footprint (ipc/hooks.ts) ---
-  registerHooksIpc(ipcMain, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config') })
+  registerHooksIpc(ipc, { getMainWindow: () => mainWindow, currentProject: () => projectRuntime.current(), reapplyHookConfig: () => reapplyOpenConfig('hook-config'), userDataDir: app.getPath('userData') })
   // --- Capture health, storage, the unattributed spool, tool detection (ipc/capture.ts) ---
-  registerCaptureIpc(ipcMain, {
+  registerCaptureIpc(ipc, {
     hasProject: () => !!projectRuntime.project(),
     appliedScope: () => {
       const open = projectRuntime.current()
@@ -1742,7 +1824,7 @@ app.whenReady().then(() => {
     toolDetector
   })
   // --- Runtime preflight, dependency installs, WSL (ipc/runtime.ts) ---
-  registerRuntimeIpc(ipcMain, { loginPathReady, dependencyInstalls })
+  registerRuntimeIpc(ipc, { loginPathReady, dependencyInstalls })
 
   eventBus.on('recording', (recording: boolean, source?: string) => {
     send(mainWindow, 'recording:changed', recording)
@@ -1800,7 +1882,14 @@ app.whenReady().then(() => {
   })) console.warn(`[shortcuts] ${QUICK_SHOT_ACCELERATOR} is taken by another application`)
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
-  registerAppIpc(ipcMain, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  registerAppIpc(ipc, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  registerLocalApiIpc(ipc, {
+    prefsDir: path.join(homedir(), '.redlog'),
+    // The monitor leaves out RedLog's own connections by the API's port.
+    onPortMoved: (port) => { configureConnectionMonitor({ selfPorts: [port] }) }
+  })
+  // Every channel is registered by now: nothing may sit on ipcMain beside them.
+  ipc.audit(allContents())
   // The OS going down is not the operator choosing to quit.
   powerMonitor.on('shutdown', () => { allowQuit() })
   // Rulings 96 and 97 (2026-12-11) replaced ruling 7's "only when pressed": the
@@ -1810,7 +1899,7 @@ app.whenReady().then(() => {
   restoreUnfinishedUpdate()
 
   app.on('activate', () => {
-    mainWindow?.show()
+    presentWindow(mainWindow, windowMode)
   })
 })
 

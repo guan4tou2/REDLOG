@@ -16,8 +16,8 @@ export interface ConfigState {
   engagement: { id: string }
   operator: { id: string; name: string }
   network: { whitelist: string[]; blacklist: string[]; checkInterval: number; providers?: string[]; confirmations?: number; ipMode?: 'dns' | 'http' | 'auto'; offline?: boolean; showWifiName?: boolean; vpnAdapters?: Array<{ name: string; pattern: string; enabled: boolean }> }
-  scope: { warnOnViolation?: boolean; targets: string[]; excludeTargets: string[]; scopeFile: string; personalDomains?: string[] }
-  screenshot: { quality: number }
+  scope: { warnOnViolation?: boolean; targets: string[]; excludeTargets: string[]; scopeFile: string; personalDomains?: string[]; backgroundRulesAdded?: string[] }
+  screenshot: { quality: number; periodic?: { enabled: boolean; intervalSec: number; diffThreshold: number } }
   fileWatcher?: { watchPaths?: string[]; ignorePatterns?: string[] }
   processMonitor?: { pollMs?: number; ignoreCommands?: string[] }
   connectionMonitor?: { pollMs?: number }
@@ -26,6 +26,7 @@ export interface ConfigState {
   optionalCapture?: import('../../../../core/optional-capture').OptionalCaptureConfig['optionalCapture']
   browser?: {
     binary: string
+    choice?: string
     proxy: string
     cdpPort: number
     isolateProfile: boolean
@@ -33,7 +34,7 @@ export interface ConfigState {
     startUrl: string
     extraArgs: string[]
   }
-  httpCapture?: { port: number; listenHost?: string; routeTerminals?: boolean }
+  httpCapture?: { port: number; listenHost?: string; routeTerminals?: boolean; maxBodyBytes?: number; skipBinaryMinBytes?: number }
   // v0.7.7 U1: Settings > AI Agents surface for the built-in Claude Code
   // tailer. v0.8.0 will expand this into a list of installed tailer
   // plugins; the shape here (enabled + emitThinking) stays the "default"
@@ -44,6 +45,8 @@ export interface ConfigState {
   }
   // Mirrors RedLogConfig['loot'] (Spec 032).
   loot?: { disabledRules?: string[] }
+  // The part of RedLogConfig['redaction'] the page edits: the mask words.
+  redaction?: { denylist?: string[] }
   // Mirrors RedLogConfig['retention'] (Spec 028). The Settings page edits the
   // size budgets (bytes; 0 = unbounded) and the logged-tier age.
   retention?: {
@@ -168,7 +171,7 @@ export function NumberField({ label, value, min, max, onCommit, invalid, pending
   )
 }
 
-export function ListField({ label, items, onChange, placeholder, parse, initialDraft = '', draft, onDraftChange, proseReportedByOwner }: {
+export function ListField({ label, items, onChange, placeholder, parse, initialDraft = '', draft, onDraftChange, proseReportedByOwner, rejectedText, testId }: {
   label: string; items: string[]; onChange: (items: string[]) => void; placeholder: string
   /** Spec 037 FR: a field that takes pasted scope splits the text on newline,
    *  comma or space, validates each entry against the scope evaluator, and
@@ -186,6 +189,9 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
    *  (the create card, once it has refused), so the field hides its notice for them. */
   proseReportedByOwner?: boolean
   parse?: (text: string) => { valid: string[]; invalid: string[]; prose?: string[] }
+  /** What to say about the entries `parse` refused. Absent: the scope wording. */
+  rejectedText?: (entries: string[]) => string
+  testId?: string
 }): JSX.Element {
   const { t } = useI18n()
   const [localInput, setLocalInput] = useState(initialDraft)
@@ -222,12 +228,12 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
     // Leave the rejects in the box, and only the rejects: the operator fixes
     // them where they typed them instead of retyping the whole paste. Lines
     // that read as text stay too, one per line, as they were written.
-    setInput([...(invalid.length > 0 ? [invalid.join(' ')] : []), ...prose].join('\n'))
+    setInput([...(invalid.length > 0 ? [invalid.join(rejectedText ? '\n' : ' ')] : []), ...prose].join('\n'))
   }
 
   const { withPort: rejectedWithPort, other: rejectedOther } = splitRejected(rejected)
   return (
-    <div>
+    <div data-testid={testId}>
       <label htmlFor={id} className="text-xs text-redlog-text-dim block mb-1">{label}</label>
       <div className="flex gap-1 mb-1">
         {/* A validating field takes a paste, and the requirement splits it on
@@ -262,9 +268,11 @@ export function ListField({ label, items, onChange, placeholder, parse, initialD
       </div>
       {rejected.length > 0 && (
         <p id={rejectedId} data-testid="list-field-rejected" role="alert" className="text-xs text-redlog-warn mb-1 font-mono">
-          {rejectedOther.length > 0 && t('settings.scopeRejected', { entries: rejectedOther.join(', ') })}
-          {rejectedOther.length > 0 && rejectedWithPort.length > 0 && ' '}
-          {rejectedWithPort.length > 0 && t('settings.scopeRejectedPort', { entries: rejectedWithPort.join(', ') })}
+          {rejectedText ? rejectedText(rejected) : <>
+            {rejectedOther.length > 0 && t('settings.scopeRejected', { entries: rejectedOther.join(', ') })}
+            {rejectedOther.length > 0 && rejectedWithPort.length > 0 && ' '}
+            {rejectedWithPort.length > 0 && t('settings.scopeRejectedPort', { entries: rejectedWithPort.join(', ') })}
+          </>}
         </p>
       )}
       {proseCount > 0 && !proseReportedByOwner && (

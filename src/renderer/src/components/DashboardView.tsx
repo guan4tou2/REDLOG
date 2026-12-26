@@ -1,5 +1,6 @@
 import { PAGE_BODY } from '../lib/pageLayout'
 import { useState, useEffect, useCallback } from 'react'
+import { launchedToast, launchErrorText } from '../lib/browserLaunchOutcome'
 import { Globe } from 'lucide-react'
 import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
@@ -93,6 +94,31 @@ function SummaryRow({ label, children }: { label: string; children: React.ReactN
   )
 }
 
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+/** Start the capture browser and say how it went. The launch button and the
+ *  command palette share it (UI v2 P1-8). Resolves to whether it is running. */
+export async function launchCaptureBrowser(t: Translate, onNavigate: (v: string) => void): Promise<boolean> {
+  const failed = (detail: string | undefined): void => {
+    toast(t('browser.failed'), {
+      type: 'error',
+      why: t('browser.failedWhy', { page: t('settings.pageBrowser') }),
+      detail,
+      action: { label: t('browser.openSettings'), onClick: () => onNavigate(settingsTarget('browser')) }
+    })
+  }
+  try {
+    const r = await window.redlog.browser.launch()
+    if (!r.ok) { failed(launchErrorText(r, t)); return false }
+    const said = launchedToast(r)
+    toast(t(said.key), said.level)
+    return true
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+    return false
+  }
+}
+
 export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) => void }): JSX.Element {
   const [running, setRunning] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -124,25 +150,10 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
         await window.redlog.browser.stop()
         setRunning(false)
         toast(t('browser.stopped'), 'info')
-      } else {
-        const r = await window.redlog.browser.launch()
-        if (r.ok) {
-          setRunning(true)
-          if (r.unrecorded) toast(t('browser.launchedUnrecorded'), 'warning')
-          else toast(t('browser.launched'), 'success')
-        } else {
-          toast(t('browser.failed'), {
-            type: 'error',
-            why: t('browser.failedWhy', { page: t('settings.pageBrowser') }),
-            detail: r.error,
-            action: { label: t('browser.openSettings'), onClick: () => onNavigate(settingsTarget('browser')) }
-          })
-        }
-      }
+      } else if (await launchCaptureBrowser(t, onNavigate)) setRunning(true)
     } catch (err) {
-      toast(t(running ? 'capture.actionFailed' : 'browser.failed'), {
+      toast(t('capture.actionFailed'), {
         type: 'error',
-        why: running ? undefined : t('browser.failedWhy', { page: t('settings.pageBrowser') }),
         detail: err instanceof Error ? err.message : String(err),
         action: { label: t('browser.openSettings'), onClick: () => onNavigate(settingsTarget('browser')) }
       })

@@ -87,7 +87,7 @@ describe('#19 CDP poll timer: what registers it today', () => {
   // first answer, so a silent browser is neither read nor recorded as read, and
   // one that ended first leaves neither.
   it('index.ts waits for the browser\'s first answer before it monitors or records', () => {
-    const launch = code.slice(code.indexOf('async function launchCaptureBrowser'), code.indexOf("ipcMain.handle('browser:stop'"))
+    const launch = code.slice(code.indexOf('async function launchCaptureBrowser'), code.indexOf("ipc.handle('browser:stop'"))
     const at = (s: string): number => launch.indexOf(s)
     expect(at('await settleLaunch(')).toBeGreaterThan(at('const result = launchBrowser('))
     expect(at('if (!settled.ok) return settled')).toBeGreaterThan(at('await settleLaunch('))
@@ -102,6 +102,6 @@ describe('#19 CDP poll timer: what registers it today', () => {
 
   it('index.ts clears it when the browser exits and when it is stopped by hand', () => {
     expect(code).toMatch(/onBrowserExit\(\(\) => \{\s*stopCdpMonitor\(\)/)
-    expect(code).toMatch(/ipcMain\.handle\('browser:stop', \(\) => \{ stopCdpMonitor\(\)/)
+    expect(code).toMatch(/ipc\.handle\('browser:stop', \(\) => \{ stopCdpMonitor\(\)/)
   })
 })

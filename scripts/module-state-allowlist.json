@@ -142,6 +142,14 @@
       "class": "project-legacy",
       "reason": "Exporter bound to the open project."
     },
+    "src/core/api-server.ts#harExporterRef": {
+      "class": "app",
+      "reason": "Set once at startup; the exporter resolves the open project at call time and holds no project data."
+    },
+    "src/core/api-server.ts#eventSearchRef": {
+      "class": "app",
+      "reason": "Set at each open to the same reader; it resolves the open project at call time and holds no project data."
+    },
     "src/core/api-server.ts#castProbe": {
       "class": "project-legacy",
       "reason": "Cast probe of the open project."
@@ -758,9 +766,13 @@
       "class": "project-legacy",
       "reason": "Compiled rules of the open project."
     },
+    "src/core/redaction.ts#leftOutAllow": {
+      "class": "app",
+      "reason": "Log-once set."
+    },
     "src/core/redaction.ts#stoppedPluginRegexes": {
       "class": "project-legacy",
-      "reason": "Plugin regexes retired for the open project."
+      "reason": "Denylist and allowlist regexes retired for the open project."
     },
     "src/core/scope-evaluator.ts#TWO_LABEL_ETLDS": {
       "class": "constant",
@@ -950,6 +962,10 @@
       "class": "app",
       "reason": "Resolves the open project at call time; holds no project data."
     },
+    "src/main/index.ts#apiHarExporter": {
+      "class": "app",
+      "reason": "Resolves the open project at call time; holds no project data."
+    },
     "src/main/index.ts#managedStartQueue": {
       "class": "project-legacy",
       "reason": "Serialises managed-proxy starts of the open project."
@@ -1094,17 +1110,13 @@
       "class": "project-legacy",
       "reason": "Adapters loaded for the open project agent sources."
     },
-    "src/main/services/browser-launcher.ts#MAC_CANDIDATES": {
+    "src/main/services/query-protocol.ts#READ_MESSAGES": {
       "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+      "reason": "The fixed refusals a worker read may pass through; never changes."
     },
-    "src/main/services/browser-launcher.ts#WIN_CANDIDATES": {
+    "src/main/services/query-protocol.ts#READ_MESSAGE_PATTERNS": {
       "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
-    },
-    "src/main/services/browser-launcher.ts#LINUX_CANDIDATES": {
-      "class": "constant",
-      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+      "reason": "The fixed refusal patterns a worker read may pass through; never changes."
     },
     "src/main/services/browser-launcher.ts#QUIET_ARGS": {
       "class": "constant",
@@ -1526,9 +1538,37 @@
       "class": "constant",
       "reason": "SHA-256 constants (FIPS 180-4) filled at declaration; nothing mutates them."
     },
+    "src/core/environment-scan.ts#AGENT_ITEMS": {
+      "class": "constant",
+      "reason": "The AI tools the C2.1 environment scan reports, filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/api-server.ts#HTTP_FLOW_KINDS": {
       "class": "constant",
       "reason": "The two HTTP exchange kinds GET /api/http/flows answers with, filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/capture-tiers.ts#CAPTURE_TIERS": {
+      "class": "constant",
+      "reason": "The three C2.2 capture tiers in display order, filled at declaration; never mutated."
+    },
+    "src/core/capture-tiers.ts#CAPTURE_TIER_SOURCES": {
+      "class": "constant",
+      "reason": "The C2.2 capture sources by tier, filled at declaration; never mutated."
+    },
+    "src/core/marker-category.ts#MARKER_CATEGORIES": {
+      "class": "constant",
+      "reason": "The closed list of marker categories (Spec 081), fixed at declaration; nothing mutates it."
+    },
+    "src/core/marker-category.ts#TARGET_VIAS": {
+      "class": "constant",
+      "reason": "The ways an in-process marker can get its target (Spec 081 isCleanupTodo), fixed at declaration; nothing mutates it."
+    },
+    "src/core/delivery/state.ts#DELIBERATE_SCREENSHOT_TRIGGERS": {
+      "class": "constant",
+      "reason": "The screenshot triggers someone asked for, an allowlist (owner ruling on #319), filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/event-source.ts#EVENT_SOURCES": {
+      "class": "constant",
+      "reason": "The Feed source chips (UI v2), fixed at declaration; nothing mutates it."
     }
   }
 }

@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { launchWithTempHome, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openView, resizeMainWindow } from './helpers'
 
 // Spec 073 FR-038, FR-039 (T056), on the built app: back up a closed project
 // from the picker into a folder, delete the project, restore the backup as a
@@ -180,11 +180,11 @@ test('restore on another computer: the new key\'s fingerprint is shown, and Evid
     await row.getByRole('button', { name: 'Key Lab', exact: true }).click()
     await expect(page.getByTestId('status-bar-recording')).toBeVisible()
     expect((await post('uname -a')).ok).toBe(true)
-    await page.locator('nav [data-view-btn="evidence"]').first().click()
+    await openView(page, 'evidence')
     for (const locale of ['en', 'zh-TW'] as const) {
       await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
       await page.reload()
-      await page.locator('nav [data-view-btn="evidence"]').first().click()
+      await openView(page, 'evidence')
       await page.getByTestId('evidence-verify-line').getByRole('button', { name: locale === 'en' ? 'Verify' : '驗證' }).click()
       await expect(page.getByTestId('evidence-verify-result')).toContainText(locale === 'en' ? '1 signing key change not endorsed' : '1 次簽章金鑰變更未經背書', { timeout: 30_000 })
       await page.getByTestId('evidence-verify').getByRole('button', { name: locale === 'en' ? 'Details' : '詳情' }).click()

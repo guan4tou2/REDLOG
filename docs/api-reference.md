@@ -38,7 +38,7 @@ Two kinds of token are accepted:
 ### Capabilities
 
 Every route needs exactly one capability (Spec 071 FR-070): `append`, `read`,
-`control`, `export`, `sanitize`, `admin` or `seed`; the Endpoint Summary lists
+`control`, `export`, `admin` or `seed`; the Endpoint Summary lists
 which. `seed` belongs to the e2e fixture route, which exists only in a build
 with test hooks on and is not listed here. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
 before the route reads its body. An `append` route takes a source credential
@@ -235,6 +235,16 @@ API consumers receive raw rows, so a marker read over the API carries
 what it said when it was written. To show what it says now, fetch the marker's
 amendments (`agent_type: "marker"`, `data.subtype: "amended"`,
 `data.markerId` = the marker id) and apply them in insertion order.
+
+#### Cleanup to-dos
+
+A marker with `data.category: "cleanup"` is a cleanup to-do: something to undo
+before the test ends, listed for the client in the cleanup Markdown export
+(Spec 081). Only the app writes one. `POST /api/events` answers `400` with
+`"field": "category"` for a `marker` row whose `data` has a `category` key, and
+`POST /api/marker` refuses `category` as an unknown field. A row read over the
+API with `category: "cleanup"` is a to-do only when its `_ingest.producer` is
+`in-process`.
 
 #### Marks that were bookmarks
 
