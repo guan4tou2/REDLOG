@@ -1690,7 +1690,7 @@ app.whenReady().then(() => {
     toggleRecording
   })
   // --- Config read and write, AI sources, profile export and import (ipc/config.ts) ---
-  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore })
+  registerConfigIpc(ipcMain, { getMainWindow: () => mainWindow, openProject: () => projectRuntime.project(), openProjectDir, configStore, openOperatorId: () => projectRuntime.current()?.operatorId ?? null })
   registerScopeIpc(ipcMain, { openProjectDir, hasProject: () => !!projectRuntime.project(), scopeIsConfigured: () => alertRuntime.scopeIsConfigured(), configStore, gate: projectGate(ipcCtx) })
   // Per-tick push — fires every IP check so `lastCheck`/link updates reach the
   // UI even when the verdict doesn't flip. IPPolicy dedup ensures the CHAIN

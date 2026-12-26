@@ -5,6 +5,23 @@ import { toast } from '../Toast'
 import { Button } from '../Button'
 import { SaveStatus } from '../Feedback'
 import { FieldGroup, Field, type ConfigState } from './SettingsShared'
+import { OPERATOR_ID_MAX, OPERATOR_NAME_MAX, newOperatorIdProblem, operatorNameProblem, type NewOperatorIdProblem } from '../../../../core/operator-identity'
+
+const ID_PROBLEM_KEY: Record<NewOperatorIdProblem, string> = {
+  empty: 'settings.operatorIdInvalid.empty',
+  long: 'settings.operatorIdInvalid.long',
+  dots: 'settings.operatorIdInvalid.dots',
+  separator: 'settings.operatorIdInvalid.separator',
+  control: 'settings.operatorIdInvalid.control',
+  windows: 'settings.operatorIdInvalid.windows',
+  trailing: 'settings.operatorIdInvalid.trailing',
+  device: 'settings.operatorIdInvalid.device',
+  invisible: 'settings.operatorIdInvalid.invisible'
+}
+const NAME_PROBLEM_KEY: Record<'long' | 'control', string> = {
+  long: 'settings.operatorNameInvalid.long',
+  control: 'settings.operatorNameInvalid.control'
+}
 
 export default function ProjectSettings({ config, setConfig }: { config: ConfigState; setConfig: (c: ConfigState) => void }): JSX.Element {
   const { t } = useI18n()
@@ -89,12 +106,28 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
   // once. So it is committed when the field is left, not per keystroke (a
   // pause while typing would make an operator of each prefix), and never
   // blank (every capture would be refused, with no gap recorded).
+  // An id the key file could not be named after is refused here with the
+  // reason, and main refuses it again (config-patch.ts). It is not put back
+  // to the old id behind the operator's back.
   const [operatorId, setOperatorId] = useState(config.operator.id)
-  useEffect(() => { setOperatorId(config.operator.id) }, [config.operator.id])
+  const [operatorIdError, setOperatorIdError] = useState<string | null>(null)
+  useEffect(() => { setOperatorId(config.operator.id); setOperatorIdError(null) }, [config.operator.id])
   const commitOperatorId = (): void => {
     const id = operatorId.trim()
-    if (!id || id === config.operator.id) { setOperatorId(config.operator.id); return }
+    const problem = newOperatorIdProblem(id)
+    if (problem) { setOperatorIdError(t(ID_PROBLEM_KEY[problem], { max: OPERATOR_ID_MAX })); return }
+    setOperatorIdError(null)
+    if (id === config.operator.id) { setOperatorId(id); return }
     setConfig({ ...config, operator: { ...config.operator, id } })
+  }
+  // The name is display text: any letters, a length cap, and nothing that
+  // makes it display as other text. A refused name is not saved.
+  const [operatorName, setOperatorName] = useState(config.operator.name ?? '')
+  useEffect(() => { setOperatorName(config.operator.name ?? '') }, [config.operator.name])
+  const nameProblem = operatorNameProblem(operatorName)
+  const changeOperatorName = (v: string): void => {
+    setOperatorName(v)
+    if (operatorNameProblem(v) === null) setConfig({ ...config, operator: { ...config.operator, name: v } })
   }
 
   return (
@@ -120,8 +153,9 @@ export default function ProjectSettings({ config, setConfig }: { config: ConfigS
         </div>}
       </FieldGroup>
       <FieldGroup title={t('settings.operatorGroup')}>
-        <Field label={t('settings.id')} value={operatorId} onChange={setOperatorId} onBlur={commitOperatorId} hint={t('settings.operatorIdHint')} />
-        <Field label={t('settings.name')} value={config.operator.name} onChange={(v) => setConfig({ ...config, operator: { ...config.operator, name: v } })} hint={t('settings.operatorNameHint')} />
+        <Field label={t('settings.id')} value={operatorId} onChange={(v) => { setOperatorId(v); setOperatorIdError(null) }} onBlur={commitOperatorId} hint={t('settings.operatorIdHint')} error={operatorIdError} />
+        <Field label={t('settings.name')} value={operatorName} onChange={changeOperatorName} hint={t('settings.operatorNameHint')}
+          error={nameProblem ? t(NAME_PROBLEM_KEY[nameProblem], { max: OPERATOR_NAME_MAX }) : null} />
       </FieldGroup>
       {/* Was "Team Profile Sync", two buttons. The import half duplicated
           the one on the project picker, which is where you actually want

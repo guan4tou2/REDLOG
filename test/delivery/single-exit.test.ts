@@ -1427,6 +1427,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'events:setPinned': 'no-event-content:writes the local pin side table, off the chain; returns the pinned ids, no rows',
   'events:attributionStats': 'no-event-content:attempted and resolved counts, no rows',
   'events:bodyIndexStatus': 'no-event-content:indexed and pending body counts, no rows',
+  'events:cleanupTodoIds': 'no-event-content:which of the named rows are cleanup to-dos (UI v2 §13.7), an id list, no rows',
   'events:commandEvidence': 'no-event-content:two booleans: whether builtin and external shell evidence exist',
   'events:count': 'no-event-content:a count only (countEvents), no rows',
   'events:distinctAgentTypes': 'no-event-content:the distinct agent_type values — the names of source kinds such as shell and http, a vocabulary and not text from a row',
@@ -1457,6 +1458,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'loot:countIsPartial': 'no-event-content:a boolean: whether the loot count was truncated',
   'loot:getCount': 'no-event-content:a count of loot matches (getLootCount), no rows',
   'loot:rules': 'no-event-content:the loot rule definitions — id, type, confidence, plugin id and description, no rows',
+  'operator:signingKey': 'no-event-content:the open project\'s operator id and the SHA-256 of this machine\'s public key for it, read from the key file; never creates a key',
   'operators:list': 'no-event-content:the operator table, not event rows',
   'overlay:beginMarker': 'no-event-content:starts a HUD marker; the response is its draft binding',
   'overlay:getPrefs': 'no-event-content:the overlay\'s display preferences, no rows',
@@ -1529,6 +1531,7 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
   // A count, a boolean, an id list or a span taken from the stores.
+  'events:cleanupTodoIds': 'reads the event tables (cleanupTodoIds); the response is the ids, among those named, of cleanup to-dos, no rows',
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',
   'events:count': 'reads the event tables (countEvents); the response is a number',
   'events:distinctAgentTypes': 'reads the event tables (distinctAgentTypes); the response is the distinct agent_type values, the names of source kinds and not text from a row',

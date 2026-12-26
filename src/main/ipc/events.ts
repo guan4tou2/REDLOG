@@ -14,7 +14,7 @@ import { handle, projectGate, type ProjectCall } from './handle'
 import { PROJECT_CHANGED } from '../../core/ipc-outcome'
 import type { QueryParams } from '../services/query-protocol'
 import {
-  queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
+  queryEvents, queryEventsPage, queryHttpFlowPage, queryEventById, cleanupTodoIds, queryEventCausalChain, queryByFlowId, queryStreamSegments, queryCommandOutput, queryCommandEnds, commandEvidence,
   fetchToolCounterparts, fetchToolCauseEvidence, fetchToolTargets, type EventQueryRequest, type ToolPairKey, type ToolCauseKey,
   countEvents, spanEvents, matchEventIds, type EventCountRequest, type EventMatchRequest,
   getEventCount, getLootCount, lootCountIsPartial, distinctAgentTypes,
@@ -248,6 +248,11 @@ export function registerEventsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
 
   ipcMain.handle('events:commandEnds', (_e, commandIds: string[]) =>
     ctx.getActiveProject() && Array.isArray(commandIds) ? queryCommandEnds(commandIds.map(String)) : [])
+
+  // UI v2 §13.7: the renderer names rows; the answer comes from the stored
+  // rows (marker-category isCleanupTodo), never from the caller.
+  ipcMain.handle('events:cleanupTodoIds', (_e, ids: unknown) =>
+    ctx.getActiveProject() ? cleanupTodoIds(ids) : [])
 
   ipcMain.handle('events:getById', (_e, ids: string[]) =>
     ctx.getActiveProject() && Array.isArray(ids)
