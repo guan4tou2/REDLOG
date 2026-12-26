@@ -292,6 +292,14 @@ describe('the writer refuses what the approval does not cover', () => {
     const options = { ...U.options, exportPlan: { ...U.options.exportPlan!, id: other.id, fingerprint: other.fingerprint } }
     expect(() => exportBundle('default', { ...options, bundleVersion: 5, rawTranscripts: { approvalEventId: fresh.eventId } })).toThrow(/raw-transcripts-approval-malformed: hash/)
   })
+  it('an approval made under another masking policy (the built-in rules changed since): re-approval, said as such', () => {
+    const other = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
+    const fresh = writeRawTranscriptApproval({ projectDir: U.dir, plan: other, policy: { ...policyOf(U), policyVersion: '000000000000' }, approved: U.approval.approval.files.map((f) => ({ path: f.path, sha256: f.sha256 })), who: { engagementId: 'default', operatorId: 'plain-op' } })
+    const options = { ...U.options, snapshot: other.snapshot, includeEventIds: new Set(other.selectedEventIds),
+      exportPlan: { id: other.id, fingerprint: other.fingerprint, counts: other.counts, request: other.request },
+      delivery: { summary: other.delivery, chainHead: other.chainHead, scopeVersion: other.scopeVersion } }
+    expect(() => exportBundle('default', { ...options, bundleVersion: 5, rawTranscripts: { approvalEventId: fresh.eventId } })).toThrow(/^raw-transcripts-policy-changed$/)
+  })
   it('a transcript that gives other bytes than the approved ones', () => {
     const other = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
     const fresh = writeRawTranscriptApproval({ projectDir: U.dir, plan: other, policy: policyOf(U), approved: U.approval.approval.files.map((f) => ({ path: f.path, sha256: f.sha256 })), who: { engagementId: 'default', operatorId: 'plain-op' } })
