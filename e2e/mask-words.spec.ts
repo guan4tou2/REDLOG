@@ -1,16 +1,18 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage } from './helpers'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
+import { openTestProject, openView, openSettingsPage } from './helpers'
 
 // C3.2(b)2: the operator's mask words (`redaction.denylist`) get a page in
 // Settings, with a box that tries the list on a pasted line. Synthetic values.
 test.describe('mask words', () => {
   let app: ElectronApplication
   let page: Page
-  test.beforeAll(async () => {
-    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  test.beforeAll(async ({ sharedApp }) => {
+    await resetShared(sharedApp)
+    const launched = sharedApp
     app = launched.app; page = launched.page
   })
-  test.afterAll(async () => { if (app) await app.close() })
+  test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
   test('a word is saved, a bad entry is refused, and the box shows the view and the export', async () => {
     test.setTimeout(60_000)

@@ -51,7 +51,7 @@ of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
 IPC fault injection, patched main-process objects, global settings under
 `~/.redlog`, the managed HTTP proxy.
 
-Shared so far: `timeline-density`, `layout-leftovers`, `caption-controls`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`.
+Shared so far: `timeline-density`, `layout-leftovers`, `caption-controls`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`, `activity-around`, `mask-words`, `reader-scope-then`, `scope-version-signed`, `source-session-picker`, `export-delivery-counts`, `session-markdown-export`, `tcp-lifecycle`.
 
 ## What it covers
 
