@@ -3,15 +3,16 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { requires } from './helpers/requires'
-import { clearIcacls, icaclsCalls, installIcaclsRecorder } from './helpers/icacls'
+import { clearIcacls, failNextIcacls, icaclsCalls, installIcaclsRecorder } from './helpers/icacls'
 
 // How many icacls processes each lifecycle step starts on Windows, and for
 // which paths. Each one blocks the main process (the one that ingests) for as
 // long as Windows takes to start it, up to a 5 s timeout. Project open used to
 // restrict the mirrored ~/.redlog/api-token every time. It is now replaced
-// atomically inside ~/.redlog, which is owner-only and inheritable once per
-// process, and narrowed only when the file there is not the one this process
-// last wrote (src/core/fs-acl.ts isOwnWrite). The lists are exact, so a new call
+// through a temp file in ~/.redlog/credentials, which is owner-only and
+// inheritable once per process, and narrowed itself only when the file there is
+// not the one this process last wrote (src/core/fs-acl.ts isOwnWrite).
+// ~/.redlog itself is never narrowed: it holds the projects. The lists are exact, so a new call
 // on these paths has to be added here on purpose, and a protected path that
 // stops being restricted fails here too.
 
@@ -26,7 +27,6 @@ process.env.HOME = HOME
 process.env.USERPROFILE = HOME
 const TOKEN = path.join(HOME, '.redlog', 'api-token')
 const PORT = path.join(HOME, '.redlog', 'api-port')
-const RC_DIR = path.join(HOME, '.redlog')
 const CRED_DIR = path.join(HOME, '.redlog', 'credentials')
 const KEYS = process.env.REDLOG_KEYS_DIR!
 
@@ -91,11 +91,12 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     // FR-078 (Spec 071 T043): the operator credential's mirror sits in a
     // directory made owner-only and inheritable once per process; the mirror
     // inherits it.
-    // ~/.redlog is made owner-only and inheritable once per process; the
-    // mirrored token is replaced atomically inside it, and narrowed itself
-    // only when the file there is not one this process wrote (here, the first).
+    // ~/.redlog itself is never narrowed (it holds the projects). The mirrored
+    // token is written through ~/.redlog/credentials, narrowed once per process
+    // and inheritable, and renamed into place; the token file is narrowed
+    // itself only when it is not one this process wrote (here, the first).
     expect(spawned(() => open(a))).toEqual([
-      ownerGrant(path.join(a, 'api-token')), inheritableGrant(RC_DIR), ownerGrant(TOKEN), inheritableGrant(CRED_DIR),
+      ownerGrant(path.join(a, 'api-token')), inheritableGrant(CRED_DIR), ownerGrant(TOKEN),
       ownerGrant(KEYS), ownerGrant(path.join(KEYS, 'op.key'))
     ])
     // A second project: only its own new token.
@@ -113,8 +114,8 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
   })
 
   // The token is replaced on every open, each time by a new file. One this
-  // process wrote inherits ~/.redlog's owner-only entry and starts no icacls,
-  // however many switches.
+  // process wrote was made in ~/.redlog/credentials, carries its owner-only
+  // entry across the rename and starts no icacls, however many switches.
   it('the token files this process wrote start no icacls across switches', () => {
     const a = project('own-a'), b = project('own-b')
     open(a); open(b)
@@ -138,6 +139,20 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     expect(spawned(() => open(a))).toEqual([])
   })
 
+  // The skip rests on ~/.redlog/credentials having been narrowed in this
+  // process. When that fails, the token file is narrowed itself.
+  it('a token written while credentials could not be narrowed is narrowed itself', () => {
+    const a = project('creds-failed')
+    open(a)
+    installIcaclsRecorder() // a new process
+    clearIcacls()
+    failNextIcacls()
+    const calls = spawned(() => open(a))
+    expect(calls[0]).toEqual(inheritableGrant(CRED_DIR)) // the one that failed
+    expect(calls.slice(1, 2)).toEqual([ownerGrant(TOKEN)])
+    expect(fs.readFileSync(TOKEN, 'utf8')).toBe(api.getApiToken())
+  })
+
   it('a mirrored token file replaced since is restricted again on the next open', () => {
     const a = project('replaced')
     open(a)
@@ -153,7 +168,7 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     clearIcacls()
     await api.startApiServer(0)
     try {
-      expect(icaclsCalls()).toEqual([inheritableGrant(RC_DIR), ownerGrant(TOKEN), inheritableGrant(CRED_DIR), ownerGrant(PORT)])
+      expect(icaclsCalls()).toEqual([inheritableGrant(CRED_DIR), ownerGrant(TOKEN), ownerGrant(PORT)])
       expect(spawned(() => open(a))).toEqual([])
     } finally {
       api.stopApiServer()

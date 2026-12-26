@@ -3,12 +3,12 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
-import { isOwnWrite, markOwnWrite, restrictToOwner, restrictToOwnerOnce } from './fs-acl'
+import { isOwnWrite, markOwnWrite, restrictToOwner } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { markRestoredTokenIssued, restoredTokenPending } from './project-backup'
-import { looksLikeSourceBearer, registerLegacyToken, revokeProjectLegacy, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
+import { ensureCredentialsDir, looksLikeSourceBearer, registerLegacyToken, revokeProjectLegacy, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessionEnd, queryCommandRowsOfRecording, queryPreviousBuiltinCommandEndAt, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
@@ -221,57 +221,83 @@ function mirrorOperatorToken(token: string): void {
   try { writeOperatorMirror(token) } catch (e) { console.error('[api] the operator credential was not mirrored:', (e as Error).message) }
 }
 
-/** ~/.redlog itself, before a token goes into it. Windows: owner-only and
- *  inheritable, once per process (restrictToOwnerOnce), so a file created in
- *  it, the token's temp file included, carries only the owner's entry. POSIX:
- *  a folder made before mkdirPrivate set 0700, or widened since, goes back to
- *  0700; a link or a folder of another user is left alone. */
-function prepareMachineDir(): void {
+/** POSIX: an existing ~/.redlog wider than 0700, made before mkdirPrivate set
+ *  the mode or widened since, goes back to 0700. Opened without following a
+ *  link and changed through that handle, so what is checked is what is
+ *  changed; a link or a folder of another user is left alone. Windows: left
+ *  as it is. ~/.redlog holds the projects, and an inheritable owner-only ACL
+ *  on it would be re-applied to every project's files and take the access
+ *  SYSTEM-run backup and endpoint tools have. */
+function tightenMachineDir(): void {
   const dir = path.dirname(TOKEN_PATH)
   mkdirPrivate(dir)
-  if (process.platform === 'win32') {
-    try { restrictToOwnerOnce(dir, 'inheritable') } catch (e) { console.error('[api] ~/.redlog was not narrowed to the owner:', (e as Error).message) }
-    return
-  }
+  if (process.platform === 'win32') return
+  let fd: number | null = null
   try {
-    const st = fs.lstatSync(dir)
+    fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW)
+    const st = fs.fstatSync(fd)
     const mine = typeof process.getuid !== 'function' || st.uid === process.getuid()
-    if (st.isDirectory() && mine && (st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700)
-  } catch (e) { console.error('[api] ~/.redlog was not set to 0700:', (e as Error).message) }
+    if (st.isDirectory() && mine && (st.mode & 0o077) !== 0) fs.fchmodSync(fd, 0o700)
+  } catch (e) {
+    console.error('[api] ~/.redlog was not set to 0700:', (e as Error).message)
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd) } catch { /* nothing left to do */ } }
+  }
 }
 
 /** ~/.redlog/api-token, which the hooks and the CLI read on every call.
  *  Replaced whole on every OS (a reader sees the old token or the new one,
  *  never part of one); on POSIX it is 0600 every time.
  *
- *  Windows: the temp file is made in ~/.redlog and inherits its owner-only
- *  ACL, and the rename keeps it, so a token this process wrote needs no
- *  icacls and a project switch starts none (test/acl-lifecycle-count.test.ts).
- *  A file at that path that is not the one this process last wrote (the first
- *  write of a run, or a file moved in from elsewhere on the volume, which keeps
- *  its own ACL instead of inheriting) is narrowed once more after the replace. */
+ *  The temp file is made in ~/.redlog/credentials, which is owner-only and
+ *  inheritable on Windows (ensureCredentialsDir), and renamed onto the token.
+ *  A rename on one volume keeps the file's ACL, so a token this process wrote
+ *  needs no icacls and a project switch starts none
+ *  (test/acl-lifecycle-count.test.ts). The token file is narrowed itself when
+ *  that folder could not be prepared, or when the file at the path is not the
+ *  one this process last wrote: the first write of a run, or a file moved in
+ *  from elsewhere on the volume, which keeps its own ACL. */
 function writeMachineToken(token: string): void {
-  prepareMachineDir()
-  const ours = isOwnWrite(TOKEN_PATH)
-  writePrivateFileAtomic(TOKEN_PATH, token)
+  tightenMachineDir()
+  let via: string | null = null
+  try { via = ensureCredentialsDir() } catch (e) {
+    console.error('[api] ~/.redlog/credentials was not prepared; the token file is narrowed itself:', (e as Error).message)
+  }
+  let ours = via !== null && isOwnWrite(TOKEN_PATH)
+  try {
+    writePrivateFileAtomic(TOKEN_PATH, token, via !== null ? { tmpDir: via } : {})
+  } catch (e) {
+    if (via === null || (e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    // credentials is on another volume (a mount or a junction): write beside the token.
+    writePrivateFileAtomic(TOKEN_PATH, token)
+    ours = false
+  }
   if (!ours) { try { restrictToOwner(TOKEN_PATH) } catch { /* best-effort on win32 */ } }
   markOwnWrite(TOKEN_PATH)
 }
 
+/** `.api-token.<pid>.<ts>.tmp`, the name writePrivateFileAtomic gives the
+ *  token's temp file. */
+const TOKEN_TEMP = /^\.api-token\.\d+\.[0-9a-z]+\.tmp$/
+
 /** Temp files a write of ~/.redlog/api-token left when the app was killed
- *  between the write and the rename. Each holds a token. Older than a minute,
- *  so a write another RedLog process is making right now is not touched. */
+ *  between the write and the rename, in ~/.redlog/credentials (now) or
+ *  ~/.redlog (before, and when credentials cannot be used). Each holds a
+ *  token. Older than a minute, so a write another RedLog process is making
+ *  right now is not touched. */
 function removeStaleTokenTemps(now = Date.now()): void {
-  const dir = path.dirname(TOKEN_PATH)
-  let names: string[]
-  try { names = fs.readdirSync(dir) } catch { return }
-  for (const name of names) {
-    if (!name.startsWith('.api-token.') || !name.endsWith('.tmp')) continue
-    const file = path.join(dir, name)
-    try {
-      const st = fs.lstatSync(file)
-      if (st.isFile() && now - st.mtimeMs > 60_000) fs.rmSync(file, { force: true })
-    } catch { /* gone already, or not ours to remove */ }
+  const rc = path.dirname(TOKEN_PATH)
+  for (const dir of [rc, path.join(rc, 'credentials')]) {
+    let names: string[]
+    try { names = fs.readdirSync(dir) } catch { continue }
+    for (const name of names) {
+      if (!TOKEN_TEMP.test(name)) continue
+      const file = path.join(dir, name)
+      try {
+        const st = fs.lstatSync(file)
+        if (st.isFile() && now - st.mtimeMs > 60_000) fs.rmSync(file, { force: true })
+      } catch { /* gone already, or not ours to remove */ }
+    }
   }
 }
 
