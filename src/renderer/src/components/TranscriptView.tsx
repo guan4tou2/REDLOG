@@ -902,9 +902,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     [ordered, hiddenEarlier, newestFirst, renderLimit]
   )
 
+  // `active` false: the panel is not shown (its session tab or reading is not
+  // the current one, and it is display:none). Its body then has no layout:
+  // scrollTop and every row's offsetTop read 0, which would record the reader
+  // at the live end. The place is left as it was last measured on screen.
   const recordPosition = useCallback((): void => {
     const body = bodyRef.current
-    if (!body) return
+    if (!body || !active) return
     followRef.current = newestFirst
       ? body.scrollTop <= LIVE_EDGE_PX
       : body.scrollHeight - body.scrollTop - body.clientHeight <= LIVE_EDGE_PX
@@ -916,7 +920,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         break
       }
     }
-  }, [newestFirst])
+  }, [newestFirst, active])
 
   // Before paint, put the reader back: at the live end if they were there,
   // otherwise with the row they were reading at the same height. The body
@@ -931,6 +935,10 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
       if (fresh > 0) setUnseen((n) => n + fresh)
     }
     if (newest !== null && (seen === null || newest > seen)) newestSeenRef.current = newest
+    // Hidden: nothing to measure or move. Shown again (`active` is a
+    // dependency for this): put the reader back from the place last measured
+    // on screen, with any rows that changed meanwhile.
+    if (!active) return
     if (body && followRef.current) {
       body.scrollTop = newestFirst ? 0 : body.scrollHeight
     } else if (body && anchor) {
@@ -939,7 +947,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
       }
     }
     recordPosition()
-  }, [displayed, recordPosition])
+  }, [displayed, recordPosition, active])
 
   const toLiveEnd = (): void => {
     const body = bodyRef.current
