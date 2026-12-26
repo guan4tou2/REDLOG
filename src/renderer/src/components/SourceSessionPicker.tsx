@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { CaretDown } from '@phosphor-icons/react'
 import type { SourceSession, SourceSessionPage } from '../../../core/source-sessions'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { useI18n } from '../i18n'
@@ -134,7 +134,7 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
         onKeyDown={e=>{if(!open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();openList()}}}
         className="inline-flex max-w-full min-w-0 items-center gap-2 rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs hover:bg-redlog-elevated-hover">
         <span className="truncate" title={label}>{label}</span>
-        <ChevronDown size={14} aria-hidden className="shrink-0 text-redlog-text-dim" />
+        <CaretDown size={14} aria-hidden className="shrink-0 text-redlog-text-dim" />
       </button>
       {open && <div onMouseDown={e=>{if(e.target!==field.current)e.preventDefault()}}
         className="absolute left-0 top-full z-30 mt-1 w-[28rem] max-w-[90vw] rounded-lg border border-redlog-border bg-redlog-surface shadow-lg">

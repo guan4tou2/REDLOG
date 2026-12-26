@@ -1,6 +1,6 @@
 import type { ContentAnchor } from '../../../core/content-contract'
 import { useState, useEffect, useRef } from 'react'
-import { ChevronDown, ChevronUp, Flag } from 'lucide-react'
+import { CaretDown, CaretUp, Flag } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { formatTime, formatWhen } from '../lib/time'
 import type { MarkEventAnchor } from '../lib/markAnchor'
@@ -196,7 +196,7 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
       }}
     >
       <div className="flex items-center gap-2">
-        <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
+        <Flag size={14} aria-hidden className="shrink-0 text-redlog-accent" />
         <div role="radiogroup" aria-label={t('marker.kind')} data-testid="mark-kind" className="flex shrink-0 items-center gap-1">
           {(['mark', 'cleanup'] as const).map((k) => (
             // WAI-ARIA radio group: an arrow checks the other radio and moves
@@ -237,7 +237,7 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
           onClick={() => setMoreOpen((open) => !open)}
           className="shrink-0 text-redlog-text-dim hover:text-redlog-text"
         >
-          {moreOpen ? <ChevronUp size={16} strokeWidth={1.75} aria-hidden /> : <ChevronDown size={16} strokeWidth={1.75} aria-hidden />}
+          {moreOpen ? <CaretUp size={16} aria-hidden /> : <CaretDown size={16} aria-hidden />}
         </IconButton>
         <kbd aria-hidden className="shrink-0 font-mono text-redlog-text-faint">⏎</kbd>
         <kbd aria-hidden className="shrink-0 font-mono text-redlog-text-faint">Esc</kbd>

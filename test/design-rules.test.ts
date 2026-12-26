@@ -162,43 +162,17 @@ describe('UIUX §21 · source rules', () => {
 })
 
 // Icons are Phosphor, at one weight (DESIGN.md, UIUX-STANDARD): regular,
-// whose stroke matches the 1.5px the interface was drawn with. Lucide is on
-// its way out; only the files below may still import it, and the list only
-// shrinks (UI v2 icon migration, part 2 empties it and drops the package).
-const LUCIDE_REMAINING = new Set([
-  'components/ActivityReader.tsx',
-  'components/ActivityResults.tsx',
-  'components/ActivityRow.tsx',
-  'components/CastResults.tsx',
-  'components/DeliveryExcludedIcon.tsx',
-  'components/EmptyState.tsx',
-  'components/EventMarker.tsx',
-  'components/EvidenceVerify.tsx',
-  'components/ExportMenu.tsx',
-  'components/FilterBar.tsx',
-  'components/HttpDetail.tsx',
-  'components/HttpHistoryPanel.tsx',
-  'components/LootPanel.tsx',
-  'components/PinBasket.tsx',
-  'components/RecordingWorkspace.tsx',
-  'components/ReplayCommand.tsx',
-  'components/ScopeRulesEditor.tsx',
-  'components/ScopeStatus.tsx',
-  'components/ScreenshotsView.tsx',
-  'components/SessionMarkdownExport.tsx',
-  'components/SourceSessionPicker.tsx',
-  'components/TargetsScopeHeader.tsx',
-  'components/TargetView.tsx',
-  'components/TerminalView.tsx',
-  'components/TranscriptView.tsx',
-])
+// whose stroke matches the 1.5px the interface was drawn with. Lucide is gone:
+// no renderer file and no visual-preview file imports it, and the package is
+// not a dependency, so a second icon set cannot come back unnoticed.
 describe('icon library', () => {
-  it('imports Lucide only in the files not yet moved to Phosphor', () => {
-    const lucide = RENDERER.filter(({ src }) => /from ['"]lucide-react['"]|require\(['"]lucide-react['"]\)/.test(src))
-      .map(({ f }) => f.replace(/^src\/renderer\/src\//, ''))
-    expect(lucide.filter((f) => !LUCIDE_REMAINING.has(f))).toEqual([])
-    // A file that moved comes off the list, so it cannot slide back.
-    expect([...LUCIDE_REMAINING].filter((f) => !lucide.includes(f))).toEqual([])
+  it('imports no Lucide anywhere in the renderer or the visual preview, and does not depend on it', () => {
+    const preview = fs.readFileSync(path.join(ROOT, 'visual', 'preview.tsx'), 'utf-8')
+    const lucide = [...RENDERER, { f: 'visual/preview.tsx', src: preview }]
+      .filter(({ src }) => /from ['"]lucide-react['"]|require\(['"]lucide-react['"]\)/.test(src)).map(({ f }) => f)
+    expect(lucide).toEqual([])
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'))
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }['lucide-react']).toBeUndefined()
   })
 
   it('draws every Phosphor icon at the regular weight', () => {

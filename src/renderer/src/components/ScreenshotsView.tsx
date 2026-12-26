@@ -2,7 +2,7 @@ import { screenshotTriggerLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useEffect, useCallback, useMemo, useRef, type HTMLAttributes } from 'react'
 import { flushSync } from 'react-dom'
-import { Image, LayoutList, LayoutGrid } from 'lucide-react'
+import { GridFour, Image, ListBullets } from '@phosphor-icons/react'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
 import { toast, toastDeferred } from './Toast'
@@ -337,9 +337,9 @@ export function ScreenshotsView(): JSX.Element {
               value={query} onChange={setQuery} placeholder={t('screenshots.searchPlaceholder')} />
             <div role="group" aria-label={t('screenshots.viewMode')} className="flex items-center rounded border border-redlog-border bg-redlog-elevated p-0.5">
               <button type="button" data-testid="screenshots-view-list" aria-pressed={mode === 'list'} title={t('screenshots.viewList')} aria-label={t('screenshots.viewList')}
-                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutList size={14} aria-hidden /></button>
+                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><ListBullets size={14} aria-hidden /></button>
               <button type="button" data-testid="screenshots-view-grid" aria-pressed={mode === 'grid'} title={t('screenshots.viewGrid')} aria-label={t('screenshots.viewGrid')}
-                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutGrid size={14} aria-hidden /></button>
+                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><GridFour size={14} aria-hidden /></button>
             </div>
           </div>
         </div>

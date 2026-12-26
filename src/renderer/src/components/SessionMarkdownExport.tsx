@@ -1,4 +1,4 @@
-import { FileText } from 'lucide-react'
+import { FileText } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { useI18n } from '../i18n/I18nContext'
 import { OPEN_EXPORT_EVENT } from '../lib/exportScope'

@@ -137,7 +137,7 @@
 - **徽章**：12% 底色 + 同色文字 + 圓點；只有危險用實心
 - **chip**：選取時 `elevated` + 1px 邊框，不用紅色
 - **輸入框**：placeholder `#6a6a74`；IP/CIDR/路徑類一律等寬
-- **圖示**：Phosphor（`@phosphor-icons/react`），regular 粗細（筆畫等同原本的 1.5px），尺寸只用 16/20/24px（2026-12-27 起由 Lucide 遷移，`test/design-rules.test.ts` 擋新的 `lucide-react` import 與 regular 以外的 `weight`）（取代 `◉ ▸ ═ ☰ ◻ ⊕ ⊘ ◆ ⚑`，這些 Unicode 在 Windows 落到不同 fallback）
+- **圖示**：Phosphor（`@phosphor-icons/react`），regular 粗細（筆畫等同原本的 1.5px），尺寸只用 16/20/24px（2026-12-27 由 Lucide 全面遷移；`test/design-rules.test.ts` 擋任何 `lucide-react` import、相依套件與 regular 以外的 `weight`）（取代 `◉ ▸ ═ ☰ ◻ ⊕ ⊘ ◆ ⚑`，這些 Unicode 在 Windows 落到不同 fallback）
 - **載入**：<300ms 不顯示 · <2s 行內 spinner · >2s 骨架屏 + 進度文字（骨架尺寸須與真實內容對齊）
 
 ### 4.1 何時可以用原生 `<button>`
