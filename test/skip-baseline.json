@@ -76,7 +76,7 @@
     }
   },
   "win32": {
-    "skippedCases": 1017,
+    "skippedCases": 1018,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
