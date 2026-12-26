@@ -111,11 +111,9 @@ describe('golden tool sessions through ingest, the preview and the delivery mask
   it('the command line names the output file the tool wrote', () => {
     expect(Object.fromEntries(SESSIONS.map((s) => [s.name, namedScanOutputs(s.command, CWD).map((o) => [o.flag, o.path])]))).toEqual({
       nmap: [['-oA', `${CWD}/scans/dmz.xml`]],
-      // A gap, pinned as it is today: an unquoted comma (`-mc 200,204,…`, as
-      // nearly every ffuf run has) is outside the literal-word class
-      // shell-words.ts reads, so the line names no file and the attached JSON
-      // is not linked to this command. Without -mc it is named (scan-output-flags.test.ts).
-      ffuf: [],
+      // The unquoted comma in `-mc 200,204,…` (nearly every ffuf run has one)
+      // is literal, so the line names its JSON output (#369).
+      ffuf: [['-o', `${CWD}/scans/ffuf-portal.json`]],
       nuclei: [['-o', `${CWD}/scans/nuclei-portal.jsonl`]]
     })
   })
