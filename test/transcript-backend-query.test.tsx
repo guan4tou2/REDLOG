@@ -120,9 +120,10 @@ describe('workspace reading scopes', () => {
     const { queryPage, runQuery } = installBridge()
     const { default: TranscriptView } = await import('../src/renderer/src/components/TranscriptView')
     render(<TranscriptView reading={reading} externalQuery="session:focused" />)
-    await waitFor(() => expect(queryPage).toHaveBeenCalled())
-    expect([...new Set(queryPage.mock.calls.map(call => call[0].agentType))].sort()).toEqual([...types].sort())
     await waitFor(() => expect(runQuery).toHaveBeenCalled())
+    // The query handed in is the first load: no unqueried page of the scope
+    // first (e2e/transcript-sessions.spec.ts lost its place to that reload).
+    expect(queryPage).not.toHaveBeenCalled()
     expect([...new Set(runQuery.mock.calls.map(call => call[0].filter.agentType))].sort()).toEqual([...types].sort())
     expect(runQuery.mock.calls.every(call => call[0].parsed.conditions.some((condition: any) => condition.field === 'session' && condition.value === 'focused'))).toBe(true)
     expect(screen.queryByPlaceholderText('transcript.filter')).toBeNull()

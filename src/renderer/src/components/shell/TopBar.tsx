@@ -61,6 +61,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
     <div
       ref={bar}
       data-testid="titlebar"
+      data-squeeze={level}
       data-recording={recording === null ? 'unknown' : recording ? 'on' : 'paused'}
       className={`relative flex h-11 shrink-0 select-none items-center ${tight ? 'gap-2' : 'gap-3'} whitespace-nowrap border-b border-redlog-border bg-redlog-bg px-pad overflow-x-clip`}
       style={{ WebkitAppRegion: 'drag' } as CSSProperties}
@@ -186,22 +187,43 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
       setExtra(level.current)
     }
   }
-  useLayoutEffect(() => { check.current() })
+  // What is observed: the row, the right group's border box, and every item
+  // of the row and of the group. An item that grows by itself (a project
+  // name or a status that arrives later, a label that changes) moves the
+  // group without resizing the row or the group's own box, so watching only
+  // those two left the row a step short with Settings under the OS window
+  // buttons (#387). Items come and go with the step, so the set is synced
+  // after every render.
+  const observer = useRef<ResizeObserver | null>(null)
+  const watched = useRef(new Set<Element>())
+  useLayoutEffect(() => {
+    check.current()
+    const ro = observer.current
+    if (!ro) return
+    const now = new Set<Element>([...(bar.current?.children ?? []), ...(right.current?.children ?? [])])
+    for (const el of watched.current) if (!now.has(el)) ro.unobserve(el)
+    for (const el of now) if (!watched.current.has(el)) ro.observe(el, { box: 'border-box' })
+    watched.current = now
+  })
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
     // No flushSync here: with the step committed inside the observer, CI
     // (Linux, 800 wide) left the row one step short, most likely because the
     // observation after the step was not delivered. The frame between a
     // resize and the step is clipped instead.
-    const observer = new ResizeObserver(() => check.current())
-    if (bar.current) observer.observe(bar.current)
+    const ro = new ResizeObserver(() => check.current())
+    observer.current = ro
+    if (bar.current) ro.observe(bar.current)
     // The right group's border box: the OS window buttons' room is its end
     // padding (pr-caption), published a frame or two after a resize. Its
     // content box does not change when only that padding grows, so a
     // content-box observation missed it and the row kept a step too few,
     // with Settings under the buttons (caption-controls, Linux CI).
-    if (right.current) observer.observe(right.current, { box: 'border-box' })
-    return () => observer.disconnect()
+    if (right.current) ro.observe(right.current, { box: 'border-box' })
+    const items = new Set<Element>([...(bar.current?.children ?? []), ...(right.current?.children ?? [])])
+    for (const el of items) ro.observe(el, { box: 'border-box' })
+    watched.current = items
+    return () => { ro.disconnect(); observer.current = null; watched.current = new Set() }
   }, [bar, right])
   return Math.max(base, extra) as Squeeze
 }

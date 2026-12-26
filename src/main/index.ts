@@ -1,4 +1,6 @@
-// First, before every other import: what each webContents holds when
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../core/db/sqlite-uri-env'
+// Next, before every other app module: what each webContents holds when
 // Electron creates it (#315 gap 3, ipc/first-sight.ts).
 import { firstSight } from './ipc/first-sight'
 import { createOfficialAgentPluginManager } from '../core/plugins/official-agents'
@@ -127,6 +129,8 @@ import { registerEventsIpc } from './ipc/events'
 import { registerChainIpc } from './ipc/chain'
 import { registerProjectIpc } from './ipc/project'
 import { registerAppIpc } from './ipc/app'
+import { registerLocalApiIpc } from './ipc/local-api'
+import { readApiPrefs } from './services/api-prefs'
 import { registerScopeIpc } from './ipc/scope'
 import { projectGate } from './ipc/handle'
 import { registerHooksIpc } from './ipc/hooks'
@@ -887,7 +891,7 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string, options:
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
     openArchivedProjectDB(projectDir, config.engagement.id, options)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: true }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
     try { stopProject() } catch (cleanupError) {
@@ -930,7 +934,7 @@ function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
     // unverifiable from there.
     const change = applyRestoredKeyChange(projectDir, opening.engagementId, readOperatorPublicKey)
     if (change) console.log(`[project] signing key changed to sha256:${change.fingerprint} (restored on this computer, not endorsed by the previous key)`)
-    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation }, opening.signal)
+    projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: false }, opening.signal)
     // An old project's 「不匯出」 side table moves onto the chain once (Spec 077
     // ruling 31). A failure keeps the table and the next open tries again; it
     // does not fail the open.
@@ -1550,7 +1554,8 @@ app.whenReady().then(() => {
   // Behind the login PATH, and not awaited: this must never hold up startup.
   void loginPathReady.then(() => toolDetector.rescan('startup')).catch((e) => debugLog('tools', 'startup detection failed', (e as Error).message))
 
-  startApiServer(6660).catch((err) => console.error('[api] failed to start:', err))
+  // C3.2: the port Settings chose (~/.redlog/api-prefs.json), 6660 by default.
+  startApiServer(readApiPrefs(path.join(homedir(), '.redlog')).port).catch((err) => console.error('[api] failed to start:', err))
 
   // v0.6.97 B: serve screenshots via a custom protocol instead of piping
   // 33%-inflated base64 data URIs through IPC. Renderer uses
@@ -1891,6 +1896,11 @@ app.whenReady().then(() => {
 
   // --- App: updates, CLI path, debug log, quit and tray wording, openExternal ---
   registerAppIpc(ipc, ipcCtx, { e2e: testHooks.e2e, entryDir: __dirname, getTray: () => tray, setQuitText: (text) => { quitText = text } })
+  registerLocalApiIpc(ipc, {
+    prefsDir: path.join(homedir(), '.redlog'),
+    // The monitor leaves out RedLog's own connections by the API's port.
+    onPortMoved: (port) => { configureConnectionMonitor({ selfPorts: [port] }) }
+  })
   // Every channel is registered by now: nothing may sit on ipcMain beside them.
   ipc.audit(allContents())
   // The OS going down is not the operator choosing to quit.

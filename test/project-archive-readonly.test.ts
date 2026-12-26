@@ -189,3 +189,155 @@ sqlite.describe('the read-only session of an archived project (FR-032)', () => {
     expect(events.insertEvent('marker', { subtype: 'note', text: 'after unarchive' }, id)).not.toBeNull()
   })
 })
+
+// The common case: the writer closed cleanly, so the project holds only
+// timeline.db, with no -wal or -shm beside it. Opening it read-only, reading
+// every row and closing it must leave the folder exactly as it was: no file
+// added (a -wal or -shm made by the open is a write), and the database's
+// bytes and modification time unchanged.
+// The folder names: a plain one, and one whose path a `file:` URI has to
+// encode (space, `#`, `%`, non-ASCII; `?` cannot be in a Windows file name, so
+// test/sqlite-uri.test.ts has it).
+describe.each(['redlog-archive-clean-', 'redlog archive #1 % 封存 '])('an archived project a writer closed cleanly, opened read-only (FR-032), in "%s"', (prefix) => {
+  let project = ''
+  let keys = ''
+  const prevKeys = process.env.REDLOG_KEYS_DIR
+  const listing = (): Record<string, { size: number; mtimeMs: number; sha256: string }> => Object.fromEntries(
+    fs.readdirSync(project).filter((name) => fs.statSync(path.join(project, name)).isFile()).sort().map((name) => {
+      const file = path.join(project, name)
+      const st = fs.statSync(file)
+      return [name, { size: st.size, mtimeMs: st.mtimeMs, sha256: crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') }]
+    }))
+  const markers = (): number => (db.getDB().prepare(`SELECT COUNT(*) AS n FROM events WHERE agent_type = 'marker'`).get() as { n: number }).n
+
+  beforeEach(() => {
+    project = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+    keys = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-archive-clean-keys-'))
+    process.env.REDLOG_KEYS_DIR = keys
+    db.initDB(project)
+    db.bindDBEngagement(ENG)
+    ing._resetIngest()
+    ops.createOperator({ id: OP, name: 'P', token: ops.generateToken(), isPrimary: true })
+    for (let i = 0; i < 5; i++) events.insertEvent('marker', { subtype: 'note', text: `closed cleanly ${i}` }, id)
+    db.closeDB()
+    fs.writeFileSync(path.join(project, 'config.yaml'), 'engagement:\n  id: eng-archive\n')
+    archive.writeArchiveMarker(project, 'test')
+  })
+  afterEach(() => {
+    db.closeDB()
+    for (const d of [project, keys]) fs.rmSync(d, { recursive: true, force: true })
+    if (prevKeys === undefined) delete process.env.REDLOG_KEYS_DIR
+    else process.env.REDLOG_KEYS_DIR = prevKeys
+  })
+
+  sqlite.it('the fixture has no -wal or -shm: the writer checkpointed and removed them', () => {
+    expect(fs.existsSync(path.join(project, 'timeline.db'))).toBe(true)
+    expect(fs.existsSync(path.join(project, 'timeline.db-wal'))).toBe(false)
+    expect(fs.existsSync(path.join(project, 'timeline.db-shm'))).toBe(false)
+  })
+
+  sqlite.it('opening, reading every row and closing adds no file and changes no byte or time', () => {
+    const before = listing()
+    db.openArchivedProjectDB(project, ENG)
+    expect(db.dbReadOnly()).toBe(true)
+    expect(markers()).toBe(5)
+    expect(db.getDB().prepare('SELECT * FROM events_logged').all().length).toBeGreaterThanOrEqual(0)
+    // While it is open, too: a -shm made at open and removed at close is a write.
+    expect(Object.keys(listing())).toEqual(Object.keys(before))
+    db.closeDB()
+    expect(listing()).toEqual(before)
+  })
+
+  sqlite.it('the hash walk\'s own handle on the archived session (openReadOnlyDB) adds no file either', () => {
+    const before = listing()
+    db.openArchivedProjectDB(project, ENG)
+    const walk = db.openReadOnlyDB()
+    expect((walk.prepare(`SELECT COUNT(*) AS n FROM events WHERE agent_type = 'marker'`).get() as { n: number }).n).toBe(5)
+    expect(Object.keys(listing())).toEqual(Object.keys(before))
+    walk.close()
+    db.closeDB()
+    expect(listing()).toEqual(before)
+  })
+
+  sqlite.it('the query worker\'s open (openReadonlyProjectDB), told by main it is archived, adds no file and changes no byte or time', () => {
+    const before = listing()
+    db.openReadonlyProjectDB(project, ENG, { archived: true })
+    expect(db.dbReadOnly()).toBe(true)
+    expect(markers()).toBe(5)
+    expect(db.getReadonlyDB()).toBe(db.getDB())
+    expect(Object.keys(listing())).toEqual(Object.keys(before))
+    db.closeDB()
+    expect(listing()).toEqual(before)
+  })
+
+  // The marker alone is not enough: main has to say so too, since a writer
+  // may have the file. The export worker's frozen open says nothing, so it is
+  // the normal read-only open; the database keeps its bytes all the same.
+  sqlite.it('the marker without main\'s flag, and the export worker\'s frozen open, are the normal read-only open', () => {
+    const before = listing()
+    const kept = (): unknown => listing()['timeline.db']
+    db.openReadonlyProjectDB(project, ENG)
+    expect(markers()).toBe(5)
+    expect(fs.existsSync(path.join(project, 'timeline.db-shm'))).toBe(true)
+    db.closeDB()
+    expect(kept()).toEqual(before['timeline.db'])
+    db.openFrozenProjectDB(project, ENG)
+    expect(markers()).toBe(5)
+    expect(fs.existsSync(path.join(project, 'timeline.db-shm'))).toBe(true)
+    db.getDB().exec('ROLLBACK')
+    db.closeDB()
+    expect(kept()).toEqual(before['timeline.db'])
+  })
+
+  sqlite.it('a -wal without a frame (header only, or empty) is left as it is and no -shm is made', () => {
+    const wal = path.join(project, 'timeline.db-wal')
+    for (const bytes of [Buffer.alloc(0), Buffer.alloc(32, 7)]) {
+      fs.writeFileSync(wal, bytes)
+      const before = listing()
+      db.openArchivedProjectDB(project, ENG)
+      expect(markers()).toBe(5)
+      db.closeDB()
+      expect(listing()).toEqual(before)
+    }
+  })
+})
+
+describe('a live project\'s read-only opens stay the normal ones (a writer has the file)', () => {
+  let project = ''
+  beforeEach(() => {
+    project = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-live-readonly-'))
+    db.initDB(project)
+  })
+  afterEach(() => {
+    db.closeDB()
+    fs.rmSync(project, { recursive: true, force: true })
+  })
+
+  // An immutable reader would take no lock and could miss the writer's commits.
+  sqlite.it('openReadOnlyDB sees a row the writer commits after it opened', () => {
+    db.getDB().exec('CREATE TABLE probe (a INTEGER)')
+    const reader = db.openReadOnlyDB()
+    const count = (): number => (reader.prepare('SELECT COUNT(*) AS n FROM probe').get() as { n: number }).n
+    expect(count()).toBe(0)
+    db.getDB().prepare('INSERT INTO probe (a) VALUES (1)').run()
+    expect(count()).toBe(1)
+    reader.close()
+  })
+
+  sqlite.it('openReadonlyProjectDB told it is archived, on a project with no marker, sees a later commit too', async () => {
+    db.getDB().exec('CREATE TABLE probe (a INTEGER)')
+    db.closeDB()
+    const Database = (await import('better-sqlite3')).default
+    const writer = new Database(path.join(project, 'timeline.db'))
+    try {
+      db.openReadonlyProjectDB(project, ENG, { archived: true })
+      const count = (): number => (db.getDB().prepare('SELECT COUNT(*) AS n FROM probe').get() as { n: number }).n
+      expect(count()).toBe(0)
+      writer.prepare('INSERT INTO probe (a) VALUES (1)').run()
+      expect(count()).toBe(1)
+    } finally {
+      db.closeDB()
+      writer.close()
+    }
+  })
+})

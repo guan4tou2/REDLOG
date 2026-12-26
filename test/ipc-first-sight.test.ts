@@ -30,9 +30,9 @@ describe('first sight of a webContents', () => {
     expect(firstSight.of(new EventEmitter())).toBeUndefined()
   })
 
-  it('index.ts imports it before any other module', () => {
+  it('index.ts imports it before any other app module, right after sqlite-uri-env', () => {
     const index = fs.readFileSync(path.join(__dirname, '../src/main/index.ts'), 'utf8')
-    const firstImport = index.split('\n').find((l) => /^import /.test(l))
-    expect(firstImport).toBe("import { firstSight } from './ipc/first-sight'")
+    const imports = index.split('\n').filter((l) => /^import /.test(l))
+    expect(imports.slice(0, 2)).toEqual(["import '../core/db/sqlite-uri-env'", "import { firstSight } from './ipc/first-sight'"])
   })
 })

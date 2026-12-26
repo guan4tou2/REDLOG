@@ -234,14 +234,28 @@ class LateOutput:
         try:
             directory = Path(terminal_home(opts)) / ".redlog"
             identity = json.loads((directory / "active-identity.json").read_text())
-            return {
-                "engagement": identity["engagementId"],
-                "token": (directory / "api-token").read_text().strip(),
-                "url": "http://127.0.0.1:%d/api/events" % int((directory / "api-port").read_text()),
-                "opener": None,
-            }
+            client = {"engagement": identity["engagementId"], "dir": directory, "opener": None}
+            if not LateOutput._read_endpoint(client):
+                return None
+            return client
         except (OSError, ValueError, KeyError):
             return None
+
+    @staticmethod
+    def _read_endpoint(client):
+        """The token and the port, as RedLog last wrote them. True when they
+        were read and differ from what the client held: Settings moved the API
+        or rotated the token since the last read (C3.2). Unreadable files keep
+        what the client held."""
+        try:
+            token = (client["dir"] / "api-token").read_text().strip()
+            url = "http://127.0.0.1:%d/api/events" % int((client["dir"] / "api-port").read_text())
+        except (OSError, ValueError):
+            return False
+        if client.get("token") == token and client.get("url") == url:
+            return False
+        client["token"], client["url"] = token, url
+        return True
 
     def feed(self, stream_name, chunk):
         if not terminal_app_allowed():
@@ -340,26 +354,41 @@ class LateOutput:
 
         if self.client["opener"] is None:
             self.client["opener"] = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        request = urllib.request.Request(
-            self.client["url"], json.dumps(payload).encode(),
-            {"Content-Type": "application/json", "Authorization": "Bearer " + self.client["token"],
-             "X-Redlog-Engagement": self.client["engagement"]})
-        try:
-            with self.client["opener"].open(request, timeout=1) as response:
-                result = json.load(response)
-            return "paused" if result.get("recording") is False else "accepted"
-        except urllib.error.HTTPError as error:
-            # The row may have committed before a lost response; a replayed
-            # command+seq is acknowledged by the API as its duplicate.
-            if error.code == 409:
-                try:
-                    if json.load(error).get("error") == "Duplicate event (dedup window)":
-                        return "accepted"
-                except (ValueError, OSError):
-                    pass
-            return "refused"
-        except Exception:
-            return "failed"
+        body = json.dumps(payload).encode()
+        # The token and the port are read before every send, as the shell
+        # hooks and the outbox sender do: after a move, whatever binds the
+        # freed old port must not be handed the token (C3.2 review). A 401 or
+        # no answer is followed by one more read, for a rotation or a move
+        # that landed between the read and the send; the second try is made
+        # only when the files changed. A refused row was not stored, and a
+        # replayed command+seq is acknowledged as its duplicate.
+        self._read_endpoint(self.client)
+        for attempt in (0, 1):
+            request = urllib.request.Request(
+                self.client["url"], body,
+                {"Content-Type": "application/json", "Authorization": "Bearer " + self.client["token"],
+                 "X-Redlog-Engagement": self.client["engagement"]})
+            try:
+                with self.client["opener"].open(request, timeout=1) as response:
+                    result = json.load(response)
+                return "paused" if result.get("recording") is False else "accepted"
+            except urllib.error.HTTPError as error:
+                # The row may have committed before a lost response; a replayed
+                # command+seq is acknowledged by the API as its duplicate.
+                if error.code == 409:
+                    try:
+                        if json.load(error).get("error") == "Duplicate event (dedup window)":
+                            return "accepted"
+                    except (ValueError, OSError):
+                        pass
+                if error.code == 401 and attempt == 0 and self._read_endpoint(self.client):
+                    continue
+                return "refused"
+            except Exception:
+                if attempt == 0 and self._read_endpoint(self.client):
+                    continue
+                return "failed"
+        return "failed"
 
     def finish(self):
         for name in self.names:
