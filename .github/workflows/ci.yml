@@ -4,6 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The whole matrix for a branch, on demand: a pull request whose Windows or
+  # macOS result is in doubt can run as main runs before it merges. `platform`
+  # runs the legs a pull request gets, to check a change to that scope: a
+  # pull request that edits this file always runs the full scope.
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Unit scope: full (as main) or platform (as a pull request)'
+        type: choice
+        options: [full, platform]
+        default: full
 
 # Cancel superseded runs on the same PR — a fresh push shouldn't queue
 # behind a stale one. Not on main: there each push is a merge, and cancelling
@@ -17,15 +28,36 @@ concurrency:
 
 jobs:
   changes:
-    # A PR that changes only prose (*.md, docs/, changelog.d/) runs the unit
-    # suite on ubuntu alone and no e2e. The suite still runs because about 20
-    # tests read Markdown (the spec index, the changelog fold, DESIGN.md, the
-    # agent rules); no OS-specific path and no e2e spec reads a document.
-    # Anything else, and every push to main, runs the whole matrix.
+    # What a pull request runs, from the files it changes. A push to main and
+    # a manual run select everything (a manual run can ask for the platform
+    # scope instead): the release gate
+    # (scripts/verify-release-ci.mjs) reads main's push run, so that run stays
+    # the whole matrix.
+    #
+    # The unit scope of a pull request:
+    #   prose     only *.md, docs/ or changelog.d/: the unit suite on ubuntu
+    #             alone. It still runs because about 20 tests read Markdown
+    #             (the spec index, the changelog fold, DESIGN.md, the agent
+    #             rules); no OS-specific path reads a document.
+    #   full      the test machinery changed (this workflow, the Vitest config
+    #             and setup, test/helpers, the track and baseline lists, the
+    #             dependencies): every leg runs the whole suite.
+    #   platform  anything else: ubuntu runs the whole suite; windows and macos
+    #             run the platform track (readPlatformTests in
+    #             scripts/test-tracks.mjs: the native files, the files that
+    #             read the OS, and every file the skip baseline lists for that
+    #             OS), in one windows leg and two macos legs.
+    #
+    # e2e and firefox isolation run unless every changed file is one that no
+    # spec reads: prose, specs/, a unit test file, the per-OS test lists, the
+    # visual baselines and specs, or another workflow. e2e imports
+    # test/helpers, test/fixtures, tools/ and visual/focus.ts, and
+    # firefox isolation runs test/ci/, so a change there still runs both.
     name: changes
     runs-on: ubuntu-latest
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      scope: ${{ steps.diff.outputs.scope }}
+      e2e: ${{ steps.diff.outputs.e2e }}
       unit: ${{ steps.diff.outputs.unit }}
       skips: ${{ steps.diff.outputs.skips }}
     steps:
@@ -38,24 +70,58 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          DISPATCH_SCOPE: ${{ inputs.scope }}
         run: |
-          code=true
-          if [ "$EVENT" = pull_request ] && ! git diff --name-only HEAD^1 HEAD | grep -qvE '(\.md$|^docs/|^changelog\.d/)'; then
-            code=false
+          set -euo pipefail
+          scope=full
+          e2e=true
+          if [ "$EVENT" = workflow_dispatch ] && [ "$DISPATCH_SCOPE" = platform ]; then
+            scope=platform
           fi
-          ubuntu='{ "os": "ubuntu-latest", "shard": 1, "shards": 2 }, { "os": "ubuntu-latest", "shard": 2, "shards": 2 }'
-          others='{ "os": "windows-latest", "shard": 1, "shards": 2 }, { "os": "windows-latest", "shard": 2, "shards": 2 }, { "os": "macos-latest", "shard": 1, "shards": 3 }, { "os": "macos-latest", "shard": 2, "shards": 3 }, { "os": "macos-latest", "shard": 3, "shards": 3 }'
-          ubuntuSkips='{ "os": "ubuntu-latest", "platform": "linux" }'
-          otherSkips='{ "os": "windows-latest", "platform": "win32" }, { "os": "macos-latest", "platform": "darwin" }'
-          if [ "$code" = true ]; then
-            unit="{ \"include\": [ $ubuntu, $others ] }"; skips="{ \"include\": [ $ubuntuSkips, $otherSkips ] }"
-          else
-            unit="{ \"include\": [ $ubuntu ] }"; skips="{ \"include\": [ $ubuntuSkips ] }"
+          if [ "$EVENT" = pull_request ]; then
+            changed="$RUNNER_TEMP/changed.txt"
+            git diff --name-only HEAD^1 HEAD > "$changed"
+            echo "$(wc -l < "$changed") changed files"
+            prose='(\.md$|^docs/|^changelog\.d/)'
+            machinery='^(\.github/workflows/ci\.yml|vitest\.config\.ts|test/setup\.ts|test/global-setup\.ts|test/helpers/.*|test/[^/]+\.json|scripts/(test-tracks|shard-plan|verify-skip-baseline)\.mjs|package\.json|package-lock\.json|\.nvmrc)$'
+            no_e2e='(\.md$|^docs/|^changelog\.d/|^specs/|^test/.*\.test\.tsx?$|^test/(skip-baseline|native-tests|shard-timings|capabilities)\.json$|^visual/baselines/|^visual/[^/]+\.(spec\.ts|mjs)$|^\.github/workflows/(desktop-visual|visual-baselines|perf-200k|linux-install-smoke|windows-install-smoke|release)\.yml$)'
+            if ! grep -qvE "$prose" "$changed"; then
+              scope=prose
+            elif grep -qE "$machinery" "$changed"; then
+              scope=full
+            else
+              scope=platform
+            fi
+            if ! grep -qvE "$no_e2e" "$changed"; then
+              e2e=false
+            fi
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "unit=$unit" >> "$GITHUB_OUTPUT"
-          echo "skips=$skips" >> "$GITHUB_OUTPUT"
-          echo "code=$code"; echo "$unit"
+          ubuntu='{ "os": "ubuntu-latest", "shard": 1, "shards": 2, "track": "" }, { "os": "ubuntu-latest", "shard": 2, "shards": 2, "track": "" }'
+          others='{ "os": "windows-latest", "shard": 1, "shards": 2, "track": "" }, { "os": "windows-latest", "shard": 2, "shards": 2, "track": "" }, { "os": "macos-latest", "shard": 1, "shards": 3, "track": "" }, { "os": "macos-latest", "shard": 2, "shards": 3, "track": "" }, { "os": "macos-latest", "shard": 3, "shards": 3, "track": "" }'
+          platform='{ "os": "windows-latest", "shard": 1, "shards": 1, "track": "platform" }, { "os": "macos-latest", "shard": 1, "shards": 2, "track": "platform" }, { "os": "macos-latest", "shard": 2, "shards": 2, "track": "platform" }'
+          # `shards` is how many unit reports unit-skips must find for the OS.
+          ubuntuSkips='{ "os": "ubuntu-latest", "platform": "linux", "shards": 2 }'
+          otherSkips='{ "os": "windows-latest", "platform": "win32", "shards": 2 }, { "os": "macos-latest", "platform": "darwin", "shards": 3 }'
+          platformSkips='{ "os": "windows-latest", "platform": "win32", "shards": 1 }, { "os": "macos-latest", "platform": "darwin", "shards": 2 }'
+          case "$scope" in
+            full)
+              unit="{ \"include\": [ $ubuntu, $others ] }"
+              skips="{ \"include\": [ $ubuntuSkips, $otherSkips ] }" ;;
+            platform)
+              unit="{ \"include\": [ $ubuntu, $platform ] }"
+              skips="{ \"include\": [ $ubuntuSkips, $platformSkips ] }" ;;
+            prose)
+              unit="{ \"include\": [ $ubuntu ] }"
+              skips="{ \"include\": [ $ubuntuSkips ] }" ;;
+          esac
+          {
+            echo "scope=$scope"
+            echo "e2e=$e2e"
+            echo "unit=$unit"
+            echo "skips=$skips"
+          } >> "$GITHUB_OUTPUT"
+          echo "scope=$scope e2e=$e2e"
+          echo "$unit"
 
   unit:
     # Test every supported desktop OS before tagging. macOS PTYs flush queued
@@ -70,12 +136,13 @@ jobs:
     # `--shard` deals files by their recorded CI duration, not by count
     # (scripts/shard-plan.mjs); refresh test/shard-timings.json from a main
     # run's unit-report artifacts with scripts/shard-timings.mjs.
-    name: unit (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }})
+    name: unit (${{ matrix.os }}, ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.track && format(', {0} track', matrix.track) || '' }})
     needs: changes
     strategy:
       fail-fast: false
       # The legs are listed in the changes job: ubuntu 2 shards, windows 2,
-      # macos 3; a prose-only PR gets the ubuntu ones.
+      # macos 3. Most pull requests get the platform-track legs on windows
+      # (1) and macos (2); a prose-only one gets the ubuntu legs alone.
       matrix: ${{ fromJSON(needs.changes.outputs.unit) }}
     runs-on: ${{ matrix.os }}
     env:
@@ -219,8 +286,14 @@ jobs:
         # Each file's use of processes and sockets is kept beside the JUnit
         # report, so test/native-tests.json can be rewritten from what every OS
         # saw (scripts/test-tracks.mjs update; docs/TESTING.md, "Two tracks").
+        #
+        # REDLOG_TEST_TRACK is empty, the whole suite, except on the windows
+        # and macos legs of a pull request in the platform scope, where it is
+        # `platform` (vitest.config.ts). unit-skips checks the same baseline
+        # either way: every file it lists for an OS is in that OS's track.
         env:
           REDLOG_NATIVE_USE_LOG: ${{ github.workspace }}/test-results/native-use
+          REDLOG_TEST_TRACK: ${{ matrix.track }}
         run: npm test -- --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
       - name: Upload the unit report
@@ -275,8 +348,23 @@ jobs:
           pattern: unit-report-${{ matrix.os }}-*
           path: reports
       - name: Skip accounting
+        # download-artifact puts each artifact in reports/<name>/ when the
+        # pattern matches several, and straight in reports/ when it matches
+        # one (the windows platform-track leg), so the reports are found
+        # wherever they landed. Their number must equal the OS's shard count:
+        # a missing shard fails here by name.
         shell: bash
-        run: node scripts/verify-skip-baseline.mjs reports/*/unit-junit.xml --platform ${{ matrix.platform }}
+        env:
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          set -euo pipefail
+          mapfile -t junit < <(find reports -name unit-junit.xml | sort)
+          echo "${#junit[@]} of $SHARDS shard reports: ${junit[*]:-none}"
+          if [ "${#junit[@]}" -ne "$SHARDS" ]; then
+            echo "::error::found ${#junit[@]} unit reports for ${{ matrix.os }}, expected $SHARDS (one per shard)"
+            exit 1
+          fi
+          node scripts/verify-skip-baseline.mjs "${junit[@]}" --platform ${{ matrix.platform }}
 
   e2e:
     # No `needs: unit`. It used to wait for all three unit legs and was skipped,
@@ -290,7 +378,7 @@ jobs:
     # on each (playwright.config.ts; e2e/ports.ts keeps their ports apart).
     name: e2e (${{ matrix.shard }}/3)
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.e2e == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -463,7 +551,7 @@ jobs:
     # browser, which a developer's machine must not be made to do.
     name: firefox isolation
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.e2e == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -502,3 +590,30 @@ jobs:
 
       - name: Firefox through the proxy, with and without the CA import
         run: npx vitest run --config vitest.firefox.config.ts
+
+  ci-result:
+    # One check that says whether the run passed, whichever jobs the changes
+    # job selected. A job skipped by that selection counts as passed; a
+    # failed or cancelled one fails this. The unit job names change with the
+    # scope, so branch protection, once it is turned on, should require this
+    # check rather than a leg.
+    name: CI result
+    needs: [changes, unit, unit-skips, e2e, firefox-isolation]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every selected job passed
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")')
+          if [ -n "$bad" ]; then
+            echo "::error::not passed: $bad"
+            exit 1
+          fi
+          if [ "$(echo "$RESULTS" | jq -r '.changes.result')" != success ]; then
+            echo "::error::the changes job did not succeed"
+            exit 1
+          fi

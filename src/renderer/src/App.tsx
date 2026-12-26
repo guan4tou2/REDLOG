@@ -15,9 +15,8 @@ import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
 import ProjectPicker, { type PickerPosition } from './components/ProjectPicker'
 import { ProjectStorageStatus } from './components/ProjectStorageStatus'
-import { TargetView } from './components/TargetView'
-import { ScopeStatus } from './components/ScopeStatus'
-import { LootPanel } from './components/LootPanel'
+import { TargetsView } from './components/targets/TargetsView'
+import { TARGETS_VIEW_IDS, isTargetsView } from './lib/targetsRoute'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
@@ -40,15 +39,14 @@ import { installRejectionToast } from './lib/unhandledRejection'
 const TerminalView = lazy(() => import('./components/TerminalView'))
 const Settings = lazy(() => import('./components/Settings'))
 const HttpHistoryPanel = lazy(() => import('./components/HttpHistoryPanel').then(m => ({ default: m.HttpHistoryPanel })))
+// How long an open waits for visibility.signals() before it lands on the dashboard.
+const LANDING_HOLD_MS = 2000
 
 import { useI18n } from './i18n'
 import type { SidebarViewId } from './lib/sidebarOrder'
 import { parseTarget, settingsTarget } from './lib/navigation'
 import { useDisplayZone } from './lib/time'
 import { noteOpenProject } from './lib/verifyResultCache'
-import { TargetsScopeHeader } from './components/TargetsScopeHeader'
-import { EvidenceHeader } from './components/EvidenceHeader'
-import { EvidencePage } from './components/EvidencePage'
 import type { SettingsPage } from './components/Settings'
 import { isMac } from './lib/platform'
 import { FilterProvider } from './lib/FilterContext'
@@ -63,7 +61,6 @@ import { ReturnTrail } from './components/ReturnTrail'
 
 // Extracted components
 import { DashboardView } from './components/DashboardView'
-import { ScreenshotsView } from './components/ScreenshotsView'
 
 // Extracted hooks
 import { useVisibility } from './hooks/useVisibility'
@@ -388,7 +385,7 @@ export default function App(): JSX.Element {
   }, [backFrom, view, goBack, navigate])
 
   // Visibility / first-run state is fully managed by the extracted hook.
-  const { visibility, firstRunActive } = useVisibility(project, view)
+  const { visibility, firstRunActive, visSignals } = useVisibility(project, view)
   // UI v2 §11: an empty project's Feed shows the Day-0 cards until every card
   // is verified or put off. A project with data shows them only when the
   // operator asks to see the setup again; an archived one records nothing.
@@ -401,6 +398,26 @@ export default function App(): JSX.Element {
     if (day0LandedFor.current === project.id) return
     if (day0Active && view === 'dashboard') { day0LandedFor.current = project.id; setView('search') }
   }, [day0Active, view, project])
+  // The landing is decided before the dashboard paints: an empty project's
+  // dashboard used to show until visibility.signals() answered, then jump to
+  // the Feed. The body keeps its height while held. A probe that fails lands
+  // on the dashboard (useVisibility reads a rejection as "seen"), and so does
+  // one that has not answered within LANDING_HOLD_MS, so its loading and
+  // error states stay visible (§14) instead of a blank page.
+  const [landingTimedOutFor, setLandingTimedOutFor] = useState<string | null>(null)
+  const landingCandidate = !!project && !project.readOnly && !day0Choices.done && !day0Choices.reopened
+    && view === 'dashboard' && day0LandedFor.current !== project.id && landingTimedOutFor !== project.id
+  // Waiting for the answer, or holding it: the latch and the landing run in
+  // effects, after the render that brought the signals.
+  const landingHeld = landingCandidate && (visSignals === null || visibility.firstRun || day0Active)
+  const landingWaiting = landingCandidate && visSignals === null
+  // Keyed by the id, so a rename during the hold does not restart the bound.
+  useEffect(() => {
+    if (!landingWaiting || !projectId) return
+    const id = projectId
+    const timer = setTimeout(() => { day0LandedFor.current = id; setLandingTimedOutFor(id) }, LANDING_HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [landingWaiting, projectId])
   // The last card put off (or verified) swaps the cards for the list; the
   // control that had the focus is gone, so it goes to the Feed's search
   // rather than to <body> (#397 review). After the list has mounted.
@@ -525,6 +542,7 @@ export default function App(): JSX.Element {
         <ErrorBoundary label={id} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
       </div>
     : null
+  const targetsShown = isTargetsView(view) ? view : keep && isTargetsView(keep) ? keep : null
 
   return (
     <FilterProvider>
@@ -577,11 +595,11 @@ export default function App(): JSX.Element {
           onCloseProject={() => { void closeProject() }} onProjectClosed={() => setProject(null)} />}
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && !project.readOnly && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
-          {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
-          {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />}
+            {view === 'dashboard' && (landingHeld
+              ? <div data-testid="landing-held" aria-busy="true" className="h-full" />
+              : <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />)}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
             {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}
@@ -595,12 +613,16 @@ export default function App(): JSX.Element {
               The arrival counter: a jump in from another page opens a new Timeline
               on what it names. The display zone: see above. */}
           {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} filterRequest={timelineFilterRequest} onFilterRequestApplied={timelineFilterApplied} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
-          {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>)}
-          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow} />}
-          {origin('screenshots', <ScreenshotsView />)}
-          {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} onOpenActivity={() => jump('search')} />)}
-          {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => jump(settingsTarget('scope', { candidate }))} />)}
-          {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
+          {/* UI v2 PR 3a: the six old Targets pages are places in one view,
+              so it is one origin whichever of their ids is on screen or kept. */}
+          {targetsShown && <div key={`targets:${project.id}`} ref={(el) => { for (const id of TARGETS_VIEW_IDS) originRoots.current[id] = el }} data-origin="targets" hidden={!isTargetsView(view)} inert={!isTargetsView(view)} className="h-full min-h-0">
+            <ErrorBoundary label={targetsShown} onGoHome={() => setView('dashboard')}>
+              <TargetsView view={targetsShown} active={isTargetsView(view)} projectId={project.id} onNavigate={navigate}
+                onOpenInTimeline={openInTimeline} onOpenActivity={() => jump('search')} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow}
+                onOpenScopeSettings={(candidate) => jump(settingsTarget('scope', { candidate }))}
+                renderHttp={(on) => <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={on} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>} />
+            </ErrorBoundary>
+          </div>}
           </div>
         </div>
         <InspectorColumn />
