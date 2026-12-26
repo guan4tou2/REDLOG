@@ -45,7 +45,7 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
     try {
       const r = await window.redlog.hooks.removeSystemCa(sha1)
       if (r.ok) toast(t('settings.footprint.systemCaRemoved'), 'success')
-      else if (r.reason === 'cancelled') toast(t('settings.adminPromptClosed'), 'info')
+      else if (r.reason === 'cancelled') toast(t('settings.systemPromptClosed'), 'info')
       else toast(t('settings.footprint.systemCaRemoveFailed'), { type: 'error', detail: r.error ?? r.reason })
       read.retry()
     } catch (e) {
@@ -84,6 +84,16 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
                 </ul>
               </div>
             )}
+            {fp.causeBridgeUnreadable.length > 0 && (
+              <p role="alert" data-testid="local-footprint-bridge-unreadable" className="break-all text-redlog-text">
+                {t('settings.footprint.causeUnreadable', { files: fp.causeBridgeUnreadable.join(', ') })}
+              </p>
+            )}
+            {fp.causeBridgeFailed.map((f) => (
+              <p key={f.file} role="alert" data-testid="local-footprint-bridge-failed" className="break-all text-redlog-text">
+                {t('settings.footprint.causeFailed', { file: f.file, reason: f.reason })}
+              </p>
+            ))}
             {fp.hookDir && <p className="text-redlog-text-dim">{t('settings.footprint.hookDir', { dir: fp.hookDir })}</p>}
             {(fp.systemCa ?? []).length > 0 && (
               <ul data-testid="local-footprint-system-ca" className="space-y-2">
@@ -109,6 +119,7 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
                 ))}
               </ul>
             )}
+            {fp.causeScripts && <p className="text-redlog-text-dim">{t('settings.footprint.causeScripts', { dir: fp.causeScripts })}</p>}
             {fp.ca && (
               <div data-testid="local-footprint-ca" className="space-y-1.5">
                 <p className="text-redlog-text">{t('settings.footprint.ca', { sha1: fp.ca.sha1 })}</p>

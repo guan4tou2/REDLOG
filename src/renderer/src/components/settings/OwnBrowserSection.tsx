@@ -33,6 +33,9 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
   const installed = caSha1 ? footprint.state.value?.systemCa?.find((e) => e.sha1 === caSha1 && e.store === store) ?? null : null
   const personal = config.scope?.personalDomains as string[] | undefined
   const filterOn = hasBackgroundRules(personal)
+  // Every host was in the operator's own rules before: on, and unchecking
+  // takes nothing out, so say so instead of looking like a switch that fails.
+  const filterAlready = filterOn && (config.scope?.backgroundRulesAdded ?? []).length === 0
 
   async function exportCa(): Promise<void> {
     try {
@@ -50,7 +53,7 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
     try {
       const r = await window.redlog.hooks.installSystemCa(caSha1)
       if (r.ok) toast(t('settings.ownBrowser.installDone'), 'success')
-      else if (r.reason === 'cancelled') toast(t('settings.adminPromptClosed'), 'info')
+      else if (r.reason === 'cancelled') toast(t('settings.systemPromptClosed'), 'info')
       else toast(t('settings.ownBrowser.installFailed', { error: r.error ?? t(`settings.ownBrowser.reason.${r.reason}`) }), 'error')
       footprint.retry()
     } catch (e) {
@@ -126,6 +129,7 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
                 <p id="own-browser-install-title" className="text-sm text-redlog-text">{t('settings.ownBrowser.confirmTitle')}</p>
                 <p className="text-redlog-text-dim">{t(store === 'macos-system' ? 'settings.ownBrowser.confirmStoreMac' : 'settings.ownBrowser.confirmStoreWin')}</p>
                 <p className="text-redlog-text-dim">{t('settings.ownBrowser.confirmBody', { sha1: caSha1 })}</p>
+                <p className="text-redlog-text-dim">{t(store === 'macos-system' ? 'settings.ownBrowser.confirmPromptMac' : 'settings.ownBrowser.confirmPromptWin')}</p>
                 <div className="flex gap-2">
                   <Button level="danger" disabled={busy} data-testid="own-browser-install-confirm-yes" onClick={() => void install()}>
                     {busy ? t('settings.ownBrowser.installing') : t('settings.ownBrowser.confirmInstall')}
@@ -145,6 +149,7 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
         label={t('settings.ownBrowser.noiseFilter')}
       />
       <p className="text-redlog-text-faint">{t('settings.ownBrowser.noiseFilterHint')}</p>
+      {filterAlready && <p data-testid="own-browser-noise-already" className="text-redlog-text-dim">{t('settings.ownBrowser.noiseFilterAlready')}</p>}
     </div>
   )
 }

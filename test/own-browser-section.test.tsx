@@ -9,8 +9,8 @@ import { ToastContainer } from '../src/renderer/src/components/Toast'
 // Path B in Settings, with a mocked bridge: the installer is replaced at
 // the IPC boundary, so nothing reaches a trust store.
 const SHA1 = 'AB'.repeat(20)
-const ENTRY = { sha1: SHA1, store: 'macos-system' as const, at: Date.UTC(2026, 11, 26), by: 'redlog' as const }
-const FP = (systemCa: unknown[], store: string | null = 'macos-system') => ({ hooks: [], hookDir: null, ca: { sha1: SHA1, untrust: 'x' }, systemCa, systemCaStore: store })
+const ENTRY = { sha1: SHA1, store: 'macos-system' as const, at: Date.UTC(2026, 11, 26), by: 'redlog' as const, pem: '' }
+const FP = (systemCa: unknown[], store: string | null = 'macos-system') => ({ hooks: [], hookDir: null, ca: { sha1: SHA1, untrust: 'x' }, causeScripts: null, causeBridgeUnreadable: [], causeBridgeFailed: [], systemCa, systemCaStore: store })
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -48,7 +48,8 @@ describe('Settings: use your own browser', () => {
     fireEvent.click(await screen.findByTestId('own-browser-install-ca'))
     expect(installSystemCa).not.toHaveBeenCalled()
     const confirm = screen.getByTestId('own-browser-install-confirm')
-    expect(confirm.textContent).toContain('System keychain')
+    expect(confirm.textContent).toContain('the System keychain, trusted for SSL only')
+    expect(confirm.textContent).toContain('macOS asks for an administrator password next.')
     expect(confirm.textContent).toContain(`SHA-1 ${SHA1}`)
     expect(screen.getByText(/Firefox ignores the system store unless security\.enterprise_roots\.enabled is on/)).toBeTruthy()
     fireEvent.click(screen.getByTestId('own-browser-install-confirm-yes'))
@@ -62,7 +63,7 @@ describe('Settings: use your own browser', () => {
     fireEvent.click(await screen.findByTestId('own-browser-install-ca'))
     expect(screen.getByTestId('own-browser-install-confirm').textContent).toContain('系統鑰匙圈')
     fireEvent.click(screen.getByTestId('own-browser-install-confirm-yes'))
-    expect(await screen.findByText('管理員提示已關閉。沒有任何變更。')).toBeTruthy()
+    expect(await screen.findByText('系統提示已關閉。沒有任何變更。')).toBeTruthy()
   })
 
   it('offers no install where RedLog does not install the CA, and nothing without a CA', async () => {
@@ -95,6 +96,23 @@ describe('Settings: use your own browser', () => {
     expect(box.checked).toBe(true)
     fireEvent.click(box)
     expect(setConfig.mock.calls[1][0].scope).toMatchObject({ personalDomains: ['mail.example', 'update.googleapis.com'], backgroundRulesAdded: [] })
+    expect(screen.queryByTestId('own-browser-noise-already')).toBeNull()
+  })
+
+  it('says so when every host was already in the operator\'s own rules', async () => {
+    const { BROWSER_BACKGROUND_RULES } = await import('../src/core/own-browser-setup')
+    mount({ footprint: async () => FP([]) }, { url: null, caSha1: null, personal: [...BROWSER_BACKGROUND_RULES], added: [] })
+    expect((screen.getByTestId('own-browser-noise').querySelector('input') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('own-browser-noise-already').textContent).toContain('already in your personal rules')
+  })
+
+  it('Windows: the per-user store, and its own thumbprint prompt', async () => {
+    mount({ footprint: async () => FP([], 'windows-currentuser-root') }, { url: null, caSha1: SHA1 })
+    fireEvent.click(await screen.findByTestId('own-browser-install-ca'))
+    const confirm = screen.getByTestId('own-browser-install-confirm')
+    expect(confirm.textContent).toContain('your user’s Trusted Root Certification Authorities')
+    expect(confirm.textContent).toContain('Windows asks you to confirm the thumbprint next.')
+    expect(confirm.textContent).not.toContain('administrator')
   })
 })
 

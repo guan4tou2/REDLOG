@@ -7,4 +7,4 @@
   this machine lists the install and removes exactly that certificate. A
   new option marks the traffic Chrome, Edge and Firefox send on their own
   (updates, telemetry, safe-browsing lookups) as personal: recorded, hidden
-  by default. RedLog still never opens or changes your browser profile.
+  by default and left out of exports. RedLog still never opens or changes your browser profile.

@@ -2,108 +2,227 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CaInstallLedger, elevatedCommand, installSystemCa, removeSystemCa, storeFor, wasCancelled, type Run } from '../src/main/services/system-ca-installer'
+import {
+  CaInstallLedger, EXIT_CHANGED, installCommand, installSystemCa, isRedLogCa, parseCert, parseReadBack, readBackCommand,
+  readCaCert, removeCommand, removeSystemCa, storeFor, wasCancelled, type CaCert, type Run, type RunResult
+} from '../src/main/services/system-ca-installer'
 
-// Path B: the system CA install, with the OS mocked at `run`. Nothing here
-// touches a keychain or a certificate store.
-const SHA1 = 'AB'.repeat(20)
-const OTHER = 'CD'.repeat(20)
-const CA = { path: '/home/op/.mitmproxy/mitmproxy-ca-cert.pem', sha1: SHA1 }
+// Path B: the system CA install, with the OS replaced at `run`. Nothing here
+// runs security, certutil, osascript or PowerShell, or touches a store.
+// The certificates are throwaway self-signed fixtures; their keys were not kept.
+const FIX = path.join(__dirname, 'fixtures', 'system-ca')
+const pemOf = (f: string): string => fs.readFileSync(path.join(FIX, f), 'utf8')
+const CA = parseCert(pemOf('ca-mitmproxy.pem'))!
+const OTHER_MITM = parseCert(pemOf('ca-mitmproxy-other.pem'))!
+const FOREIGN = parseCert(pemOf('ca-foreign.pem'))!
 
 let dir: string
 let ledger: CaInstallLedger
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ca-ledger-')); ledger = new CaInstallLedger(dir) })
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-const recorder = (result: { code: number | null; stderr: string } = { code: 0, stderr: '' }): { run: Run; calls: Array<[string, string[]]> } => {
-  const calls: Array<[string, string[]]> = []
-  return { calls, run: async (cmd, args) => { calls.push([cmd, args]); return result } }
+const ok = (stdout = ''): RunResult => ({ code: 0, stdout, stderr: '' })
+/** The store as `security find-certificate -a -Z -p` lists it, or Windows' read-back. */
+const listing = (certs: CaCert[], store: 'mac' | 'win'): string => store === 'win'
+  ? (certs[0]?.der ?? '')
+  : certs.map((c) => `SHA-256 hash: ${'00'.repeat(32)}\nSHA-1 hash: ${c.sha1}\n${c.pem}`).join('')
+
+/** A fake OS: each call is recorded; read-backs answer from `store`, and the
+ *  install and remove steps change it as the real ones would. */
+function fakeOs(platform: 'mac' | 'win', opts: { step?: RunResult; installs?: CaCert } = {}) {
+  const store: CaCert[] = []
+  const calls: Array<{ cmd: string; args: string[] }> = []
+  const run: Run = async (cmd, args) => {
+    calls.push({ cmd, args })
+    const text = args.join(' ')
+    if (/find-certificate|Get-Item/.test(text)) return ok(listing(store.filter((c) => text.includes('Get-Item') ? text.includes(c.sha1) : true), platform))
+    const step = opts.step ?? ok()
+    if (step.code === 0) {
+      if (/add-trusted-cert|\$s\.Add/.test(text)) store.push(opts.installs ?? CA)
+      else if (/delete-certificate|Remove-Item -LiteralPath 'Cert:/.test(text)) store.splice(0)
+    }
+    return step
+  }
+  return { run, calls, store }
 }
+const deps = (run: Run, platform: NodeJS.Platform = 'darwin') => ({ platform, run, readCa: () => CA, now: () => 1_700_000_000_000 })
 
-describe('the elevated commands', () => {
-  it('macOS: the System keychain, behind the administrator prompt, never the login keychain', () => {
-    const install = elevatedCommand('install', 'macos-system', CA)
-    expect(install.cmd).toBe('/usr/bin/osascript')
-    expect(install.args).toEqual(['-e', `do shell script "/usr/bin/security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain '/home/op/.mitmproxy/mitmproxy-ca-cert.pem'" with administrator privileges`])
-    const remove = elevatedCommand('remove', 'macos-system', { sha1: SHA1 })
-    expect(remove.args[1]).toBe(`do shell script "/usr/bin/security delete-certificate -Z ${SHA1} /Library/Keychains/System.keychain" with administrator privileges`)
-    for (const c of [install, remove]) expect(c.args.join(' ')).not.toMatch(/login\.keychain/)
+describe('the certificate RedLog trusts', () => {
+  it('is exactly one certificate, re-encoded by Node, never the file as it lies', () => {
+    const file = path.join(dir, 'ca.pem')
+    fs.writeFileSync(file, pemOf('ca-mitmproxy.pem') + pemOf('ca-foreign.pem') + '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n')
+    const c = readCaCert(file)!
+    expect(c.sha1).toBe(CA.sha1)
+    expect(c.pem.match(/BEGIN CERTIFICATE/g)).toHaveLength(1)
+    expect(c.pem).not.toContain('PRIVATE KEY')
   })
 
-  it('Windows: LocalMachine Root through an elevated certutil, removal by the recorded SHA-1', () => {
-    const install = elevatedCommand('install', 'windows-localmachine-root', { path: "C:\\Users\\o'p\\ca.pem", sha1: SHA1 })
-    expect(install.cmd).toBe('powershell.exe')
-    expect(install.args.at(-1)).toBe("$p = Start-Process -FilePath certutil.exe -ArgumentList '-addstore','Root','C:\\Users\\o''p\\ca.pem' -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode")
-    expect(elevatedCommand('remove', 'windows-localmachine-root', { sha1: SHA1 }).args.at(-1)).toContain(`'-delstore','Root','${SHA1}'`)
-    expect(install.args.at(-1)).not.toContain('-user')
-  })
-
-  it('refuses anything that is not a fingerprint', () => {
-    expect(() => elevatedCommand('remove', 'macos-system', { sha1: 'AB; rm -rf /' })).toThrow()
-  })
-
-  it('knows a dismissed prompt from a failure', () => {
-    expect(wasCancelled('execution error: User canceled. (-128)')).toBe(true)
-    expect(wasCancelled('Start-Process : This command cannot be run due to the error: The operation was canceled by the user.')).toBe(true)
-    expect(wasCancelled('SecTrustSettingsSetTrustSettings: The authorization was denied')).toBe(false)
+  it('is mitmproxy\'s by its subject', () => {
+    expect(isRedLogCa(CA)).toBe(true)
+    expect(isRedLogCa(FOREIGN)).toBe(false)
   })
 
   it('installs only on macOS and Windows', () => {
     expect(storeFor('darwin')).toBe('macos-system')
-    expect(storeFor('win32')).toBe('windows-localmachine-root')
+    expect(storeFor('win32')).toBe('windows-currentuser-root')
     expect(storeFor('linux')).toBeNull()
   })
 })
 
-describe('installing and removing, recorded in the ledger', () => {
-  const deps = (run: Run, platform: NodeJS.Platform = 'darwin') => ({ platform, run, readCa: () => CA, now: () => 1_700_000_000_000 })
-
-  it('records an install the OS accepted', async () => {
-    const r = recorder()
-    expect(await installSystemCa(ledger, SHA1.toLowerCase(), deps(r.run))).toEqual({ ok: true, entry: { sha1: SHA1, store: 'macos-system', at: 1_700_000_000_000, by: 'redlog' } })
-    expect(r.calls).toHaveLength(1)
-    expect(ledger.list()).toEqual([{ sha1: SHA1, store: 'macos-system', at: 1_700_000_000_000, by: 'redlog' }])
-    expect(fs.readdirSync(path.join(dir, 'host-changes'))).toEqual(['ca-installs.json'])
+describe('the commands', () => {
+  it('macOS: a root-owned copy checked by SHA-1, SSL trust only, in the System keychain, with a prompt that names it', () => {
+    const { cmd, args } = installCommand('macos-system', CA)
+    expect(cmd).toBe('/usr/bin/osascript')
+    const script = args[1]
+    expect(script).toContain('/usr/bin/mktemp /tmp/redlog-ca.XXXXXX')
+    expect(script).toContain(Buffer.from(CA.pem).toString('base64'))
+    expect(script).toContain(`[ \\"$fp\\" != \\"${CA.sha1}\\" ]`)
+    expect(script).toContain(`exit ${EXIT_CHANGED}`)
+    expect(script).toContain('add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain \\"$t\\"')
+    expect(script).toContain(`with prompt "RedLog wants to trust its capture certificate (SHA-1 ${CA.sha1}) for SSL in the System keychain" with administrator privileges`)
+    expect(script.indexOf('fingerprint -sha1')).toBeLessThan(script.indexOf('add-trusted-cert'))
+    expect(script).not.toMatch(/login\.keychain|mitmproxy-ca-cert\.pem/)
   })
 
-  it('writes nothing when the prompt is cancelled or the OS refuses', async () => {
-    expect(await installSystemCa(ledger, SHA1, deps(recorder({ code: 1, stderr: 'User canceled. (-128)' }).run))).toMatchObject({ ok: false, reason: 'cancelled' })
-    expect(await installSystemCa(ledger, SHA1, deps(recorder({ code: 1, stderr: 'authorization was denied' }).run))).toMatchObject({ ok: false, reason: 'failed', error: 'authorization was denied' })
-    expect(await installSystemCa(ledger, SHA1, deps(recorder({ code: null, stderr: 'spawn ENOENT' }).run, 'win32'))).toMatchObject({ ok: false, reason: 'failed' })
+  it('Windows: CurrentUser Root, no elevation, built in memory and checked by thumbprint, no file', () => {
+    const { cmd, args } = installCommand('windows-currentuser-root', CA)
+    expect(cmd).toBe('powershell.exe')
+    const script = args.at(-1)!
+    expect(script).toContain(`[Convert]::FromBase64String('${CA.der}')`)
+    expect(script).toContain(`if ($c.Thumbprint -ne '${CA.sha1}') { exit ${EXIT_CHANGED} }`)
+    expect(script).toContain("X509Store -ArgumentList 'Root', 'CurrentUser'")
+    expect(script.indexOf('Thumbprint')).toBeLessThan(script.indexOf('$s.Add($c)'))
+    expect(script).not.toMatch(/RunAs|LocalMachine|WriteAllBytes|-FilePath/)
+  })
+
+  it('Windows: a profile path with a space never reaches the command, since nothing is written to disk', () => {
+    const prev = process.env.LOCALAPPDATA
+    process.env.LOCALAPPDATA = 'C:\\Users\\John Smith\\AppData\\Local'
+    try {
+      for (const c of [installCommand('windows-currentuser-root', CA), removeCommand('windows-currentuser-root', { sha1: CA.sha1, pem: CA.pem }), readBackCommand('windows-currentuser-root', CA.sha1)]) {
+        expect(c.args.join(' ')).not.toContain('John Smith')
+      }
+    } finally {
+      if (prev === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = prev
+    }
+  })
+
+  it('removes by thumbprint only: Cert:\\CurrentUser\\Root\\<sha1> on Windows, remove-trusted-cert and delete-certificate -Z on macOS', () => {
+    expect(removeCommand('windows-currentuser-root', { sha1: CA.sha1, pem: CA.pem }).args.at(-1))
+      .toBe(`$ErrorActionPreference = 'Stop'; Remove-Item -LiteralPath 'Cert:\\CurrentUser\\Root\\${CA.sha1}'`)
+    const mac = removeCommand('macos-system', { sha1: CA.sha1, pem: CA.pem }).args[1]
+    expect(mac).toContain('/usr/bin/security remove-trusted-cert -d \\"$t\\"')
+    expect(mac).toContain(`delete-certificate -Z ${CA.sha1} /Library/Keychains/System.keychain`)
+    expect(mac).toContain(`with prompt "RedLog wants to remove its capture certificate (SHA-1 ${CA.sha1}) from the System keychain"`)
+  })
+
+  it('refuses anything that is not a fingerprint', () => {
+    expect(() => removeCommand('macos-system', { sha1: 'AB; rm -rf /', pem: '' })).toThrow()
+    expect(() => readBackCommand('windows-currentuser-root', "x'; Remove-Item")).toThrow()
+  })
+
+  it('matches a read-back by the certificate\'s own SHA-1, not the hash lines beside it', () => {
+    const lying = `SHA-1 hash: ${CA.sha1}\n${FOREIGN.pem}SHA-1 hash: ${FOREIGN.sha1}\n${CA.pem}`
+    expect(parseReadBack('macos-system', CA.sha1, lying)?.der).toBe(CA.der)
+    expect(parseReadBack('macos-system', OTHER_MITM.sha1, lying)).toBeNull()
+    expect(parseReadBack('windows-currentuser-root', CA.sha1, CA.der + '\r\n')?.der).toBe(CA.der)
+    expect(parseReadBack('windows-currentuser-root', CA.sha1, '')).toBeNull()
+  })
+
+  it('knows a dismissed prompt from a failure', () => {
+    expect(wasCancelled('execution error: User canceled. (-128)')).toBe(true)
+    expect(wasCancelled('Exception calling "Add": The operation was canceled by the user.')).toBe(true)
+    expect(wasCancelled('SecTrustSettingsSetTrustSettings: The authorization was denied')).toBe(false)
+  })
+})
+
+describe('installing, recorded in the ledger only once the store holds it', () => {
+  for (const [platform, p] of [['mac', 'darwin'], ['win', 'win32']] as const) {
+    it(`${platform}: installs, reads the store back by SHA-1, then records the PEM`, async () => {
+      const os_ = fakeOs(platform)
+      const r = await installSystemCa(ledger, CA.sha1.toLowerCase(), deps(os_.run, p))
+      expect(r).toEqual({ ok: true, entry: { sha1: CA.sha1, store: storeFor(p), at: 1_700_000_000_000, by: 'redlog', pem: CA.pem } })
+      expect(os_.calls).toHaveLength(2)
+      expect(ledger.list()).toHaveLength(1)
+      expect(fs.readdirSync(path.join(dir, 'host-changes'))).toEqual(['ca-installs.json'])
+    })
+  }
+
+  it('records nothing when the store does not hold the certificate afterwards', async () => {
+    const os_ = fakeOs('mac', { installs: OTHER_MITM })
+    expect(await installSystemCa(ledger, CA.sha1, deps(os_.run))).toMatchObject({ ok: false, reason: 'failed' })
+    expect(ledger.list()).toEqual([])
+  })
+
+  it('records nothing when the prompt is cancelled, the OS refuses, or the copy in the step is not the confirmed certificate', async () => {
+    expect(await installSystemCa(ledger, CA.sha1, deps(fakeOs('mac', { step: { code: 1, stdout: '', stderr: 'User canceled. (-128)' } }).run))).toMatchObject({ ok: false, reason: 'cancelled' })
+    expect(await installSystemCa(ledger, CA.sha1, deps(fakeOs('win', { step: { code: 1, stdout: '', stderr: 'access denied' } }).run, 'win32'))).toMatchObject({ ok: false, reason: 'failed', error: 'access denied' })
+    expect(await installSystemCa(ledger, CA.sha1, deps(fakeOs('mac', { step: { code: EXIT_CHANGED, stdout: '', stderr: '' } }).run))).toEqual({ ok: false, reason: 'changed' })
     expect(ledger.list()).toEqual([])
     expect(fs.existsSync(path.join(dir, 'host-changes'))).toBe(false)
   })
 
-  it('does not run when the CA on disk is not the one the operator confirmed, or on Linux', async () => {
-    const r = recorder()
-    expect(await installSystemCa(ledger, OTHER, deps(r.run))).toEqual({ ok: false, reason: 'changed' })
-    expect(await installSystemCa(ledger, SHA1, { ...deps(r.run), readCa: () => null })).toEqual({ ok: false, reason: 'no-ca' })
-    expect(await installSystemCa(ledger, SHA1, deps(r.run, 'linux'))).toEqual({ ok: false, reason: 'unsupported' })
-    expect(r.calls).toEqual([])
+  it('runs nothing for a CA that is not the one confirmed, not mitmproxy\'s, missing, or on Linux', async () => {
+    const os_ = fakeOs('mac')
+    expect(await installSystemCa(ledger, OTHER_MITM.sha1, deps(os_.run))).toEqual({ ok: false, reason: 'changed' })
+    expect(await installSystemCa(ledger, FOREIGN.sha1, { ...deps(os_.run), readCa: () => FOREIGN })).toEqual({ ok: false, reason: 'not-redlog' })
+    expect(await installSystemCa(ledger, CA.sha1, { ...deps(os_.run), readCa: () => null })).toEqual({ ok: false, reason: 'no-ca' })
+    expect(await installSystemCa(ledger, CA.sha1, deps(os_.run, 'linux'))).toEqual({ ok: false, reason: 'unsupported' })
+    expect(await installSystemCa(ledger, 'not a hash', deps(os_.run))).toEqual({ ok: false, reason: 'changed' })
+    expect(os_.calls).toEqual([])
   })
+})
 
-  it('removes exactly the recorded certificate, and keeps the record when the removal did not happen', async () => {
-    await installSystemCa(ledger, SHA1, deps(recorder().run))
-    const cancelled = recorder({ code: 1, stderr: 'User canceled. (-128)' })
-    expect(await removeSystemCa(ledger, SHA1, deps(cancelled.run))).toMatchObject({ ok: false, reason: 'cancelled' })
+describe('removing exactly what was recorded', () => {
+  for (const [platform, p] of [['mac', 'darwin'], ['win', 'win32']] as const) {
+    it(`${platform}: reads the store first, removes, confirms it is gone, then forgets it`, async () => {
+      const os_ = fakeOs(platform)
+      await installSystemCa(ledger, CA.sha1, deps(os_.run, p))
+      os_.calls.splice(0)
+      expect(await removeSystemCa(ledger, CA.sha1, deps(os_.run, p))).toMatchObject({ ok: true })
+      expect(os_.calls).toHaveLength(3)
+      expect(os_.calls[1].args.join(' ')).toContain(CA.sha1)
+      expect(ledger.list()).toEqual([])
+    })
+  }
+
+  it('refuses when the store holds a different certificate under that fingerprint', async () => {
+    const os_ = fakeOs('win')
+    await installSystemCa(ledger, CA.sha1, deps(os_.run, 'win32'))
+    // The ledger is edited by hand to name the foreign root's thumbprint with RedLog's PEM.
+    const file = path.join(dir, 'host-changes', 'ca-installs.json')
+    const v = JSON.parse(fs.readFileSync(file, 'utf8'))
+    v.entries[0].sha1 = FOREIGN.sha1
+    fs.writeFileSync(file, JSON.stringify(v))
+    os_.store.splice(0, 1, FOREIGN)
+    os_.calls.splice(0)
+    expect(await removeSystemCa(ledger, FOREIGN.sha1, deps(os_.run, 'win32'))).toEqual({ ok: false, reason: 'mismatch' })
+    expect(os_.calls).toHaveLength(1)
     expect(ledger.list()).toHaveLength(1)
-    const ok = recorder()
-    expect(await removeSystemCa(ledger, SHA1, deps(ok.run))).toMatchObject({ ok: true })
-    expect(ok.calls[0][1][1]).toContain(`-Z ${SHA1} `)
-    expect(ledger.list()).toEqual([])
   })
 
-  it('refuses to remove a certificate RedLog did not record', async () => {
-    const r = recorder()
-    expect(await removeSystemCa(ledger, OTHER, deps(r.run))).toEqual({ ok: false, reason: 'not-recorded' })
-    expect(r.calls).toEqual([])
+  it('keeps the record when the removal did not happen', async () => {
+    const good = fakeOs('mac')
+    await installSystemCa(ledger, CA.sha1, deps(good.run))
+    const cancelled: Run = async (cmd, args) => /find-certificate/.test(args.join(' ')) ? ok(listing([CA], 'mac')) : { code: 1, stdout: '', stderr: 'User canceled. (-128)' }
+    expect(await removeSystemCa(ledger, CA.sha1, deps(cancelled))).toMatchObject({ ok: false, reason: 'cancelled' })
+    expect(ledger.list()).toHaveLength(1)
   })
 
-  it('reads a damaged ledger as empty', () => {
+  it('forgets a record whose certificate is already gone, without running anything privileged', async () => {
+    await installSystemCa(ledger, CA.sha1, deps(fakeOs('mac').run))
+    const empty = fakeOs('mac')
+    expect(await removeSystemCa(ledger, CA.sha1, deps(empty.run))).toMatchObject({ ok: true })
+    expect(empty.calls).toHaveLength(1)
+    expect(empty.calls[0].cmd).toBe('/usr/bin/security')
+  })
+
+  it('refuses a fingerprint RedLog did not record, and reads a damaged ledger as empty', async () => {
+    const os_ = fakeOs('mac')
+    expect(await removeSystemCa(ledger, OTHER_MITM.sha1, deps(os_.run))).toEqual({ ok: false, reason: 'not-recorded' })
+    expect(os_.calls).toEqual([])
     fs.mkdirSync(path.join(dir, 'host-changes'))
     fs.writeFileSync(path.join(dir, 'host-changes', 'ca-installs.json'), '{ not json')
-    expect(ledger.list()).toEqual([])
-    fs.writeFileSync(path.join(dir, 'host-changes', 'ca-installs.json'), JSON.stringify({ entries: [{ sha1: 'x', store: 'macos-system', at: 1 }] }))
     expect(ledger.list()).toEqual([])
   })
 })

@@ -51,7 +51,8 @@ export function listenerParts(url: string | null | undefined): { host: string; p
 /** #38: what a browser sends on its own account, with no page asking for
  *  it. RedLog's own browser is started with switches that stop most of it;
  *  an operator's own browser is not, so these hosts are marked personal:
- *  recorded, hidden by default, and never dropped. A host the scope names
+ *  recorded, hidden by default, and left out of exports (export-attachments'
+ *  `personal-domain`). A host the scope names
  *  is still in scope, since inclusion wins over the personal list. */
 export const BROWSER_BACKGROUND_RULES: readonly string[] = Object.freeze([
   // Chrome and Chromium (#38, #182 measured these through the proxy).
