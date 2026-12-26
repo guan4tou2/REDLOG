@@ -26,6 +26,28 @@ export interface BundleVerifyOptions {
   /** The exporter checking what it just wrote: file digests are taken from
    *  the manifest it computed them for, and the logged tier is not re-read. */
   selfCheck?: boolean
+  /** C3.2(a): a path the manifest or an approval row names that would leave
+   *  the bundle folder (absolute, a drive letter, a `..` component) is
+   *  treated as absent instead of opened. Changes no verdict on a bundle the
+   *  app wrote, whose paths are all inside it. */
+  confine?: boolean
+  /** C3.2(a), #315 gap 2: each line as this verifier read it, with its kind
+   *  from its position (never from its content), so the import builds from
+   *  exactly what was verified. Called during the walk; the verdict says
+   *  whether to keep what it built. */
+  onLine?: (line: VerifiedLine) => void
+}
+
+/** A line of events.jsonl or events_logged.jsonl, as the verifier read it. */
+export interface VerifiedLine {
+  file: 'events.jsonl' | 'events_logged.jsonl'
+  /** 1-based, counting non-blank lines, as the problem messages do. */
+  n: number
+  text: string
+  row: Record<string, unknown>
+  /** `stub`: a withheld row's four keys. `redacted`, `approval`, `seal`: this
+   *  export's own rows after its boundary. `row`: any other. */
+  kind: 'row' | 'stub' | 'redacted' | 'approval' | 'seal'
 }
 
 export interface BundleVerdict {
@@ -158,6 +180,12 @@ function parseLine(file: string, n: number, text: string): Row {
   return row
 }
 class BundleMalformed extends Error {}
+
+/** `rel` under `dir`, or null when `confine` is on and it would leave it. */
+function inBundle(dir: string, rel: string, opts: BundleVerifyOptions): string | null {
+  if (opts.confine && (path.isAbsolute(rel) || /^[a-z]:/i.test(rel) || rel.split(/[\\/]/).includes('..'))) return null
+  return path.join(dir, rel)
+}
 
 function parsedData(row: Row): unknown {
   if (typeof row.data !== 'string') return row.data
@@ -365,6 +393,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     // FR-043: a stub's link is checked; its hash is not recomputed and it has
     // no signature. The next row's prev_hash (or the seal's headHash and the
     // chain head, for the last position) is what proves it.
+    opts.onLine?.({ file: 'events.jsonl', n: lineNo, text: l.text, row,
+      kind: isSeal ? 'seal' : isRedaction ? 'redacted' : isApproval ? 'approval' : v5 && looksLikeStub(row) ? 'stub' : 'row' })
     if (v5 && !isExportRow && looksLikeStub(row)) {
       const problem = stubProblem(row)
       if (problem) return verdict('failed', [`STUB MALFORMED at line ${lineNo}: ${problem}`])
@@ -478,6 +508,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     try {
       for (const l of lines(loggedPath)) {
         const row = parseLine('events_logged.jsonl', ++n, l.text)
+        opts.onLine?.({ file: 'events_logged.jsonl', n, text: l.text, row, kind: 'row' })
         const rid = row.id
         if (typeof rid !== 'string' || seen.has(rid)) return verdict('failed', [`missing or duplicate event identity: ${String(rid)}`])
         seen.add(rid)
@@ -536,8 +567,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const rel = entry.path, want = entry.sha256
     if (typeof rel === 'string') listed.add(rel)
     if (typeof rel !== 'string' || !rel || !want || SELF.has(rel)) continue
-    const file = path.join(dir, rel)
-    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { filesMissing.push(rel); continue }
+    const file = inBundle(dir, rel, opts)
+    if (file === null || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { filesMissing.push(rel); continue }
     const got = opts.selfCheck ? String(want) : hashFile(file).sha256
     actual.set(rel, got)
     if (got !== want) filesBad.push(rel)
@@ -562,8 +593,8 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
         rawFail('RAW TRANSCRIPT APPROVAL MISMATCH: the approval names another export plan')
       }
       for (const f of approval.files) {
-        const file = path.join(dir, f.path)
-        if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { rawFail(`RAW TRANSCRIPT MISSING: ${f.path} is approved and absent`); continue }
+        const file = inBundle(dir, f.path, opts)
+        if (file === null || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { rawFail(`RAW TRANSCRIPT MISSING: ${f.path} is approved and absent`); continue }
         const got = opts.selfCheck ? { sha256: actual.get(f.path) ?? '', bytes: f.bytes } : hashFile(file)
         if (got.sha256 !== f.sha256 || got.bytes !== f.bytes) rawFail(`RAW TRANSCRIPT MISMATCH: ${f.path} differs from the digest the approval recorded`)
       }

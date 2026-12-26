@@ -40,6 +40,8 @@ import { installRejectionToast } from './lib/unhandledRejection'
 const TerminalView = lazy(() => import('./components/TerminalView'))
 const Settings = lazy(() => import('./components/Settings'))
 const HttpHistoryPanel = lazy(() => import('./components/HttpHistoryPanel').then(m => ({ default: m.HttpHistoryPanel })))
+// How long an open waits for visibility.signals() before it lands on the dashboard.
+const LANDING_HOLD_MS = 2000
 
 import { useI18n } from './i18n'
 import type { SidebarViewId } from './lib/sidebarOrder'
@@ -388,7 +390,7 @@ export default function App(): JSX.Element {
   }, [backFrom, view, goBack, navigate])
 
   // Visibility / first-run state is fully managed by the extracted hook.
-  const { visibility, firstRunActive } = useVisibility(project, view)
+  const { visibility, firstRunActive, visSignals } = useVisibility(project, view)
   // UI v2 §11: an empty project's Feed shows the Day-0 cards until every card
   // is verified or put off. A project with data shows them only when the
   // operator asks to see the setup again; an archived one records nothing.
@@ -401,6 +403,26 @@ export default function App(): JSX.Element {
     if (day0LandedFor.current === project.id) return
     if (day0Active && view === 'dashboard') { day0LandedFor.current = project.id; setView('search') }
   }, [day0Active, view, project])
+  // The landing is decided before the dashboard paints: an empty project's
+  // dashboard used to show until visibility.signals() answered, then jump to
+  // the Feed. The body keeps its height while held. A probe that fails lands
+  // on the dashboard (useVisibility reads a rejection as "seen"), and so does
+  // one that has not answered within LANDING_HOLD_MS, so its loading and
+  // error states stay visible (§14) instead of a blank page.
+  const [landingTimedOutFor, setLandingTimedOutFor] = useState<string | null>(null)
+  const landingCandidate = !!project && !project.readOnly && !day0Choices.done && !day0Choices.reopened
+    && view === 'dashboard' && day0LandedFor.current !== project.id && landingTimedOutFor !== project.id
+  // Waiting for the answer, or holding it: the latch and the landing run in
+  // effects, after the render that brought the signals.
+  const landingHeld = landingCandidate && (visSignals === null || visibility.firstRun || day0Active)
+  const landingWaiting = landingCandidate && visSignals === null
+  // Keyed by the id, so a rename during the hold does not restart the bound.
+  useEffect(() => {
+    if (!landingWaiting || !projectId) return
+    const id = projectId
+    const timer = setTimeout(() => { day0LandedFor.current = id; setLandingTimedOutFor(id) }, LANDING_HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [landingWaiting, projectId])
   // The last card put off (or verified) swaps the cards for the list; the
   // control that had the focus is gone, so it goes to the Feed's search
   // rather than to <body> (#397 review). After the list has mounted.
@@ -581,7 +603,9 @@ export default function App(): JSX.Element {
           {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />}
+            {view === 'dashboard' && (landingHeld
+              ? <div data-testid="landing-held" aria-busy="true" className="h-full" />
+              : <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />)}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
             {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}

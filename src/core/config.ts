@@ -105,6 +105,13 @@ export interface RedLogConfig {
       /** dHash bits a frame must differ by from the last stored periodic frame;
        *  0 stores every frame whose bytes changed. */
       diffThreshold: number
+      /** C3.4: the unpicked periodic frames' own store budget, in bytes; past
+       *  it the oldest go first. Absent is `PERIODIC_DEFAULT_MAX_BYTES` (lead
+       *  decision on C3.4, the owner may change it), applied where it is read
+       *  so a saved file does not gain the key; 0 is unbounded. Picked frames and every
+       *  other screenshot are outside it; `retention.screenshots` still caps
+       *  the whole store. */
+      maxBytes?: number
     }
   }
   // `overlay` is gone: the HUD's settings are machine-wide now
@@ -250,6 +257,9 @@ export interface RedLogConfig {
     }
   }
 }
+
+/** `screenshot.periodic.maxBytes` when the file has none: 1 GiB (C3.4). */
+export const PERIODIC_DEFAULT_MAX_BYTES = 1024 * 1024 * 1024
 
 export const DEFAULT_CONFIG: RedLogConfig = {
   engagement: {

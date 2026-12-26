@@ -5,6 +5,9 @@
 //                socket, no shell. Runs offline and inside a command sandbox.
 //   test:native  the files in test/native-tests.json: real shells, PTYs,
 //                loopback servers, spawned helpers.
+//   platform     the native files plus the unit files that read the OS
+//                (readPlatformTests below): what CI runs on Windows and macOS
+//                for a pull request.
 //
 // `npm test` runs both, as one Vitest run, which is what CI shards and what the
 // skip baseline counts. The list is checked, not trusted: test/setup.ts fails a
@@ -12,6 +15,7 @@
 //
 //   node scripts/test-tracks.mjs unit [vitest args]     run one track
 //   node scripts/test-tracks.mjs native [vitest args]
+//   node scripts/test-tracks.mjs platform [vitest args]
 //   node scripts/test-tracks.mjs update <dir>...        rewrite the list from
 //                                                       REDLOG_NATIVE_USE_LOG records
 //
@@ -30,6 +34,34 @@ export const NATIVE_TESTS_FILE = path.join(root, 'test', 'native-tests.json')
 /** The native-track files, repo-relative with `/`. */
 export function readNativeTests(file = NATIVE_TESTS_FILE) {
   return JSON.parse(fs.readFileSync(file, 'utf8')).files
+}
+
+// A unit-track file that reads the OS it runs on: its result can differ
+// between Linux, macOS and Windows although it starts no process.
+const READS_PLATFORM = /\bprocess\.platform\b|\bplatform\(\)|\bpath\.sep\b|\bsep\b|\bEOL\b|\bhomedir\(|\bgetuid\b|\brequires\(/
+
+/**
+ * The files whose result can depend on the OS (the `platform` track): every
+ * native-track file, every unit-track file that reads the platform, and every
+ * file test/skip-baseline.json lists for this OS (skipped or mustRun). CI runs
+ * it on Windows and macOS for a pull request; a push to main runs the whole
+ * suite there. Because every file with a recorded skip is in it, the per-OS
+ * skip accounting counts the same skips as a whole run does.
+ */
+export function readPlatformTests(platform = process.platform) {
+  const selected = new Set(readNativeTests())
+  const baseline = JSON.parse(fs.readFileSync(path.join(root, 'test', 'skip-baseline.json'), 'utf8'))[platform] ?? {}
+  for (const f of Object.keys(baseline.skippedFiles ?? {})) selected.add(f)
+  for (const f of baseline.mustRun ?? []) selected.add(f)
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`
+      if (entry.isDirectory()) walk(rel)
+      else if (/\.test\.tsx?$/.test(entry.name) && READS_PLATFORM.test(fs.readFileSync(path.join(root, rel), 'utf8'))) selected.add(rel)
+    }
+  }
+  walk('test')
+  return [...selected].filter((f) => fs.existsSync(path.join(root, f))).sort()
 }
 
 function update(dirs) {
@@ -72,10 +104,10 @@ function run(track, args) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...rest] = process.argv.slice(2)
-  if (cmd === 'unit' || cmd === 'native') run(cmd, rest)
+  if (cmd === 'unit' || cmd === 'native' || cmd === 'platform') run(cmd, rest)
   else if (cmd === 'update' && rest.length) update(rest)
   else {
-    console.error('usage: test-tracks.mjs unit|native [vitest args] | update <record dir>...')
+    console.error('usage: test-tracks.mjs unit|native|platform [vitest args] | update <record dir>...')
     process.exit(2)
   }
 }

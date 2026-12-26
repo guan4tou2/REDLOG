@@ -132,6 +132,9 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   // State, not a ref: the list portals its count in, and has to render again
   // once the slot exists.
   const [statsSlot, setStatsSlot] = useState<HTMLDivElement | null>(null)
+  // UI v2 §3.3a: two or more rows selected, the context row is the batch bar.
+  const [batchSlot, setBatchSlot] = useState<HTMLDivElement | null>(null)
+  const [batchCount, setBatchCount] = useState(0)
   // The query an arrival replaced, kept until the located record is left. It is
   // the operator's, only lent to the arrival: a second arrival before leaving
   // keeps the first loan.
@@ -228,10 +231,14 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   // The evidence basket, inline in the context row (§9.3): its count is the
   // filter, and its export opens the export dialog on the pinned rows. The
   // lists read it; the AI and input/output readings do not.
-  const basket = searching ? <div role="group" data-testid="pin-basket" aria-label={t('pins.export')} className="flex shrink-0 items-center gap-1">
+  const basketGroup = searching ? <div role="group" data-testid="pin-basket" aria-label={t('pins.export')} className="flex shrink-0 items-center gap-1">
     <PinnedCount count={pinCount} active={pinnedOnly} loading={pinStatus === 'loading'} error={pinStatus === 'error'} onToggle={() => setPinnedOnly((on) => !on)} />
     <ExportPinned count={pinCount} />
   </div> : null
+  // The batch bar takes the row's place while it is up; the slot stays mounted
+  // so the list can portal into it.
+  const batchingNow = searching && batchCount >= 2
+  const basket = <>{batchingNow ? null : basketGroup}{searching && <div ref={setBatchSlot} data-testid="feed-batch-slot" className="flex shrink-0 items-center" />}</>
   // The activity count lands in the slot (ActivityResults portals it in),
   // beside the way to the Timeline, rather than on a row of its own.
   const statsAndTimeline = <>
@@ -248,7 +255,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     {folded && createPortal(<>
       {searchField}
       {sourceChips}
-      {readingControls}
+      {batchingNow ? null : readingControls}
       {basket}
       {statsAndTimeline}
     </>, feedSlot!)}
@@ -265,7 +272,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
         {folded ? null : short
           ? <div data-testid="activity-header-scroll" onFocus={keepFocusedInRow} className="rl-row-scroll flex min-w-0 flex-[1_1_0] flex-nowrap items-center gap-x-3 whitespace-nowrap px-1">
               {sourceChips}
-              {readingControls}
+              {batchingNow ? null : readingControls}
               {basket}
               {statsAndTimeline}
             </div>
@@ -275,7 +282,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
       {!short && <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
         {/* The reading controls live in the context row (UI v2 §9.2); without
             the shell (a test, a detached page) they stay here. */}
-        {active && feedSlot ? createPortal(<>{readingControls}{basket}</>, feedSlot) : <>{readingControls}{basket}</>}
+        {active && feedSlot ? createPortal(<>{batchingNow ? null : readingControls}{basket}</>, feedSlot) : <>{batchingNow ? null : readingControls}{basket}</>}
         {statsAndTimeline}
       </div>}
     </div>
@@ -284,7 +291,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     </div>
     <div role="tabpanel" id="reading-panel-search" aria-labelledby={`reading-tab-${reading === 'events' ? 'events' : 'activities'}`}
       hidden={!searching} className={searching ? 'flex-1 min-h-0' : undefined}>
-      <SearchPanel browse pinnedOnly={pinnedOnly} onClearPinned={clearPinned} statsSlot={statsSlot} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} onSelectEvent={onSelectEvent} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
+      <SearchPanel browse pinnedOnly={pinnedOnly} onClearPinned={clearPinned} statsSlot={statsSlot} batchSlot={batchSlot} onBatch={setBatchCount} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} onSelectEvent={onSelectEvent} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
     </div>
     {query.trim() && <details className="shrink-0 px-pad pb-2 text-xs text-redlog-text-dim"><summary>{t('workspace.searchCoverage')}</summary><p className="pt-1">{t('workspace.coverageBoundary')}</p></details>}
     {(['io', 'ai'] as const).filter(mode => visited.has(mode)).map(mode => <div key={mode} role="tabpanel"

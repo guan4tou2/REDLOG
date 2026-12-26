@@ -387,7 +387,7 @@ describe('config apply: one path for every entry point', () => {
     openWith(cfg((c) => { c.screenshot.periodic = { enabled: true, intervalSec: 300, diffThreshold: 12 } }))
     expect(h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1]).toEqual({
       identity: open, quality: 85, periodic: { enabled: true, intervalSec: 300, diffThreshold: 12 },
-      storeCap: { retention: { screenshots: expect.anything() }, scope: { targets: [] } }
+      storeCap: { retention: { screenshots: expect.anything() }, scope: { targets: [] }, periodicMaxBytes: 1024 * 1024 * 1024 }
     })
   })
 
