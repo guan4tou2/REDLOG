@@ -837,7 +837,9 @@ describe('redactForDelivery: policyVersion', () => {
     // rows stepped over, column names not taken as values: 2a8fe1e94d92 -> d274e979a67e.
     // An escaped quote in a JSON-string table cell is cell text, and value
     // cells under named columns are walked once: d274e979a67e -> 7af122d0e3f5.
-    expect(policyOf().policyVersion).toBe('7af122d0e3f5')
+    // A value row with other borders is matched by its filled cells, or masks
+    // every cell when a named column has none under it: 7af122d0e3f5 -> 7a1133ab7b1a.
+    expect(policyOf().policyVersion).toBe('7a1133ab7b1a')
   })
 })
 
@@ -1587,7 +1589,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('7af122d0e3f5')
+    expect(big.policyVersion).toBe('7a1133ab7b1a')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 
