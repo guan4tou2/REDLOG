@@ -13,7 +13,9 @@ import { activityResultLabel } from '../lib/commandStatus'
  *  The list is the container; narrow, the target column goes first.
  *  The source column is 96px so the longest built-in name ("Claude Code", about
  *  72–76px at 12px) is not cut. A plugin's longer name still truncates and keeps its title. */
-export const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_96px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_96px]'
+// Below 480px of list (800 x 500 at 200%) the result and source columns
+// narrow, so the message keeps room to be read (#398 review).
+export const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_56px_64px] @min-[480px]:grid-cols-[72px_16px_minmax(0,1fr)_104px_96px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_96px]'
 /** The kind of activity as one leading mark. Chosen by the projection's kind,
  *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
 export const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }

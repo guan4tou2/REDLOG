@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import RecordingWorkspace from '../src/renderer/src/components/RecordingWorkspace'
+import { setFeedSlot } from '../src/renderer/src/lib/shellStore'
 
 // The stand-in portals a count into the slot the workspace hands it, as
 // ActivityResults does, so the row it lands in can be checked here.
@@ -323,5 +324,68 @@ describe('recording workspace AI source menu (2026-12-10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Presentation: Input / output' }))
     expect(picker.props!.kind).toBe('shell')
     expect(picker.props!.onSources).toBeUndefined()
+  })
+})
+
+// #360: in a short window the Feed's header is one line. The title goes to
+// assistive technology only (the Feed tab names the page); everything else
+// shares one row that scrolls sideways, so the list keeps the height.
+describe('the Feed header in a short window (#360)', () => {
+  const sizeTo = (width: number, height: number): void => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+    act(() => { window.dispatchEvent(new Event('resize')) })
+  }
+  const wrapping = (root: Element): string[] => [...root.querySelectorAll<HTMLElement>('*')]
+    .filter((el) => /(^|\s)flex-wrap(\s|$)/.test(el.className?.toString() ?? ''))
+    .map((el) => el.getAttribute('data-testid') ?? el.getAttribute('role') ?? el.tagName)
+  afterEach(() => sizeTo(1024, 768))
+
+  it('is one line at 800 x 500 and 200%', () => {
+    sizeTo(400, 250)
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} onOpenTimeline={vi.fn()} /></I18nProvider>)
+    const title = screen.getByTestId('activity-title-row')
+    expect(title.getAttribute('data-one-line')).toBe('true')
+    expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(true)
+    // One row for the whole header: the chips, the reading controls, the count
+    // and the way to the Timeline share one sideways scroll box.
+    const scroll = screen.getByTestId('activity-header-scroll')
+    expect(scroll.classList.contains('rl-row-scroll')).toBe(true)
+    for (const id of ['activity-source', 'feed-reading', 'activity-stats-slot', 'workspace-open-timeline']) expect(scroll.contains(screen.getByTestId(id)), id).toBe(true)
+    expect(screen.queryByTestId('activity-tab-row')).toBeNull()
+    expect(wrapping(title)).toEqual([])
+    expect(title.classList.contains('flex-wrap')).toBe(false)
+    // Still named, still reachable.
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(screen.getByTestId('search-input')).toBeTruthy()
+  })
+
+  it('joins the context row when the shell has one, so the list keeps the height', () => {
+    sizeTo(400, 250)
+    const slot = document.createElement('div')
+    document.body.appendChild(slot)
+    act(() => { setFeedSlot(slot) })
+    try {
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} onOpenTimeline={vi.fn()} /></I18nProvider>)
+      for (const id of ['search-input', 'activity-source', 'feed-reading', 'activity-stats-slot', 'workspace-open-timeline']) expect(slot.contains(screen.getByTestId(id)), id).toBe(true)
+      // No header row of its own: only the title, for assistive technology.
+      expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
+      expect(screen.queryByTestId('activity-tab-row')).toBeNull()
+      expect(screen.getByRole('heading', { level: 1 }).classList.contains('sr-only')).toBe(true)
+      // The reading tabs are compact, so the row's 36px above its scrollbar holds them whole.
+      expect(screen.getByRole('tablist', { name: /./ }).className).toContain('[&>button]:py-1')
+    } finally {
+      act(() => { setFeedSlot(null) })
+      slot.remove()
+    }
+  })
+
+  it('wraps and shows the title as before at 1440 x 900', () => {
+    sizeTo(1440, 900)
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTestId('activity-title-row').getAttribute('data-one-line')).toBeNull()
+    expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(false)
+    expect(screen.getByTestId('activity-tab-row').classList.contains('flex-wrap')).toBe(true)
+    expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
   })
 })

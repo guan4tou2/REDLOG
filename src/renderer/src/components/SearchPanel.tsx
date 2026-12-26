@@ -1,4 +1,5 @@
 import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
+import { useShortViewport } from '../hooks/useNarrowViewport'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
@@ -136,6 +137,8 @@ interface SearchPanelProps {
 }
 
 export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery, statsSlot, locateEventId, onLocateEnd, onSelectEvent }: SearchPanelProps = {}): JSX.Element {
+  // Short (#360), the list keeps the height the padding took.
+  const short = useShortViewport()
   const { filter: sharedFilter, clearAll: clearConditions } = useSharedFilter()
   const [query, setQuery] = useState('')
   const [localMode, setMode] = useState<'events' | 'activities'>('events')
@@ -396,7 +399,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   }, [controlledQuery, active])
 
   return (
-    <div className="py-4 h-full flex flex-col">
+    <div className={`${short ? 'py-1' : 'py-4'} h-full flex flex-col`}>
       {viewMode === undefined && <div className="flex flex-wrap gap-2 mb-3 px-pad shrink-0" role="group" aria-label={t('activity.view')}>
         <Button level="quiet" size="compact" aria-pressed={mode === 'activities'} onClick={() => setMode('activities')}>{t('activity.operations')}</Button>
         <Button level="quiet" size="compact" aria-pressed={mode === 'events'} onClick={() => setMode('events')}>{t('activity.rawEvents')}</Button>

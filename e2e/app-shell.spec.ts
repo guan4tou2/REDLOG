@@ -333,10 +333,23 @@ test.describe.serial('view-reachability', () => {
         })
         expect(geo, view).toMatchObject({ scrolled: false, kids: 2, inside: true })
       }
-      // #346 review: in a window this short the Feed's reading controls stay
-      // in the page, not in the context row's scroll box, where they were cut.
-      expect(await page.getByTestId('context-row').locator('#reading-tab-io').count(), 'the presentation toggle is not in the context row').toBe(0)
-      await expect(page.locator('#reading-tab-io')).toBeVisible()
+      // #346 review kept the Feed's reading controls out of the context row's
+      // scroll box at this size, because they were cut there. #360 puts the
+      // Feed's whole header in that row, the only way the list keeps three
+      // whole rows at 800 x 500 and 200%; the row now scrolls the control
+      // that takes the focus whole into view (lib/rowScroll), which is what
+      // the cut was about. So the contract is: in the row, and whole when focused.
+      const io = page.getByTestId('context-row').locator('#reading-tab-io')
+      await expect(io, 'the presentation toggle is in the context row').toHaveCount(1)
+      await io.focus()
+      const whole = await io.evaluate((el) => {
+        const row = el.closest<HTMLElement>('[data-testid="context-row"]')!
+        const b = row.getBoundingClientRect()
+        const z = b.width / (row.offsetWidth || b.width || 1)
+        const r = el.getBoundingClientRect()
+        return r.left >= b.left - 0.5 && r.right <= b.left + row.clientWidth * z + 0.5
+      })
+      expect(whole, 'the focused presentation toggle is whole inside the row').toBe(true)
     } finally {
       await win.evaluate((w) => w.webContents.setZoomFactor(1))
       await resizeMainWindow(app, ...initialSize)
