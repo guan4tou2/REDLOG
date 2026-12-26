@@ -80,7 +80,7 @@ function GroupLines({ groups, cardId, t }: { groups: Group[]; cardId?: string; t
       {groups.map((g) => (
         <p key={`${g.mode}|${g.source}|${g.profile ?? ''}`}>
           <span className="text-redlog-text">{t(`toolCard.mode.${g.mode}`)}</span>
-          {' · '}<SourceLabel group={g} cardId={cardId} t={t} />
+          {', '}<SourceLabel group={g} cardId={cardId} t={t} />
           {': '}<Commands names={g.commands} />
         </p>
       ))}
@@ -102,10 +102,10 @@ function DetectionLine({ env, found, t }: { env: EnvironmentDetection; found: Pr
   return (
     <p>
       <span className="text-redlog-text">{environmentLabel(env, t)}</span>
-      {' · '}{t(`toolCard.detect.${state}`)}
-      {where.length > 0 && <>{' · '}<code className="text-redlog-text">{where.join(', ')}</code></>}
-      {' · '}{formatDateTime(env.detectedAt)}
-      {env.stale && <>{' · '}<span className="text-redlog-warn">{t('toolCard.detect.stale')}</span></>}
+      {', '}{t(`toolCard.detect.${state}`)}
+      {where.length > 0 && <>{', '}<code className="text-redlog-text">{where.join(', ')}</code></>}
+      {', '}{formatDateTime(env.detectedAt)}
+      {env.stale && <>{', '}<span className="text-redlog-warn">{t('toolCard.detect.stale')}</span></>}
     </p>
   )
 }

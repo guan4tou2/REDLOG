@@ -103,7 +103,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
     <div data-testid="export-attachments" className="px-3 py-1 border-t border-redlog-border mt-1 text-xs">
       <p className="text-redlog-text-dim mb-1">
         {t('export.attachments.title')}
-        {unredactable > 0 && <> · <span>{t('export.attachments.unredactableCount', { count: unredactable })}</span></>}
+        {unredactable > 0 && <>, <span>{t('export.attachments.unredactableCount', { count: unredactable })}</span></>}
       </p>
       {rows.some(a => a.status === 'included') && <p className="text-redlog-text-faint mb-1">{t('export.attachments.rawBoundary')}</p>}
       <ul className="max-h-48 overflow-auto space-y-0.5">
@@ -120,7 +120,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
             ...(a.source ? [a.source] : []),
             fmtBytes(a.bytes),
             ...(a.status !== 'included' ? [t(`export.attachments.status.${a.status}`, { count: a.withheldRows ?? 0 })] : [])
-          ].join(' · ')
+          ].join(', ')
           return (
             <li key={a.id} data-testid={`export-attachment-${a.id}`} data-status={a.status} className="flex items-start gap-2 min-h-8 py-1">
               <input
@@ -133,7 +133,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
               />
               <span className="flex-1 min-w-0">
                 <span className="block truncate font-mono text-redlog-text" title={a.id}>
-                  {t(`export.attachments.kind.${a.kind}`)} · {name}
+                  {t(`export.attachments.kind.${a.kind}`)}, {name}
                 </span>
                 {a.unredactable && <span className="block text-redlog-warn">{t('export.attachments.unredactable')}</span>}
                 <span
@@ -245,7 +245,7 @@ function RedactionSection({ preview, expanded, onToggle, piiScrubbing, scrubPii,
           <ul className="max-h-48 overflow-auto space-y-1 text-redlog-text-dim" aria-label={t('export.redaction.entries')}>
             {preview.entries.map(({ source, at, field, rules }, i) => (
               <li key={i} className="break-words">
-                {t(`export.redaction.source.${source}`)} · {formatDateTime(at, { seconds: true })} · {t(`export.redaction.field.${field}`)} · {rules.join(', ')}
+                {t(`export.redaction.source.${source}`)}, {formatDateTime(at, { seconds: true })}, {t(`export.redaction.field.${field}`)}, {rules.join(', ')}
               </li>
             ))}
           </ul>
@@ -310,7 +310,7 @@ function QuestionList({ questions, split, onAnswer, onSplit, disabled, t }: {
       {questions.map((q) => {
         const { label, session } = questionLabel(q.key, split, t)
         const level = q.rulePattern ? always[q.key] : undefined
-        const detail = q.conflict ? [q.conflict.ruleLabel, ...q.conflict.scopeEntries].join(' · ') : label
+        const detail = q.conflict ? [q.conflict.ruleLabel, ...q.conflict.scopeEntries].join(', ') : label
         return (
           <li key={q.key} data-testid="export-question" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs py-0.5">
             <span className="min-w-0 flex-1 truncate text-redlog-text-dim" title={q.conflict ? detail : q.key}>
@@ -873,7 +873,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                             {resolvedPlan.request.subset.kind === 'all'
                               ? t('export.preview.subsetAll')
                               : resolvedPlan.request.subset.kind === 'selection'
-                                ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(' · ')}</span>
+                                ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(', ')}</span>
                                 : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked' || resolvedPlan.request.subset.kind === 'cleanup'
                                   ? subsetSummary(resolvedPlan.request.subset,t)
                                 : <>
@@ -892,7 +892,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                               {[
                                 ...(resolvedPlan.request.scopeOnly ? [t('export.preview.policyScopeOnly')] : []),
                                 ...(resolvedPlan.request.scrubPii && !resolvedPlan.redactionPreview ? [t('export.preview.policyScrubPii')] : [])
-                              ].join(' · ')}
+                              ].join(', ')}
                             </span>
                           </div>
                         )}
@@ -994,7 +994,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         t('export.preview.captureGapsCount', { count: String(gap.gaps) }),
                         ...(gap.skippedUnits > 0 ? [t('export.preview.captureGapsSkipped', { count: String(gap.skippedUnits) })] : []),
                         ...(gap.unknownAmount > 0 ? [t('export.preview.captureGapsUnknown', { count: String(gap.unknownAmount) })] : [])
-                      ].join(' · ')} />
+                      ].join(', ')} />
                     ))}
                     {(resolvedPlan.counts.interruptedRecordings ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedRecordings')} value={resolvedPlan.counts.interruptedRecordings!} warn />}
                     {(resolvedPlan.counts.interruptedCommands ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedCommands')} value={resolvedPlan.counts.interruptedCommands!} warn />}

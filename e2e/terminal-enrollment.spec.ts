@@ -197,7 +197,7 @@ test.describe.serial('enrolling this machine’s terminals', () => {
     await expect.poll(async () => {
       await openAllSources()
       return (await terminalRow().textContent()) ?? ''
-    }, { timeout: 20_000 }).toMatch(/Zsh · last command .* · last output/i)
+    }, { timeout: 20_000 }).toMatch(/Zsh, last command .*, last output/i)
 
     // And it says what it now records, which is more than it used to: the
     // banner that said "commands only" stopped being true when the relay

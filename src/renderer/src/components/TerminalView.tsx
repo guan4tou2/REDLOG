@@ -554,7 +554,7 @@ export default function TerminalView({ allowNew = true, keyScope }: {
                       {/* The point of the picker: an unhookable shell is
                           labelled as such before it is chosen, not after. */}
                       {sh.flavour === 'none'
-                        ? <span className="shrink-0 text-xs text-redlog-warn">{t('terminal.ptyOnly')} · {t('terminal.notRecorded')}</span>
+                        ? <span className="shrink-0 text-xs text-redlog-warn">{t('terminal.ptyOnly')}, {t('terminal.notRecorded')}</span>
                         : wslDelayed && sh.id.startsWith('wsl:')
                         ? <span data-testid="terminal-shell-wsl-delayed" className="shrink-0 text-xs text-redlog-warn">{t('terminal.wslDelayed')}</span>
                         : <span data-testid="terminal-shell-hooked" className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.hookSupported')}</span>}
@@ -672,7 +672,7 @@ function tabName(tab: Tab, all: Tab[], fallback: string): string {
 
 /** The tab's name, the full directory its shell reported and its process. */
 function tabTitle(tab: Tab, name: string): string {
-  return [name, tab.cwdFull ?? tab.cwd, tab.alive && tab.pid > 0 ? `PID ${tab.pid}` : null].filter(Boolean).join(' · ')
+  return [name, tab.cwdFull ?? tab.cwd, tab.alive && tab.pid > 0 ? `PID ${tab.pid}` : null].filter(Boolean).join(', ')
 }
 
 const WORD = 'shrink-0 rounded border px-1 text-xs font-mono'
@@ -721,7 +721,7 @@ function TabState({ tab }: { tab: Tab }): JSX.Element {
  *  full. Null when there is nothing to say. */
 function gapLine(t: (key: string, vars?: Record<string, string | number>) => string, spawnError: string | null, ended: EndedRecording | undefined, state: TerminalCastState | null): string | null {
   if (spawnError !== null) return t('terminal.spawnFailed', { reason: spawnError })
-  if (ended !== undefined) return ended ? `${t('terminal.meta.ended')} · ${t(ENDED_LABELS[ended][1])}` : null
+  if (ended !== undefined) return ended ? `${t('terminal.meta.ended')}, ${t(ENDED_LABELS[ended][1])}` : null
   if (!state) return null
   if (state.recordingReason === 'no-project') return t('terminal.noProjectRecording')
   if (state.recordingReason === 'recording-failed') return t('terminal.recordingFailed', { reason: state.recordingError ?? '' })

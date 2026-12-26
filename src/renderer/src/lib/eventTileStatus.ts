@@ -53,5 +53,5 @@ export function eventTileStatus(r: EventTileInput, t: Translate): {
     tone = 'red'
   }
 
-  return { sub: notes.length > 0 ? notes.join(' · ') : undefined, tone }
+  return { sub: notes.length > 0 ? notes.join(', ') : undefined, tone }
 }

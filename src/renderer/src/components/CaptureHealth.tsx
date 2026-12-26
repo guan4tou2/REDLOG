@@ -502,7 +502,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
               <span className="block text-xs text-redlog-text-faint">
                 <span data-testid="own-shell-last">{t(ownShellKey(s), ownShellVars(s))}</span>
                 {s.enrolled && s.enrolled.total > 0 && (
-                  <span>{' · '}{t('capture.terminalEnrolled', {
+                  <span>{', '}{t('capture.terminalEnrolled', {
                     recording: s.enrolled.recording, total: s.enrolled.total
                   })}</span>
                 )}

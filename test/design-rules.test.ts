@@ -65,6 +65,13 @@ describe('UIUX §21 · source rules', () => {
     expect(actual).toEqual(BORDER_OPACITY_BASELINE)
   })
 
+  // UI v2 design bans: no pulse. Loading skeletons are static at their final
+  // height, and a status dot is emphasised by its colour or a ring.
+  it('no pulse animation anywhere in the renderer', () => {
+    const bad = RENDERER.filter(({ src }) => /\banimate-pulse|\banimate-ping\b/.test(src)).map((x) => x.f)
+    expect(bad).toEqual([])
+  })
+
   it('no text-white anywhere in the renderer', () => {
     const bad = RENDERER.filter(({ src }) => /\btext-white\b/.test(src)).map((x) => x.f)
     expect(bad).toEqual([])
