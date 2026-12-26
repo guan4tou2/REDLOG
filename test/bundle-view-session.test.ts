@@ -204,7 +204,7 @@ describe('redlog-screenshot:// in a view', () => {
   it.each([
     'redlog-screenshot://../../.ssh/id_ed25519',
     'redlog-screenshot://shot-1.jpg',
-    'redlog-screenshot://local/%2Fetc%2Fpasswd',
+    'redlog-screenshot://view/..%2F..%2Fbundle%2Fmanifest.json',
     `redlog-screenshot://${'0'.repeat(64)}`
   ])('%s: 404', (url) => {
     expect(viewScreenshotResponse(url, resolve)).toEqual({ status: 404 })
