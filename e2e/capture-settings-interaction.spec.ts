@@ -9,7 +9,8 @@ test.describe('settings interaction journey', () => {
   let app: ElectronApplication
   let page: Page
   test.beforeAll(async () => {
-    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+    // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's clicks: Playwright waits for a stable element that never paints (CI run 51894019574). e2e/README.md lists the specs that do this.
+    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP, { show: '1' })
     app = launched.app; page = launched.page
   })
   test.beforeEach(async () => {

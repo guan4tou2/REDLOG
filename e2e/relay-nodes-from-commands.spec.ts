@@ -2,27 +2,26 @@
 // recorded command lines, the same reading the Timeline draws. Every row is
 // seeded through /api/events/seed with made-up command lines; no ssh, chisel
 // or sshuttle runs.
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { openTestProject, openView, resizeMainWindow } from './helpers'
 
 test.describe('relay nodes from commands', () => {
   let app: ElectronApplication
   let page: Page
   let tmpHome: string
 
-  test.beforeAll(async () => {
-    const launched = await launchWithTempHome()
-    app = launched.app
-    page = launched.page
-    tmpHome = launched.tmpHome
+  test.beforeAll(async ({ sharedApp }) => {
+    await resetShared(sharedApp)
+    app = sharedApp.app
+    page = sharedApp.page
+    tmpHome = sharedApp.tmpHome
     await openTestProject(page, 'relay-nodes')
   })
 
-  test.afterAll(async () => {
-    if (app) await app.close()
-  })
+  test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
   test('a running and a backgrounded tunnel are listed, an ended one is not', async ({}, testInfo) => {
     test.setTimeout(120_000)
