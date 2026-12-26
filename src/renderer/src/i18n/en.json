@@ -2523,6 +2523,7 @@
   "targetsView.places": "Targets: what to show",
   "targetsView.tabActivity": "Activity",
   "targetsView.tabFacts": "Facts & Loot",
+  "targetsView.untargetedNote": "Evidence recorded with no target is counted under All targets only.",
   "terminal.castNotRecording": "This session has no terminal recording",
   "terminal.castNotRecordingShort": "no rec",
   "terminal.castPaused": "Recording paused — this pane's output is not written while paused",

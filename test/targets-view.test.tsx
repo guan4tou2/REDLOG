@@ -13,6 +13,9 @@ import { renderTargetsView } from './helpers/renderTargetsView'
 import { InspectorColumn } from '../src/renderer/src/components/shell/Inspector'
 import { _getShellState, claimInspector, closeInspector } from '../src/renderer/src/lib/shellStore'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import { FilterProvider, useSharedFilter } from '../src/renderer/src/lib/FilterContext'
+import { TargetsView } from '../src/renderer/src/components/targets/TargetsView'
+import { targetsViewProps } from './helpers/renderTargetsView'
 
 type Redlog = Record<string, Record<string, unknown>>
 const redlog = (): Redlog => (window as unknown as { redlog: Redlog }).redlog
@@ -256,5 +259,71 @@ describe('the scope rules strip heads the list, not the view', () => {
     fireEvent.click(await screen.findByText('app.example.test'))
     expect(masterColumn().hidden).toBe(true)
     expect(await within(detail()).findByTestId('target-add-to-scope')).toBeTruthy()
+  })
+})
+
+// UI v2 PR 3b: a target's HTTP and Facts & Loot read that target themselves.
+// Opening one of its tabs changes no filter the Feed or Timeline reads (3a set
+// the shared target chip, and gave it back on leaving).
+describe("a target's tabs read the target, not the shared filter", () => {
+  function SharedTarget(): JSX.Element {
+    const { filter } = useSharedFilter()
+    return <output data-testid="shared-target">{filter.targetId ?? ''}</output>
+  }
+  function renderWithFilter(): void {
+    const props = targetsViewProps('targets')
+    render(<I18nProvider><FilterProvider><SharedTarget /><TargetsView {...props} /></FilterProvider></I18nProvider>)
+  }
+
+  it('opening HTTP and Facts & Loot leaves the shared target unset', async () => {
+    const queryPage = vi.fn(async () => ({ items: [], hasMore: false, nextCursor: null }))
+    redlog().events.queryPage = queryPage
+    const shotPage = vi.fn(async () => ({ items: [], hasMore: false, nextCursor: null, deletedIds: [] }))
+    redlog().events.queryScreenshotPage = shotPage
+    const count = vi.fn(async () => 0)
+    redlog().events.count = count
+    renderWithFilter()
+    fireEvent.click(await screen.findByText('10.0.0.1'))
+    fireEvent.click(within(detail()).getByRole('tab', { name: 'HTTP' }))
+    expect(within(detail()).getByTestId('http-standin').dataset.target).toBe('10.0.0.1')
+    expect(screen.getByTestId('shared-target').textContent).toBe('')
+
+    fireEvent.click(within(detail()).getByRole('tab', { name: 'Facts & Loot' }))
+    await waitFor(() => expect(count).toHaveBeenCalledWith({ filter: { agentType: 'file_transfer', targetId: '10.0.0.1' } }))
+    expect(within(detail()).getByTestId('evidence-target-note')).toBeTruthy()
+
+    // The Screenshots tab's count is the target's too.
+    expect(count).toHaveBeenCalledWith({ filter: { agentType: 'screenshot', targetId: '10.0.0.1' } })
+    fireEvent.click(detail().querySelector('#evidence-tab-screenshots') as HTMLElement)
+    await waitFor(() => expect(shotPage).toHaveBeenCalledWith(expect.objectContaining({ targetId: '10.0.0.1' })))
+    fireEvent.click(detail().querySelector('#evidence-tab-loot') as HTMLElement)
+    await waitFor(() => expect(queryPage).toHaveBeenCalledWith(expect.objectContaining({ agentType: 'loot', targetId: '10.0.0.1' })))
+    expect(screen.getByTestId('shared-target').textContent).toBe('')
+
+    fireEvent.click(within(detail()).getByRole('tab', { name: 'Activity' }))
+    fireEvent.click(screen.getByTestId('targets-row-all'))
+    expect(screen.getByTestId('shared-target').textContent).toBe('')
+  })
+
+  it("a target's Files count opens Activity on that target", async () => {
+    redlog().events.count = vi.fn(async () => 0)
+    const props = targetsViewProps('targets')
+    render(<I18nProvider><FilterProvider><SharedTarget /><TargetsView {...props} /></FilterProvider></I18nProvider>)
+    fireEvent.click(await screen.findByText('10.0.0.1'))
+    fireEvent.click(within(detail()).getByRole('tab', { name: 'Facts & Loot' }))
+    expect(screen.getByTestId('shared-target').textContent).toBe('')
+    fireEvent.click(within(detail()).getByTestId('evidence-count-files'))
+    expect(props.onOpenActivityKind).toHaveBeenCalledWith('file_transfer')
+    expect(screen.getByTestId('shared-target').textContent).toBe('10.0.0.1')
+  })
+
+  it('on All targets the sections read the whole project', async () => {
+    const count = vi.fn(async () => 0)
+    redlog().events.count = count
+    const props = targetsViewProps('evidence')
+    render(<I18nProvider><FilterProvider><TargetsView {...props} /></FilterProvider></I18nProvider>)
+    await waitFor(() => expect(count).toHaveBeenCalledWith({ filter: { agentType: 'file_transfer' } }))
+    expect(screen.queryByTestId('evidence-target-note')).toBeNull()
+    expect(screen.getByTestId('evidence-count-casts')).toBeTruthy()
   })
 })
