@@ -17,6 +17,7 @@ import { resolveContainedFile } from '../../core/contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, MARKER_TEXT_FIELDS, capMarkerText } from '../../core/marker-text'
 import { getProjectDir as getOpenProjectDir, dbReadOnly } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
+import { isMarkerCategory, type MarkerCategory } from '../../core/marker-category'
 import type { ScreenshotAgent } from '../services/screenshot-agent'
 
 /** Stored title of a HUD mark made without one. A literal on purpose: see `hudMarkerFields`. */
@@ -112,6 +113,12 @@ export function registerMarkersIpc(
     const proj = ctx.getActiveProject()
     if (!proj) return null
     const config = loadConfig(getProjectDir(proj))
+    // An archived project writes nothing (Spec 073, 081 FR-011), said by name
+    // as marker:amend says it, before any read of the request.
+    if (dbReadOnly()) throw new Error('project-archived')
+    // Spec 081 FR-002: the one field this adds, checked rather than dropped.
+    if (data.category !== undefined && !isMarkerCategory(data.category)) throw new Error('invalid-category')
+    const category = data.category as MarkerCategory | undefined
     const anchor=data.contentAnchor as ContentAnchor | undefined
     if(anchor){
       if(anchor.ref?.projectId!==config.engagement.id)throw new Error('Evidence fragment project changed')
@@ -131,6 +138,7 @@ export function registerMarkersIpc(
       ...(anchor ? { contentAnchor: {v:anchor.v,coordinate:anchor.coordinate,ref:{projectId:anchor.ref.projectId,eventId:anchor.ref.eventId,field:anchor.ref.field,version:anchor.ref.version},start:anchor.start,end:anchor.end,sha256:anchor.sha256} } : {}),
       title: capMarkerText(data.title, MARKER_TITLE_MAX),
       notes: capMarkerText(data.notes, MARKER_NOTES_MAX),
+      ...(category ? { category } : {}),
       ...(typeof at === 'number' && Number.isFinite(at) && at > 0 ? { atTimestamp: at } : {}),
       ...(typeof data.url === 'string' && data.url.trim()
         ? { url: data.url.trim().slice(0, 2048) }

@@ -5,6 +5,7 @@ import os from 'os'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
 import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
+import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
@@ -790,6 +791,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       if (!e2eSeed) {
         const why = appendRefusal(writer, agentType, data)
         if (why) { refuseKind(why); return }
+        // Spec 081 FR-004: a marker's category is written only from the app,
+        // so an outside tool cannot add to the cleanup list a client receives.
+        if (externalMarkerCategory(agentType, data)) {
+          json(res, 400, { error: 'data.category is not accepted on a marker; a cleanup to-do is written only from the app', field: 'category' })
+          return
+        }
       }
       let targetId = bodyTargetId(body)
 
@@ -1208,9 +1215,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // The project's exclusion rules hold their pattern text and its salt.
       // Neither is delivered content (Spec 077 FR-024, FR-098): with both, the
       // salted hash a delivered rule row carries says which host was withheld.
+      // The redaction lists are left out too: a mask word is, by definition,
+      // a value the operator does not want read, such as a client name.
       const config = configLoaderRef?.getConfig()
       if (config && typeof config === 'object') {
-        const { delivery: _deliveryRules, ...rest } = config as Record<string, unknown>
+        const { delivery: _deliveryRules, redaction: _maskWords, ...rest } = config as Record<string, unknown>
         json(res, 200, rest)
         return
       }

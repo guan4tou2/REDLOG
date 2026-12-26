@@ -313,6 +313,15 @@ export interface RedLogAPI {
     exportProfile: () => Promise<string | null>
     importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
+  /** The operator's mask words (`redaction.denylist`). */
+  redaction: {
+    /** A dry run of `words` on `text`: how the capture view and an export
+     *  would mask it. Nothing is stored. */
+    testWords: (text: string, words: string[]) => Promise<import('../core/mask-words').MaskWordsTestResult>
+    /** The operator's own patterns live capture stopped this session for
+     *  running out of time; they no longer mask in the capture view. */
+    stopped: () => Promise<{ denylist: string[]; allowlist: string[] }>
+  }
   targetContext: {
     get: () => Promise<string | null>
     set: (target: string | null) => Promise<{ ok: boolean; target: string | null }>
@@ -451,7 +460,7 @@ export interface RedLogAPI {
   }
   marker: {
     /** A new mark is a title and notes, with the time, address, cited step or evidence fragment it points at. It carries no severity and no category. */
-    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => Promise<RedLogEvent>
+    create: (data: { title: string; notes?: string; category?: 'cleanup'; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => Promise<RedLogEvent>
     /** Append a correction. Never mutates the marker — see core/marker-amend.ts. */
     amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       Promise<{ ok: true; event: RedLogEvent } | { ok: false; error: string; detail?: string }>

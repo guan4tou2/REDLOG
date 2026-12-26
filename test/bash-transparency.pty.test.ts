@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { requires } from './helpers/requires'
-import { runZsh, relaysLeftBy, startCollector, hookPath, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
+import { runZsh, relaysLeftBy, startCollector, hookPath, withoutBashSetpgidLine, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
 
 // The bash twin of zsh-transparency.pty.test.ts: is the shell the same shell
 // with the adapter loaded? Same keystrokes twice, bare and adapted, compared.
@@ -315,9 +315,14 @@ describeShell(`terminal transparency, with and without the adapter (${target.lab
       // and there is no `stderr` key at all (an empty one would claim that
       // stderr printed nothing).
       const end = endOf(PLAIN[14])
-      expect(String(end.stdout)).toBe('out\nerr\n')
+      // Bash 3.2 can print its own "child setpgid … Operation not permitted"
+      // into the command's terminal when the child has exec'd first; the
+      // relay records it like any other byte there. It is not the command's.
+      const stored = String(end.stdout)
+      const stdout = withoutBashSetpgidLine(stored)
+      expect(stdout).toBe('out\nerr\n')
       expect(end.stdout_stderr).toBe('merged')
-      expect(end.stdout_bytes).toBe(8)
+      expect(end.stdout_bytes).toBe(8 + Buffer.byteLength(stored) - Buffer.byteLength(stdout))
       expect(Object.keys(end).filter((k) => k.startsWith('stderr'))).toEqual([])
     })
 
