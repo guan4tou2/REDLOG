@@ -107,8 +107,13 @@ export function useAppShortcuts(
           return
         }
         case 'app:findInPage': {
-          // Inside the terminal drawer, ⌘F is the terminal's buffer search.
-          if ((e.target as HTMLElement | null)?.closest?.('[data-testid="terminal-drawer"]')) return
+          // Inside a terminal (the drawer, or a pane on its own: the picker's,
+          // first run's), ⌘F is that terminal's buffer search. The key is left
+          // uncancelled for TerminalView's own listener: had this cancelled it,
+          // the search opened only when that listener happened to run first,
+          // which is the order the effects last ran in (Linux package smoke of
+          // e2e/terminal-session-rotation.spec.ts, #295 at 10bf69bf).
+          if ((e.target as HTMLElement | null)?.closest?.('[data-testid="terminal-drawer"], [data-terminal-scope]')) return
           // §5.7 / §10: in-page filtering is Cmd+F, which every other desktop
           // app has already taught. The view that has a filter takes it; the
           // ones that do not simply ignore the event.

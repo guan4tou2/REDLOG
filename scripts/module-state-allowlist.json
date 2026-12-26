@@ -142,6 +142,10 @@
       "class": "project-legacy",
       "reason": "Exporter bound to the open project."
     },
+    "src/core/api-server.ts#harExporterRef": {
+      "class": "app",
+      "reason": "Set once at startup; the exporter resolves the open project at call time and holds no project data."
+    },
     "src/core/api-server.ts#castProbe": {
       "class": "project-legacy",
       "reason": "Cast probe of the open project."
@@ -951,6 +955,10 @@
       "reason": "The ProjectRuntime instance; Spec 073 replaces it with ProjectSession."
     },
     "src/main/index.ts#apiBundleExporter": {
+      "class": "app",
+      "reason": "Resolves the open project at call time; holds no project data."
+    },
+    "src/main/index.ts#apiHarExporter": {
       "class": "app",
       "reason": "Resolves the open project at call time; holds no project data."
     },

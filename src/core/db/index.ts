@@ -9,6 +9,7 @@ import { migrateManualReplacements } from './retired-manual-replacements'
 import { isProjectArchived } from '../project-archive'
 import { ProjectArchivedError } from '../project-archive-marker'
 import { checkOnOpen } from './integrity'
+import { registerCleanupTodoFunction } from '../marker-category'
 
 function hasRows(db: import('better-sqlite3').Database, table: string): boolean {
   try { return ((db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c) > 0 } catch { return false }
@@ -157,6 +158,7 @@ export function initDB(projectDir: string, options: OpenOptions = {}): Database.
   // SQLite gives -wal and -shm the mode of the main file, so it is made first.
   ensurePrivateFile(dbPath)
   db = new Database(dbPath)
+  registerCleanupTodoFunction(db)
   // Spec 073 FR-039a: checked before anything else reads or writes it. A
   // damaged database is closed again and the open refused.
   if (!options.checked) {
@@ -604,7 +606,9 @@ export function ensureOperatorKeys(database: Database.Database): void {
  *  on demand and closed by closeDB. */
 export function openReadOnlyDB(): Database.Database {
   if (!currentDbPath) throw new Error('Database not initialized')
-  return new Database(currentDbPath, { readonly: true })
+  const handle = new Database(currentDbPath, { readonly: true })
+  registerCleanupTodoFunction(handle)
+  return handle
 }
 
 /** A worker may inspect an existing project but cannot migrate or append to it. */
@@ -612,6 +616,7 @@ export function openReadonlyProjectDB(projectDir: string, engagementId: string):
   closeDB()
   const dbPath = path.join(projectDir, 'timeline.db')
   db = new Database(dbPath, { readonly: true, fileMustExist: true })
+  registerCleanupTodoFunction(db)
   roDb = db
   currentDbPath = dbPath
   currentProjectDir = projectDir
@@ -630,6 +635,7 @@ export function openArchivedProjectDB(projectDir: string, engagementId: string, 
   resetSession()
   const dbPath = path.join(projectDir, 'timeline.db')
   const handle = new Database(dbPath, { readonly: true, fileMustExist: true })
+  registerCleanupTodoFunction(handle)
   try {
     // Spec 073 FR-039a: read-only, so a damaged one is refused, never reindexed.
     if (!options.checked) checkOnOpen(handle, projectDir)
@@ -693,6 +699,7 @@ export function getReadonlyDB(): Database.Database {
   if (!currentDbPath) throw new Error('Database not initialized')
   if (roDb) return roDb
   roDb = new Database(currentDbPath, { readonly: true })
+  registerCleanupTodoFunction(roDb)
   return roDb
 }
 

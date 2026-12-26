@@ -211,6 +211,8 @@ const api: RedLogAPI = {
     commandOutput: (commandId: string) => ipcRenderer.invoke('events:commandOutput', commandId) as Promise<import('../core/db/events').CommandOutputPage>,
     commandEnds: (commandIds: string[]) => ipcRenderer.invoke('events:commandEnds', commandIds) as Promise<RedLogEvent[]>,
     getById: (ids: string[]) => ipcRenderer.invoke('events:getById', ids) as Promise<RedLogEvent[]>,
+    /** Which of these rows are cleanup to-dos (UI v2 §13.7), at most 500. */
+    cleanupTodoIds: (ids: string[]) => ipcRenderer.invoke('events:cleanupTodoIds', ids) as Promise<string[]>,
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) =>
       ipcRenderer.invoke('events:causalChain', anchorId, opts) as Promise<import('../core/db/events').EventCausalChain>,
     // The main process coalesces burst traffic into one delivery per turn;

@@ -430,7 +430,9 @@ export default function TerminalView({ allowNew = true, keyScope }: {
   }, [activeTab, addTab, closeTab, keyScope])
 
   return (
-    <div className="flex flex-col h-full bg-redlog-bg">
+    // data-terminal-scope: inside it ⌘F is this buffer's search, and the app's
+    // shortcut table leaves the key alone (useAppShortcuts, app:findInPage).
+    <div data-terminal-scope className="flex flex-col h-full bg-redlog-bg">
       {/* Tab bar */}
       <div data-testid="terminal-tabs" className="flex items-center h-9 bg-redlog-bg border-b border-redlog-border px-pad shrink-0 gap-1">
         {/* Many tabs scroll here, sideways, rather than pushing the new-tab

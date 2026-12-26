@@ -1,3 +1,4 @@
+import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
@@ -10,7 +11,7 @@ import { useI18n } from '../i18n'
 import { formatWhen } from '../lib/time'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { CastResults, type CastHit } from './CastResults'
-import { isMarkerAmendment, foldAllMarkers, type MarkerFold } from '../lib/markerFold'
+import { isMarkerAmendment, isMarkerOriginal, foldAllMarkers, type MarkerFold } from '../lib/markerFold'
 import { isCommandStreamChunk } from '../lib/lateOutput'
 import { useContributeExport } from '../lib/exportScope'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
@@ -181,6 +182,8 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     ...(browse || exportQuery.trim() ? {} : { disabledReason: t('export.enterQuery') }) } : null)
 
   const filtered = results
+  const markerIds = useMemo(() => filtered.filter(isMarkerOriginal).map(e => e.id), [filtered])
+  const cleanupIds = useCleanupTodoIds(active ? filtered[0]?.engagementId : undefined, markerIds)
   const listNav = useListKeyboard({
     count: filtered.length,
     enabled: active && mode === 'events',
@@ -515,6 +518,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
                         </time>
                         <span title={source} className="truncate text-redlog-text-dim">{source}</span>
                         <span className={listRow.content}>
+                          {cleanupIds.has(e.id) && <span data-testid="cleanup-todo-label" className="shrink-0 text-redlog-text-dim">{t('marker.cleanupTag')}</span>}
                           <span title={hoverTitle(e, summary, fold, t)} className={listRow.primary}>{summary}</span>
                           {fold && (
                             <span

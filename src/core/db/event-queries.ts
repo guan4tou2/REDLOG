@@ -22,6 +22,7 @@ import { toFtsMatch } from '../query/fts-match'
 import { compareCodeUnits } from '../code-unit-order'
 import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
 import { exactKind } from '../kinds/registry'
+import { cleanupTodoPredicate } from '../marker-category'
 import { BUILTIN_TERMINAL_TAG } from '../kinds/types'
 import { httpExchangeSql } from '../activity-projection'
 import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent-tool-target'
@@ -42,6 +43,9 @@ export interface EventFilter {
   personalDomains?: string[]
   /** Spec 038: `chained` reads the chained tier only; absent reads both. */
   tier?: 'chained'
+  /** UI v2 §13.7: only cleanup to-dos (marker-category isCleanupTodo). The
+   *  caller asks; the main process decides from each stored row. */
+  cleanupTodo?: boolean
 }
 
 const scopeActive = (filter: EventFilter): boolean =>
@@ -144,6 +148,7 @@ function appendEventFilter(
   if (filter.since != null) { conditions.push(`${col('timestamp')} >= ?`); params.push(filter.since) }
   if (filter.before != null) { conditions.push(`${col('timestamp')} <= ?`); params.push(filter.before) }
   if (filter.targetId) { conditions.push(targetPredicate(col('target_id'))); params.push(filter.targetId) }
+  if (filter.cleanupTodo === true) { const p = cleanupTodoPredicate(col); conditions.push(p.sql); params.push(...p.params) }
   appendTargetPolicy(filter, col('target_id'), conditions, params, ids, memo)
 }
 
@@ -1658,4 +1663,23 @@ export function fetchToolCounterparts(keys: ToolPairKey[]): RedLogEvent[] {
     ) ${CANONICAL_ORDER}`).all(keysJson, keysJson) as Array<Record<string, unknown>>
 
   return rows.map(rowToEvent)
+}
+
+/** The most ids one cleanupTodoIds call may name: one screen of rows. */
+export const CLEANUP_TODO_IDS_MAX = 500
+
+/** UI v2 §13.7: which of these rows are cleanup to-dos, for the 「事後清理」
+ *  label. The renderer names rows; whether each is a to-do is worked out here
+ *  from the stored row, never taken from the caller. A to-do is a chained
+ *  marker, so only the chained tier is read. */
+export function cleanupTodoIds(ids: unknown): string[] {
+  if (!Array.isArray(ids) || ids.length > CLEANUP_TODO_IDS_MAX || ids.some(id => typeof id !== 'string' || id.length === 0 || id.length > 128)) {
+    throw new Error('Invalid cleanup to-do lookup')
+  }
+  if (ids.length === 0) return []
+  const p = cleanupTodoPredicate(name => name)
+  const rows = getReadonlyDB().prepare(
+    `SELECT id FROM events WHERE id IN (${ids.map(() => '?').join(',')}) AND ${p.sql}`
+  ).all(...ids, ...p.params) as Array<{ id: string }>
+  return rows.map(r => r.id)
 }
