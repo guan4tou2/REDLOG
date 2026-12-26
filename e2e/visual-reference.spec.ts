@@ -199,8 +199,15 @@ test.describe.serial('visual-reference', () => {
             const firstPlugin = page.locator('[data-testid^="plugin-details-"]').first()
             await expect(firstPlugin).toBeVisible()
             await expect(firstPlugin).toHaveCSS('border-radius', '8px')
+            // The pointer is still where it clicked the Plugins row, and at
+            // min-window the first card opens under it: `hover:bg-redlog-elevated`
+            // then shows rgb(33, 33, 38), as soon as Chromium re-reads :hover.
+            // The resting surface is read, and captured, with the pointer away.
+            await page.mouse.move(1, 1)
             await expect(firstPlugin).toHaveCSS('background-color', 'rgb(26, 26, 29)')
             await capture(join(dir, '13-plugins-list.png'))
+            await firstPlugin.hover()
+            await expect(firstPlugin).toHaveCSS('background-color', 'rgb(33, 33, 38)')
             await firstPlugin.click()
             await expect(page.locator('section[data-testid^="plugin-detail-"]')).toBeVisible()
             const captureCard = page.locator('[data-testid^="plugin-card-capture-"]')
