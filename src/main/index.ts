@@ -1503,9 +1503,10 @@ app.on('second-instance', () => {
 // BEFORE app.whenReady() or Chromium won't grant it URL-loading permissions
 // (image src, fetch, etc). The `protocol.handle` implementation lives inside
 // the ready block below where getProjectDir() is safe to call.
-protocol.registerSchemesAsPrivileged([
+const PRIVILEGED_SCHEMES = Object.freeze([
   { scheme: 'redlog-screenshot', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
+protocol.registerSchemesAsPrivileged([...PRIVILEGED_SCHEMES])
 
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return
@@ -1629,6 +1630,10 @@ app.whenReady().then(() => {
   const ipcStrict = !app.isPackaged || !!process.env.CI
   const ipc = gateMainIpc({
     mode: () => 'live',
+    // The audit asks which of these schemes are served; only the allowlisted
+    // ones may be (gate.ts PROTOCOL_ALLOWLIST).
+    protocol,
+    schemes: [...PRIVILEGED_SCHEMES.map((s) => s.scheme), 'redlog', 'app'],
     onBreach: (problems) => {
       if (!ipcStrict) return
       console.error(`[ipc] stopping: IPC registered outside the gate: ${problems.join('; ')}`)
@@ -1637,6 +1642,10 @@ app.whenReady().then(() => {
   })
   app.on('web-contents-created', (_event, contents) => { ipc.watchContents(contents) })
   for (const contents of allContents()) ipc.watchContents(contents)
+  // While a view is open, the audit runs again on a timer and whenever a
+  // window takes focus; outside a view both do nothing.
+  setInterval(() => { ipc.reauditIfView(allContents()) }, 5_000).unref()
+  app.on('browser-window-focus', () => { ipc.reauditIfView(allContents()) })
   registerCapturePrerequisitesIpc(ipc)
 
   // Renderer-requested native menus (the terminal's right-click — xterm owns

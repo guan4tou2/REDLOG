@@ -166,23 +166,31 @@ describe('the IPC gate', () => {
 class FakeIpcMain extends EventEmitter {
   _invokeHandlers = new Map<string, Fn>()
   constructor() { super(); this.on('error', () => {}) } // as Electron's IpcMainImpl does
-  handle(c: string, f: Fn) { this._invokeHandlers.set(c, f) }
-  handleOnce(c: string, f: Fn) { this._invokeHandlers.set(c, f) }
+  handle(c: string, f: Fn) {
+    if (this._invokeHandlers.has(c)) throw new Error(`second handler for ${c}`)
+    this._invokeHandlers.set(c, f)
+  }
+  // Electron's own: a closure of its own around the listener.
+  handleOnce(c: string, f: Fn) { this.handle(c, (...a: unknown[]) => { this.removeHandler(c); return f(...a) }) }
   removeHandler(c: string) { this._invokeHandlers.delete(c) }
 }
 
+/** A webContents as Electron hands it over: its own listeners on the
+ *  renderer-traffic events already there, an ipc and one frame. */
 function fakeContents(id = 1) {
   const wc = new EventEmitter() as EventEmitter & Record<string, unknown>
+  for (const e of ['-ipc-message', '-ipc-message-sync', '-ipc-invoke', '-ipc-ports']) wc.on(e, () => {})
   const frame = { ipc: new FakeIpcMain(), url: 'app://x' }
   Object.assign(wc, { id, ipc: new FakeIpcMain(), mainFrame: { framesInSubtree: [frame] }, isDestroyed: () => false })
   return { wc: wc as never, frame, raw: wc }
 }
 
-function audited(mode: IpcMode = 'live') {
+function audited(mode: IpcMode = 'live', setup?: (real: FakeIpcMain) => void, extra: Partial<Parameters<typeof createGatedIpc>[1]> = {}) {
   const real = new FakeIpcMain()
+  setup?.(real) // what Electron registers before the gate exists
   let current = mode
   const breaches: string[][] = []
-  const ipc = createGatedIpc(real as never, { mode: () => current, log: () => {}, onBreach: (p) => { breaches.push(p) } })
+  const ipc = createGatedIpc(real as never, { mode: () => current, log: () => {}, onBreach: (p) => { breaches.push(p) }, defer: (fn) => fn(), ...extra })
   ipc.handle(ALLOW_INVOKE, () => 'rows')
   ipc.handle(DENY_INVOKE, () => 'saved')
   ipc.on(ALLOW_MESSAGE, () => {})
@@ -191,13 +199,37 @@ function audited(mode: IpcMode = 'live') {
 }
 
 describe('the gate audit (runtime check for IPC registered around the gate)', () => {
-  it('finds nothing when every registration went through the gate, Electron\'s own error listener and shared-texture handler included', () => {
+  it('finds nothing when every registration went through the gate, and accepts what Electron had registered first', () => {
+    const a = audited('live', (r) => { r._invokeHandlers.set('IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN', () => {}) })
+    const c = fakeContents()
+    a.ipc.watchContents(c.wc)
+    expect(a.ipc.audit([c.wc])).toEqual([])
+    expect(a.ipc.canEnterView([c.wc])).toEqual({ ok: true })
+    expect(a.breaches).toEqual([])
+  })
+
+  it('accepts Electron\'s own by identity, not by name: the same name registered later is a finding', () => {
     const a = audited()
     a.real._invokeHandlers.set('IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN', () => {})
-    const { wc } = fakeContents()
-    expect(a.ipc.audit([wc])).toEqual([])
-    expect(a.ipc.canEnterView([wc])).toEqual({ ok: true })
-    expect(a.breaches).toEqual([])
+    expect(a.ipc.audit().join('\n')).toMatch(/IMPORT_SHARED_TEXTURE_RELEASE_RENDERER_TO_MAIN/)
+    const b = audited()
+    b.real.on('error', () => {}) // a second error listener, after the gate
+    expect(b.ipc.audit().join('\n')).toMatch(/"error"/)
+    // Present at creation but not under one of Electron's names: not accepted.
+    const c = audited('live', (r) => { r.on('a:b', () => {}); r._invokeHandlers.set('evil:early', () => 1) })
+    const found = c.ipc.audit().join('\n')
+    expect(found).toMatch(/"a:b"/)
+    expect(found).toMatch(/evil:early/)
+  })
+
+  it('handleOnce is built in the gate, so the handler on ipcMain is the gate\'s own and runs once', () => {
+    const a = audited()
+    const fn = vi.fn(() => 'once')
+    a.ipc.handleOnce('app:cliPath', fn)
+    expect(a.ipc.audit()).toEqual([]) // Electron's handleOnce closure would be a finding here
+    expect(a.real._invokeHandlers.get('app:cliPath')!({})).toBe('once')
+    expect(a.real._invokeHandlers.has('app:cliPath')).toBe(false)
+    expect(fn).toHaveBeenCalledOnce()
   })
 
   it('a listener added straight to ipcMain is a breach, and view mode is refused from then on', () => {
@@ -206,7 +238,7 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     const problems = a.ipc.audit()
     expect(problems.join('\n')).toMatch(/not registered through the gate/)
     expect(a.breaches).toHaveLength(1)
-    expect(a.ipc.canEnterView()).toMatchObject({ ok: false })
+    expect(a.ipc.canEnterView([])).toMatchObject({ ok: false })
     // Live keeps running; a view gets nothing, allow channels included.
     expect(a.real._invokeHandlers.get(ALLOW_INVOKE)!({})).toBe('rows')
     a.setMode('view')
@@ -214,10 +246,9 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     expect(a.real._invokeHandlers.get(DENY_INVOKE)!({})).toBe(GATE_BREACHED)
   })
 
-  it('a listener on a channel nobody registered, a second error listener, and a foreign handler are each a breach', () => {
+  it('a listener on a channel nobody registered, and a foreign or replaced handler, are each a breach', () => {
     for (const poke of [
       (r: FakeIpcMain) => { r.on('evil:channel', () => {}) },
-      (r: FakeIpcMain) => { r.on('error', () => {}) },
       (r: FakeIpcMain) => { r._invokeHandlers.set('evil:invoke', () => 1) },
       (r: FakeIpcMain) => { r._invokeHandlers.set(ALLOW_INVOKE, () => 'replaced') }
     ]) {
@@ -233,24 +264,72 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     expect(a.ipc.audit()).toEqual([])
   })
 
-  it('webContents ipc-message listeners and per-contents or per-frame ipc registrations are breaches', () => {
+  it('a listener added later on any renderer-traffic event of a webContents is a breach', () => {
+    for (const event of ['-ipc-message', '-ipc-message-sync', '-ipc-invoke', '-ipc-ports', 'ipc-message', 'ipc-message-sync', 'console-message']) {
+      const a = audited()
+      const c = fakeContents()
+      a.ipc.watchContents(c.wc)
+      c.raw.on(event, () => {})
+      expect(a.ipc.audit([c.wc]).join('\n'), event).toMatch(new RegExp(`'${event}' listener\\(s\\) added`))
+    }
+  })
+
+  it('a listener replacing one of Electron\'s on a renderer-traffic event is a breach, though the count is the same', () => {
+    const a = audited()
+    const c = fakeContents()
+    a.ipc.watchContents(c.wc)
+    c.raw.removeAllListeners('-ipc-invoke')
+    c.raw.on('-ipc-invoke', () => {})
+    expect(a.ipc.audit([c.wc]).join('\n')).toMatch(/'-ipc-invoke' listener\(s\) added/)
+  })
+
+  it('more listeners on any other event than at first sight is a breach, beyond the app\'s own events', () => {
+    const a = audited()
+    const c = fakeContents()
+    c.raw.on('page-title-updated', () => {}) // the window's, in the same task: in the baseline
+    a.ipc.watchContents(c.wc)
+    c.raw.on('will-navigate', () => {}) // windows.ts: allowed, up to one
+    c.raw.on('did-start-loading', () => {}) // ipc/runtime.ts: lifecycle
+    expect(a.ipc.audit([c.wc])).toEqual([])
+    c.raw.on('page-title-updated', () => {})
+    expect(a.ipc.audit([c.wc]).join('\n')).toMatch(/'page-title-updated' has 2 listener\(s\), 1 when first seen/)
+    const b = audited()
+    const d = fakeContents()
+    b.ipc.watchContents(d.wc)
+    d.raw.on('before-input-event', () => {})
+    d.raw.on('before-input-event', () => {})
+    expect(b.ipc.audit([d.wc]).join('\n')).toMatch(/'before-input-event' has 2/)
+  })
+
+  it('takes the count baseline after the current task, so the window\'s and the app\'s own listeners are in it', () => {
+    const deferred: Array<() => void> = []
+    const a = audited('live', undefined, { defer: (fn) => { deferred.push(fn) } })
+    const c = fakeContents()
+    a.ipc.watchContents(c.wc) // web-contents-created
+    c.raw.on('page-title-updated', () => {}) // BrowserWindow, same task
+    c.raw.on('ipc-message', () => {}) // not a count: renderer events are by identity from now
+    deferred.splice(0).forEach((fn) => fn())
+    expect(a.breaches.flat().join('\n')).toMatch(/'ipc-message' listener\(s\) added/)
+    expect(a.breaches.flat().join('\n')).not.toMatch(/page-title-updated/)
+  })
+
+  it('per-contents and per-frame ipc may hold only Electron\'s one error listener', () => {
     const pokes: Array<(c: ReturnType<typeof fakeContents>) => void> = [
-      (c) => { c.raw.on('ipc-message', () => {}) },
-      (c) => { c.raw.on('ipc-message-sync', () => {}) },
       (c) => { (c.raw.ipc as FakeIpcMain).on('a:b', () => {}) },
       (c) => { (c.raw.ipc as FakeIpcMain).handle('a:b', () => 1) },
+      (c) => { (c.raw.ipc as FakeIpcMain).on('error', () => {}) },
       (c) => { c.frame.ipc.on('a:b', () => {}) },
       (c) => { c.frame.ipc.handle('a:b', () => 1) }
     ]
     for (const poke of pokes) {
       const a = audited()
       const c = fakeContents()
-      poke(c)
+      poke(c) // even before the first audit
       expect(a.ipc.audit([c.wc]).length, poke.toString()).toBeGreaterThan(0)
     }
   })
 
-  it('watchContents audits now and again on each page and frame load', () => {
+  it('watchContents audits again on each page and frame load', () => {
     const a = audited()
     const c = fakeContents()
     a.ipc.watchContents(c.wc)
@@ -258,14 +337,52 @@ describe('the gate audit (runtime check for IPC registered around the gate)', ()
     c.frame.ipc.on('late:listener', () => {})
     c.raw.emit('did-frame-finish-load')
     expect(a.breaches).toHaveLength(1)
-    expect(a.breaches[0].join(' ')).toMatch(/per-frame ipc registration \(late:listener\)/)
+    expect(a.breaches[0].join(' ')).toMatch(/per-frame: ipc registration \(late:listener\)/)
   })
 
   it('a destroyed webContents is skipped', () => {
     const a = audited()
     const c = fakeContents()
+    a.ipc.watchContents(c.wc)
     c.raw.on('ipc-message', () => {})
     c.raw.isDestroyed = () => true
     expect(a.ipc.audit([c.wc])).toEqual([])
+  })
+
+  it('a handled scheme that is not allowlisted is a breach; the allowlisted one is not', () => {
+    const handled = new Set(['redlog-screenshot'])
+    const protocol = { isProtocolHandled: (s: string) => handled.has(s) }
+    const a = audited('live', undefined, { protocol, schemes: ['redlog-screenshot', 'redlog', 'app'] })
+    expect(a.ipc.audit()).toEqual([])
+    handled.add('app')
+    expect(a.ipc.audit().join('\n')).toMatch(/'app' is handled and not allowlisted/)
+  })
+
+  it('in a view, a gated message that carries ports is dropped, on an allow channel too', () => {
+    const a = audited('view')
+    const seen = vi.fn()
+    a.ipc.on('overlay:autosize', seen)
+    const port = {}
+    a.real.emit('overlay:autosize', { ports: [port] }, 1)
+    expect(seen).not.toHaveBeenCalled()
+    a.real.emit('overlay:autosize', { ports: [] }, 2)
+    expect(seen).toHaveBeenCalledTimes(1)
+    a.setMode('live')
+    a.real.emit('overlay:autosize', { ports: [port] }, 3)
+    expect(seen).toHaveBeenCalledTimes(2)
+  })
+
+  it('reauditIfView audits only while a view is open; canEnterView needs the contents', () => {
+    const a = audited()
+    const c = fakeContents()
+    a.ipc.watchContents(c.wc)
+    c.raw.on('console-message', () => {})
+    expect(a.ipc.reauditIfView([c.wc])).toEqual([])
+    expect(a.breaches).toHaveLength(0)
+    a.setMode('view')
+    expect(a.ipc.reauditIfView([c.wc]).join('\n')).toMatch(/console-message/)
+    expect(a.ipc.canEnterView([c.wc])).toMatchObject({ ok: false })
+    // @ts-expect-error: the contents list is required
+    expect(() => a.ipc.canEnterView()).toThrow()
   })
 })
