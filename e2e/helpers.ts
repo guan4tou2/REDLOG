@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { workerPorts } from './ports'
 import { TRACE_ACTIVE_ENV, traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
@@ -54,7 +55,45 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
   if (process.platform === 'win32') {
     mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true })
   }
+  // The worker's own API port (e2e/ports.ts), not the shared 6660. The app
+  // still falls back to a free port when this one is taken, and writes the
+  // port it bound to `~/.redlog/api-port`, which is what specs read.
+  mkdirSync(join(home, '.redlog'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(home, '.redlog', 'api-prefs.json'), JSON.stringify({ port: workerPorts().api }), { mode: 0o600 })
   return home
+}
+
+interface ProxyConfigBridge {
+  config: {
+    get: () => Promise<{ httpCapture: { port: number }; browser: { proxy: string } } & Record<string, unknown>>
+    save: (config: unknown) => Promise<unknown>
+  }
+  httpCapture: { start: () => Promise<unknown> }
+}
+
+/**
+ * Move the open project's managed HTTP proxy to this worker's port
+ * (e2e/ports.ts), so two workers never start mitmdump on the same one. The
+ * capture browser's proxy follows when it pointed at the old port, as Settings
+ * does. Call it before the proxy starts, or before the capture browser
+ * launches; returns the port.
+ */
+export async function useWorkerProxyPort(page: Page): Promise<number> {
+  const port = workerPorts().proxy
+  await page.evaluate(async (port) => {
+    const r = (window as unknown as { redlog: ProxyConfigBridge }).redlog
+    const config = await r.config.get()
+    const old = `http://127.0.0.1:${config.httpCapture.port}`
+    const proxy = config.browser.proxy === old ? `http://127.0.0.1:${port}` : config.browser.proxy
+    await r.config.save({ ...config, httpCapture: { ...config.httpCapture, port }, browser: { ...config.browser, proxy } })
+  }, port)
+  return port
+}
+
+/** Start the open project's managed HTTP proxy on this worker's port. */
+export async function startManagedProxy(page: Page): Promise<unknown> {
+  await useWorkerProxyPort(page)
+  return page.evaluate(() => (window as unknown as { redlog: ProxyConfigBridge }).redlog.httpCapture.start())
 }
 
 let traceCount = 0

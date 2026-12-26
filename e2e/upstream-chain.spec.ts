@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, requireMitmdump, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, requireMitmdump, resizeMainWindow, startManagedProxy } from './helpers'
 
 // #176: Burp Suite or Caido in front of RedLog, on the real app with the real
 // mitmdump and its addon. The check sends one #220 verification request to the
@@ -41,7 +41,7 @@ test.describe.serial('Burp or Caido in front of RedLog (#176)', () => {
     home = launched.tmpHome
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(page, 'e2e-upstream-chain')
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()), { timeout: 45_000 })
       .toMatchObject({ state: 'running' })
     const status = await page.evaluate(() => window.redlog.httpCapture.status()) as { url: string }
