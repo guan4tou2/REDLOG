@@ -1515,6 +1515,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'scope:isConfigured': 'no-event-content:a boolean: whether a scope is set',
   'scope:policy': 'no-event-content:the scope target and exclude lists from the config, no rows',
   'screenshot:deleteFile': 'no-event-content:deletes a screenshot file and logs a system:screenshot_deleted row with its pre-delete hash; the response is ok or an error',
+  'screenshot:discardPaste': 'no-event-content:drops a pasted image still in its Undo window from main\'s memory; nothing was written; the response is ok or unknown',
   'targetContext:get': 'no-event-content:the operator\'s selected target from the open project, no rows',
   'targetContext:set': 'no-event-content:writes the active target and logs a system:active_target_changed row; the response is ok and the target',
   'terminal:shells': 'no-event-content:the shells installed on this machine, no rows',

@@ -2,7 +2,7 @@
 // image as a screenshot of this project. Main reads the clipboard itself and
 // writes, hashes and records the file; the page only says when to.
 import { useEffect, type RefObject } from 'react'
-import { toast } from '../components/Toast'
+import { toast, toastUndo } from '../components/Toast'
 import { isProjectReadOnly } from './shellStore'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -19,11 +19,28 @@ function clipboardHasImage(data: DataTransfer | null): boolean {
   return [...data.items].some((item) => item.kind === 'file' && item.type.startsWith('image/'))
 }
 
-/** Stores the clipboard image, and says what happened. */
+/** Undo of a paste main is still holding. Main decides: past its window the
+ *  image is already saved, and the token is refused. */
+async function undoPaste(token: string, t: Translate): Promise<void> {
+  try {
+    const reply = await window.redlog.screenshot.discardPaste(token)
+    toast(reply.ok ? t('screenshots.pasteUndone') : t('screenshots.pasteUndoLate'), 'info')
+  } catch (err) {
+    toast(t('screenshots.pasteUndoLate'), { type: 'error', detail: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+/** Hands the clipboard image to main, and says what happened. C3.4: main
+ *  holds it for `undoMs` before writing it; the toast's Undo takes it back.
+ *  The timer is main's: this toast only shows the window. */
 async function pasteScreenshotWithFeedback(t: Translate): Promise<boolean> {
   try {
     const reply = await window.redlog.screenshot.paste()
-    if (reply.ok) { toast(t('screenshots.pasted'), 'success'); return true }
+    if (reply.ok) {
+      const token = reply.token
+      toastUndo(t('screenshots.pasted'), () => { void undoPaste(token, t) }, { type: 'info', duration: reply.undoMs })
+      return true
+    }
     toast(t('screenshots.pasteFailed'), { type: reply.reason === 'failed' ? 'error' : 'warning', why: t(`screenshots.pasteWhy.${reply.reason}`) })
   } catch (err) {
     toast(t('screenshots.pasteFailed'), { type: 'error', detail: err instanceof Error ? err.message : String(err) })

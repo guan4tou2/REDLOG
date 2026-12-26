@@ -3,13 +3,14 @@
 // A2: the page takes a paste that carries an image, and only when it is on
 // screen and the paste was not meant for a text field.
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { useRef } from 'react'
 import { usePasteScreenshot } from '../src/renderer/src/lib/pasteScreenshot'
 
-vi.mock('../src/renderer/src/components/Toast', () => ({ toast: vi.fn() }))
+const toasts = vi.hoisted(() => ({ toast: vi.fn(), toastUndo: vi.fn() }))
+vi.mock('../src/renderer/src/components/Toast', () => toasts)
 const t = (k: string): string => k
-afterEach(cleanup)
+afterEach(() => { cleanup(); toasts.toast.mockReset(); toasts.toastUndo.mockReset() })
 
 function Page({ hidden = false }: { hidden?: boolean }): JSX.Element {
   const root = useRef<HTMLDivElement>(null)
@@ -24,7 +25,7 @@ function paste(target: EventTarget, type = 'image/png'): Event {
 }
 
 it('stores an image pasted on the page, and leaves text and fields alone', async () => {
-  const pasteIpc = vi.fn(async () => ({ ok: true, filePath: '/p/s.jpg' }))
+  const pasteIpc = vi.fn(async () => ({ ok: true, token: 'tok-1', undoMs: 5000 }))
   ;(window as any).redlog = { screenshot: { paste: pasteIpc } }
   const view = render(<Page />)
   expect(paste(document.body).defaultPrevented).toBe(true)
@@ -40,4 +41,30 @@ it('does nothing while the page is kept mounted behind another', () => {
   render(<Page hidden />)
   expect(paste(document.body).defaultPrevented).toBe(false)
   expect(pasteIpc).not.toHaveBeenCalled()
+})
+
+// C3.4: main holds the image and runs the window; the toast shows it, and its
+// Undo hands the token back. Main says whether it was still in time.
+it('offers Undo for as long as main holds the paste, and hands main the token', async () => {
+  const discardPaste = vi.fn(async () => ({ ok: true }))
+  ;(window as any).redlog = { screenshot: { paste: vi.fn(async () => ({ ok: true, token: 'tok-1', undoMs: 5000 })), discardPaste } }
+  render(<Page />)
+  paste(document.body)
+  await waitFor(() => expect(toasts.toastUndo).toHaveBeenCalledOnce())
+  const [message, onUndo, opts] = toasts.toastUndo.mock.calls[0]
+  expect(message).toBe('screenshots.pasted')
+  expect(opts).toMatchObject({ duration: 5000 })
+  expect(discardPaste).not.toHaveBeenCalled()
+  onUndo()
+  await waitFor(() => expect(toasts.toast).toHaveBeenCalledWith('screenshots.pasteUndone', 'info'))
+  expect(discardPaste).toHaveBeenCalledWith('tok-1')
+})
+
+it('says the image is already saved when main refuses a late Undo', async () => {
+  ;(window as any).redlog = { screenshot: { paste: vi.fn(async () => ({ ok: true, token: 'tok-2', undoMs: 5000 })), discardPaste: vi.fn(async () => ({ ok: false, reason: 'unknown' })) } }
+  render(<Page />)
+  paste(document.body)
+  await waitFor(() => expect(toasts.toastUndo).toHaveBeenCalledOnce())
+  toasts.toastUndo.mock.calls[0][1]()
+  await waitFor(() => expect(toasts.toast).toHaveBeenCalledWith('screenshots.pasteUndoLate', 'info'))
 })
