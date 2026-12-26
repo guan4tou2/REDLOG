@@ -2095,6 +2095,7 @@
   "settings.ownBrowser.installCa": "安裝到系統信任區…",
   "settings.ownBrowser.installDone": "CA 已在信任區。",
   "settings.ownBrowser.installFailed": "CA 沒有安裝：{{error}}",
+  "settings.ownBrowser.installUnconfirmed": "安裝步驟回報成功，但 RedLog 無法讀取信任區來確認。請自行檢查信任區。RedLog 已記錄這筆安裝，所以仍可在這裡移除。",
   "settings.ownBrowser.installed": "已於 {{date}} 安裝到信任區。可在「這台機器上的變更」移除。",
   "settings.ownBrowser.installing": "正在等待系統提示…",
   "settings.ownBrowser.linuxCa": "RedLog 不在 Linux 上安裝 CA。請在瀏覽器匯入匯出的 .pem，或自行加入系統信任區。",

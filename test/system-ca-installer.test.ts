@@ -154,6 +154,21 @@ describe('installing, recorded in the ledger only once the store holds it', () =
     expect(ledger.list()).toEqual([])
   })
 
+  it('records an install the store cannot be read back for, marked unconfirmed', async () => {
+    const os_ = fakeOs('mac')
+    const unreadable: Run = async (cmd, args) => /find-certificate/.test(args.join(' ')) ? { code: 1, stdout: '', stderr: 'SecKeychainSearchCopyNext: failed' } : os_.run(cmd, args)
+    const r = await installSystemCa(ledger, CA.sha1, deps(unreadable))
+    expect(r).toMatchObject({ ok: true, entry: { sha1: CA.sha1, unconfirmed: true } })
+    expect(ledger.list()).toEqual([expect.objectContaining({ sha1: CA.sha1, unconfirmed: true })])
+    // Remove still makes its own checks on it, once the store can be read.
+    expect(await removeSystemCa(ledger, CA.sha1, deps(os_.run))).toMatchObject({ ok: true })
+    expect(ledger.list()).toEqual([])
+  })
+
+  it('uses a mismatch exit code that security, osascript and PowerShell never return', () => {
+    expect(EXIT_CHANGED).toBe(87)
+  })
+
   it('records nothing when the prompt is cancelled, the OS refuses, or the copy in the step is not the confirmed certificate', async () => {
     expect(await installSystemCa(ledger, CA.sha1, deps(fakeOs('mac', { step: { code: 1, stdout: '', stderr: 'User canceled. (-128)' } }).run))).toMatchObject({ ok: false, reason: 'cancelled' })
     expect(await installSystemCa(ledger, CA.sha1, deps(fakeOs('win', { step: { code: 1, stdout: '', stderr: 'access denied' } }).run, 'win32'))).toMatchObject({ ok: false, reason: 'failed', error: 'access denied' })
@@ -215,6 +230,22 @@ describe('removing exactly what was recorded', () => {
     expect(await removeSystemCa(ledger, CA.sha1, deps(empty.run))).toMatchObject({ ok: true })
     expect(empty.calls).toHaveLength(1)
     expect(empty.calls[0].cmd).toBe('/usr/bin/security')
+  })
+
+  it('never takes a failed read for "already gone": the record stays and nothing privileged runs', async () => {
+    await installSystemCa(ledger, CA.sha1, deps(fakeOs('mac').run))
+    const before = fs.readFileSync(path.join(dir, 'host-changes', 'ca-installs.json'), 'utf8')
+    for (const [platform, p, re] of [['mac', 'darwin', /find-certificate/], ['win', 'win32', /Get-Item/]] as const) {
+      const calls: string[] = []
+      const failing: Run = async (cmd, args) => { calls.push(args.join(' ')); return re.test(args.join(' ')) ? { code: 1, stdout: '', stderr: 'read failed' } : ok() }
+      if (platform === 'win') { ledger.add({ ...ledger.list()[0], store: 'windows-currentuser-root' }) }
+      const r = await removeSystemCa(ledger, CA.sha1, deps(failing, p))
+      expect(r).toMatchObject({ ok: false, reason: 'failed' })
+      expect(calls).toHaveLength(1)
+    }
+    expect(ledger.find(CA.sha1, 'macos-system')).not.toBeNull()
+    expect(ledger.find(CA.sha1, 'windows-currentuser-root')).not.toBeNull()
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'host-changes', 'ca-installs.json'), 'utf8')).entries[0]).toEqual(JSON.parse(before).entries[0])
   })
 
   it('refuses a fingerprint RedLog did not record, and reads a damaged ledger as empty', async () => {

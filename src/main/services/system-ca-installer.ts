@@ -15,7 +15,16 @@
 //   that copy. On Windows the certificate is built in memory, checked by
 //   thumbprint and added to the store object, with no file at all.
 // - After an install, the store is read back by SHA-1 and must hold exactly
-//   the certificate RedLog sent. Only then is it recorded.
+//   the certificate RedLog sent. Only then is it recorded. A read that fails
+//   (non-zero exit) is not the same as one that lists nothing: the install
+//   is then recorded as unconfirmed, so Remove can still take it out.
+// - A removal never takes a failed read for "already gone": it leaves the
+//   record alone and reports the failure.
+// - The subject check (CN and O mitmproxy) is a name check. Whoever can
+//   write ~/.mitmproxy also holds mitmproxy's CA key, and can mint a
+//   certificate under any name; that is outside what RedLog can check. What
+//   RedLog does check is that the certificate trusted is the one the operator
+//   confirmed by SHA-1, and that Remove takes out only that one.
 // - A removal reads the certificate back by SHA-1 first and goes ahead only
 //   when it is the one recorded at install (same DER, a mitmproxy subject).
 // - The ledger lives under userData, written atomically. A refused or
@@ -39,6 +48,10 @@ export interface CaInstallEntry {
   by: 'redlog'
   /** The certificate as installed, PEM: what a removal compares the store against. */
   pem: string
+  /** The install step reported success, but the store could not be read
+   *  back to confirm it. Recorded so that Remove can still try, with its own
+   *  checks; the operator is told to check the store. */
+  unconfirmed?: true
 }
 
 export type CaInstallFailure = 'unsupported' | 'no-ca' | 'not-redlog' | 'changed' | 'cancelled' | 'failed' | 'not-recorded' | 'mismatch'
@@ -52,8 +65,9 @@ export interface CaCert { pem: string; der: string; sha1: string; subject: strin
 
 const SYSTEM_KEYCHAIN = '/Library/Keychains/System.keychain'
 const SHA1 = /^[0-9A-F]{40}$/
-/** The exit code the install step uses when its copy is not the confirmed certificate. */
-export const EXIT_CHANGED = 3
+/** The exit code the install step uses when its copy is not the confirmed
+ *  certificate. `security`, `osascript` and PowerShell never exit with it. */
+export const EXIT_CHANGED = 87
 
 export const isSha1 = (v: unknown): v is string => typeof v === 'string' && SHA1.test(v.toUpperCase())
 
@@ -191,6 +205,7 @@ export class CaInstallLedger {
         const x = e as Partial<CaInstallEntry> | null
         return !!x && typeof x.sha1 === 'string' && SHA1.test(x.sha1) && typeof x.at === 'number' && typeof x.pem === 'string'
           && (x.store === 'macos-system' || x.store === 'windows-currentuser-root')
+          && (x.unconfirmed === undefined || x.unconfirmed === true)
       })
     } catch { return [] }
   }
@@ -230,10 +245,17 @@ export interface InstallerDeps {
 const failure = (r: RunResult): CaInstallResult =>
   ({ ok: false, reason: wasCancelled(r.stderr) ? 'cancelled' : 'failed', error: r.stderr.trim() || undefined })
 
-async function readBack(store: CaStore, sha1: string, run: Run): Promise<CaCert | null> {
+/** What the store holds under this SHA-1. A read that exits 0 and lists no
+ *  match is `absent`; one that exits otherwise is `unreadable`, which says
+ *  nothing about the store and must never be taken for `absent`. */
+type ReadBack = { state: 'found'; cert: CaCert } | { state: 'absent' } | { state: 'unreadable'; error: string }
+
+async function readBack(store: CaStore, sha1: string, run: Run): Promise<ReadBack> {
   const { cmd, args } = readBackCommand(store, sha1)
   const r = await run(cmd, args)
-  return r.code === 0 ? parseReadBack(store, sha1, r.stdout) : null
+  if (r.code !== 0) return { state: 'unreadable', error: r.stderr.trim() || `exit ${r.code}` }
+  const cert = parseReadBack(store, sha1, r.stdout)
+  return cert ? { state: 'found', cert } : { state: 'absent' }
 }
 
 /** Install the CA the operator confirmed, by its fingerprint. */
@@ -251,8 +273,12 @@ export async function installSystemCa(ledger: CaInstallLedger, confirmedSha1: st
   if (r.code === EXIT_CHANGED) return { ok: false, reason: 'changed' }
   if (r.code !== 0) return failure(r)
   const back = await readBack(store, cert.sha1, run)
-  if (!back || back.der !== cert.der) return { ok: false, reason: 'failed', error: 'the store does not hold the certificate after the install' }
-  const entry: CaInstallEntry = { sha1: cert.sha1, store, at: (deps.now ?? Date.now)(), by: 'redlog', pem: cert.pem }
+  if (back.state === 'absent') return { ok: false, reason: 'failed', error: 'the store does not hold the certificate after the install' }
+  if (back.state === 'found' && back.cert.der !== cert.der) return { ok: false, reason: 'failed', error: 'the store holds a different certificate under this SHA-1' }
+  // The install step said it worked but the store could not be read: record
+  // it, marked unconfirmed. A certificate that may be trusted and is not
+  // recorded could never be removed from RedLog; Remove makes its own checks.
+  const entry: CaInstallEntry = { sha1: cert.sha1, store, at: (deps.now ?? Date.now)(), by: 'redlog', pem: cert.pem, ...(back.state === 'unreadable' ? { unconfirmed: true as const } : {}) }
   ledger.add(entry)
   return { ok: true, entry }
 }
@@ -269,13 +295,18 @@ export async function removeSystemCa(ledger: CaInstallLedger, sha1: string, deps
   const recorded = parseCert(entry.pem)
   const run = deps.run ?? defaultRun
   const inStore = await readBack(store, entry.sha1, run)
+  // A read that failed says nothing: the certificate may still be trusted,
+  // so the entry stays and nothing privileged runs.
+  if (inStore.state === 'unreadable') return { ok: false, reason: 'failed', error: `could not read the store: ${inStore.error}` }
   // Already gone (removed by hand): nothing to run, and nothing left to record.
-  if (!inStore) { ledger.remove(entry.sha1, store); return { ok: true, entry } }
-  if (!recorded || inStore.der !== recorded.der || !isRedLogCa(inStore)) return { ok: false, reason: 'mismatch' }
+  if (inStore.state === 'absent') { ledger.remove(entry.sha1, store); return { ok: true, entry } }
+  if (!recorded || inStore.cert.der !== recorded.der || !isRedLogCa(inStore.cert)) return { ok: false, reason: 'mismatch' }
   const { cmd, args } = removeCommand(store, entry)
   const r = await run(cmd, args)
   if (r.code !== 0) return failure(r)
-  if (await readBack(store, entry.sha1, run)) return { ok: false, reason: 'failed', error: 'the store still holds the certificate' }
+  const after = await readBack(store, entry.sha1, run)
+  if (after.state === 'found') return { ok: false, reason: 'failed', error: 'the store still holds the certificate' }
+  if (after.state === 'unreadable') return { ok: false, reason: 'failed', error: `removed, but could not read the store to confirm: ${after.error}` }
   ledger.remove(entry.sha1, store)
   return { ok: true, entry }
 }

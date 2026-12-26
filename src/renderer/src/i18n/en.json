@@ -2095,6 +2095,7 @@
   "settings.ownBrowser.installCa": "Install in system trust…",
   "settings.ownBrowser.installDone": "The CA is in the trust store.",
   "settings.ownBrowser.installFailed": "The CA was not installed: {{error}}",
+  "settings.ownBrowser.installUnconfirmed": "The install step reported success, but RedLog could not read the trust store to confirm it. Check the store yourself. RedLog has recorded it, so you can still remove it here.",
   "settings.ownBrowser.installed": "Installed in the trust store on {{date}}. Remove it under Changes on this machine.",
   "settings.ownBrowser.installing": "Waiting for the system prompt…",
   "settings.ownBrowser.linuxCa": "RedLog does not install the CA on Linux. Import the exported .pem in your browser, or add it to the system store yourself.",

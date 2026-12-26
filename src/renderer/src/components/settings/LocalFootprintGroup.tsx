@@ -100,6 +100,7 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
                 {(fp.systemCa ?? []).map((e) => (
                   <li key={`${e.store}:${e.sha1}`} className="space-y-1.5">
                     <p className="break-all text-redlog-text">{t(`settings.footprint.systemCa.${e.store}`, { date: formatDateTime(e.at, { year: true }), sha1: e.sha1 })}</p>
+                    {e.unconfirmed && <p data-testid="local-footprint-system-ca-unconfirmed" className="text-redlog-warn">{t('settings.ownBrowser.installUnconfirmed')}</p>}
                     {removingCa === e.sha1 ? (
                       <div data-testid="local-footprint-system-ca-confirm" className="space-y-2">
                         <p className="text-redlog-text">{t('settings.footprint.systemCaConfirm', { sha1: e.sha1 })}</p>

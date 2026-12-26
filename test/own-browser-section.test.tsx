@@ -58,6 +58,16 @@ describe('Settings: use your own browser', () => {
     expect(screen.queryByTestId('own-browser-install-ca')).toBeNull()
   })
 
+  it('says to check the store when the install could not be confirmed', async () => {
+    const pending = { ...ENTRY, unconfirmed: true }
+    const footprint = vi.fn().mockResolvedValueOnce(FP([])).mockResolvedValue(FP([pending]))
+    mount({ footprint, installSystemCa: async () => ({ ok: true, entry: pending }) }, { url: null, caSha1: SHA1 })
+    fireEvent.click(await screen.findByTestId('own-browser-install-ca'))
+    fireEvent.click(screen.getByTestId('own-browser-install-confirm-yes'))
+    expect(await screen.findByTestId('own-browser-ca-unconfirmed')).toBeTruthy()
+    expect(screen.getAllByText(/could not read the trust store to confirm it/).length).toBeGreaterThan(0)
+  })
+
   it('says nothing changed when the administrator prompt is closed', async () => {
     mount({ footprint: async () => FP([]), installSystemCa: async () => ({ ok: false, reason: 'cancelled' }) }, { url: null, caSha1: SHA1 }, 'zh-TW')
     fireEvent.click(await screen.findByTestId('own-browser-install-ca'))

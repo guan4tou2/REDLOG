@@ -52,7 +52,8 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
     setBusy(true)
     try {
       const r = await window.redlog.hooks.installSystemCa(caSha1)
-      if (r.ok) toast(t('settings.ownBrowser.installDone'), 'success')
+      if (r.ok && r.entry.unconfirmed) toast(t('settings.ownBrowser.installUnconfirmed'), 'info')
+      else if (r.ok) toast(t('settings.ownBrowser.installDone'), 'success')
       else if (r.reason === 'cancelled') toast(t('settings.systemPromptClosed'), 'info')
       else toast(t('settings.ownBrowser.installFailed', { error: r.error ?? t(`settings.ownBrowser.reason.${r.reason}`) }), 'error')
       footprint.retry()
@@ -123,6 +124,9 @@ export function OwnBrowserSection({ t, url, caSha1, config, setConfig }: {
               <p data-testid="own-browser-ca-installed" className="text-redlog-text-dim">
                 {t('settings.ownBrowser.installed', { date: formatDateTime(installed.at, { year: true }) })}
               </p>
+            )}
+            {installed?.unconfirmed && (
+              <p data-testid="own-browser-ca-unconfirmed" className="text-redlog-warn">{t('settings.ownBrowser.installUnconfirmed')}</p>
             )}
             {confirming && (
               <div data-testid="own-browser-install-confirm" role="alertdialog" aria-labelledby="own-browser-install-title" className="space-y-2 rounded border border-redlog-border bg-redlog-surface/50 p-3">
