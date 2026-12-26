@@ -4,6 +4,7 @@
 // operator lands where they started.
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEscapeLayer } from '../../lib/escapeStack'
 
 export function ToolbarPopover({ label, buttonTestId, panelTestId, panelLabel, buttonClassName, panelClassName, children }: {
   label: ReactNode
@@ -20,6 +21,8 @@ export function ToolbarPopover({ label, buttonTestId, panelTestId, panelLabel, b
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
+  // A menu on the Escape stack (step 1): it closes before anything under it.
+  useEscapeLayer(1, open, () => { setOpen(false); buttonRef.current?.focus() })
   useEffect(() => {
     if (!open) return
     panelRef.current?.focus()
@@ -33,15 +36,6 @@ export function ToolbarPopover({ label, buttonTestId, panelTestId, panelLabel, b
     <div
       ref={wrapRef}
       className="relative shrink-0"
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || !open) return
-        // Handled here: the Timeline's own Escape (close the detail pane,
-        // leave focus mode) must not also fire.
-        e.preventDefault()
-        e.stopPropagation()
-        setOpen(false)
-        buttonRef.current?.focus()
-      }}
     >
       <button
         ref={buttonRef}

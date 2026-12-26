@@ -7,7 +7,7 @@ import { FilterBar } from '../FilterBar'
 import { FIELD_FOCUS_RING } from '../Button'
 import { useCompactShell, useShortViewport } from '../../hooks/useNarrowViewport'
 import { watchFocusInRow } from '../../lib/rowScroll'
-import { setFeedSlot } from '../../lib/shellStore'
+import { setFeedSlot, setShellCompact, setTimelineSlot } from '../../lib/shellStore'
 
 // The three views of UI v2 (docs/UIUX-STANDARD.md §28.2): Feed, Targets and
 // Timeline in the top bar's main row, ⌘1..3, and the context row under it.
@@ -94,6 +94,7 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
   const { t } = useI18n()
   // Narrow, the main row has no room for the views: they lead this row.
   const narrow = useCompactShell()
+  useEffect(() => { setShellCompact(narrow) }, [narrow])
   // Short (800x500 at 200%): one line that scrolls sideways (#360).
   const oneLine = useShortViewport()
   // The Feed's header is portalled in (#360), so this listens on the DOM node.
@@ -121,6 +122,7 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
       </div>}
       {/* The Feed's reading controls (UI v2 §9.2) are portalled in here. */}
       {view === 'search' && <div ref={setFeedSlot} data-testid="context-row-feed" className={`flex items-center gap-x-3 gap-y-1 empty:hidden ${oneLine ? 'shrink-0 flex-nowrap' : 'min-w-0 flex-wrap'}`} />}
+      {view === 'timeline' && <div ref={setTimelineSlot} data-testid="context-row-timeline" className={`flex items-center gap-x-3 gap-y-1 empty:hidden ${oneLine ? 'shrink-0 flex-nowrap' : 'min-w-0 flex-wrap'}`} />}
       {filter ? <FilterBar inline oneLine={oneLine} /> : <div className="flex-1" />}
     </div>
     {status && <div data-testid="context-row-status" className={`flex shrink-0 items-center justify-end gap-1.5 pe-pad ${oneLine ? 'h-[42px] flex-nowrap' : 'min-h-[34px] flex-wrap'}`}>{status}</div>}

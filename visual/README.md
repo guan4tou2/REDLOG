@@ -47,6 +47,13 @@
 - Linux 的重設對話框使用 `fonts-arphic-uming` 補齊全形括號與逗號。若畫面出現缺字方框，先用 `fc-match 'sans:charset=ff08'` 核對字型，勿將缺字截圖存成基準。
 - 每個平台用 `npm run test:visual` 比對五個畫面。基準依 Playwright 的平台名稱放在 `visual/baselines/{darwin,win32,linux}`。Windows 11 和 Ubuntu 24.04（WSL）使用 Chromium 160.0.8195.19 建立首份基準。macOS 15.8.3 與 27.2.1 的重設對話框繁中換行位置不同，保留兩份基準。若字型或換行不同，先核對執行環境與差異圖。Electron 視窗及實體觸控仍須分開驗收。
 - 只有確認預期設計變更後，才在對應平台用 `npm run test:visual -- --grep '測試名稱' --update-snapshots` 更新受影響的圖，再用一般模式檢查。不要把失敗畫面直接覆蓋進基準。
+- 手邊沒有某個平台時，用[基準渲染工作流程](../.github/workflows/visual-baselines.yml)一次產生三個平台的圖：
+  1. 在 GitHub Actions 選 Render visual baselines，按 Run workflow，在 `ref` 填要渲染的分支（留空則使用執行的分支）。
+  2. 工作流程在 macOS 15、Ubuntu 與 Windows 執行 `npm run test:visual -- --update-snapshots=all`。`all` 連差異低於門檻的圖也重新寫入，一般的 `--update-snapshots` 會保留這些舊圖。
+  3. 下載 `visual-baselines-darwin`、`-linux`、`-win32` 產物，產物保留 7 天。
+  4. 逐張檢視圖片，只把確認為預期變更的圖複製到 `visual/baselines/<平台>/`，由維護者在自己的分支提交。
+
+  工作流程只有 `contents: read` 權限，不提交也不推送。預覽的橋接全部使用合成資料，無頭頁面不顯示網址列，所以圖中不會出現執行器的 IP 或主機名稱。
 - [PR 工作流程](../.github/workflows/desktop-visual.yml)保留 14 天的測試與對照產物。一般回歸檢查使用已提交基準，PR 比對另外使用目標提交，兩者互不覆寫。
 - 390 × 500 是窄窗，390 × 844 是模擬觸控。雙語矩陣另含 800 × 500、1280 × 800、1440 × 900、1920 × 1080，逐一檢查 100%、110%、125%、140% 以及兩種密度。
 
