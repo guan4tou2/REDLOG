@@ -64,7 +64,13 @@ export function LocalFootprintGroup({ t }: { t: Translate }): JSX.Element {
                 </ul>
               </div>
             )}
+            {fp.causeBridgeUnreadable.length > 0 && (
+              <p role="alert" data-testid="local-footprint-bridge-unreadable" className="break-all text-redlog-text">
+                {t('settings.footprint.causeUnreadable', { files: fp.causeBridgeUnreadable.join(', ') })}
+              </p>
+            )}
             {fp.hookDir && <p className="text-redlog-text-dim">{t('settings.footprint.hookDir', { dir: fp.hookDir })}</p>}
+            {fp.causeScripts && <p className="text-redlog-text-dim">{t('settings.footprint.causeScripts', { dir: fp.causeScripts })}</p>}
             {fp.ca && (
               <div data-testid="local-footprint-ca" className="space-y-1.5">
                 <p className="text-redlog-text">{t('settings.footprint.ca', { sha1: fp.ca.sha1 })}</p>

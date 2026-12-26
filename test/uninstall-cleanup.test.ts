@@ -32,6 +32,14 @@ describe('removeRuntimeStateOnUninstall', () => {
     expect(fs.readdirSync(dir).sort()).toEqual(['.reply.789', 'api-token', 'pending', 'shell-hook.ps1'])
   })
 
+  // Security review of #354, low 5: the uninstaller takes the cause bridge's
+  // scripts too. Restore keeps them, as it keeps the rest of ~/.redlog.
+  it('removes the Claude Code cause bridge\'s scripts', () => {
+    const dir = home({ 'agent-cause/redlog-agent-cause.sh': '#', 'agent-cause/settings-path': '/x', 'api-token': 'tok' })
+    expect(removeRuntimeStateOnUninstall(dir)).toEqual(['agent-cause'])
+    expect(fs.readdirSync(dir)).toEqual(['api-token'])
+  })
+
   it('does nothing where there is no ~/.redlog', () => {
     expect(removeRuntimeStateOnUninstall(path.join(os.tmpdir(), 'redlog-no-such-dir-' + process.pid))).toEqual([])
   })

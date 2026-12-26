@@ -17,6 +17,7 @@
 // rule hooks-manager keeps for its own Claude Code hook (#499): nothing the
 // operator wrote is matched by a substring, so removal cannot take it.
 
+import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -143,32 +144,97 @@ export interface CauseBridgeStatus {
   error?: string
 }
 
-function readSettings(file: string): ClaudeSettings {
-  if (!fs.existsSync(file)) return {}
-  const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'))
+function parseSettings(file: string, text: string | null): ClaudeSettings {
+  if (text === null) return {}
+  const parsed: unknown = JSON.parse(text)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${file} is not a JSON object`)
   return parsed as ClaudeSettings
 }
 
-/** Written beside the file and renamed over it, keeping its mode, so Claude
- *  Code never reads half a file. */
-function writeSettings(file: string, settings: ClaudeSettings): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const mode = fs.existsSync(file) ? fs.statSync(file).mode & 0o777 : 0o600
-  const tmp = `${file}.redlog-${process.pid}.tmp`
-  fs.writeFileSync(tmp, `${JSON.stringify(settings, null, 2)}\n`, { mode })
-  fs.renameSync(tmp, file)
+function readText(file: string): string | null {
+  try { return fs.readFileSync(file, 'utf-8') } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
 }
 
-export interface BridgePaths { settingsPath: string; installDir: string; hooksDir: string; platform: NodeJS.Platform }
+function readSettings(file: string): ClaudeSettings {
+  return parseSettings(file, readText(file))
+}
+
+/** Change Claude Code's settings by `change`, so Claude Code never reads half
+ *  a file and RedLog never writes over an edit it did not see (security
+ *  review of #354):
+ *  - a symlinked file (a dotfiles checkout) is written at its real path, and
+ *    the link stays;
+ *  - the new text is written beside the real file, in a file only this call
+ *    can have created (`wx`), keeping the file's mode, then renamed over it;
+ *  - just before the rename the file is read again, and if it changed (Claude
+ *    Code, or the operator, wrote it meanwhile) the change is worked out again
+ *    from the new text, up to three times;
+ *  - the temporary file never outlives a failure.
+ *  True when the file was written. */
+function updateSettings(file: string, change: (settings: ClaudeSettings) => ClaudeSettings): boolean {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let real = file
+    try { real = fs.realpathSync(file) } catch { /* not there yet: written where it is asked for */ }
+    const before = readText(real)
+    const settings = parseSettings(file, before)
+    const next = change(settings)
+    if (JSON.stringify(next) === JSON.stringify(settings)) return false
+    fs.mkdirSync(path.dirname(real), { recursive: true })
+    const mode = before !== null ? fs.statSync(real).mode & 0o777 : 0o600
+    const tmp = `${real}.redlog-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`
+    try {
+      fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode, flag: 'wx' })
+      if (readText(real) !== before) { fs.rmSync(tmp, { force: true }); continue }
+      fs.renameSync(tmp, real)
+      return true
+    } catch (e) {
+      fs.rmSync(tmp, { force: true })
+      throw e
+    }
+  }
+  throw new Error(`${file} kept changing while RedLog was writing it; nothing was changed`)
+}
+
+export interface BridgePaths {
+  settingsPath: string
+  installDir: string
+  hooksDir: string
+  platform: NodeJS.Platform
+  /** `~/.claude/settings.json` whatever CLAUDE_CONFIG_DIR says, looked at
+   *  too when the bridge is removed. Left out where a test sets the paths. */
+  homeSettingsPath?: string
+}
 
 function defaultPaths(): BridgePaths {
   return {
     settingsPath: claudeSettingsPath(),
     installDir: installedCauseDir(),
     hooksDir: path.dirname(shippedFile(__dirname, path.join('hooks', CAUSE_SCRIPT))),
-    platform: process.platform
+    platform: process.platform,
+    homeSettingsPath: path.join(os.homedir(), '.claude', 'settings.json')
   }
+}
+
+/** Which settings file the bridge was last written to, beside its scripts
+ *  (security review of #354): the path at removal may not be the one at
+ *  install, as a Finder-launched app does not see the shell's
+ *  CLAUDE_CONFIG_DIR. */
+function markerFile(paths: BridgePaths): string {
+  return path.join(paths.installDir, 'settings-path')
+}
+
+/** Every settings file the bridge may be in: the recorded one, the one
+ *  CLAUDE_CONFIG_DIR names now, and the home default. */
+function settingsCandidates(paths: BridgePaths): string[] {
+  const out: string[] = []
+  const add = (p: string | undefined): void => { if (p && path.isAbsolute(p) && !out.includes(p)) out.push(p) }
+  try { add(fs.readFileSync(markerFile(paths), 'utf-8').trim()) } catch { /* never written, or removed */ }
+  add(paths.settingsPath)
+  add(paths.homeSettingsPath)
+  return out
 }
 
 export function causeBridgeStatus(paths: BridgePaths = defaultPaths()): CauseBridgeStatus {
@@ -210,9 +276,12 @@ export function setCauseBridge(on: boolean, paths: BridgePaths = defaultPaths())
     if (paths.platform === 'win32') throw new Error('The cause bridge is not available on Windows yet.')
     copyScripts(paths)
   }
-  const settings = readSettings(paths.settingsPath)
-  const next = on ? withCauseHooks(settings, script) : withoutCauseHooks(settings, script)
-  if (JSON.stringify(next) !== JSON.stringify(settings)) writeSettings(paths.settingsPath, next)
+  if (on) {
+    updateSettings(paths.settingsPath, (settings) => withCauseHooks(settings, script))
+    fs.writeFileSync(markerFile(paths), `${paths.settingsPath}\n`, { mode: 0o600 })
+  } else {
+    updateSettings(paths.settingsPath, (settings) => withoutCauseHooks(settings, script))
+  }
   // The scripts stay after removal: a session already running still sources
   // the env script, and the line it sources checks the file exists first.
   return causeBridgeStatus(paths)
@@ -221,18 +290,56 @@ export function setCauseBridge(on: boolean, paths: BridgePaths = defaultPaths())
 /** The id Restore and the uninstaller report the bridge under (#294). */
 export const CAUSE_BRIDGE_ID = 'agent-cause-bridge'
 
-/** Restore and the uninstaller's `--remove-hooks` run: take the bridge's
- *  entries out of Claude Code's settings, as turning it off does, and only
- *  those (an entry is RedLog's when its command is exactly one this module
- *  writes). A settings file that is not JSON is left as it was. True when
- *  something was removed. The installed scripts stay, as they do when it is
- *  turned off. */
-export function removeCauseBridgeHooks(paths: BridgePaths = defaultPaths()): boolean {
-  const status = causeBridgeStatus(paths)
-  if (status.error || status.state === 'off') return false
-  try {
-    return setCauseBridge(false, paths).state === 'off'
-  } catch {
-    return false
+/** What the bridge has left on this machine: the settings files that hold
+ *  its entries, the ones that may (see mayHold), and the directory of its
+ *  scripts. */
+export interface CauseBridgeFootprint { files: string[]; unreadable: string[]; scripts: string | null }
+
+/** Whether a settings file RedLog cannot read may hold the bridge: it is the
+ *  file the record names, or, with no record (the bridge was turned on before
+ *  RedLog kept one), the scripts are installed and it is one the bridge may
+ *  be in. A file the bridge was never written to is not named. */
+function mayHold(paths: BridgePaths): (file: string) => boolean {
+  let recorded: string | null = null
+  try { recorded = fs.readFileSync(markerFile(paths), 'utf-8').trim() } catch { /* none */ }
+  const installed = fs.existsSync(path.join(paths.installDir, CAUSE_SCRIPT))
+  return (file) => recorded !== null ? file === recorded : installed
+}
+
+export function causeBridgeFootprint(paths: BridgePaths = defaultPaths()): CauseBridgeFootprint {
+  const script = path.join(paths.installDir, CAUSE_SCRIPT)
+  const may = mayHold(paths)
+  const files: string[] = [], unreadable: string[] = []
+  for (const file of settingsCandidates(paths)) {
+    try {
+      if (causeBridgeState(readSettings(file), script) !== 'off') files.push(file)
+    } catch {
+      if (may(file)) unreadable.push(file)
+    }
   }
+  return { files, unreadable, scripts: fs.existsSync(paths.installDir) ? paths.installDir : null }
+}
+
+/** Restore and the uninstaller's `--remove-hooks` run: take the bridge's
+ *  entries out of every settings file it may be in, as turning it off does,
+ *  and only those (an entry is RedLog's when its command is exactly one this
+ *  module writes). A file that is not JSON is left as it was and returned in
+ *  `unreadable`: the bridge may still be on there. The record of where the
+ *  bridge was written goes once no file holds it; the scripts stay, as they
+ *  do when it is turned off (the uninstaller removes them, uninstall-cleanup). */
+export function removeCauseBridgeHooks(paths: BridgePaths = defaultPaths()): { removed: string[]; unreadable: string[] } {
+  const script = path.join(paths.installDir, CAUSE_SCRIPT)
+  const may = mayHold(paths)
+  const removed: string[] = [], unreadable: string[] = []
+  for (const file of settingsCandidates(paths)) {
+    try {
+      if (causeBridgeState(readSettings(file), script) === 'off') continue
+      updateSettings(file, (settings) => withoutCauseHooks(settings, script))
+      removed.push(file)
+    } catch {
+      if (may(file)) unreadable.push(file)
+    }
+  }
+  if (unreadable.length === 0) fs.rmSync(markerFile(paths), { force: true })
+  return { removed, unreadable }
 }

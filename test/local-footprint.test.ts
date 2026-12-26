@@ -31,7 +31,7 @@ describe.skipIf(process.platform === 'win32')('the local footprint', () => {
   afterEach(() => { restoreEnv(); fs.rmSync(home, { recursive: true, force: true }) })
 
   it('is empty on a machine RedLog has not touched', () => {
-    expect(hooks.localFootprint()).toEqual({ hooks: [], hookDir: null, ca: null })
+    expect(hooks.localFootprint()).toEqual({ hooks: [], hookDir: null, ca: null, causeScripts: null, causeBridgeUnreadable: [] })
   })
 
   it('names each file that carries a hook line, and the hook copies', () => {
@@ -88,14 +88,18 @@ describe.skipIf(process.platform === 'win32')('the local footprint', () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(own)
     expect(bridge.causeBridgeStatus().state).toBe('off')
     expect(fs.existsSync(script)).toBe(true)
+    // Listed, as the hook copies are: Restore keeps them (low 5).
+    expect(r.footprint.causeScripts).toBe('~/.redlog/agent-cause')
   })
 
-  it('leaves a Claude Code settings file it cannot read as it was', () => {
+  it('leaves a Claude Code settings file it cannot read as it was, and says the bridge may still be on there', async () => {
+    const bridge = await import('../src/core/agent-cause-bridge')
     const file = path.join(home, '.claude', 'settings.json')
-    fs.mkdirSync(path.dirname(file), { recursive: true })
+    expect(bridge.setCauseBridge(true).state).toBe('on')
     fs.writeFileSync(file, '{ "hooks": not json')
     const r = hooks.restoreLocalFootprint()
     expect(r.removed).not.toContain('agent-cause-bridge')
     expect(fs.readFileSync(file, 'utf8')).toBe('{ "hooks": not json')
+    expect(r.footprint.causeBridgeUnreadable).toEqual(['~/.claude/settings.json'])
   })
 })

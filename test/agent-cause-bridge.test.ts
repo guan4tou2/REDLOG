@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  causeBridgeState, causeBridgeStatus, causeCommand, claudeSettingsPath, refreshCauseScripts, setCauseBridge, withCauseHooks, withoutCauseHooks,
+  causeBridgeFootprint, causeBridgeState, causeBridgeStatus, causeCommand, claudeSettingsPath, refreshCauseScripts, removeCauseBridgeHooks,
+  setCauseBridge, withCauseHooks, withoutCauseHooks,
   type BridgePaths, type ClaudeSettings
 } from '../src/core/agent-cause-bridge'
 
@@ -108,6 +109,102 @@ describe('turning it on and off', () => {
     expect(() => setCauseBridge(true, paths)).toThrow()
     expect(fs.readFileSync(paths.settingsPath, 'utf-8')).toBe('{ not json')
     expect(causeBridgeStatus(paths)).toMatchObject({ state: 'off', error: expect.any(String) })
+  })
+
+  // Security review of #354 (d0365330), low 2: a settings file that is a
+  // symlink (a dotfiles checkout) stays a link; the real file is written.
+  it.skipIf(process.platform === 'win32')('writes through a symlinked settings file and keeps the link', () => {
+    const real = path.join(dir, 'dotfiles', 'claude-settings.json')
+    fs.mkdirSync(path.dirname(real), { recursive: true })
+    fs.writeFileSync(real, JSON.stringify(OPERATOR))
+    fs.mkdirSync(path.dirname(paths.settingsPath), { recursive: true })
+    fs.symlinkSync(real, paths.settingsPath)
+    const script = path.join(paths.installDir, 'redlog-agent-cause.sh')
+    setCauseBridge(true, paths)
+    expect(fs.lstatSync(paths.settingsPath).isSymbolicLink()).toBe(true)
+    expect(causeBridgeState(JSON.parse(fs.readFileSync(real, 'utf-8')), script)).toBe('on')
+    setCauseBridge(false, paths)
+    expect(fs.lstatSync(paths.settingsPath).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(fs.readFileSync(real, 'utf-8'))).toEqual(OPERATOR)
+    for (const d of [path.dirname(real), path.dirname(paths.settingsPath)]) {
+      expect(fs.readdirSync(d).filter((f) => f.endsWith('.tmp'))).toEqual([])
+    }
+  })
+
+  // Low 3: an edit Claude Code makes while RedLog writes is not lost, and a
+  // failed write leaves no temporary file.
+  it('works the change out again when the file changes before the rename', () => {
+    fs.mkdirSync(path.dirname(paths.settingsPath), { recursive: true })
+    fs.writeFileSync(paths.settingsPath, JSON.stringify(OPERATOR))
+    const write = fs.writeFileSync
+    let raced = false
+    const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, opts) => {
+      write(file, data, opts)
+      if (!raced && /settings\.json\.redlog-.*\.tmp$/.test(String(file))) {
+        raced = true
+        write(paths.settingsPath, JSON.stringify({ ...OPERATOR, theme: 'dark' }))
+      }
+    })
+    try { setCauseBridge(true, paths) } finally { spy.mockRestore() }
+    const after = JSON.parse(fs.readFileSync(paths.settingsPath, 'utf-8')) as ClaudeSettings
+    expect(after.theme).toBe('dark')
+    expect(causeBridgeState(after, path.join(paths.installDir, 'redlog-agent-cause.sh'))).toBe('on')
+    expect(fs.readdirSync(path.dirname(paths.settingsPath)).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('removes its temporary file when the rename fails, and leaves the settings as they were', () => {
+    fs.mkdirSync(path.dirname(paths.settingsPath), { recursive: true })
+    fs.writeFileSync(paths.settingsPath, JSON.stringify(OPERATOR))
+    const rename = fs.renameSync
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (path.basename(String(to)) === 'settings.json') throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' })
+      rename(from, to)
+    })
+    try { expect(() => setCauseBridge(true, paths)).toThrow(/EXDEV/) } finally { spy.mockRestore() }
+    expect(JSON.parse(fs.readFileSync(paths.settingsPath, 'utf-8'))).toEqual(OPERATOR)
+    expect(fs.readdirSync(path.dirname(paths.settingsPath))).toEqual(['settings.json'])
+  })
+
+  // Low 1: the settings path at removal may not be the one at install (a
+  // Finder-launched app does not see the shell's CLAUDE_CONFIG_DIR). The
+  // file the entries went to is recorded, and removal reads it.
+  it('removes the entries from the file it wrote them to, wherever the settings path points now', () => {
+    const other = path.join(dir, 'config-dir', 'settings.json')
+    const script = path.join(paths.installDir, 'redlog-agent-cause.sh')
+    setCauseBridge(true, { ...paths, settingsPath: other })
+    expect(removeCauseBridgeHooks(paths)).toEqual({ removed: [other], unreadable: [] })
+    expect(causeBridgeState(JSON.parse(fs.readFileSync(other, 'utf-8')), script)).toBe('off')
+  })
+
+  it('without the record, looks at both the CLAUDE_CONFIG_DIR file and the home default', () => {
+    const home = path.join(dir, 'home', '.claude', 'settings.json')
+    setCauseBridge(true, { ...paths, settingsPath: home })
+    fs.rmSync(path.join(paths.installDir, 'settings-path'))
+    expect(removeCauseBridgeHooks({ ...paths, homeSettingsPath: home })).toEqual({ removed: [home], unreadable: [] })
+  })
+
+  // Low 4: a settings file that is not JSON is left as it was, and the caller
+  // is told the bridge may still be on there.
+  it('says where the bridge may still be on when its settings file is not JSON', () => {
+    setCauseBridge(true, paths)
+    fs.writeFileSync(paths.settingsPath, '{ broken')
+    expect(removeCauseBridgeHooks(paths)).toEqual({ removed: [], unreadable: [paths.settingsPath] })
+    expect(fs.readFileSync(paths.settingsPath, 'utf-8')).toBe('{ broken')
+    expect(causeBridgeFootprint(paths)).toMatchObject({ files: [], unreadable: [paths.settingsPath] })
+  })
+
+  it('names only the file it wrote to, not another settings file that is not JSON', () => {
+    const home = path.join(dir, 'home', '.claude', 'settings.json')
+    fs.mkdirSync(path.dirname(home), { recursive: true })
+    fs.writeFileSync(home, '{ broken')
+    const withHome = { ...paths, homeSettingsPath: home }
+    setCauseBridge(true, paths)
+    expect(causeBridgeFootprint(withHome)).toMatchObject({ files: [paths.settingsPath], unreadable: [] })
+    expect(removeCauseBridgeHooks(withHome)).toEqual({ removed: [paths.settingsPath], unreadable: [] })
+    // Turned on before RedLog kept a record: any file it may be in is named.
+    setCauseBridge(true, paths)
+    fs.rmSync(path.join(paths.installDir, 'settings-path'))
+    expect(causeBridgeFootprint(withHome).unreadable).toEqual([home])
   })
 
   it('is not offered on Windows', () => {

@@ -66,7 +66,7 @@ import {
 import { recordProjectOpen, writeMarkerWithRetry } from '../core/recording-state-marker'
 import { quitImpact, quitDialog, defaultQuitText, allowQuit, isQuitAllowed, isQuitChord, type QuitText } from './quit-guard'
 import { type PreflightCommand } from '../core/runtime-preflight'
-import { refreshCauseScripts } from '../core/agent-cause-bridge'
+import { causeBridgeFootprint, refreshCauseScripts } from '../core/agent-cause-bridge'
 import { detectHooks, getCaptureHookPath, invalidateHooksCache as invalidateHooksDetectCache, refreshInstalledHooks, removeInstalledHooks } from '../core/hooks-manager'
 import { knownProfiles } from '../core/terminal-class'
 import { createToolDetector } from '../core/tool-detection'
@@ -1442,6 +1442,12 @@ if (removingHooks) {
   void removeWslHooks()
     .then((wsl) => {
       debugLog('hooks', 'removed on uninstall', [...removeInstalledHooks(), ...wsl].join(',') || 'none')
+      // Read before the runtime cleanup takes agent-cause/, which holds the
+      // record of where the bridge was written.
+      const unreadable = causeBridgeFootprint().unreadable
+      if (unreadable.length > 0) {
+        debugLog('hooks', 'Claude Code cause bridge may still be on; not JSON, left as it was', unreadable.join(','))
+      }
       debugLog('hooks', 'runtime state removed on uninstall', removeRuntimeStateOnUninstall(path.join(homedir(), '.redlog')).join(',') || 'none')
     })
     .catch((e) => debugLog('hooks', 'remove on uninstall failed', (e as Error).message))

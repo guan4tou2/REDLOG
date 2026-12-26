@@ -1,4 +1,4 @@
-import { CAUSE_BRIDGE_ID, causeBridgeStatus, removeCauseBridgeHooks } from './agent-cause-bridge'
+import { CAUSE_BRIDGE_ID, causeBridgeFootprint, removeCauseBridgeHooks } from './agent-cause-bridge'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, rmSync, rmdirSync } from 'fs'
 import { dirname, isAbsolute, join } from 'path'
 import { homedir, tmpdir } from 'os'
@@ -1090,8 +1090,10 @@ export function removeInstalledHooks(): string[] {
     if (sourced && uninstallHook(plugin.id).success) removed.push(plugin.id)
   }
   // The Claude Code cause bridge is not a plugin, and its hooks were left in
-  // ~/.claude/settings.json by Restore and the uninstaller (#294).
-  if (removeCauseBridgeHooks()) removed.push(CAUSE_BRIDGE_ID)
+  // ~/.claude/settings.json by Restore and the uninstaller (#294). A file
+  // that is not JSON is left as it was: localFootprint's
+  // causeBridgeUnreadable names it.
+  if (removeCauseBridgeHooks().removed.length > 0) removed.push(CAUSE_BRIDGE_ID)
   return removed
 }
 
@@ -1111,6 +1113,14 @@ export interface LocalFootprint {
    *  privileges, so this is the CA that exists and the command that removes
    *  it from the store if it was added. */
   ca: { sha1: string; untrust: string } | null
+  /** `~/.redlog/agent-cause` when it exists: the Claude Code cause bridge's
+   *  scripts. Kept by Restore, as the hook copies are (a session already
+   *  running still sources them); the uninstaller removes them. */
+  causeScripts: string | null
+  /** Settings files the cause bridge was written to that are not JSON now,
+   *  as `~/…`: neither Restore nor the uninstaller changes them, so the
+   *  bridge may still be on there (security review of #354). */
+  causeBridgeUnreadable: string[]
 }
 
 function footprintFiles(plugin: PluginManifest): string[] {
@@ -1138,16 +1148,18 @@ export function localFootprint(): LocalFootprint {
   const hooks = allManifests()
     .map((plugin) => ({ id: plugin.id, name: plugin.name, files: footprintFiles(plugin) }))
     .filter((h) => h.files.length > 0)
-  const bridge = causeBridgeStatus()
-  if (!bridge.error && bridge.state !== 'off') {
-    hooks.push({ id: CAUSE_BRIDGE_ID, name: 'Claude Code cause bridge', files: [tildePath(bridge.settingsPath)] })
+  const bridge = causeBridgeFootprint()
+  if (bridge.files.length > 0) {
+    hooks.push({ id: CAUSE_BRIDGE_ID, name: 'Claude Code cause bridge', files: bridge.files.map((f) => tildePath(f)) })
   }
   const dir = join(homedir(), '.redlog')
   const ca = readMitmproxyCa()
   return {
     hooks,
     hookDir: existsSync(dir) ? tildePath(dir) : null,
-    ca: ca ? { sha1: ca.sha1, untrust: caUntrustCommand(ca) } : null
+    ca: ca ? { sha1: ca.sha1, untrust: caUntrustCommand(ca) } : null,
+    causeScripts: bridge.scripts ? tildePath(bridge.scripts) : null,
+    causeBridgeUnreadable: bridge.unreadable.map((f) => tildePath(f))
   }
 }
 
