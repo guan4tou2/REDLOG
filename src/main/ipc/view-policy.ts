@@ -17,6 +17,10 @@
  *          capture, the browser, terminals and cast replay, reveal and
  *          open-folder, and links out of the app.
  *
+ * A channel that reads a file the config names outside the project (the scope
+ * file, storage paths) is `deny` too: in a view the config is the bundle's, so
+ * the path is a claim of the bundle's, not a file of this machine to read.
+ *
  * Cast replay (`terminal:replay*`, `casts:*`) and the content readers
  * (`content:*`, `httpBody:read`) are `deny` here because they read sidecar
  * files off disk, not rows of the database; view PR 1 opens them through the
@@ -40,7 +44,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'agents:causeBridge': allow,
   'agents:sessions': allow,
   'agents:setCauseBridge': deny,
-  'agents:sources': allow,
+  'agents:sources': allow, // directory existence only, for the open config's AI-source roots or absolute roots the page names; no file content, no write. In a view those roots are the bundle's claim: view PR 1 decides whether to answer for them
 
   // --- app chrome: updates, quit and tray wording, the CLI path ---
   'app:autoCheckForUpdates': allow,
@@ -78,7 +82,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'capture:clearUnattributedSpool': deny,
   'capture:health': allow,
   'capture:openPrerequisiteFix': deny, // opens System Settings
-  'storage:breakdown': allow,
+  'storage:breakdown': deny, // walks the sidecar files, against the scope from the scope file config.yaml names
   'storage:cleanLarge': deny,
   'tools:detection': allow,
   'tools:rescan': deny,
@@ -107,7 +111,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'config:importProfile': deny,
   'config:patch': deny,
   'config:save': deny,
-  'environment:scan': allow,
+  'environment:scan': allow, // machine state: hook detection, PATH lookups, one connect to 127.0.0.1; reads nothing of the view's and writes nothing
   'redaction:stopped': allow,
   'redaction:testWords': allow,
 
@@ -285,12 +289,12 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
 
   // --- scope ---
   'scope:addTarget': deny,
-  'scope:fileInForce': allow,
+  'scope:fileInForce': deny, // reads the scope file config.yaml names, which can be outside the project
   'scope:getLastRecompute': allow,
   'scope:getObservationCount': allow,
   'scope:getObservations': allow,
   'scope:isConfigured': allow,
-  'scope:policy': allow,
+  'scope:policy': deny, // the same scope file, through snapshotScope
   'targetContext:get': allow,
   'targetContext:set': deny,
 

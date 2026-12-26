@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page, type Locator } from '@playwright/test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { captureWindow, launchWithTempHome, openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, openView, openSettingsPage, resizeMainWindow, type IpcOverride } from './helpers'
 
 // Visual reference set (spec 069 audit): the main pages, one data set, one
 // locale, at three presentations — written to test-results/visual/<variant>/
@@ -73,15 +73,14 @@ test.beforeAll(async () => {
   page = launched.page
   tmpHome = launched.tmpHome
   // UI references must not capture the operator's live network addresses.
-  await app.evaluate(({ ipcMain, BrowserWindow }) => {
+  await app.evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) {
       const send = win.webContents.send.bind(win.webContents)
       win.webContents.send = (channel, ...args) => {
         if (channel !== 'ip:status') send(channel, ...args)
       }
     }
-    ipcMain.removeHandler('ip:getStatus')
-    ipcMain.handle('ip:getStatus', () => ({ ipSafety: 'safe', externalIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0, error: null }))
+    ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('ip:getStatus', () => ({ ipSafety: 'safe', externalIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0, error: null }))
   })
   await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
 
