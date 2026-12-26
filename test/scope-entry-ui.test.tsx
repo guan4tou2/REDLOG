@@ -182,10 +182,17 @@ describe('scope and project identity entry', () => {
     expect(setConfig.mock.calls[0][0].operator).toEqual({ id: 'bob', name: 'Operator' })
 
     setConfig.mockClear()
+    // C3.2: a blank or unsafe id is refused with the reason, and the field
+    // keeps what was typed; it is not put back to the old id unsaid.
     fireEvent.change(operatorId, { target: { value: '  ' } })
     fireEvent.blur(operatorId)
     expect(setConfig).not.toHaveBeenCalled()
-    expect(operatorId.value).toBe('op')
+    expect(operatorId.value).toBe('  ')
+    expect(screen.getByRole('alert').textContent).toMatch(/Enter an operator ID/)
+    fireEvent.change(operatorId, { target: { value: 'a/b' } })
+    fireEvent.blur(operatorId)
+    expect(setConfig).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toMatch(/cannot hold \/ or \\/)
   })
 
   // Spec 037 FR: scope is pasted, split on newline/comma/space, and every entry

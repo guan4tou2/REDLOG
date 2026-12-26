@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { cleanOperatorName } from '../operator-identity'
 import type Database from 'better-sqlite3'
 import { ensureOperatorKeys, getDB } from './index'
 import { generateOperatorKeyPair } from '../signing'
@@ -169,7 +170,12 @@ export function getPrimaryOperatorTokenHash(): string | null {
  *  the key that verifies what it signed. Throws when `id` is another live
  *  operator on the project: taking over someone else's identity is not a
  *  rename. */
-export function ensurePrimaryOperator(id: string, name: string, token: string): Operator {
+export function ensurePrimaryOperator(id: string, rawName: string, token: string): Operator {
+  // The name reaches the operators table and the bundle's signedBy. A config
+  // the page did not write (edited by hand, restored) is cleaned here rather
+  // than refused: refusing would stop the project from opening.
+  const name = cleanOperatorName(rawName)
+  if (name !== rawName) console.warn('[operators] the operator name held control, text-direction or zero-width characters, or was too long; they were removed for the operators table')
   const db = getDB()
   const existing = getPrimaryOperator()
   if (!existing) return createOperator({ id, name, token, isPrimary: true })

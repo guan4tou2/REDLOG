@@ -110,6 +110,31 @@ describe('the export dialog\'s AI transcripts (Spec 080)', () => {
     expect(api.withdrawRawTranscripts).toHaveBeenCalledWith('plan-1')
   })
 
+  // The failure seen on macOS and Windows CI: focus was on <body>. The status
+  // and Withdraw land in one commit; the focus moved in a passive effect, one
+  // scheduler task later, and waitFor's own setTimeout(0) can run first. Read
+  // the focus at the moment the status is inserted, so the order is not luck.
+  it('has Withdraw focused in the same commit that shows the approval', async () => {
+    install(async () => PREVIEW, async () => ({ ok: true, approvalId: 'row-1', exportId: 'x-1', files: [{ path: 'p', sha256: 'a'.repeat(64) }] }))
+    mount()
+    fireEvent.click(screen.getByTestId('export-transcripts-toggle'))
+    const rows = await screen.findAllByTestId('export-transcript-session')
+    fireEvent.click(within(rows[0]).getByRole('checkbox'))
+    let focusAtInsert: string | null | undefined
+    const seen = new Promise<void>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-testid="export-transcripts-approved"]')) return
+        focusAtInsert = (document.activeElement as HTMLElement | null)?.getAttribute('data-testid') ?? document.activeElement?.tagName
+        observer.disconnect()
+        resolve()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
+    fireEvent.click(screen.getByTestId('export-transcripts-approve'))
+    await seen
+    expect(focusAtInsert).toBe('export-transcripts-withdraw')
+  })
+
   it('leaves nothing approved when the operator cancels main\'s dialog, and says why when main refused', async () => {
     const api = install(async () => PREVIEW, async () => ({ ok: false, error: 'canceled' }))
     mount()
