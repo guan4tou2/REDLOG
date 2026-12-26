@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ToastContainer } from '../src/renderer/src/components/Toast'
 import { TargetView } from '../src/renderer/src/components/TargetView'
-import { TargetsScopeHeader } from '../src/renderer/src/components/TargetsScopeHeader'
+import { renderTargetsView } from './helpers/renderTargetsView'
 import { ScopeStatus } from '../src/renderer/src/components/ScopeStatus'
 import StatusBar from '../src/renderer/src/components/StatusBar'
 import { _resetCaptureHealth } from '../src/renderer/src/lib/captureHealthStore'
@@ -41,13 +41,18 @@ describe('G1: no explanation layers above the list', () => {
   // Asserted by structure, not by the removed sentences: the page says only
   // what is listed here (scripts/verify-i18n-assertions.mjs keeps removed copy
   // out of tests).
-  it('the header is the heading, the tabs and the rules, with no caption under the heading', async () => {
+  // UI v2 PR 3a: the heading and tabs went; above the targets are the rules
+  // strip and the two fixed rows, and no caption.
+  it('above the list is the rules strip and the two fixed rows, with no heading or caption', async () => {
     installTargets([])
     redlog().scope = { getObservationCount: async () => 0 }
-    render(<I18nProvider><TargetsScopeHeader page="targets" onNavigate={noop} onOpenSettings={noop} /></I18nProvider>)
-    const header = screen.getByTestId('targets-scope-header').firstElementChild as HTMLElement
+    renderTargetsView()
     await screen.findByText('Scope is not set')
-    expect(Array.from(header.children).map((c) => c.getAttribute('role') ?? c.tagName)).toEqual(['H1', 'tablist', 'status'])
+    const strip = screen.getByTestId('targets-rules-strip')
+    expect(Array.from(strip.children).map((c) => c.getAttribute('role') ?? (c.hasAttribute('data-scroll-gutter') ? 'gutter' : c.tagName))).toEqual(['status', 'gutter'])
+    const master = screen.getByTestId('targets-master')
+    expect(master.firstElementChild?.getAttribute('data-testid')).toBe('targets-fixed-rows')
+    expect(Array.from(screen.getByTestId('targets-fixed-rows').querySelectorAll('button')).map((b) => b.dataset.targetsRow)).toEqual(['all', 'observations'])
   })
 
   it('above and below the list there is only the search, the filters and "listed is not authorised"', async () => {
@@ -226,7 +231,7 @@ describe('G4: the status card lists the rules', () => {
   const mountHeader = (scope: { targets: string[]; excludeTargets: string[] } | Error): void => {
     installTargets([], scope)
     redlog().scope = { getObservationCount: async () => 0 }
-    render(<I18nProvider><TargetsScopeHeader page="targets" onNavigate={noop} onOpenSettings={onOpenSettings} /></I18nProvider>)
+    renderTargetsView('targets', { onOpenScopeSettings: onOpenSettings })
   }
   const rules = (): string[] => screen.queryAllByTestId('scope-rule').map((r) => `${r.dataset.kind}:${r.textContent}`)
   beforeEach(() => onOpenSettings.mockReset())

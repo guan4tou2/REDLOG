@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, within, act } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import App from '../src/renderer/src/App'
+import { isTargetsView } from '../src/renderer/src/lib/targetsRoute'
 import { requestJump, settingsTarget } from '../src/renderer/src/lib/navigation'
 import { trailTo } from '../src/renderer/src/lib/returnTrail'
 
@@ -89,8 +90,8 @@ vi.mock('../src/renderer/src/components/StatusBar', () => ({
 vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayPanel: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ExportMenu', () => ({ ExportMenu: () => null }))
-vi.mock('../src/renderer/src/components/TargetsScopeHeader', () => ({ TargetsScopeHeader: () => null }))
-vi.mock('../src/renderer/src/components/EvidenceHeader', () => ({ EvidenceHeader: () => null }))
+// UI v2 PR 3a: App mounts one Targets view; the stand-in shows the page each id names.
+vi.mock('../src/renderer/src/components/targets/TargetsView', async () => ({ TargetsView: (await import('./helpers/targetsViewStandIn')).TargetsViewStandIn }))
 vi.mock('../src/renderer/src/components/FilterBar', () => ({ FilterBar: () => null }))
 vi.mock('../src/renderer/src/components/DashboardView', () => ({ DashboardView: h.page('dashboard'), LaunchBrowserButton: () => null }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ default: () => null }))
@@ -116,7 +117,8 @@ async function mountApp(): Promise<void> {
   await screen.findByTestId('view-root')
 }
 const viewOf = (): string | null => screen.getByTestId('view-root').getAttribute('data-view')
-const slot = (id: string): HTMLElement | null => document.querySelector(`[data-origin="${id}"]`)
+// UI v2 PR 3a: the six old Targets pages are one origin, the Targets view's.
+const slot = (id: string): HTMLElement | null => document.querySelector(`[data-origin="${isTargetsView(id) ? 'targets' : id}"]`)
 const click = (id: string): void => { fireEvent.click(screen.getByTestId(id)) }
 const backLabel = (bar: string): string | undefined => within(screen.getByTestId(bar)).getAllByRole('button')[0]?.textContent ?? undefined
 const steps = (bar: string): string[] => [...screen.getByTestId(bar).querySelectorAll('[data-step]')].map((el) => el.getAttribute('data-step') ?? '')
@@ -197,7 +199,10 @@ describe('a link inside a page keeps the way back', () => {
     click('palette-go-scope')
     expect(viewOf()).toBe('scope')
     noBar()
-    expect(slot('targets')).toBeNull()
+    // UI v2 PR 3a: Scope is a place in the Targets view, so the one origin is
+    // on screen; the Targets page it showed is not kept behind it.
+    expect(slot('targets')?.hidden).toBe(false)
+    expect(screen.queryByTestId('targets-page')).toBeNull()
   })
 
   it('a status-bar link shows the bar; a plain redlog:navigate and the sidebar\'s Settings row do not', async () => {

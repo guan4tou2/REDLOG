@@ -6,9 +6,8 @@
 // read, so a write from elsewhere is refused, not overwritten.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { I18nProvider } from '../src/renderer/src/i18n'
-import { TargetsScopeHeader } from '../src/renderer/src/components/TargetsScopeHeader'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderTargetsView } from './helpers/renderTargetsView'
 import { applyConfigPatch, type ConfigPatch, type ConfigSaveResult } from '../src/core/config-patch'
 
 type Scope = { targets?: string[]; excludeTargets?: string[] }
@@ -43,11 +42,13 @@ function install(scope: Scope): void {
     events: { aggregateTargets: async () => [], getCount: async () => 0, onNewBatch: () => () => {} },
     chain: { length: async () => 0 },
     loot: { getCount: async () => 0 },
-    scope: { getObservationCount: async () => 0, isConfigured: async () => true }
+    scope: { getObservationCount: async () => 0, isConfigured: async () => true },
+    targetContext: { get: async () => null, onChange: () => () => {} }
   }
 }
+// UI v2 PR 3a: the rules are edited in the Targets view's rules strip.
 const noop = (): void => {}
-const mount = (): void => { render(<I18nProvider><TargetsScopeHeader page="targets" onNavigate={noop} onOpenSettings={noop} /></I18nProvider>) }
+const mount = (): void => { renderTargetsView() }
 const input = (): HTMLTextAreaElement => screen.getByPlaceholderText('Add to scope') as HTMLTextAreaElement
 const enter = (text: string): void => {
   fireEvent.change(input(), { target: { value: text } })
