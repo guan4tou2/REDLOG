@@ -821,8 +821,9 @@ describe('redactForDelivery: policyVersion', () => {
     // twice: 481abea0aca2 -> 8969ca5ae84d.
     // Cracked-hash lines after a JSON string's quote or an escaped tab, AWS
     // `name= value` and CLI tables, mask words in URL-encoded runs decoded
-    // (any hex case, up to twice): 8969ca5ae84d -> 342848545388.
-    expect(policyOf().policyVersion).toBe('342848545388')
+    // (any hex case, up to twice), and an escaped quote in a JSON string read
+    // as its content: 8969ca5ae84d -> 33607fe70719.
+    expect(policyOf().policyVersion).toBe('33607fe70719')
   })
 })
 
@@ -1572,7 +1573,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('342848545388')
+    expect(big.policyVersion).toBe('33607fe70719')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 

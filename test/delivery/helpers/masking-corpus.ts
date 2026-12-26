@@ -180,6 +180,9 @@ export const MUST_MASK: readonly MaskCase[] = [
   { id: 'nt-pot-json-value', input: `{"cracked":"${NT}:${CLEAR}"}`, expected: '{"cracked":"[REDACTED:hex-key]"}', secrets: [NT, CLEAR] },
   { id: 'nt-pot-json-array', input: `["a","${NT}:${CLEAR}"]`, expected: '["a","[REDACTED:hex-key]"]', secrets: [NT, CLEAR] },
   { id: 'nt-pot-json-escaped', input: `"{\\"cracked\\":\\"${NT}:${CLEAR}\\"}"`, expected: '"{\\"cracked\\":\\"[REDACTED:hex-key]\\"}"', secrets: [NT, CLEAR] },
+  // An escaped quote in a cleartext is content of the string: the next
+  // cracked-hash line is still in it, and the string's closing `"}` stays.
+  { id: 'nt-pot-escaped-quote', input: `{"out":"${NT}:p\\"w\\n${NT}:${CLEAR}"}`, expected: '{"out":"[REDACTED:hex-key]\\n[REDACTED:hex-key]"}', secrets: [NT, CLEAR] },
   // After an escaped tab in raw text (a column of a copied table).
   { id: 'nt-pot-escaped-tab', input: `x\\t${NT}:${CLEAR}`, expected: 'x\\t[REDACTED:hex-key]', secrets: [NT, CLEAR] },
   // `aws configure set`-style lines with a blank after `=` only.

@@ -677,27 +677,42 @@ function headerLineSpans(text: string, policy: DeliveryRedactionPolicy, out: Spa
  *  string a position is in, as the count of backslashes before that string's
  *  opening quote (0 for `"`, 1 for `\"`, 3 for `\\\"`), or -1 when the
  *  position is not in one. A string opens at a quote whose last character
- *  before it (past its backslashes and blanks) is `:` or `[`, and the level
- *  holds until the next quote or real line break. Text that is not JSON (a
- *  shell line, `-H "Cookie: …"`) is at -1. `openers` widens the characters
- *  that open a string: the hex scan also takes `,` (an array element). The
- *  header and name scans keep `:` and `[`, so a raw `x,"Cookie: …"` is read as
- *  raw text. Each character is read once over all calls. */
+ *  before it (past its backslashes and blanks) is `:` or `[`, and it closes
+ *  at a quote with as many backslashes (modulo `2 n + 2`) or at a real line
+ *  break. A string opened inside it at a deeper level (`:\"` in a level-0
+ *  string) is tracked too, and is left at its own closing quote. Any other
+ *  quote is content: an escaped `\"` in a value does not end the string.
+ *  Text that is not JSON (a shell line, `-H "Cookie: …"`) is at -1. `openers`
+ *  widens the characters that open a string: the hex scan also takes `,` (an
+ *  array element). The header and name scans keep `:` and `[`, so a raw
+ *  `x,"Cookie: …"` is read as raw text. Each character is read once over all
+ *  calls. */
 function escapeLevels(text: string, openers = ':['): (pos: number) => number {
   let i = 0
   let run = 0
   let sig = ''
-  let level = -1
+  // The open strings, innermost last: each one's count of backslashes before
+  // its opening quote.
+  const open: number[] = []
   return (pos: number): number => {
     for (; i < pos && i < text.length; i++) {
       const c = text[i]
-      if (c === '\r' || c === '\n') { level = -1; run = 0; sig = ''; continue }
-      if (c === '"') { level = sig !== '' && openers.includes(sig) ? run : -1; sig = c; run = 0; continue }
+      if (c === '\r' || c === '\n') { open.length = 0; run = 0; sig = ''; continue }
+      if (c === '"') {
+        const top = open.length > 0 ? open[open.length - 1] : -1
+        // The innermost string's closing quote; or a deeper string's opening
+        // quote; any other quote (`p\"w` in a level-0 string) is content.
+        if (top >= 0 && run % (2 * top + 2) === top) open.pop()
+        else if (run > top && sig !== '' && openers.includes(sig)) open.push(run)
+        sig = c
+        run = 0
+        continue
+      }
       if (c === '\\') { run++; continue }
       run = 0
       if (c !== ' ' && c !== '\t') sig = c
     }
-    return level
+    return open.length > 0 ? open[open.length - 1] : -1
   }
 }
 
@@ -1269,7 +1284,7 @@ function builtInRulesDescription(): string {
     detector: credentialRulesDescription(),
     // Behaviour that lives in code rather than in a pattern above: each tag
     // changes the policy version when it is added.
-    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1']
+    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1']
   })
 }
 

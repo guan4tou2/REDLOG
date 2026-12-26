@@ -83,6 +83,8 @@ const INPUTS: Array<[string, string]> = [
   ['an AWS table name and a rule line', 'SessionToken |\n+-+\n'],
   ['an AWS name, = and a blank', 'aws_session_token= '],
   ['a percent run', '%25e6%a9'],
+  ['a JSON string, an escaped quote and 32 hex', `:"\\"${HEX32}:a`],
+  ['nested JSON string openings', ':"\\":\\"'],
   ['a broken percent run', '%e6%'],
   ['sk-', 'sk-'],
   ['$1$', '$1$'],
