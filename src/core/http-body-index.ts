@@ -106,13 +106,38 @@ function getIndex(projectDir = getProjectDir()): Database.Database {
   if (indexState.db && indexState.dir === projectDir)
     return indexState.db
   if (indexState.db || (indexState.catchUp && indexState.catchUp.projectDir !== projectDir)) closeHttpBodyIndex()
-  // A search that finds the write lock held waits at most this long, on the
-  // main thread, before it answers from what is there (readPlan). Only main's
-  // own connection writes the index, so in practice nobody holds it.
-  const db = new Database(path.join(projectDir, 'http-body-index.db'), { timeout: 1000 })
-  try { initializeIndex(db) } catch (error) { db.close(); throw error }
+  const db = readOnlySource() ? openIndexToRead(projectDir) : openIndexToWrite(projectDir)
   indexState.dir = projectDir
   return indexState.db = db
+}
+/** The index's one writer: the connection whose source it may write (main's,
+ *  today). It creates the file and writes the schema. A search that finds the
+ *  write lock held waits at most this long, on the main thread, before it
+ *  answers from what is there (readPlan). */
+function openIndexToWrite(projectDir: string): Database.Database {
+  const db = new Database(path.join(projectDir, 'http-body-index.db'), { timeout: 1000 })
+  try { initializeIndex(db) } catch (error) { db.close(); throw error }
+  return db
+}
+/** A reader whose source is read-only (the query and export workers, a
+ *  read-only project) never writes the file: not its schema, not a new file.
+ *  It reads the file when the file is there at this build's version. Else it
+ *  keeps an empty index in memory: no watermark, so every source row is read
+ *  from its TEMP tables (readPlan) and the answer is the same, only slower,
+ *  until the writer has brought the file up to date. */
+function openIndexToRead(projectDir: string): Database.Database {
+  let db: Database.Database | null = null
+  try {
+    db = new Database(path.join(projectDir, 'http-body-index.db'), { readonly: true, fileMustExist: true, timeout: 1000 })
+    if (db.pragma('user_version', { simple: true }) === INDEX_VERSION) {
+      createSliceTables(db)
+      return db
+    }
+  } catch { /* Absent, or not readable yet (a WAL file with no -shm): the empty index below. */ }
+  db?.close()
+  const empty = new Database(':memory:')
+  try { initializeIndex(empty) } catch (error) { empty.close(); throw error }
+  return empty
 }
 function initializeIndex(db: Database.Database): void {
   db.pragma('journal_mode = WAL')
@@ -144,6 +169,10 @@ function initializeIndex(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS body_index_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL);`)
     db.pragma(`user_version=${INDEX_VERSION}`)
   })()
+  createSliceTables(db)
+}
+/** This connection's own tables (TEMP): what one walk slice saw. */
+function createSliceTables(db: Database.Database): void {
   db.exec('CREATE TEMP TABLE body_seen(event_id TEXT NOT NULL,slot TEXT NOT NULL,PRIMARY KEY(event_id,slot));')
 }
 export function closeHttpBodyIndex(): void {
