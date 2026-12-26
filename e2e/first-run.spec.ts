@@ -36,7 +36,7 @@ test('putting setup off before any action gives the Feed its list across a reloa
     await resizeMainWindow(skippedApp, 800, 720)
     await openCaptureProof(skippedPage)
     await expect(skippedPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
-    await expect(skippedPage.getByTestId('first-run-http')).toContainText('○ Not verified')
+    await expect(skippedPage.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     const config = await skippedPage.evaluate(() => window.redlog.config.get())
     // UI v2 §11: putting every card off gives the Feed its live list, and the
     // choice holds across a reload; "Show setup again" brings the cards back.
@@ -57,7 +57,7 @@ test('putting setup off before any action gives the Feed its list across a reloa
     for (const card of ['commands', 'browser', 'ai']) await expect(skippedPage.getByTestId(`day0-${card}`)).toHaveAttribute('data-later', 'false')
     await expect(skippedPage.getByTestId('first-run-strip')).toHaveAttribute('data-core-ready', 'false')
     await expect(skippedPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
-    await expect(skippedPage.getByTestId('first-run-http')).toContainText('○ Not verified')
+    await expect(skippedPage.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     const after = await skippedPage.evaluate(() => window.redlog.config.get())
     expect(after.engagement).toEqual(config.engagement)
     expect(after.scope).toEqual(config.scope)
@@ -76,7 +76,11 @@ test('a dependency install failure stays beside the retry and manual command', a
   try {
     // Controlled IPC outcomes exercise the real renderer workflow; this is
     // not a claim that a clean host downloaded or installed a dependency.
-    await recoveryApp.evaluate(() => {
+    // The hook exists once the app is ready, in the same turn that creates the
+    // window, so waiting for it here still comes before the renderer asks.
+    // Evaluated straight after launch, a slow start used to find it missing.
+    await recoveryApp.evaluate(async () => {
+      while (typeof (globalThis as unknown as Partial<IpcOverride>).redlogOverrideIpc !== 'function') await new Promise((r) => setImmediate(r))
       ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('runtime:preflight', () => ({
         platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' },
         checks: [
@@ -121,7 +125,7 @@ test('a dependency install failure stays beside the retry and manual command', a
     await install.click()
     await expect(recoveryPage.getByTestId('capture-prepare')).toHaveCount(0)
     await expect(recoveryPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
-    await expect(recoveryPage.getByTestId('first-run-http')).toContainText('○ Not verified')
+    await expect(recoveryPage.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await captureWindow(recoveryApp, join(REPO_ROOT, 'test-results', 'capture-prepare-to-prove.png'))
   } catch (error) {
     console.error('Capture setup recovery failed:', error)
@@ -163,7 +167,7 @@ test.describe.serial('the first run', () => {
     await expect(page.locator('[data-testid="first-run-commands"]')).toBeVisible()
     await expect(page.locator('[data-testid="first-run-http"]')).toBeVisible()
     await expect(page.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
-    await expect(page.locator('[data-testid="first-run-http"]')).toContainText('○ Not verified')
+    await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await expect(page.locator('[data-testid="first-run-strip"]')).toHaveAttribute('data-core-ready', 'false')
   })
 
@@ -230,7 +234,7 @@ test.describe.serial('the first run', () => {
       .toHaveAttribute('data-first-run-lit', 'true', { timeout: 15_000 })
     await expect(page.getByTestId('first-run-commands-status')).toHaveText('Verified')
     // A command does not make HTTP(S) any less unverified.
-    await expect(page.locator('[data-testid="first-run-http"]')).toContainText('○ Not verified')
+    await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await expect(page.getByTestId('first-run-start-work')).toBeVisible()
     await expect(page.getByTestId('first-run-later')).toHaveCount(0)
   })

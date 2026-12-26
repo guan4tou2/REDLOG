@@ -286,9 +286,8 @@ jobs:
     # Run beside the unit legs, e2e always reports, and the run takes the
     # longer of the two instead of their sum.
     #
-    # Sharded across three runners, by spec file. One runner had a single
-    # worker (`workers: 1` — one Electron at a time), so ~7 minutes of specs
-    # ran end to end; separate runners need no change to that.
+    # Sharded across three runners, by spec file, with two Playwright workers
+    # on each (playwright.config.ts; e2e/ports.ts keeps their ports apart).
     name: e2e (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
@@ -313,6 +312,13 @@ jobs:
 
       - name: Install
         run: npm install --no-audit --no-fund
+
+      - name: Download the Electron binary
+        # As in the unit job: electron's index.js fetches its binary on the
+        # first require. With two workers, both fetched it at once, and the
+        # one that launched while the other was still writing the binary
+        # failed with `spawn ETXTBSY` (run 51943080414, every shard).
+        run: node -e "require('electron')"
 
       - name: Install Electron runtime deps (Linux)
         # Electron on headless Ubuntu needs a bunch of system libs — playwright

@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { writePrivateFileAtomic } from './private-fs'
+import { retryBusy, writePrivateFileAtomic } from './private-fs'
 import { ARCHIVE_MARKER } from './project-archive-marker'
 
 // Spec 073 FR-031: a project on disk is ordinary or archived. The marker file
@@ -9,7 +9,12 @@ import { ARCHIVE_MARKER } from './project-archive-marker'
 // disagree. The marker is local housekeeping, not evidence: archiving writes no
 // row to the chain (plan D8, rejected alternatives).
 // One line per archive and unarchive, so that unarchiving, which removes the
-// marker, still leaves a record of both actions in the project folder.
+// marker, still leaves a record of both actions in the project folder. The
+// line is written before the marker changes. When the marker then cannot be
+// changed (on Windows, another process holding it open: EPERM), a second line
+// says the action failed. A reader pairs an action with a failure line after
+// it. The second line is best effort: an app killed between the two, or a log
+// that can no longer be written, leaves the first line on its own.
 export const ARCHIVE_LOG = 'archive-log.jsonl'
 
 export interface ArchiveMarker { archivedAt: number; appVersion: string }
@@ -37,18 +42,34 @@ export function readArchiveMarker(projectDir: string): ArchiveMarker | null {
   try { return { archivedAt: Math.floor(fs.statSync(file).mtimeMs), appVersion: 'unknown' } } catch { return { archivedAt: 0, appVersion: 'unknown' } }
 }
 
-function appendLog(projectDir: string, action: 'archived' | 'unarchived', at: number, appVersion: string): void {
-  fs.appendFileSync(path.join(projectDir, ARCHIVE_LOG), JSON.stringify({ action, at, appVersion }) + '\n', { mode: 0o600 })
+type ArchiveAction = 'archived' | 'unarchived' | 'archive-failed' | 'unarchive-failed'
+
+function appendLog(projectDir: string, action: ArchiveAction, at: number, appVersion: string, code?: string): void {
+  fs.appendFileSync(path.join(projectDir, ARCHIVE_LOG), JSON.stringify({ action, at, appVersion, ...(code ? { code } : {}) }) + '\n', { mode: 0o600 })
+}
+
+/** Run the marker change that the log has just announced. When it throws, the
+ *  log gets the failure with the error's code, never its message, which names
+ *  the path, and the error goes on to the caller. */
+function changeMarker(projectDir: string, failed: 'archive-failed' | 'unarchive-failed', appVersion: string, change: () => void): void {
+  try {
+    change()
+  } catch (error) {
+    try {
+      appendLog(projectDir, failed, Date.now(), appVersion, (error as NodeJS.ErrnoException).code ?? 'unknown')
+    } catch { /* the log cannot be written either; the caller still gets the error */ }
+    throw error
+  }
 }
 
 export function writeArchiveMarker(projectDir: string, appVersion: string, now = Date.now()): ArchiveMarker {
   const marker = { archivedAt: now, appVersion }
   appendLog(projectDir, 'archived', now, appVersion)
-  writePrivateFileAtomic(path.join(projectDir, ARCHIVE_MARKER), JSON.stringify(marker) + '\n')
+  changeMarker(projectDir, 'archive-failed', appVersion, () => writePrivateFileAtomic(path.join(projectDir, ARCHIVE_MARKER), JSON.stringify(marker) + '\n'))
   return marker
 }
 
 export function removeArchiveMarker(projectDir: string, appVersion: string, now = Date.now()): void {
   appendLog(projectDir, 'unarchived', now, appVersion)
-  fs.rmSync(path.join(projectDir, ARCHIVE_MARKER), { force: true })
+  changeMarker(projectDir, 'unarchive-failed', appVersion, () => retryBusy(() => fs.rmSync(path.join(projectDir, ARCHIVE_MARKER), { force: true })))
 }

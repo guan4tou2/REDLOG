@@ -71,6 +71,11 @@ test('backup and restore: snapshot with manifest, restore as a new project, refu
     for (const f of manifest.files) expect(sha(join(backupDir, ...f.path.split('/')))).toBe(f.sha256)
     expect(manifest.files.map((f) => f.path)).toContain('timeline.db')
     expect(manifest.files.map((f) => f.path)).toContain('config.yaml')
+    // The project was opened, so it has its API token beside the database.
+    // The backup has none (the manifest's `secrets.apiToken`).
+    expect(existsSync(join(project.path, 'api-token'))).toBe(true)
+    expect(manifest.files.map((f) => f.path)).not.toContain('api-token')
+    expect(existsSync(join(backupDir, 'api-token'))).toBe(false)
     expect(existsSync(join(backupDir, 'timeline.db-wal'))).toBe(false)
 
     // Delete the project, then restore it as a new one.

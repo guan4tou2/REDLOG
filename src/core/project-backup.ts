@@ -6,13 +6,15 @@ import { Transform, Writable } from 'stream'
 import Database from 'better-sqlite3'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
 import { keyFingerprint } from './signer-keys'
+import { RESTORE_STAGING_PREFIX } from './project-restore-staging'
 
 // Spec 073 FR-038, FR-039 (owner, 2026-12-25): a whole-project backup is a
 // folder holding a consistent copy of timeline.db, every other file of the
 // project and a manifest with each file's size and SHA-256. It is made only
 // while the project is closed. Signing keys and the API token are never in it:
-// they live under ~/.redlog, not in the project folder, and the old rows stay
-// verifiable with the public keys the database itself holds. A restore checks
+// the keys live under ~/.redlog, the project's own copy of the token is left
+// out by name (isTokenFile), and the old rows stay verifiable with the public
+// keys the database itself holds. A restore checks
 // the manifest, every hash and the free space before it writes anything, never
 // overwrites a project, and lands in a new folder.
 
@@ -31,6 +33,40 @@ const EXCLUDED: Record<string, string> = {
   'cast-index.db': 'derived', 'cast-index.db-wal': 'derived', 'cast-index.db-shm': 'derived',
   'http-body-index.db': 'derived', 'http-body-index.db-wal': 'derived', 'http-body-index.db-shm': 'derived',
   'browser-profile': 'browser-profile'
+}
+
+/** The project's API credential, which onApiProjectOpen keeps beside the
+ *  database, and a temp file it was being replaced through
+ *  (writePrivateFileAtomic) that a killed app left. A secret: the manifest
+ *  promises none is in a backup, so it is neither copied into one nor, from a
+ *  backup made before this was so, restored out of one. The first open of a
+ *  restored project makes a new token. Only ever at the top of the folder. */
+function isTokenFile(relPath: string): boolean {
+  if (relPath.includes('/')) return false
+  // APFS and NTFS match names without case, and Windows drops trailing dots
+  // and spaces: `API-TOKEN` or `api-token.` restored there is the file
+  // onApiProjectOpen reads as `api-token`.
+  const name = relPath.toLowerCase().replace(/[. ]+$/, '')
+  return name === 'api-token' || (name.startsWith('.api-token.') && name.endsWith('.tmp'))
+}
+
+/** True when the project was restored and has not been opened since: the
+ *  restore writes `apiToken: 'pending'` into the note it makes (it replaces any
+ *  note the backup carried), and the first open issues a token and marks it
+ *  `issued`. Whatever token file the folder holds then came from the backup,
+ *  under some spelling isTokenFile missed, and is not used. */
+export function restoredTokenPending(projectDir: string): boolean {
+  try {
+    const note = JSON.parse(fs.readFileSync(path.join(projectDir, RESTORED_FROM), 'utf8')) as { apiToken?: unknown }
+    return note.apiToken === 'pending'
+  } catch { return false }
+}
+
+/** The first open of a restored project issued its own token. */
+export function markRestoredTokenIssued(projectDir: string): void {
+  const file = path.join(projectDir, RESTORED_FROM)
+  const note = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+  writePrivateFileAtomic(file, JSON.stringify({ ...note, apiToken: 'issued' }, null, 2) + '\n')
 }
 
 export interface BackupFile { path: string; bytes: number; sha256: string }
@@ -77,6 +113,7 @@ export function walk(dir: string, rel = '', out: { files: Array<{ path: string; 
   for (const entry of fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const p = rel ? `${rel}/${entry.name}` : entry.name
     if (!rel && (entry.name in EXCLUDED)) { out.excluded.push({ path: p, reason: EXCLUDED[entry.name] }); continue }
+    if (isTokenFile(p)) { out.excluded.push({ path: p, reason: 'secret' }); continue }
     if (!rel && entry.name === DB) continue
     if (entry.isSymbolicLink()) { out.excluded.push({ path: p, reason: 'link' }); continue }
     if (entry.isDirectory()) { walk(dir, p, out); continue }
@@ -109,6 +146,65 @@ export async function copyHashed(from: string, to: string): Promise<string> {
     fs.fsyncSync(fd)
   } finally { fs.closeSync(fd) }
   return hash.digest('hex')
+}
+
+// Windows: a scanner or an indexer opens a file the moment it is written. While
+// it holds one, the folder that file is in cannot be renamed (EPERM) and cannot
+// be removed (ENOTEMPTY, EBUSY). It lets go within moments, so both are tried
+// again, for about three seconds, without holding the main process meanwhile.
+const RENAME_TRIES = 20
+const RENAME_WAIT_MS = 150
+
+function held(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES' || code === 'ENOTEMPTY'
+}
+
+/** Rename a finished staging folder into place. A failed try leaves the folder
+ *  as it was, so trying again cannot leave half of one. */
+export async function renameWhenFree(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(from, to)
+      return
+    } catch (error) {
+      if (attempt >= RENAME_TRIES || !held(error)) throw error
+      await new Promise((resolve) => setTimeout(resolve, RENAME_WAIT_MS))
+    }
+  }
+}
+
+/** Remove what a backup or a restore that failed had written. Never throws: the
+ *  failure being reported is the one that matters. False when it is still there. */
+export async function removeStaging(dir: string): Promise<boolean> {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 })
+  } catch { /* said by the return */ }
+  return !fs.existsSync(dir)
+}
+
+/** The detail of a failed backup or restore: the error, and the staging folder
+ *  when that could not be removed, so that it can be found. */
+export async function failedDetail(error: unknown, staging: string): Promise<string> {
+  const message = (error as Error).message
+  return await removeStaging(staging) ? message : `${message}; ${path.basename(staging)} could not be removed`
+}
+
+// A staging folder this old belongs to no restore that is still running: one
+// that failed and could not remove it, or an app that was killed. A newer one
+// may be a restore in progress, in this window or another, and is left.
+const STALE_STAGING_MS = 24 * 3600 * 1000
+
+/** Remove this project's old staging folders: `<prefix><8 hex digits>` and
+ *  nothing else, so not the staging of a project whose id starts with this
+ *  one's. */
+async function removeStaleStaging(projectsRoot: string, prefix: string): Promise<void> {
+  for (const name of fs.readdirSync(projectsRoot)) {
+    if (!name.startsWith(prefix) || !/^[0-9a-f]{8}$/.test(name.slice(prefix.length))) continue
+    const dir = path.join(projectsRoot, name)
+    const at = fs.statSync(dir, { throwIfNoEntry: false })
+    if (at && Date.now() - at.mtimeMs > STALE_STAGING_MS) await removeStaging(dir)
+  }
 }
 
 /** Make a rename into `dir` durable. POSIX needs the directory itself synced;
@@ -170,12 +266,11 @@ export async function backupProject(
     }
     writePrivateFileAtomic(path.join(partial, BACKUP_MANIFEST), JSON.stringify(manifest, null, 2) + '\n')
     syncDir(partial)
-    fs.renameSync(partial, target)
+    await renameWhenFree(partial, target)
     syncDir(destParent)
     return { ok: true, path: target, files: listed.length, bytes: listed.reduce((n, f) => n + f.bytes, 0) }
   } catch (error) {
-    fs.rmSync(partial, { recursive: true, force: true })
-    return { ok: false, reason: 'failed', detail: (error as Error).message }
+    return { ok: false, reason: 'failed', detail: await failedDetail(error, partial) }
   }
 }
 
@@ -285,10 +380,14 @@ export async function restoreBackup(
   const now = deps.now ?? Date.now()
 
   let signingKey: SigningKeyChange = { kind: 'unchanged' }
-  const partial = path.join(deps.projectsRoot, `.restore-${manifest.project.id}-${crypto.randomBytes(4).toString('hex')}`)
+  const stagingPrefix = `${RESTORE_STAGING_PREFIX}${manifest.project.id}-`
+  const partial = path.join(deps.projectsRoot, `${stagingPrefix}${crypto.randomBytes(4).toString('hex')}`)
+  const restored = manifest.files.filter((f) => !isTokenFile(f.path))
+  const notRestored = manifest.files.filter((f) => isTokenFile(f.path)).map((f) => f.path)
   try {
+    await removeStaleStaging(deps.projectsRoot, stagingPrefix)
     fs.mkdirSync(partial, { mode: 0o700 })
-    for (const f of manifest.files) {
+    for (const f of restored) {
       const sha256 = await copyHashed(path.join(backupDir, ...f.path.split('/')), path.join(partial, ...f.path.split('/')))
       if (sha256 !== f.sha256) throw new Error(`${f.path}: changed while it was copied`)
     }
@@ -306,16 +405,23 @@ export async function restoreBackup(
       }
     }
     writePrivateFileAtomic(path.join(partial, RESTORED_FROM), JSON.stringify({
-      restoredAt: now, from: path.resolve(backupDir), manifest, signingKey
+      restoredAt: now, from: path.resolve(backupDir), manifest, signingKey, apiToken: 'pending', ...(notRestored.length > 0 ? { notRestored } : {})
     }, null, 2) + '\n')
+    // Every file is still there at its size: nothing removed one under this
+    // restore while it copied the rest. Not the note just written above, which
+    // replaces the one a backup of a restored project carries.
+    for (const f of restored) {
+      if (f.path === RESTORED_FROM) continue
+      const at = fs.statSync(path.join(partial, ...f.path.split('/')), { throwIfNoEntry: false })
+      if (!at || at.size !== f.bytes) throw new Error(`${f.path}: gone or changed before the restore finished`)
+    }
     if (fs.existsSync(target)) throw new Error(`${target} appeared during the restore`)
     syncDir(partial)
-    fs.renameSync(partial, target)
+    await renameWhenFree(partial, target)
     syncDir(deps.projectsRoot)
   } catch (error) {
-    fs.rmSync(partial, { recursive: true, force: true })
     const reason = (error as { signingKeyFailed?: boolean }).signingKeyFailed ? 'signing-key-failed' : 'failed'
-    return { ok: false, reason, detail: (error as Error).message }
+    return { ok: false, reason, detail: await failedDetail(error, partial) }
   }
-  return { ok: true, project: manifest.project, path: target, files: manifest.files.length, bytes, signingKey }
+  return { ok: true, project: manifest.project, path: target, files: restored.length, bytes: restored.reduce((n, f) => n + f.bytes, 0), signingKey }
 }

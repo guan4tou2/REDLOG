@@ -50,6 +50,11 @@ const api: RedLogAPI = {
     set: (on: boolean) => ipcRenderer.invoke('debug:set', on),
     reveal: () => ipcRenderer.invoke('debug:reveal')
   },
+  localApi: {
+    status: () => ipcRenderer.invoke('localApi:status'),
+    setPort: (port: number) => ipcRenderer.invoke('localApi:setPort', port),
+    rotateToken: () => ipcRenderer.invoke('localApi:rotateToken')
+  },
   ui: {
     // Pops a native menu at the cursor and resolves with the clicked item's id
     // (null if dismissed). Only the renderer knows what a right-click means

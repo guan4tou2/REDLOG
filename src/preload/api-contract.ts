@@ -259,6 +259,12 @@ export interface RedLogAPI {
     set: (on: boolean) => Promise<{ enabled: boolean; path: string }>
     reveal: () => Promise<void>
   }
+  /** C3.2: the local API's port (Settings → About, "Local API and CLI"). */
+  localApi: {
+    status: () => Promise<import('../core/api-prefs').LocalApiStatus>
+    setPort: (port: number) => Promise<import('../core/api-prefs').LocalApiMove>
+    rotateToken: () => Promise<import('../core/api-server').TokenRotation>
+  }
   ui: {
     contextMenu: (
       items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>

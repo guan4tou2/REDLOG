@@ -1,3 +1,5 @@
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../../core/db/sqlite-uri-env'
 import { parentPort } from 'node:worker_threads'
 import { closeDB, getReadonlyDB, openReadonlyProjectDB } from '../../core/db/index'
 import { aggregateTargets } from '../../core/db/event-aggregates'
@@ -37,7 +39,7 @@ function start(port: NonNullable<typeof parentPort>): void {
   port.on('message', (command: QueryCommand) => {
     switch (command.t) {
       case 'open':
-        openReadonlyProjectDB(command.context.projectDir, command.context.engagementId)
+        openReadonlyProjectDB(command.context.projectDir, command.context.engagementId, { archived: command.context.archived })
         open = command
         reply({ t: 'ready', generation: open.context.generation })
         break

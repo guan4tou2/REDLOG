@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import os from 'node:os'
-import { launchWithTempHome, requireMitmdump, REPO_ROOT } from './helpers'
+import { launchWithTempHome, requireMitmdump, REPO_ROOT, startManagedProxy } from './helpers'
 import { startStreamSources, proxiedGet, proxiedWebSocket, treeRss, hardKill, sseEvent } from './stream-sources'
 
 /**
@@ -80,7 +80,7 @@ test('long SSE and WebSocket stay saved within budget, then survive a producer k
   let sse: ReturnType<typeof proxiedGet> | undefined
   try {
     const project = await page.evaluate(() => window.redlog.project.create('stream-soak', { network: { offline: true } }))
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state)), { timeout: 30_000 }).toBe('running')
     const status = await page.evaluate(() => window.redlog.httpCapture.status())
     const proxy = new URL(status.url!)

@@ -114,6 +114,10 @@ export interface QueryOpen {
   projectDir: string
   engagementId: string
   generation: number
+  /** Main opened this project as an archived, read-only session (Spec 073
+   *  FR-032). With the archive marker it makes the worker's open immutable;
+   *  the marker alone does not. */
+  archived: boolean
 }
 
 export type QueryCommand =

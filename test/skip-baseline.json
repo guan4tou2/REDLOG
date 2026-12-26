@@ -76,7 +76,7 @@
     }
   },
   "win32": {
-    "skippedCases": 1023,
+    "skippedCases": 1025,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -86,6 +86,7 @@
     "skippedFiles": {
       "test/agent-cause-bridge.test.ts": 1,
       "test/agent-cause-hook.test.ts": 16,
+      "test/api-port-move.test.ts": 1,
       "test/bash-class-cache.test.ts": 8,
       "test/bash-auto-capture.pty.test.ts": 12,
       "test/bash-auto-capture-jobs.pty.test.ts": 6,
@@ -186,7 +187,8 @@
       "test/terminal-activation-reload.pty.test.ts": 3,
       "test/local-footprint.test.ts": 5,
       "test/spool-not-regular.test.ts": 4,
-      "test/container-share.test.ts": 5
+      "test/container-share.test.ts": 5,
+      "test/token-rotation.test.ts": 1
     }
   }
 }

@@ -316,7 +316,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     localStorage.removeItem('redlog-day0:p-test')
     const { onNavigate } = draw()
     const footer = await screen.findByTestId('first-run-core-footer')
-    expect(footer.textContent).toContain('尚未驗證的核心擷取會一直標示在儀表板上')
+    expect(footer.textContent).toContain('每張卡片驗證或稍後處理之前，紀錄頁都會顯示這些卡片')
     fireEvent.click(screen.getByTestId('first-run-later'))
     expect(localStorage.getItem('redlog-day0:p-test')).toBe('commands,browser,ai|0|0')
     expect(onNavigate).not.toHaveBeenCalled()
@@ -1105,6 +1105,31 @@ describe('project command proof independent of recent display rows', () => {
 // #397 review: the 60 s clock is about a command typed into the built-in
 // terminal. A Tab, a palette shortcut or a word typed elsewhere started it,
 // and gave a warn-coloured timeout to someone who never opened a terminal.
+// #397 review: at 800 x 500 and 200% en's longer header put the first card at
+// 284 of a 250px window. In a short window the header's sentence and its
+// 全部稍後處理 come after the cards, so the cards come first.
+describe('the first-run header in a short window', () => {
+  const height = (h: number): void => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: h })
+    act(() => { window.dispatchEvent(new Event('resize')) })
+  }
+  afterEach(() => height(768))
+
+  it('puts the header sentence after the cards when short, and under the title otherwise', async () => {
+    install({ rows: [] })
+    height(250)
+    draw()
+    const footer = await screen.findByTestId('first-run-core-footer')
+    const strip = screen.getByTestId('first-run-strip')
+    expect(strip.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    cleanup()
+    height(768)
+    draw()
+    const tall = await screen.findByTestId('first-run-core-footer')
+    expect(screen.getByTestId('first-run-strip').compareDocumentPosition(tall) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  })
+})
+
 describe('the commands card times out only on terminal input', () => {
   afterEach(() => { vi.useRealTimers() })
 

@@ -327,8 +327,8 @@ const SITES: Record<string, SiteEntry> = {
     why: 'The archive marker and the archive log in the project folder (Spec 073 FR-031).'
   },
   'src/core/project-backup.ts': {
-    notEvents: 2,
-    why: 'The backup manifest (paths, sizes, SHA-256) and the restored-from note (Spec 073 FR-038, FR-039); the evidence is copied as files, not serialized.'
+    notEvents: 3,
+    why: 'The backup manifest (paths, sizes, SHA-256), the restored-from note (Spec 073 FR-038, FR-039), and that note marked once the first open issued an API token; the evidence is copied as files, not serialized.'
   },
   'src/core/project-recover.ts': {
     notEvents: 2,
@@ -405,6 +405,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/main/ipc/overlay.ts': {
     notEvents: 2,
     why: 'Compares two overlay preference objects by their JSON text.'
+  },
+  'src/main/services/api-prefs.ts': {
+    notEvents: 1,
+    why: 'The local API port setting file: one number.'
   },
   'src/main/services/browser-first-response.ts': {
     notEvents: 1,

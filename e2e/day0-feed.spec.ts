@@ -97,6 +97,24 @@ for (const locale of ['en', 'zh-TW'] as const) {
         // page's vertical room at this size is the shell's (#360), not the cards'.
         expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
+        // The cards come before the inventory: the first one is on the first
+        // screen, the page as it opens, scrolled to its top. The page is put
+        // back to its top so this does not depend on the tests before it
+        // (CI logged scrollTop 0 after the keys test, so that was not it).
+        await page.evaluate(() => {
+          ;(document.activeElement as HTMLElement | null)?.blur()
+          for (let el = document.querySelector('[data-testid="day0-commands"]')?.parentElement ?? null; el; el = el.parentElement) el.scrollTop = 0
+          document.scrollingElement?.scrollTo(0, 0)
+        })
+        // By geometry, like cardsFit: toBeInViewport's IntersectionObserver
+        // read ratio 0 after setZoomFactor(2) in CI while the shot showed the
+        // card at about y 200. Rects and innerHeight are both device pixels.
+        const top = await page.evaluate(() => {
+          const r = document.querySelector('[data-testid="day0-commands"]')!.getBoundingClientRect()
+          return { top: r.top, bottom: r.bottom, height: innerHeight }
+        })
+        expect(top.top, `the first card starts on the first screen (${JSON.stringify(top)})`).toBeLessThan(top.height)
+        expect(top.bottom, 'the first card is below the top of the window').toBeGreaterThan(0)
         await shot(`${locale}-800x500-200.png`)
       } finally {
         await win.evaluate((w) => w.webContents.setZoomFactor(1))

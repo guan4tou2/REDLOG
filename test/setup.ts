@@ -1,3 +1,6 @@
+// First, as in every entry: SQLite reads URI filenames only if this ran
+// before better-sqlite3 loaded (src/core/db/sqlite-uri-env.ts).
+import '../src/core/db/sqlite-uri-env'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
