@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import RecordingWorkspace from '../src/renderer/src/components/RecordingWorkspace'
+import { setFeedSlot } from '../src/renderer/src/lib/shellStore'
 
 // The stand-in portals a count into the slot the workspace hands it, as
 // ActivityResults does, so the row it lands in can be checked here.
@@ -357,6 +358,24 @@ describe('the Feed header in a short window (#360)', () => {
     // Still named, still reachable.
     expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
     expect(screen.getByTestId('search-input')).toBeTruthy()
+  })
+
+  it('joins the context row when the shell has one, so the list keeps the height', () => {
+    sizeTo(400, 250)
+    const slot = document.createElement('div')
+    document.body.appendChild(slot)
+    act(() => { setFeedSlot(slot) })
+    try {
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} onOpenTimeline={vi.fn()} /></I18nProvider>)
+      for (const id of ['search-input', 'activity-source', 'feed-reading', 'activity-stats-slot', 'workspace-open-timeline']) expect(slot.contains(screen.getByTestId(id)), id).toBe(true)
+      // No header row of its own: only the title, for assistive technology.
+      expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
+      expect(screen.queryByTestId('activity-tab-row')).toBeNull()
+      expect(screen.getByRole('heading', { level: 1 }).classList.contains('sr-only')).toBe(true)
+    } finally {
+      act(() => { setFeedSlot(null) })
+      slot.remove()
+    }
   })
 
   it('wraps and shows the title as before at 1440 x 900', () => {

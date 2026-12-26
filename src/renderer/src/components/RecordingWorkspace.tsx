@@ -187,6 +187,11 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
             label:<span title={`${s.sessionId} ${s.captureSessionId}`}>{t('workspace.sessionTab',{source:agentSourceName(s.source),time:formatDateTime(s.lastAt),id:s.sessionId.slice(0,8)})}</span>}))]} />
     </div>}
   </div>
+  // Short, and the shell's context row is there: the header goes into it.
+  const folded = short && active && !!feedSlot
+  const searchField = <SearchInput ref={field} size={folded ? 'compact' : 'normal'} data-testid="search-input"
+    className={folded ? 'w-48 shrink-0' : short ? 'min-w-32 flex-1 basis-40' : 'flex-1 basis-60'} label={t('search.placeholder')}
+    value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
   const sourceChips = <div role="group" data-testid="activity-source" aria-label={t('activity.sourceLabel')} className={`flex items-center gap-1 ${short ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}>
     {/* UI v2 source chips: one at a time, "All" clears it. "Other" is
         every type the named chips leave out (core/event-source.ts).
@@ -210,19 +215,25 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     )}
   </>
   return <div className="h-full min-h-0 min-w-0 flex flex-col" data-testid="recording-workspace">
-    <div className={`flex px-pad shrink-0 ${short ? 'pt-0.5' : 'pt-3'}`}>
+    {/* Short with the shell, the whole header joins the context row (#360):
+        a row of its own left the list one whole row at 800 x 500 and 200%. */}
+    {folded && createPortal(<>
+      {searchField}
+      {sourceChips}
+      {readingControls}
+      {statsAndTimeline}
+    </>, feedSlot!)}
+    <div className={`flex px-pad shrink-0 ${short ? '' : 'pt-3'}`}>
     <div className={`min-w-0 flex-1 ${short ? 'space-y-1' : 'space-y-3'}`}>
       {/* Title and the controls that act on the whole page share one row,
-          and wrap when the pane is narrow. Short (#360), the whole header is
-          one line: the title goes to assistive technology only (the Feed tab
-          names the page), and the source chips, the reading controls, the
-          count and the way to the Timeline share one row that scrolls
-          sideways, so the list keeps the height. */}
-      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${short ? 'flex-nowrap border-b border-redlog-border' : 'flex-wrap'}`}>
+          and wrap when the pane is narrow. Short (#360), the title goes to
+          assistive technology only (the Feed tab names the page). With the
+          shell the rest joins the context row; without it (a test, a
+          detached page) it shares one row that scrolls sideways. */}
+      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${folded ? '' : short ? 'flex-nowrap border-b border-redlog-border' : 'flex-wrap'}`}>
         <h1 data-testid="activity-title" className={short ? 'sr-only' : 'text-lg font-semibold text-redlog-text'}>{t('activity.pageTitle')}</h1>
-        <SearchInput ref={field} size="normal" data-testid="search-input" className={short ? 'min-w-32 flex-1 basis-40' : 'flex-1 basis-60'} label={t('search.placeholder')}
-          value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
-        {short
+        {!folded && searchField}
+        {folded ? null : short
           ? <div data-testid="activity-header-scroll" className="rl-row-scroll flex min-w-0 flex-[1_1_0] flex-nowrap items-center gap-x-3 whitespace-nowrap px-1">
               {sourceChips}
               {readingControls}

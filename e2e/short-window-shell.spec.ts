@@ -66,6 +66,9 @@ for (const locale of ['en', 'zh-TW'] as const) {
         for (const view of ['search', 'targets', 'timeline'] as const) {
           await openView(page, view)
           const at = `${w}x${h} @${zoom * 100}% ${view}`
+          // The shot first, so a failed check below still leaves the evidence.
+          if (view === 'search') await page.getByTestId('activity-row').first().waitFor({ timeout: 10_000 }).catch(() => {})
+          await capture(app, page, `test-results/visual/short-window/${locale}-${w}x${h}-${zoom * 100}-${view}.png`)
           const geo = await page.evaluate(() => {
             const row = document.querySelector<HTMLElement>('[data-testid="context-row"]')
             const root = document.querySelector<HTMLElement>('[data-testid="view-root"]')!
@@ -92,6 +95,8 @@ for (const locale of ['en', 'zh-TW'] as const) {
           await expect(page.getByTestId('recording-status').first(), at).toBeInViewport()
           if (zoom === 2 && view === 'search') {
             // The list itself keeps room: at least three whole rows in view.
+            // The Feed's header is in the context row, not a row of its own.
+            await expect(page.getByTestId('context-row').getByTestId('search-input'), at).toBeVisible()
             await expect(page.getByTestId('activity-row').first()).toBeVisible()
             const whole = await page.evaluate(() => {
               const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="activity-row"]')]
@@ -103,7 +108,6 @@ for (const locale of ['en', 'zh-TW'] as const) {
             })
             expect(whole, `${at}: whole list rows in view`).toBeGreaterThanOrEqual(3)
           }
-          await capture(app, page, `test-results/visual/short-window/${locale}-${w}x${h}-${zoom * 100}-${view}.png`)
         }
       }
 
