@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import path from 'path'
 import fs from 'fs'
 import { ingestEvent } from '../../core/ingest'
-import { noteCaptureError, clearCaptureError, getCaptureError, type CapturePrerequisite } from '../../core/capture-health'
+import { noteCaptureError, clearCaptureError, getCaptureError, type CapturePrerequisite, type PeriodicScreenshotStatus } from '../../core/capture-health'
 import { currentScreenRecording } from './capture-prerequisites'
 import { getProjectDir, dbGeneration, dbReadOnly } from '../../core/db/index'
 import { eventBus } from '../../core/event-bus'
@@ -13,13 +13,28 @@ import type { RedLogConfig } from '../../core/config'
 
 /** The shortest interval a periodic capture runs at, whatever the file says. */
 const PERIODIC_MIN_INTERVAL_SEC = 10
+/** C3.4: under this much free space on the project's volume the periodic
+ *  timer stops itself, with a capture-health error (lead decision; the owner
+ *  may change it). A capture someone asks for is not held by it. */
+const PERIODIC_MIN_FREE_BYTES = 1024 * 1024 * 1024
+
+/** Free bytes on the volume holding the open project, or null when it cannot
+ *  be read (which holds nothing back). */
+function freeProjectBytes(): number | null {
+  try {
+    const { bavail, bsize } = fs.statfsSync(getProjectDir())
+    const bytes = bavail * bsize
+    return bsize > 0 && bytes >= 0 && Number.isSafeInteger(bytes) ? bytes : null
+  } catch { return null }
+}
 
 /** `screenshot.periodic` as config-apply hands it over (owner ruling
  *  2026-12-25 §3). `enabled` is the switch: an old file's top-level
  *  `screenshot.intervalSec` is not read, so an upgrade never starts the timer. */
-/** What `sweepArtifactStore('screenshot', …)` reads: the store's size cap and
- *  the scope that pins in-scope frames. */
-export type ScreenshotStoreCap = Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] } }
+/** What `sweepArtifactStore('screenshot', …)` reads: the store's size cap,
+ *  the scope that pins in-scope frames, and the unpicked periodic frames' own
+ *  budget. */
+export type ScreenshotStoreCap = Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] }; periodicMaxBytes?: number }
 
 interface PeriodicCapture {
   enabled: boolean
@@ -126,6 +141,20 @@ export class ScreenshotAgent {
   private lastPeriodic: { sha256: string; dHash: bigint | undefined } | null = null
   private periodicRunning = false
   private afterPeriodic: ((cap: ScreenshotStoreCap) => void) | null = null
+  /** Why the periodic timer is held while it is switched on: the screen is
+   *  locked, or the machine is asleep. A locked screen would be photographed
+   *  as the lock screen; nobody is at the machine. The machine's state, not
+   *  the project's: a project switch keeps it. */
+  private suspendedFor = new Set<'lock' | 'sleep'>()
+  /** A project is open to take periodic frames in: set when config-apply
+   *  hands over a project's identity, cleared by stop(). Without it a lock
+   *  and unlock at the project picker re-armed the timer with no project
+   *  open (review of #437). */
+  private projectOpen = false
+  /** For capture health: since this project opened. */
+  private periodicSkipped = 0
+  private lastPeriodicAt: number | null = null
+  private periodicError: { at: number; message: string } | null = null
   private storeCap: ScreenshotStoreCap = { retention: undefined }
   /** Pastes inside their Undo window, oldest first. */
   private pending = new Map<string, PendingPaste>()
@@ -135,7 +164,8 @@ export class ScreenshotAgent {
 
   constructor(
     private readonly screenAccess: () => CapturePrerequisite = currentScreenRecording,
-    private readonly clipboardImage: () => Promise<NativeImage | null> = readClipboardImage
+    private readonly clipboardImage: () => Promise<NativeImage | null> = readClipboardImage,
+    private readonly freeBytes: () => number | null = freeProjectBytes
   ) {}
 
   /** A2: the image on the system clipboard, stored as a screenshot of this
@@ -391,7 +421,7 @@ export class ScreenshotAgent {
     storeCap?: ScreenshotStoreCap
   }): void {
     let rearm = false
-    if (opts.identity && opts.identity !== this.identity) { this.identity = opts.identity; rearm = true }
+    if (opts.identity && (opts.identity !== this.identity || !this.projectOpen)) { this.identity = opts.identity; this.projectOpen = true; rearm = true }
     if (opts.quality) this.quality = opts.quality
     if (opts.storeCap) this.storeCap = opts.storeCap
     if (opts.periodic) {
@@ -410,7 +440,10 @@ export class ScreenshotAgent {
 
   private applyTimer(): void {
     if (this.timer) { clearInterval(this.timer); this.timer = null }
-    if (!this.periodic.enabled || !this.identity?.operatorId) return
+    // A read-only project (archived, or an imported bundle) stores nothing:
+    // no timer to tick in it (UI v2 §10.2). Nor while the screen is locked or
+    // the machine asleep.
+    if (!this.periodic.enabled || !this.projectOpen || !this.identity?.operatorId || dbReadOnly() || this.suspendedFor.size > 0) return
     this.timer = setInterval(() => { void this.capturePeriodic() }, this.periodic.intervalSec * 1000)
     this.timer.unref?.()
   }
@@ -419,13 +452,30 @@ export class ScreenshotAgent {
    *  frame that looks like the last stored one is not stored. One at a time:
    *  a slow grab does not let a second tick start beside it. */
   private async capturePeriodic(): Promise<void> {
-    if (this.periodicRunning || eventBus.paused) return
+    if (this.periodicRunning || eventBus.paused || this.suspendedFor.size > 0) return
+    // The disk is nearly full: stop, and say so. A change in Settings or the
+    // next project open starts the timer again, and this check runs again.
+    let free: number | null = null
+    try { free = this.freeBytes() } catch { /* unreadable: hold nothing back */ }
+    if (free !== null && free < PERIODIC_MIN_FREE_BYTES) {
+      if (this.timer) { clearInterval(this.timer); this.timer = null }
+      const err = new Error('Periodic screenshots stopped: less than 1 GB of disk space is free')
+      this.periodicError = { at: Date.now(), message: err.message }
+      noteCaptureError('screenshot', err)
+      return
+    }
     this.periodicRunning = true
+    const skippedBefore = this.periodicSkipped
     try {
       const stored = await this.captureNow('periodic')
       if (stored) {
         try { this.afterPeriodic?.(this.storeCap) } catch (e) { noteCaptureError('screenshot', e) }
       }
+      // A tick that worked clears the periodic error, a frame left out as
+      // unchanged included: a static screen must not stay in `error`. A
+      // failure is recorded by captureNow for the periodic grab only, never
+      // from another capture failing meanwhile.
+      if (stored || this.periodicSkipped > skippedBefore) this.periodicError = null
     } finally {
       this.periodicRunning = false
     }
@@ -440,6 +490,39 @@ export class ScreenshotAgent {
     for (const token of [...this.pending.keys()]) this.takePaste(token)?.frame.jpeg.fill(0)
     if (this.timer) { clearInterval(this.timer); this.timer = null }
     this.lastPeriodic = null
+    this.periodicSkipped = 0; this.lastPeriodicAt = null; this.periodicError = null
+    this.projectOpen = false
+  }
+
+  /** The screen locked (`lock`) or the machine went to sleep (`sleep`):
+   *  the periodic timer stops until every reason has ended. A frame being
+   *  grabbed now is not stored. */
+  suspendPeriodic(why: 'lock' | 'sleep'): void {
+    this.suspendedFor.add(why)
+    if (this.timer) { clearInterval(this.timer); this.timer = null }
+  }
+
+  /** The screen unlocked or the machine woke. */
+  resumePeriodic(why: 'lock' | 'sleep'): void {
+    if (!this.suspendedFor.delete(why) || this.suspendedFor.size > 0) return
+    this.applyTimer()
+  }
+
+  /** Periodic capture as capture health reports it (C3.4). One state, most
+   *  binding first: switched off; cannot run here; held by the machine; held
+   *  by the operator's pause; last tick failed; running. */
+  periodicStatus(): PeriodicScreenshotStatus {
+    const counts = { skippedUnchanged: this.periodicSkipped, ...(this.lastPeriodicAt !== null ? { lastFrameAt: this.lastPeriodicAt } : {}) }
+    if (!this.periodic.enabled) return { state: 'off', ...counts }
+    if (!this.projectOpen || !this.identity?.operatorId) return { state: 'unavailable', reason: 'no-project', ...counts }
+    if (dbReadOnly()) return { state: 'unavailable', reason: 'read-only', ...counts }
+    let access: CapturePrerequisite['state'] = 'unknown'
+    try { access = this.screenAccess().state } catch { /* probe failed: say nothing */ }
+    if (access === 'missing') return { state: 'unavailable', reason: 'no-permission', ...counts }
+    if (this.suspendedFor.size > 0) return { state: 'suspended', reason: this.suspendedFor.has('sleep') ? 'asleep' : 'locked', ...counts }
+    if (eventBus.paused) return { state: 'paused', ...counts }
+    if (this.periodicError) return { state: 'error', lastError: this.periodicError, ...counts }
+    return { state: 'running', ...counts }
   }
 
   /** A new file in this project's screenshots folder. The name carries
@@ -510,13 +593,15 @@ export class ScreenshotAgent {
         }
       }
       if (!frame || dbGeneration() !== opened) return null
+      // The screen locked or the machine slept during the grab: the frame
+      // may be the lock screen.
+      if (periodic && this.suspendedFor.size > 0) return null
       const { jpeg } = frame
       const sha256 = crypto.createHash('sha256').update(jpeg).digest('hex')
       if (periodic) {
         const last = this.lastPeriodic
-        if (last && last.sha256 === sha256) return null
-        if (last && this.periodic.diffThreshold > 0 && last.dHash !== undefined && frame.dHash !== undefined
-          && hammingDistance(last.dHash, frame.dHash) < this.periodic.diffThreshold) return null
+        if ((last && last.sha256 === sha256) || (last && this.periodic.diffThreshold > 0 && last.dHash !== undefined && frame.dHash !== undefined
+          && hammingDistance(last.dHash, frame.dHash) < this.periodic.diffThreshold)) { this.periodicSkipped++; return null }
       }
 
       const { filename, filepath } = this.newScreenshotFile(trigger)
@@ -565,10 +650,14 @@ export class ScreenshotAgent {
         await fs.promises.rm(filepath, { force: true }).catch(() => {})
         // A periodic frame dropped because recording was paused meanwhile is
         // the pause doing its job, not a failure.
-        if (!(periodic && eventBus.paused)) noteCaptureError('screenshot', new Error('The screenshot was captured but its event was not recorded'))
+        if (!(periodic && eventBus.paused)) {
+          const err = new Error('The screenshot was captured but its event was not recorded')
+          noteCaptureError('screenshot', err)
+          if (periodic) this.periodicError = { at: Date.now(), message: err.message }
+        }
         return null
       }
-      if (periodic) this.lastPeriodic = { sha256, dHash: frame.dHash }
+      if (periodic) { this.lastPeriodic = { sha256, dHash: frame.dHash }; this.lastPeriodicAt = Date.now(); this.periodicError = null }
       clearCaptureError('screenshot')
       return filepath
     } catch (e) {
@@ -578,7 +667,28 @@ export class ScreenshotAgent {
       // source `error`; it is not a `noteDbError`, which means evidence cannot
       // be written at all and takes the whole verdict dark.
       noteCaptureError('screenshot', e)
+      if (periodic) this.periodicError = { at: Date.now(), message: e instanceof Error ? e.message : String(e) }
       return null
     }
   }
+}
+
+/** The part of Electron's powerMonitor periodic capture listens to. */
+export interface PowerEvents {
+  on(event: 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume', listener: () => void): unknown
+  getSystemIdleState(idleThreshold: number): 'active' | 'idle' | 'locked' | 'unknown'
+}
+
+/** Periodic screenshots stop while the screen is locked or the machine
+ *  sleeps (C3.4). A launch while locked starts held: the lock is read once
+ *  here, on macOS and Windows, where Electron reports it. Lock events are
+ *  macOS and Windows only; on Linux only sleep stops them. */
+export function watchPowerState(agent: Pick<ScreenshotAgent, 'suspendPeriodic' | 'resumePeriodic'>, power: PowerEvents, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'darwin' || platform === 'win32') {
+    try { if (power.getSystemIdleState(60) === 'locked') agent.suspendPeriodic('lock') } catch { /* unknown: hold nothing */ }
+  }
+  power.on('lock-screen', () => { agent.suspendPeriodic('lock') })
+  power.on('unlock-screen', () => { agent.resumePeriodic('lock') })
+  power.on('suspend', () => { agent.suspendPeriodic('sleep') })
+  power.on('resume', () => { agent.resumePeriodic('sleep') })
 }

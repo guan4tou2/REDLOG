@@ -521,6 +521,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'integrity',
     why: 'copies every readable row of a closed, damaged project into a new local folder and walks the kept chain for its report (Spec 073 FR-039a); nothing leaves the computer'
   },
+  'src/core/bundle-import/build.ts': {
+    role: 'integrity',
+    why: 'C3.2(a): reads back the rows it just built into a bundle view\'s own database, to prove they reproduce the verified bundle files byte for byte; never a project\'s database, and hands nothing out'
+  },
   'src/core/signing-key-change.ts': {
     role: 'integrity',
     why: 'reads the last chained row\'s hash, which the previous signing key\'s endorsement of a key change covers (Spec 073 FR-039); no row content'
