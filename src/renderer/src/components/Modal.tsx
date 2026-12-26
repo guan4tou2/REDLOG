@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { useFocusTrap } from '../lib/useFocusTrap'
-import { isComposing } from '../lib/ime'
+import { useEscapeLayer } from '../lib/escapeStack'
 
 export function Modal({
   open, onClose, label, children, panelClassName, backdropClassName, testId,
@@ -32,17 +32,7 @@ export function Modal({
   const panel = useRef<HTMLDivElement | null>(null)
   useFocusTrap(panel, open, initialFocus)
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || isComposing(e)) return
-      e.preventDefault()
-      e.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, onClose])
+  useEscapeLayer(2, open, onClose)
 
   if (!open) return null
   return (
