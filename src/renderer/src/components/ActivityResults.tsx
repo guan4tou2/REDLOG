@@ -25,6 +25,7 @@ import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
+import { useShell } from '../lib/shellStore'
 
 const PAGE_SIZE = 50
 
@@ -82,6 +83,8 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
 }
 function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions, onSelectEvent }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
+  // An archived project has no setup to show again (§10.2).
+  const readOnly = useShell((s) => s.readOnly)
   const readPage = (cursor?: string): Promise<ActivityPage> =>
     window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE }).then(unlessProjectChanged)
   // A catch-up read replaces the cursor chain and invalidates any pending load-more.
@@ -390,7 +393,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           {t(narrowed ? 'activity.noMatchesFiltered' : filtering ? 'activity.noMatches' : 'activity.empty')}
           {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
           {/* UI v2 §11: the setup the operator put off is one step away. */}
-          {!narrowed && !filtering && request.projectId && <Button size="compact" level="quiet" data-testid="day0-reopen" className="ml-2" onClick={() => reopenDay0(request.projectId)}>{t('day0.reopen')}</Button>}
+          {!narrowed && !filtering && request.projectId && !readOnly && <Button size="compact" level="quiet" data-testid="day0-reopen" className="ml-2" onClick={() => reopenDay0(request.projectId)}>{t('day0.reopen')}</Button>}
         </p>
       })()}
       <div hidden={reading}>

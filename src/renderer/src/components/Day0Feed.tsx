@@ -32,6 +32,7 @@ export function Day0Feed({ projectId, onNavigate }: { projectId: string; onNavig
         projectId={projectId}
         onNavigate={onNavigate}
         onDone={onDone}
+        aiConfigured={!!capture?.sources?.some((src) => src.id.startsWith('agent-') && src.state === 'ready')}
         renderCaptureCard={() => (capture
           ? <CaptureHealthCard capture={capture} unknown={unknown} projectId={projectId} onNavigate={onNavigate} onRefresh={refresh} />
           : <></>)}

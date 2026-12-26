@@ -19,7 +19,7 @@
 // without HTTP the card names the reasons that apply and keeps listening, so a
 // late request still verifies.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
@@ -133,6 +133,8 @@ export interface HttpStepProgress {
   started: boolean
   timedOut: boolean
   verified: boolean
+  /** Verified, and the client's trust in the CA was shown too. */
+  trustVerified: boolean
 }
 
 export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = false, status: cardStatus }: {
@@ -143,7 +145,9 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
   /** Recording is paused right now: no check can pass, so a timed-out check says so. */
   paused?: boolean
   /** UI v2 §11: the Day-0 state line, under the card's header. */
-  status?: ReactNode
+  /** The Day-0 status line, drawn from this render's progress so it never
+   *  lags the card it sits on by a commit. */
+  status?: (progress: HttpStepProgress) => ReactNode
 }): JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<ManagedProxyStatus>({ state: 'stopped', url: null })
@@ -185,9 +189,6 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
 
   useEffect(() => { onVerified?.(verified) }, [verified, onVerified])
   const missingTool = mitmMissing || startUnavailable
-  useEffect(() => {
-    onProgress?.({ proxy: status.state, error: status.error ?? (missingTool ? 'mitmdump' : null), busy, started: verificationStarted > 0, timedOut, verified })
-  }, [onProgress, status.state, status.error, missingTool, busy, verificationStarted, timedOut, verified])
 
   // A rejected start is this card's to report until the proxy says something
   // newer. A status read that finds it merely stopped knows nothing about why,
@@ -284,6 +285,10 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
   // one that ignores certificate errors. The status label must not read
   // "verified" while the caveat below it says the trust was not shown.
   const trustVerified = verified && !httpsCaveat
+  const progressError = status.error ?? (missingTool ? 'mitmdump' : null)
+  const progress = useMemo<HttpStepProgress>(() => ({ proxy: status.state, error: progressError, busy, started: verificationStarted > 0, timedOut, verified, trustVerified }),
+    [status.state, progressError, busy, verificationStarted, timedOut, verified, trustVerified])
+  useEffect(() => { onProgress?.(progress) }, [onProgress, progress])
   const os = thisOs()
   // A check belongs to its endpoint, CA and client policy. Historical success
   // must not light a restarted or reconfigured proxy with the old nonce.
@@ -311,7 +316,8 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
             says "not verified" — the badge would be the same word twice. It
             speaks when it adds something: no proxy yet, or verified (with or
             without proof of CA trust). */}
-        {(!running || verified) && <span
+        {/* On the Day-0 card the status line below says it once (§11). */}
+        {cardStatus === undefined && (!running || verified) && <span
           data-testid="first-run-http-status"
           data-ca-trust={verified ? (trustVerified ? 'proven' : 'unproven') : 'none'}
           className={verified ? (trustVerified ? 'text-redlog-safe' : 'text-redlog-warn') : 'text-redlog-text-faint'}
@@ -321,7 +327,7 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
             : t('firstRun.core.pending')}
         </span>}
       </div>
-      {cardStatus}
+      {cardStatus?.(progress)}
       {/* Not "verify again" beside this check's own fresh pass: RedLog cannot
           tie a later request to the same client, so a stored pass always
           reads as previous, and right after one it read as a failure (#97). */}

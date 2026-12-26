@@ -35,7 +35,7 @@ test('putting setup off before any action gives the Feed its list across a reloa
     await openTestProject(skippedPage, 'skipped-setup', undefined, { day0: true })
     await resizeMainWindow(skippedApp, 800, 720)
     await openCaptureProof(skippedPage)
-    await expect(skippedPage.getByTestId('first-run-commands-status')).toHaveText('○ Not verified')
+    await expect(skippedPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(skippedPage.getByTestId('first-run-http')).toContainText('○ Not verified')
     const config = await skippedPage.evaluate(() => window.redlog.config.get())
     // UI v2 §11: putting every card off gives the Feed its live list, and the
@@ -44,6 +44,8 @@ test('putting setup off before any action gives the Feed its list across a reloa
     await skippedPage.getByTestId('first-run-later').click()
     await expect(skippedPage.getByTestId('day0-feed')).toHaveCount(0)
     await expect(skippedPage.getByTestId('search-input')).toBeVisible()
+    // The control that had the focus went with the cards; the focus goes to the search, not <body>.
+    await expect(skippedPage.getByTestId('search-input')).toBeFocused()
     await skippedPage.reload()
     await openView(skippedPage, 'search')
     await expect(skippedPage.getByTestId('day0-feed')).toHaveCount(0)
@@ -54,7 +56,7 @@ test('putting setup off before any action gives the Feed its list across a reloa
     await expect(skippedPage.getByRole('heading', { name: 'First run: confirm the capture sources you need are recording' })).toBeVisible()
     for (const card of ['commands', 'browser', 'ai']) await expect(skippedPage.getByTestId(`day0-${card}`)).toHaveAttribute('data-later', 'false')
     await expect(skippedPage.getByTestId('first-run-strip')).toHaveAttribute('data-core-ready', 'false')
-    await expect(skippedPage.getByTestId('first-run-commands-status')).toHaveText('○ Not verified')
+    await expect(skippedPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(skippedPage.getByTestId('first-run-http')).toContainText('○ Not verified')
     const after = await skippedPage.evaluate(() => window.redlog.config.get())
     expect(after.engagement).toEqual(config.engagement)
@@ -122,7 +124,7 @@ test('a dependency install failure stays beside the retry and manual command', a
     })
     await install.click()
     await expect(recoveryPage.getByTestId('capture-prepare')).toHaveCount(0)
-    await expect(recoveryPage.getByTestId('first-run-commands-status')).toHaveText('○ Not verified')
+    await expect(recoveryPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(recoveryPage.getByTestId('first-run-http')).toContainText('○ Not verified')
     await captureWindow(recoveryApp, join(REPO_ROOT, 'test-results', 'capture-prepare-to-prove.png'))
   } catch (error) {
@@ -164,7 +166,7 @@ test.describe.serial('the first run', () => {
   test('shows both core captures from the start, neither waiting on the other (#217)', async () => {
     await expect(page.locator('[data-testid="first-run-commands"]')).toBeVisible()
     await expect(page.locator('[data-testid="first-run-http"]')).toBeVisible()
-    await expect(page.locator('[data-testid="first-run-commands-status"]')).toHaveText('○ Not verified')
+    await expect(page.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(page.locator('[data-testid="first-run-http"]')).toContainText('○ Not verified')
     await expect(page.locator('[data-testid="first-run-strip"]')).toHaveAttribute('data-core-ready', 'false')
   })
@@ -230,7 +232,7 @@ test.describe.serial('the first run', () => {
     await post('shell', { subtype: 'command_start', command: 'nmap -sV 10.0.0.5' })
     await expect(page.locator('[data-testid="first-run-strip"]'))
       .toHaveAttribute('data-first-run-lit', 'true', { timeout: 15_000 })
-    await expect(page.locator('[data-testid="first-run-commands-status"]')).toHaveText('✓ Verified')
+    await expect(page.getByTestId('first-run-commands-status')).toHaveText('Verified')
     // A command does not make HTTP(S) any less unverified.
     await expect(page.locator('[data-testid="first-run-http"]')).toContainText('○ Not verified')
     await expect(page.getByTestId('first-run-start-work')).toBeVisible()
@@ -260,7 +262,7 @@ test.describe.serial('the first run', () => {
   test('retains command proof after newer markers displace it from the recent display', async () => {
     for (let n = 0; n < 25; n++) await post('marker', { subtype: 'marker', text: `proof-window-fixture-${n}` })
     await expect.poll(() => page.evaluate(async () => (await window.redlog.events.query({ limit: 20, excludeHousekeeping: true })).every(e => e.agentType !== 'shell'))).toBe(true)
-    await expect(page.getByTestId('first-run-commands-status')).toHaveText('✓ Verified')
+    await expect(page.getByTestId('first-run-commands-status')).toHaveText('Verified')
     await expect(page.getByTestId('first-run-start-work')).toBeVisible()
   })
 

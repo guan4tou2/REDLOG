@@ -213,8 +213,8 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     const http = await screen.findByTestId('first-run-http')
     expect(commands.textContent).toContain('指令擷取（終端機與 Shell）')
     expect(http.textContent).toContain('HTTP(S)')
-    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('○ 尚未驗證')
-    expect(screen.getByTestId('first-run-http-status').textContent).toBe('○ 尚未驗證')
+    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('未設定')
+    expect(screen.getByTestId('day0-browser-status').textContent).toBe('未設定')
     // HTTP is reachable without a shell event having landed first.
     expect(await screen.findByText('啟動 HTTP 擷取')).toBeTruthy()
     // The connect-your-terminal path is offered from the start too.
@@ -246,14 +246,14 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'http', nonce: await shownNonce(), userAgent: 'curl/8.5.0' })
     await expectHttpsPending()
-    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('○ 尚未驗證')
+    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('未設定')
     expect(screen.queryByTestId('first-run-core-ready')).toBeNull()
   })
 
   it('a built-in command verifies Commands and says the own terminal is still not connected', async () => {
     install()
     draw()
-    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證'))
     expect(screen.getByTestId('first-run-commands-verified').textContent).toContain('已收到內建終端的指令。')
     expect(screen.getByTestId('first-run-external-pending').textContent).toBe('你平常用的 Zsh 終端尚未接上。')
   })
@@ -261,7 +261,7 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
   it('an external command verifies Commands without the own-terminal note', async () => {
     install({ rows: [{ id: 'e1', timestamp: 1, agentType: 'shell', data: { subtype: 'command_end', command: 'id' } }] })
     draw()
-    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證'))
     expect(screen.getByTestId('first-run-commands-verified').textContent).toContain('已收到你自己終端的指令。')
     expect(screen.queryByTestId('first-run-external-pending')).toBeNull()
     expect(screen.getByTestId('first-run-start-work')).toBeTruthy()
@@ -276,13 +276,13 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
     draw()
     await screen.findByTestId('first-run-commands')
     await waitFor(() => expect(bridge.query).toHaveBeenCalled())
-    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('○ 尚未驗證')
+    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('未設定')
   })
 
   it('says core capture is ready only when both are verified, then offers to start work', async () => {
     install({ proxy: RUNNING })
     const { onNavigate } = draw()
-    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證'))
     expect(screen.queryByTestId('first-run-core-ready')).toBeNull()
     await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
@@ -295,13 +295,13 @@ describe('first run: Commands and HTTP(S) are set up side by side (#217)', () =>
   it.each([true, false])('HTTPS capture makes the parent ready while CA trust remains separate (ignoreCertErrors=%s)', async (ignoreCertErrors) => {
     install({ proxy: RUNNING, ignoreCertErrors })
     draw()
-    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證'))
     await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'https', nonce: await shownNonce(), userAgent: 'Mozilla/5.0 Chrome/120.0.0.0 Safari/537.36' })
-    const status = screen.getByTestId('first-run-http-status')
-    expect(status.getAttribute('data-ca-trust')).toBe(ignoreCertErrors ? 'unproven' : 'proven')
-    expect(status.textContent).toBe(ignoreCertErrors ? '◐ 已擷取 · CA 未驗證' : '✓ 已驗證')
+    const status = screen.getByTestId('day0-browser-status')
+    expect(screen.getByTestId('day0-browser').getAttribute('data-ca-trust')).toBe(ignoreCertErrors ? 'unproven' : 'proven')
+    expect(status.textContent).toBe(ignoreCertErrors ? '已擷取，CA 信任未確認' : '已驗證')
     expect(screen.getByTestId('first-run-strip').getAttribute('data-core-ready')).toBe('true')
     expect(screen.getByTestId('first-run-core-ready').textContent).toBe('✓ 核心擷取已就緒')
     // Starting a new check invalidates both the card and its parent's readiness.
@@ -604,9 +604,9 @@ describe('first run: HTTP(S) card', () => {
       return { success: true, message: 'ok' }
     })
     fireEvent.click(screen.getByTestId('prepare-install-mitmdump'))
-    expect((await screen.findByTestId('first-run-http-status')).textContent).toBe('○ 尚未驗證')
+    expect((await screen.findByTestId('day0-browser-status')).textContent).not.toBe('已驗證')
     expect(screen.queryByTestId('first-run-core-ready')).toBeNull()
-    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證')
+    expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證')
   })
 
   // The page and the HTTP card each ask preflight on their own, and either
@@ -690,7 +690,7 @@ describe('first run: HTTP(S) card', () => {
     await waitFor(() => expect(bridge.preflight.mock.calls.length).toBeGreaterThan(1))
     expect(await screen.findByTestId('first-run-http')).toBeTruthy()
     expect(screen.queryByTestId('capture-prepare')).toBeNull()
-    expect(screen.getByTestId('first-run-http-status').textContent).toBe('○ 尚未驗證')
+    expect(screen.getByTestId('day0-browser-status').textContent).not.toBe('已驗證')
   })
 
   it('when the installer (uv) is missing, points at it instead of failing again', async () => {
@@ -896,7 +896,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
           if (card) commits.push({
             nonce: card.getAttribute('data-nonce'),
             proxy: screen.queryByTestId('first-run-http-proxy')?.querySelector('code')?.textContent ?? null,
-            verified: screen.queryByTestId('first-run-http-status')?.textContent === '✓ 已驗證'
+            verified: screen.queryByTestId('day0-browser-status')?.textContent === '已驗證'
           })
         }}>
           <FirstRunView onNavigate={() => {}} renderCaptureCard={() => <div />} />
@@ -913,7 +913,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     // The attempt the operator sees must still be the one receiving a reply.
     const verifiedNonce = await shownNonce()
     await report({ scheme: 'https', nonce: verifiedNonce })
-    expect(screen.getByTestId('first-run-http-status').textContent).toBe('✓ 已驗證')
+    expect(screen.getByTestId('day0-browser-status').textContent).toBe('已驗證')
 
     bridge.proxyStatus.mockResolvedValue({ ...RUNNING, url: 'http://127.0.0.1:8099' })
     await act(async () => { window.dispatchEvent(new Event('focus')) })
@@ -924,7 +924,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     await report({ scheme: 'https', nonce: verifiedNonce })
     await expectHttpsPending()
     await report({ scheme: 'https', nonce: await shownNonce() })
-    expect(screen.getByTestId('first-run-http-status').textContent).toBe('✓ 已驗證')
+    expect(screen.getByTestId('day0-browser-status').textContent).toBe('已驗證')
   })
 
   it('ignores ordinary traffic and other checks; verifies only its own nonce, then stops listening', async () => {
@@ -960,7 +960,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     await waitFor(() => expect(https.textContent).toContain('Chromium'))
     expect(https.textContent).not.toContain('自行信任')
     // HTTPS is the principal proof; HTTP is not a prerequisite.
-    expect(screen.getByTestId('first-run-http-status').textContent).toBe('✓ 已驗證')
+    expect(screen.getByTestId('day0-browser-status').textContent).toBe('已驗證')
   })
 
   it('still carries the caveat when the operator turned ignore-certificate-errors on', async () => {
@@ -1016,7 +1016,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     await report({ scheme: 'https', nonce: first })
     await expectHttpsPending()
     await report({ scheme: 'https', nonce: second })
-    await waitFor(() => expect(screen.getByTestId('first-run-http-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('day0-browser-status').textContent).toBe('已驗證'))
   })
 
   it('follows a proxy started from outside the card, and starts listening for it', async () => {
@@ -1031,7 +1031,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     await chooseOwnBrowser()
     await screen.findByText('127.0.0.1:8080')
     await report({ scheme: 'https', nonce: await shownNonce() })
-    expect((await screen.findByTestId('first-run-http-status')).textContent).toBe('✓ 已驗證')
+    expect((await screen.findByTestId('day0-browser-status')).textContent).toBe('已驗證')
   })
 
   it('does not listen while the proxy is not running', async () => {
@@ -1062,7 +1062,7 @@ describe('first run: HTTP(S) is verified by this check\'s own request (Spec 039,
     fireEvent.click(screen.getByTestId('first-run-http-verify-own'))
     expect(screen.queryByTestId('first-run-http-timeout')).toBeNull()
     await report({ scheme: 'https', nonce: await shownNonce() })
-    await waitFor(() => expect(screen.getByTestId('first-run-http-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('day0-browser-status').textContent).toBe('已驗證'))
     expect(screen.queryByTestId('first-run-http-timeout')).toBeNull()
   })
 
@@ -1086,7 +1086,7 @@ describe('project command proof independent of recent display rows', () => {
     install({ rows: [{ id: 'm1', timestamp: 3, agentType: 'marker', data: { text: 'latest marker' } }] })
     bridge.commandEvidence.mockResolvedValue({ builtin: false, external: true })
     draw()
-    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證'))
     expect(bridge.query).toHaveBeenCalledWith({ limit: 20, excludeHousekeeping: true })
   })
 
@@ -1095,12 +1095,42 @@ describe('project command proof independent of recent display rows', () => {
     bridge.commandEvidence.mockRejectedValueOnce(new Error('database unavailable'))
     draw()
     const failure = await screen.findByTestId('first-run-read-failed')
-    expect(screen.getByTestId('first-run-commands-status').textContent).not.toBe('✓ 已驗證')
+    expect(screen.getByTestId('first-run-commands-status').textContent).not.toBe('已驗證')
     fireEvent.click(failure.querySelector('button')!)
-    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('✓ 已驗證'))
+    await waitFor(() => expect(screen.getByTestId('first-run-commands-status').textContent).toBe('已驗證'))
   })
 })
 
+
+// #397 review: the 60 s clock is about a command typed into the built-in
+// terminal. A Tab, a palette shortcut or a word typed elsewhere started it,
+// and gave a warn-coloured timeout to someone who never opened a terminal.
+describe('the commands card times out only on terminal input', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('ignores keys outside the terminal, times out after one inside it, and retries', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    install({ rows: [] }); draw()
+    await screen.findByTestId('first-run-record-terminal')
+    const card = (): string | null => screen.getByTestId('day0-commands').getAttribute('data-state')
+    fireEvent.keyDown(window, { key: 'Tab' })
+    fireEvent.keyDown(document.body, { key: 'k', metaKey: true })
+    act(() => { vi.advanceTimersByTime(65_000) })
+    expect(card()).toBe('unset')
+    expect(screen.queryByTestId('first-run-stuck')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('first-run-builtin-toggle'))
+    fireEvent.keyDown(await screen.findByTestId('terminal'), { key: 'i' })
+    act(() => { vi.advanceTimersByTime(65_000) })
+    expect(card()).toBe('timeout')
+    // The live region holds the words only; the retry and the help sit beside it.
+    const live = screen.getByTestId('day0-commands').querySelector('[role="status"]')!
+    expect(live.querySelector('button')).toBeNull()
+    fireEvent.click(screen.getByTestId('day0-commands-retry'))
+    expect(card()).not.toBe('timeout')
+    expect(screen.queryByTestId('first-run-stuck')).toBeNull()
+  })
+})
 
 describe('external terminal first', () => {
   it('opens the built-in fallback only when requested', async () => {
@@ -1128,7 +1158,7 @@ it('invalidates HTTPS readiness on proxy stop and rejects the old nonce after re
   await screen.findByTestId('first-run-core-ready')
   bridge.proxyStatus.mockResolvedValue({ state: 'stopped', url: null })
   await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
-  expect(screen.getByTestId('first-run-http-status').textContent).toBe('○ 尚未驗證')
+  expect(screen.getByTestId('day0-browser-status').textContent).toBe('未設定')
   expect(screen.queryByTestId('first-run-core-ready')).toBeNull()
   bridge.proxyStatus.mockResolvedValue(RUNNING)
   await act(async () => { await vi.advanceTimersByTimeAsync(3100) })

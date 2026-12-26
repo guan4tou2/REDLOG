@@ -2,7 +2,7 @@
 // source, each in one of six states. Verified means a real event arrived; a
 // source that is only set up waits. Every card put off gives the Feed its list.
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, resizeMainWindow } from './helpers'
 
@@ -10,7 +10,17 @@ let app: ElectronApplication
 let page: Page
 let tmpHome: string
 
-const SHOTS = process.env.REDLOG_SHOTS_DIR
+// CI uploads test-results/visual/ on every run (e2e-visual-<n>).
+const SHOTS = join('test-results', 'visual', 'day0')
+
+/** The window as drawn, whole: page.screenshot at 200% zoom keeps only the
+ *  top-left quarter. */
+async function shot(name: string): Promise<void> {
+  const win = await app.browserWindow(page)
+  const png = await win.evaluate(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64'))
+  mkdirSync(SHOTS, { recursive: true })
+  writeFileSync(join(SHOTS, name), Buffer.from(png, 'base64'))
+}
 
 const seedCommand = async (command: string): Promise<void> => {
   const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf-8').trim()}`
@@ -61,11 +71,25 @@ for (const locale of ['en', 'zh-TW'] as const) {
       await expect(page.getByTestId('day0-commands-proof')).toHaveCount(0)
     })
 
+    test('keys outside a terminal leave the commands card as it was (#397 review)', async () => {
+      const commands = page.getByTestId('day0-commands')
+      const before = await commands.getAttribute('data-state')
+      expect(before).not.toBe('waiting')
+      // Tabbing through the page, and a word typed in the command palette, are
+      // not a command typed into a terminal: they start no clock.
+      for (let i = 0; i < 6; i++) await page.keyboard.press('Tab')
+      await page.getByTestId('omnibar').click()
+      await page.keyboard.type('day0 palette words')
+      await page.keyboard.press('Escape')
+      await expect(commands).toHaveAttribute('data-state', before!)
+      await expect(page.getByTestId('first-run-stuck')).toHaveCount(0)
+    })
+
     test('no card is cut or overlapped at 1440 × 900, or sideways at 800 × 500 with 200% zoom', async () => {
       const win = await app.browserWindow(page)
       await resizeMainWindow(app, 1440, 900)
       expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
-      if (SHOTS) await page.screenshot({ path: join(SHOTS, `day0-${locale}-1440.png`) })
+      await shot(`${locale}-1440x900.png`)
       try {
         await resizeMainWindow(app, 800, 500)
         await win.evaluate((w) => w.webContents.setZoomFactor(2))
@@ -73,7 +97,7 @@ for (const locale of ['en', 'zh-TW'] as const) {
         // page's vertical room at this size is the shell's (#360), not the cards'.
         expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
-        if (SHOTS) await page.screenshot({ path: join(SHOTS, `day0-${locale}-800x500-200.png`) })
+        await shot(`${locale}-800x500-200.png`)
       } finally {
         await win.evaluate((w) => w.webContents.setZoomFactor(1))
         await resizeMainWindow(app, 1440, 900)
@@ -99,6 +123,8 @@ for (const locale of ['en', 'zh-TW'] as const) {
       await page.getByTestId('day0-ai-later').click()
       await expect(page.getByTestId('day0-feed')).toHaveCount(0)
       await expect(page.getByTestId('search-input')).toBeVisible()
+      // The button that had the focus went with the cards: the search has it, not <body>.
+      await expect(page.getByTestId('search-input')).toBeFocused()
       await expect(page.getByText('day0-canary').first()).toBeVisible()
     })
 

@@ -64,12 +64,15 @@ const STUCK_AFTER_MS = COMMANDS_TIMEOUT_MS
 /** Which source chip's types prove each card (UI v2 §9.1 sources). */
 const CARD_SOURCE: Record<Day0Card, EventSource> = { commands: 'command', browser: 'browser', ai: 'ai' }
 
-export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone }: {
+export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone, aiConfigured = false }: {
   onNavigate: (view: string) => void
   /** Keys the operator's 稍後處理 choices (lib/day0Store). */
   projectId: string
   /** Every card is verified or put off: the Feed shows its live list. */
   onDone?: () => void
+  /** An AI agent's capture is set up (its source reports ready): the AI card
+   *  waits for data rather than saying it is not set up (§11). */
+  aiConfigured?: boolean
   /** The existing capture card, injected so this file does not have to know how
    *  the dashboard builds it — and so it stays exactly the component the
    *  capture tests already cover. */
@@ -217,15 +220,21 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
   // few seconds and completely different after ten. A missing dependency is
   // known up front from preflight and shown without waiting; this timer only
   // covers what preflight cannot see.
+  //
+  // The clock starts on the first key typed into the built-in terminal, and
+  // nowhere else: a Tab, a ⌘K or a word typed in the palette is not an attempt
+  // to record a command, and once started the clock gave a warn-coloured
+  // 逾時 to someone who had never opened a terminal (#397 review).
   useEffect(() => {
     if (commands !== 'none') { setStuck(false); return }
-    const onKey = (): void => { if (waitingSince.current === null) { waitingSince.current = Date.now(); setTyped(true) } }
-    window.addEventListener('keydown', onKey)
     const stop = visibleInterval(() => {
       if (waitingSince.current !== null && Date.now() - waitingSince.current > STUCK_AFTER_MS) setStuck(true)
     }, 1000)
-    return () => { window.removeEventListener('keydown', onKey); stop() }
+    return stop
   }, [commands])
+  const onTerminalKey = (): void => { if (waitingSince.current === null) { waitingSince.current = Date.now(); setTyped(true) } }
+  /** 逾時's retry: the clock starts again on the next key in the terminal. */
+  const retryCommands = (): void => { waitingSince.current = null; setStuck(false); setTyped(false) }
 
   const ready = coreCaptureReady({ commands, http: httpVerified })
   const missing = missingDependencies(preflight)
@@ -241,6 +250,9 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
     : null
 
   // UI v2 §11: each card's state, and the event that verified it.
+  // The terminal the commands card is waiting on, by name (§11: the command to run, and where).
+  const commandsTerminal = showBuiltin ? t('firstRun.paths.builtin')
+    : recording ? recording.label : hostShellLabel ?? hostTarget?.label ?? t('firstRun.record.externalTerminal')
   const firstOf = (card: Day0Card): RedLogEvent | undefined =>
     [...rows].reverse().find((e) => sourceHoldsAgentType(CARD_SOURCE[card], e.agentType))
   const states: Record<Day0Card, Day0State> = {
@@ -249,7 +261,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
       working: preparingFor('commands'), attempted: typed || showBuiltin || recording !== null, timedOut: stuck
     }),
     browser: browserState(httpProgress),
-    ai: aiState({ verified: rows.some((e) => sourceHoldsAgentType('ai', e.agentType)), readFailed: rowsFailed })
+    ai: aiState({ verified: rows.some((e) => sourceHoldsAgentType('ai', e.agentType)), readFailed: rowsFailed, configured: aiConfigured })
   }
   const done = day0Done(states, choices.later)
   useEffect(() => { if (done) onDone?.() }, [done, onDone])
@@ -257,21 +269,33 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
     const later = off ? [...new Set([...choices.later, card])] : choices.later.filter((c) => c !== card)
     setChoices({ ...choices, later })
   }
-  const cardStatus = (card: Day0Card): JSX.Element => {
-    const state = states[card]
+  const cardStatus = (card: Day0Card, http: HttpStepProgress | null = httpProgress): JSX.Element => {
+    const state = card === 'browser' ? browserState(http) : states[card]
     const later = choices.later.includes(card) && state !== 'verified'
     const proof = state === 'verified' ? firstOf(card) : undefined
+    // The browser card's pass says whether the CA trust was proven too (§11:
+    // 已擷取但 CA 未驗證), in the one status line rather than a second badge.
+    const trustUnproven = card === 'browser' && state === 'verified' && http?.trustVerified === false
+    const word = later ? t('day0.laterSet') : trustUnproven ? t('day0.verifiedTrustUnproven') : t(`day0.state.${state}`)
+    const tone = trustUnproven || state === 'failed' || state === 'timeout' ? 'text-redlog-warn' : state === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-dim'
     return (
-      <div data-testid={`day0-${card}`} data-state={state} data-later={later ? 'true' : 'false'} role="status"
+      <div data-testid={`day0-${card}`} data-state={state} data-later={later ? 'true' : 'false'}
+        data-ca-trust={card === 'browser' && state === 'verified' ? (trustUnproven ? 'unproven' : 'proven') : undefined}
         className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span className={state === 'verified' ? 'text-redlog-safe' : state === 'failed' || state === 'timeout' ? 'text-redlog-warn' : 'text-redlog-text-dim'}>
-          {later ? t('day0.laterSet') : t(`day0.state.${state}`)}
-        </span>
-        {proof && <span data-testid={`day0-${card}-proof`} className="min-w-0 truncate text-redlog-text-dim">{t('day0.verifiedBy', { time: formatTime(proof.timestamp, { seconds: true }), title: eventTitle(proof, t) })}</span>}
-        {!later && state === 'timeout' && card === 'commands' && <span className="text-redlog-text-dim">{t('day0.timeout.commands')}</span>}
-        {!later && state === 'waiting' && <span className="text-redlog-text-faint">{t(`day0.waiting.${card}`)}</span>}
+        {/* One live region, the status text only: the buttons beside it are
+            not read out each time the state changes. */}
+        <p role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <span data-testid={card === 'commands' ? 'first-run-commands-status' : `day0-${card}-status`} className={tone}>{word}</span>
+          {proof && <span data-testid={`day0-${card}-proof`} className="min-w-0 truncate text-redlog-text-dim">{t('day0.verifiedBy', { time: formatTime(proof.timestamp, { seconds: true }), title: eventTitle(proof, t) })}</span>}
+          {!later && state === 'timeout' && card === 'commands' && <span className="text-redlog-text-dim">{t('day0.timeout.commands')}</span>}
+          {!later && state === 'waiting' && <span className="text-redlog-text-faint">{card === 'commands' ? t('day0.waiting.commands', { terminal: commandsTerminal }) : t(`day0.waiting.${card}`)}</span>}
+        </p>
+        {!later && state === 'timeout' && card === 'commands' && <>
+          <Button size="compact" level="secondary" data-testid="day0-commands-retry" onClick={retryCommands}>{t('common.retry')}</Button>
+          <Button size="compact" level="quiet" data-testid="day0-commands-help" onClick={() => onNavigate(settingsTarget('hooks'))}>{t('day0.timeout.help')}</Button>
+        </>}
         {state !== 'verified' && (
-          <Button size="compact" level="quiet" data-testid={`day0-${card}-later`} className="ml-auto" onClick={() => putOff(card, !later)}>
+          <Button size="compact" level="quiet" data-testid={`day0-${card}-later`} className="ms-auto" onClick={() => putOff(card, !later)}>
             {t(later ? 'day0.undoLater' : 'day0.later')}
           </Button>
         )}
@@ -302,8 +326,8 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
           at the top for as long as the terminal is open. */}
       {showBuiltin && (
         <div data-testid="first-run-progress" role="status" style={PROGRESS_BLEED} className="sticky z-10 flex flex-wrap gap-x-6 gap-y-1 border-b border-redlog-border-subtle bg-redlog-bg px-pad py-2 text-xs">
-          <span className="text-redlog-text-dim">{t('firstRun.commands.title')} <span className={commands !== 'none' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{commands !== 'none' ? t('firstRun.core.verified') : t('firstRun.core.pending')}</span></span>
-          <span className="text-redlog-text-dim">{t('firstRun.http.title')} <span className={httpVerified ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{httpVerified ? t('firstRun.core.verified') : t('firstRun.core.pending')}</span></span>
+          <span className="text-redlog-text-dim">{t('firstRun.commands.title')} <span className={states.commands === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{t(`day0.state.${states.commands}`)}</span></span>
+          <span className="text-redlog-text-dim">{t('firstRun.http.title')} <span className={states.browser === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{t(`day0.state.${states.browser}`)}</span></span>
         </div>
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -329,7 +353,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
                 data-testid="first-run-later"
                 className="inline-flex items-center min-h-8 text-redlog-text-dim hover:text-redlog-text underline"
               >
-                {t('firstRun.core.later')}
+                {t('day0.laterAll')}
               </button>}
             </>
           )}
@@ -356,15 +380,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
           <div className="grid grid-cols-1 items-start gap-gap [&>*]:min-w-0">
             <div className="min-w-0 space-y-4">
               <section data-testid="first-run-commands" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">01</span>{t('firstRun.commands.title')}</p>
-                  <span
-                    data-testid="first-run-commands-status"
-                    className={commands !== 'none' ? 'text-redlog-safe' : 'text-redlog-text-faint'}
-                  >
-                    {commands !== 'none' ? t('firstRun.core.verified') : t('firstRun.core.pending')}
-                  </span>
-                </div>
+                <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">01</span>{t('firstRun.commands.title')}</p>
                 {cardStatus('commands')}
 
                 {rowsFailed ? (
@@ -415,9 +431,11 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
                     )}
                   </div>
                 ) : stuck ? (
-                  <div data-testid="first-run-stuck" role="status" className="space-y-2">
-                    <p className="font-semibold text-redlog-text">{t('firstRun.stuckTitle')}</p>
-                    <p className="text-redlog-text-dim">{t('firstRun.stuckWhy')}</p>
+                  <div data-testid="first-run-stuck" className="space-y-2">
+                    <div role="status" className="space-y-2">
+                      <p className="font-semibold text-redlog-text">{t('firstRun.stuckTitle')}</p>
+                      <p className="text-redlog-text-dim">{t('firstRun.stuckWhy')}</p>
+                    </div>
                     <Button level="secondary" onClick={() => setShowSources(true)}>{t('firstRun.stuckAction')}</Button>
                   </div>
                 ) : null}
@@ -471,7 +489,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
             <div data-testid="day0-browser-card" className="space-y-2">
               {preparingFor('web')
                 ? cardStatus('browser')
-                : <HttpCaptureStep onVerified={onHttpVerified} onProgress={setHttpProgress} onPrepare={() => openPreparation('web')} paused={recordingOn === false} status={cardStatus('browser')} />}
+                : <HttpCaptureStep onVerified={onHttpVerified} onProgress={setHttpProgress} onPrepare={() => openPreparation('web')} paused={recordingOn === false} status={(p) => cardStatus('browser', p)} />}
             </div>
             {/* An AI agent operator's way in, on the first screen rather than
                 inside the collapsed list of sources below (#135). Not a core
@@ -503,7 +521,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone 
         </div>
         <div className="w-full space-y-2">
           {showBuiltin && (
-            <div ref={builtinPane} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
+            <div ref={builtinPane} onKeyDownCapture={onTerminalKey} className="h-[420px] min-h-[240px] border border-redlog-border rounded-lg overflow-hidden">
               <Suspense fallback={<div className="h-full bg-redlog-surface animate-pulse" />}><TerminalView /></Suspense>
             </div>
           )}

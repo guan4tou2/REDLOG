@@ -392,6 +392,20 @@ export default function App(): JSX.Element {
     if (day0LandedFor.current === project.id) return
     if (day0Active && view === 'dashboard') { day0LandedFor.current = project.id; setView('search') }
   }, [day0Active, view, project])
+  // The last card put off (or verified) swaps the cards for the list; the
+  // control that had the focus is gone, so it goes to the Feed's search
+  // rather than to <body> (#397 review). After the list has mounted.
+  const wasDay0 = useRef(day0Active)
+  useEffect(() => {
+    const ended = wasDay0.current && !day0Active
+    wasDay0.current = day0Active
+    if (!ended || view !== 'search') return
+    const frame = requestAnimationFrame(() => {
+      const lost = document.activeElement === null || document.activeElement === document.body
+      if (lost) document.querySelector<HTMLElement>('[data-testid="search-input"]')?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [day0Active, view])
 
   // The evidence basket belongs to the open project: read on open, and
   // forgotten when no project is open, so another project never shows it.

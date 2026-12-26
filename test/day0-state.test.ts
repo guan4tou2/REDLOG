@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest'
 import { aiState, browserState, commandsState, day0Done, type CommandsSignals } from '../src/renderer/src/lib/day0'
-import { formatDay0Choices, parseDay0Choices } from '../src/renderer/src/lib/day0Store'
+import { day0Key, formatDay0Choices, parseDay0Choices, readDay0Choices, writeDay0Choices } from '../src/renderer/src/lib/day0Store'
 import type { HttpStepProgress } from '../src/renderer/src/components/HttpCaptureStep'
 
 const none: CommandsSignals = { verified: false, readFailed: false, preflightFailed: false, blocked: false, working: false, attempted: false, timedOut: false }
-const http = (p: Partial<HttpStepProgress>): HttpStepProgress => ({ proxy: 'stopped', error: null, busy: false, started: false, timedOut: false, verified: false, ...p })
+const http = (p: Partial<HttpStepProgress>): HttpStepProgress => ({ proxy: 'stopped', error: null, busy: false, started: false, timedOut: false, verified: false, trustVerified: false, ...p })
 
 describe('the Commands card (UI v2 §11)', () => {
   it.each([
@@ -49,6 +50,12 @@ describe('the AI card', () => {
     expect(aiState({ verified: true, readFailed: true })).toBe('verified')
     expect(aiState({ verified: false, readFailed: true })).toBe('failed')
   })
+
+  it('waits for data once an agent capture is set up (#397 review)', () => {
+    expect(aiState({ verified: false, readFailed: false, configured: true })).toBe('waiting')
+    expect(aiState({ verified: true, readFailed: false, configured: true })).toBe('verified')
+    expect(aiState({ verified: false, readFailed: true, configured: true })).toBe('failed')
+  })
 })
 
 describe('when the Feed leaves the cards', () => {
@@ -67,5 +74,19 @@ describe('the stored choices', () => {
     expect(parseDay0Choices('ai,nope,commands|yes|1')).toEqual({ later: ['commands', 'ai'], done: false, reopened: true })
     const c = { later: ['ai', 'browser'] as const, done: true, reopened: false }
     expect(parseDay0Choices(formatDay0Choices({ ...c, later: [...c.later] }))).toEqual({ later: ['browser', 'ai'], done: true, reopened: false })
+  })
+})
+
+describe('a refused write still keeps the choice for the session (#397 review)', () => {
+  it('reads back what localStorage would not store', () => {
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError') })
+    try {
+      writeDay0Choices('private-project', { later: ['ai'], done: false, reopened: false })
+      expect(readDay0Choices('private-project').later).toEqual(['ai'])
+    } finally { set.mockRestore() }
+    // Stored again, the store is the answer.
+    writeDay0Choices('private-project', { later: [], done: true, reopened: false })
+    expect(readDay0Choices('private-project').done).toBe(true)
+    expect(localStorage.getItem(day0Key('private-project'))).not.toBeNull()
   })
 })

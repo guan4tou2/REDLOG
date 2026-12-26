@@ -44,9 +44,11 @@ export function browserState(p: HttpStepProgress | null): Day0State {
 
 /** The AI card has no setup of its own here (Settings > Agents does it), so it
  *  is unset until an agent event arrives, or failed when the read failed. */
-export function aiState(s: { verified: boolean; readFailed: boolean }): Day0State {
+export function aiState(s: { verified: boolean; readFailed: boolean; configured?: boolean }): Day0State {
   if (s.verified) return 'verified'
   if (s.readFailed) return 'failed'
+  // An agent's capture is set up and nothing has arrived yet.
+  if (s.configured) return 'waiting'
   return 'unset'
 }
 
