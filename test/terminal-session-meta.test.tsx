@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
+import { Warning } from '@phosphor-icons/react'
 
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
 vi.mock('@xterm/xterm', () => ({
@@ -132,7 +133,10 @@ it('an adopted tab draws a failed exit with a warning mark, not a cross beside t
   await screen.findByTestId('terminal-tab')
   expect(badge()?.textContent).toBe('1')
   expect(badge()?.querySelector('svg')).not.toBeNull()
-  expect(badge()?.querySelector('svg')?.getAttribute('class')).toContain('triangle')
+  // The mark is Phosphor's Warning, read by its drawing: Phosphor icons carry
+  // no class naming them, as Lucide's did.
+  const warning = render(<Warning size={12} />).container.querySelector('svg')!.innerHTML
+  expect(badge()?.querySelector('svg')?.innerHTML).toBe(warning)
 })
 
 it('an adopted tab shows no badge for a clean exit or none at all', async () => {
