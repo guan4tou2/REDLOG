@@ -4,6 +4,7 @@ import { toast } from '../Toast'
 import { DEFAULT_CAPTURE_PORT, DEFAULT_CAPTURE_HOST } from '../../lib/defaults'
 import { FieldGroup, Field, NumberField, type ConfigState } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import { OwnBrowserSection } from './OwnBrowserSection'
 import { followCaptureEndpoint, isLoopbackHost } from '../../../../core/managed-proxy-url'
 import { DEFAULT_BROWSER } from '../../../../core/browser-defaults'
 import { captureLimits, MAX_BODY_LIMIT_BYTES, MIN_BODY_LIMIT_BYTES } from '../../../../core/capture-limits'
@@ -346,6 +347,13 @@ export default function BrowserPanel({
           label={t('settings.routeTerminals')}
         />
         <p className="text-xs text-redlog-text-faint">{t('settings.routeTerminalsHint')}</p>
+        <OwnBrowserSection
+          t={t}
+          url={proxyKnown && proxyStatus.state === 'running' ? proxyStatus.url ?? null : null}
+          caSha1={proxyStatus.caFingerprint?.sha1 ?? null}
+          config={config}
+          setConfig={setConfig}
+        />
       </FieldGroup>
       {afterListener}
       <FieldGroup title={t('settings.browser')}>
