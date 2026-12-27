@@ -5,6 +5,33 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **The icons are Phosphor's.** Every icon in the app is drawn from Phosphor
+  at its regular weight; Lucide is removed. A few icons that used a heavier
+  or lighter stroke now draw at the regular weight. (#447, #456)
+- **Settings opens as a sheet over the view.** ⌘, and ⌘9, the top bar's
+  control and every link to a settings group open one sheet of five
+  numbered sections (project and scope; network; capture and terminal;
+  plugins and AI; this machine, HUD and about). Closing it leaves the view
+  as it was. A read that failed says "Unknown", never 0. Below 960 px the
+  section rail becomes one picker. In a read-only project sections 1 to 4
+  are shown disabled. (#431)
+- **Targets is one master-detail view.** A rules strip sits at the top; the
+  left column holds All targets, Out-of-scope observations and the target
+  list; the right column follows the selection. A target opens on a summary
+  with Activity, HTTP and Facts & Loot tabs, and its HTTP, loot, screenshots
+  and file counts read that target only. The old Targets & Scope, HTTP and
+  Evidence places open inside this view. Below 960 px one pane shows at a
+  time. (#433, #457)
+- **The Feed.** Source chips (All, Commands, Browser, AI, Markers, Other)
+  filter the list, and the reading controls sit in the context row. A bare
+  `m` opens the marker form, which can also write a cleanup to-do. An empty
+  project's Feed shows three setup cards (Commands, Browser, AI), each in one
+  of six states, with "Later" per card. A row can be pinned to the evidence
+  basket, and "Pinned N" filters the Feed to the basket. Right-click a row
+  for the full menu: copy as Markdown, copy command, copy raw request or
+  curl, events around this one, pin, and do not deliver. Cmd-click (Ctrl-click
+  on Windows and Linux) or Shift-click selects several rows, and a batch bar
+  pins, withholds or copies them. (#346, #397, #421, #425, #441)
 - **A terminal that never recorded says nothing about RedLog.** A terminal
   opened while RedLog was not started, or had no project open, no longer
   prints "RedLog is not reachable" or "no project is open". The notice comes
