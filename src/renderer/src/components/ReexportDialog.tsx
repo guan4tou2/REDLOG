@@ -92,10 +92,10 @@ export function ReexportDialog({ viewId, onClose }: { viewId: string | null; onC
             <Button size="compact" level="quiet" onClick={() => { if (viewId) void load(viewId) }}>{t('common.retry')}</Button>
           </div>
         )}
-        {phase.at === 'not-found' && <p role="alert" data-testid="reexport-status" data-state="not-found" className="text-redlog-danger">{t('bundleView.reexport.notFound')}</p>}
+        {phase.at === 'not-found' && <p role="alert" data-testid="reexport-status" data-state="not-found" className="text-redlog-danger">{t('bundleView.reexport.refused.not-found')}</p>}
         {formShown && choices && (
           <>
-            {blocked && <p role="alert" data-testid="reexport-blocked" data-reason={blocked} className="text-redlog-danger">{t(`bundleView.reexport.blocked.${blocked}`)}</p>}
+            {blocked && <p role="alert" data-testid="reexport-blocked" data-reason={blocked} className="text-redlog-danger">{t(`bundleView.reexport.refused.${blocked}`)}</p>}
             {signs ? (
               <label className="block space-y-1">
                 <span className="text-redlog-text-dim">{t('bundleView.reexport.operator')}</span>

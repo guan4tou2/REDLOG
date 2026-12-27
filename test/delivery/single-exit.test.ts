@@ -529,6 +529,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'operator',
     why: 'C3.2(a) B2b: reads the open bundle view\'s own stub and flagged-value tables for its Feed and Timeline marks; read-only, and no row content'
   },
+  'src/main/services/bundle-reexport-worker.ts': {
+    role: 'exit',
+    why: 'C3.2(a) B2d-2: the worker thread that re-exports a finished bundle view. It opens the view\'s own read-only database (never a project\'s) for its loot values, and reexportView re-masks the view\'s rows with redactForDelivery into a new bundle folder'
+  },
   'src/core/bundle-import/view-engagement.ts': {
     role: 'integrity',
     why: 'C3.2(a) B2b: reads the distinct engagement ids of a bundle view\'s own read-only database, to open the view as the one engagement its rows carry; no row content, and hands out only that id'
@@ -616,8 +620,11 @@ const READERS: Record<string, ReaderEntry> = {
 }
 
 /** The number of `exit` entries. A ratchet: it may only fall.
- *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055). */
-const EXIT_BASELINE = 10
+ *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055).
+ *  10 -> 11: C3.2(a) B2d-2's bundle-reexport-worker.ts, which reads a bundle
+ *  view's own database (no project's) and writes a re-masked bundle; flagged
+ *  for review in its PR. */
+const EXIT_BASELINE = 11
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {
@@ -1430,6 +1437,14 @@ const CHANNELS: Record<string, IpcLabel> = {
   'bundleView:inexact': 'no-event-content:the ids of the given rows that hold an integer beyond 2^53 or a lone surrogate, with those two fixed reasons; read from the open view\'s own tables',
   'bundleView:withheld': 'no-event-content:the open view\'s stubs: line, sanitized id, the row before and the exporter\'s sanitized reason; no row content',
   'bundleView:open': 'no-event-content:opens a finished bundle view by its id; the response is the id, or a fixed error, an errno-style code and the gate audit\'s sanitized problem lines',
+  // C3.2(a) B2d-2. The re-export writes a bundle that leaves the app, but its
+  // rows are another exporter's bundle, already delivered once, read from the
+  // view's own database; no project's evidence store is read. The response is
+  // the output folder, whether it was signed and how many rows the mask
+  // changed, or a fixed refusal code.
+  'bundleView:reexport': 'no-event-content:re-exports a finished bundle view to a folder chosen in a dialog, in its worker; the response is the output folder, whether it was signed and a count, or a fixed refusal code',
+  'bundleView:reexportCancel': 'no-event-content:stops the running re-export; the response is whether one was running',
+  'bundleView:reexportSigners': 'no-event-content:this machine\'s signing keys (operator ids and public keys), the live projects\' ids and names, a default for each, and whether the view can be re-exported; no row content',
   'bundleView:pickAndImport': 'no-event-content:a folder chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
   'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
   'config:patch': 'no-event-content:writes config.yaml and logs a system:config_changed row; the response is the new config and its revision',
