@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { Button } from './Button'
+import { ReexportDialog } from './ReexportDialog'
 import { useI18n } from '../i18n'
 import { useBundleView, useInexact } from '../lib/bundleView'
 import { formatDateTime } from '../lib/time'
@@ -19,6 +20,7 @@ export function BundleViewBanner({ onClose }: { onClose: () => Promise<boolean> 
   const { info, withheldTotal } = useBundleView()
   const [open, setOpen] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [reexporting, setReexporting] = useState(false)
   if (!info) return null
   const s = info.summary
   const category = s?.category ?? null
@@ -54,7 +56,8 @@ export function BundleViewBanner({ onClose }: { onClose: () => Promise<boolean> 
               {t('bundleView.keys')}
             </Button>
           )}
-          <Button size="compact" data-testid="bundle-view-close" disabled={closing} onClick={close}>{t('bundleView.close')}</Button>
+          <Button size="compact" level="quiet" data-testid="bundle-view-reexport" disabled={closing} onClick={() => setReexporting(true)}>{t('bundleView.reexport.open')}</Button>
+          <Button size="compact" data-testid="bundle-view-close" disabled={closing || reexporting} onClick={close}>{t('bundleView.close')}</Button>
         </div>
       </div>
       {open && s && category === 'verified' && (
@@ -81,6 +84,7 @@ export function BundleViewBanner({ onClose }: { onClose: () => Promise<boolean> 
           {s.keyChangesMore > 0 && <li className="text-redlog-text-faint">{t('bundleView.more', { count: s.keyChangesMore })}</li>}
         </ul>
       )}
+      <ReexportDialog viewId={reexporting ? info.id : null} onClose={() => setReexporting(false)} />
     </section>
   )
 }

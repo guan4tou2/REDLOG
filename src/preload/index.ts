@@ -365,6 +365,9 @@ const api: RedLogAPI = {
     inexact: (ids: string[]) => ipcRenderer.invoke('bundleView:inexact', ids),
     list: () => ipcRenderer.invoke('bundleView:list'),
     delete: (id: string) => ipcRenderer.invoke('bundleView:delete', id),
+    reexportSigners: (id: string) => ipcRenderer.invoke('bundleView:reexportSigners', id),
+    reexport: (id: string, choice: { operatorId: string | null; maskProjectId: string | null }) => ipcRenderer.invoke('bundleView:reexport', id, choice),
+    reexportCancel: () => ipcRenderer.invoke('bundleView:reexportCancel'),
     onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => {
       const handler = (_e: unknown, progress: { stage: import('../core/bundle-import/import').ImportProgress }): void => cb(progress)
       ipcRenderer.on('bundleView:progress', handler)

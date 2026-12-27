@@ -1,5 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname, basename } from 'node:path'
 import http from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
@@ -486,6 +487,48 @@ test.describe('packaged app', () => {
         await page.getByTestId('bundle-view-close').click()
         await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
         expect(await page.evaluate(async () => window.redlog.project.active())).toBeNull()
+      })
+
+      // C3.2(a) PR B2d-2: re-export from the open view's banner into a folder
+      // outside RedLog's data. A bundle with redacted rows cannot be
+      // re-exported yet, and the dialog says so before any folder is picked.
+      await test.step('a view re-exports from its banner, and the re-export verifies', async () => {
+        const out = mkdtempSync(join(tmpdir(), 'redlog-reexport-'))
+        try {
+          await page.getByTestId('bundle-view-open').first().click()
+          await expect(page.getByTestId('bundle-view-banner')).toBeVisible({ timeout: 60_000 })
+          await page.getByTestId('bundle-view-reexport').click()
+          const dialog = page.getByTestId('reexport-dialog')
+          await expect(dialog.getByTestId('reexport-attachments')).toBeVisible({ timeout: 30_000 })
+          await expect(dialog.getByTestId('reexport-logged')).toBeVisible()
+          await expect(dialog.getByTestId('reexport-mask-source')).toBeVisible()
+          const blocked = dialog.getByTestId('reexport-blocked')
+          if (await blocked.count() > 0) {
+            await expect(blocked).toContainText('contains redacted rows')
+            await expect(dialog.getByTestId('reexport-start')).toBeDisabled()
+            test.info().annotations.push({ type: 'not-exercised', description: 'the bundle has redacted rows: the re-export itself was not run' })
+          } else {
+            await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] }) }, out)
+            // A signed smoke bundle and no key on this runner: unsigned needs the tick.
+            const anyway = dialog.getByTestId('reexport-unsigned-anyway')
+            if (await anyway.count() > 0) {
+              await expect(dialog.getByTestId('reexport-start')).toBeDisabled()
+              await anyway.check()
+            }
+            await dialog.getByTestId('reexport-start').click()
+            await expect(dialog.getByTestId('reexport-result')).toHaveAttribute('data-state', 'done', { timeout: 120_000 })
+            const made = readdirSync(out).filter((n) => n.startsWith('bundle-reexport-'))
+            expect(made).toHaveLength(1)
+            const py = ['python3', 'python'].find((p) => spawnSync(p, ['--version'], { stdio: 'ignore' }).status === 0)
+            if (py) {
+              const v = spawnSync(py, [join(out, made[0], 'redlog-verify.py'), join(out, made[0])], { encoding: 'utf8' })
+              expect(v.status, v.stdout + v.stderr).toBe(0)
+            }
+          }
+          await dialog.getByTestId('reexport-close').click()
+          await page.getByTestId('bundle-view-close').click()
+          await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        } finally { rmSync(out, { recursive: true, force: true }) }
       })
 
       // C3.2(a) PR B2e: both imports above are listed on the picker. One opens

@@ -13,7 +13,5 @@
   "src/core/kinds/plugin.ts#validatePluginKind": "Spec 072 T061 and T064: remove when plugin manifest loading or the bundle writer passes validated kind declarations.",
   "src/core/kinds/registry.ts#TIER_CHANGES": "Spec 072 T040: the initial migration ledger is empty until the tier classifier folds into the registry.",
   "src/core/read-contract.ts#QueryKey": "Spec 074 T020 defines this boundary type before the renderer read store in T060.",
-  "src/core/read-contract.ts#Topic": "Spec 074 T020 defines the change notification vocabulary before the producer and consumers are wired.",
-  "src/core/bundle-import/reexport.ts#reexportView": "C3.2(a) B2d-1: the re-export writer. Its production caller, the export worker behind bundleView:reexport, lands in B2d-2; remove this entry with it.",
-  "src/core/bundle-import/reexport.ts#viewLootValues": "C3.2(a) B2d-1 (see reexportView): the export worker calls it with the view's database open, in B2d-2; remove this entry with it."
+  "src/core/read-contract.ts#Topic": "Spec 074 T020 defines the change notification vocabulary before the producer and consumers are wired."
 }

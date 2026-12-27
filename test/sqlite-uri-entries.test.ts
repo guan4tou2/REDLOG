@@ -42,8 +42,8 @@ const resolvesToEnvModule = (from: string, specifier: string | undefined): boole
   && path.relative(ROOT, path.resolve(ROOT, path.dirname(from), `${specifier}.ts`)).split(path.sep).join('/') === ENV_MODULE
 
 describe('SQLite URIs are on before better-sqlite3 loads: the sources', () => {
-  it('finds main and the four workers', () => {
-    expect(entries().map((e) => e.name)).toEqual(['index', 'bundle-import-worker', 'export-worker', 'integrity-worker', 'query-worker'])
+  it('finds main and the five workers', () => {
+    expect(entries().map((e) => e.name)).toEqual(['index', 'bundle-import-worker', 'bundle-reexport-worker', 'export-worker', 'integrity-worker', 'query-worker'])
   })
 
   it('reads the first import the same with CRLF line endings and a BOM, and finds none after other code', () => {

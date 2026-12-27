@@ -30,7 +30,9 @@ describe('the verifier a bundle ships is the one beside the code, never one abov
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-verifier-path-')) })
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-  for (const codeDir of ['src/core', 'out/main']) {
+  // out/main/chunks: code two worker entries share (bundle-export, since the
+  // re-export worker (B2d-2) imports it too) is emitted there.
+  for (const codeDir of ['src/core', 'out/main', 'out/main/chunks']) {
     it(`a checkout (code in ${codeDir}) uses <checkout>/tools, not a decoy in the checkout's parent`, () => {
       put('tools/redlog-verify.py', '# decoy above the checkout\n')
       const own = put('checkout/tools/redlog-verify.py', '# the repository\'s\n')
@@ -49,5 +51,6 @@ describe('the verifier a bundle ships is the one beside the code, never one abov
     const shipped = put('Resources/tools/redlog-verify.py', '# packaged\n')
     put('tools/redlog-verify.py', '# decoy above Resources\n')
     expect(findBundleVerifier(path.join(root, 'Resources', 'app.asar', 'out', 'main'))).toBe(shipped)
+    expect(findBundleVerifier(path.join(root, 'Resources', 'app.asar', 'out', 'main', 'chunks'))).toBe(shipped)
   })
 })
