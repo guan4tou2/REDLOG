@@ -15,6 +15,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { importBundleFolder, sweepUnfinishedViews, VIEW_COMPLETE, ImportRefused } from '../src/core/bundle-import/import'
 import { IMPORT_LIMITS, type ImportLimits } from '../src/core/bundle-import/limits'
 import { ViewFiles } from '../src/core/bundle-import/resolver'
+import { readViewSummary, type ViewSummary } from '../src/core/bundle-import/view-summary'
+import { keyFingerprint } from '../src/core/signer-keys'
 import { bundleText } from '../src/core/bundle-import/sanitize'
 import { componentProblem, relativePathProblem, collisionKey } from '../src/core/bundle-import/names'
 import { jsonDepth } from '../src/core/bundle-import/build'
@@ -416,6 +418,19 @@ describeDB('the view and its files (R1, B3, gap 6)', () => {
     expect(() => importBundleFolder(bundle, projects, { projectsRoot: projects })).toThrow(/inside the projects root/)
   })
 
+  it('records the banner facts at import: the verdict, its date and each key the bundle carries (B2c)', () => {
+    const view = importOf(bundle)
+    const written = JSON.parse(fs.readFileSync(path.join(view.dir, VIEW_COMPLETE), 'utf8')) as ViewSummary
+    expect(written).toMatchObject({ v: 2, category: 'verified', inexact: view.inexact })
+    expect(written.rows).toBe(Object.values(view.lines).reduce((n, x) => n + x, 0))
+    const operators = JSON.parse(fs.readFileSync(path.join(bundle, 'operators.json'), 'utf8')) as Array<{ id: string; signerPubKey?: string; signerKeys?: Array<{ publicKey: string }> }>
+    const expected = operators.flatMap((o) => (o.signerKeys?.map((k) => k.publicKey) ?? (o.signerPubKey ? [o.signerPubKey] : [])).map((k) => ({ fingerprint: keyFingerprint(k), operatorId: o.id })))
+    expect(expected.length).toBeGreaterThan(0)
+    expect(written.signers).toEqual(expected)
+    // Read back as the banner reads it: the same facts.
+    expect(readViewSummary(view.dir, VIEW_COMPLETE)).toEqual(written)
+  })
+
   it('resolves a file by a SHA-256 the verified manifest lists, and nothing else', async () => {
     const view = importOf(bundle)
     const manifest = JSON.parse(fs.readFileSync(path.join(view.dir, 'bundle', 'manifest.json'), 'utf8')) as { files: Array<{ path: string; sha256: string }>; engagementId: string }
@@ -479,7 +494,9 @@ describe('names and strings from a bundle (gap 1, gap 5)', () => {
     expect(bundleText('a\ud800b')).toBe('a\ufffdb')
     expect(bundleText('plain')).toBe('plain')
     // Invisible characters that hide or join text.
-    for (const c of ['\u061c', '\u200b', '\u200c', '\u200d', '\ufeff', '\u180e', '\u{e0000}', '\u{e0041}', '\u{e007f}']) {
+    for (const c of ['\u061c', '\u200b', '\u200c', '\u200d', '\ufeff', '\u180e', '\u{e0000}', '\u{e0041}', '\u{e007f}',
+      // Blank or invisible look-alikes (#463 review).
+      '\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\u00ad', '\u034f', '\u3164', '\uffa0', '\u115f', '\u1160', '\u2800', '\u17b4', '\u17b5', '\ufe0f']) {
       expect(bundleText(`a${c}b`), `U+${c.codePointAt(0)!.toString(16)}`).toBe('ab')
     }
     // Combining marks: four per character are kept, the rest dropped.

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer as electronIpc, webUtils } from 'electron'
 import type { RedLogEvent } from '../core/db/events'
 import type { ArtifactAddResponse } from '../core/artifacts'
 import type { EventNote } from '../core/db/event-notes'
@@ -6,6 +6,10 @@ import type { HudPrefs } from '../core/hud-prefs'
 import type { ExportRequest } from '../core/export-plan'
 import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
 import { liveBatchHub } from './live-batch'
+import { gatedIpc } from './gated-ipc'
+
+// #315 item 9: every invoke goes through the gate's refusals (gated-ipc.ts).
+const ipcRenderer = gatedIpc(electronIpc)
 
 // One `events:new-batch` listener for every view, merged per 250 ms window.
 const liveEvents = liveBatchHub<RedLogEvent>(onBatch => {
@@ -354,6 +358,11 @@ const api: RedLogAPI = {
   bundleView: {
     pickAndImport: () => ipcRenderer.invoke('bundleView:pickAndImport'),
     cancel: () => ipcRenderer.invoke('bundleView:cancel'),
+    open: (id: string) => ipcRenderer.invoke('bundleView:open', id),
+    close: () => ipcRenderer.invoke('bundleView:close'),
+    info: () => ipcRenderer.invoke('bundleView:info'),
+    withheld: () => ipcRenderer.invoke('bundleView:withheld'),
+    inexact: (ids: string[]) => ipcRenderer.invoke('bundleView:inexact', ids),
     onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => {
       const handler = (_e: unknown, progress: { stage: import('../core/bundle-import/import').ImportProgress }): void => cb(progress)
       ipcRenderer.on('bundleView:progress', handler)

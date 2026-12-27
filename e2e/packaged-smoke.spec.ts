@@ -350,6 +350,18 @@ test.describe('packaged app', () => {
         expect(shellEnd(await events(page), 'echo after-loopback')?.data.exit_code).toBe(0)
       })
 
+      // A chained row the operator excludes leaves as a stub in events.jsonl,
+      // on every platform. The loopback flows above are logged-tier rows: they
+      // are withheld from events_logged.jsonl and leave no stub in the chain,
+      // so the view's withheld count (B2c) needs a row of its own.
+      let excludedId = ''
+      await test.step('a marker the operator excludes before the export', async () => {
+        const marker = await page.evaluate(async () => window.redlog.marker.create({ title: 'smoke-excluded-marker' })) as { id?: string } | null
+        expect(marker?.id, 'the marker is written').toBeTruthy()
+        excludedId = marker!.id!
+        expect(await page.evaluate(async (id) => window.redlog.delivery.setExcluded(id, true), excludedId)).toBe(true)
+      })
+
       let bundleDir = ''
       await test.step('an evidence bundle exports and its bundled verifier passes', async () => {
         // FR-027: the canary `echo` has no target, so it is pending until answered.
@@ -402,13 +414,14 @@ test.describe('packaged app', () => {
         // Zsh's prompt redraw leaves a CR and padding after the output; ConPTY
         // uses CRLF. Neither is the command echo, which starts with `echo`.
         expect(recorded?.text).toMatch(/(?:^|[\r\n])redlog-ok-builtin[ \t]*(?:[\r\n]|$)/)
-        // The loopback rows are withheld as stubs, so the bundle says it is a
+        // The excluded marker is a stub (and the loopback rows, when the proxy
+        // ran, are withheld from the logged tier), so the bundle says it is a
         // filtered delivery (FR-114); the links of every position still hold.
         expect(v.stdout).toMatch(/Chain\s*:\s*INTACT/)
-        if (hasMitmdump) {
-          expect(manifest.evidence.selection).toBe('filtered')
-          expect(v.stdout).toMatch(/filtered delivery, not the complete original chain/)
-        }
+        const stubs = readFileSync(join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => 'withheld' in row)
+        expect(stubs.map(row => row.id), 'the excluded marker leaves as a stub').toContain(excludedId)
+        expect(manifest.evidence.selection).toBe('filtered')
+        expect(v.stdout).toMatch(/filtered delivery, not the complete original chain/)
       })
 
       // C3.2(a): the import runs in a separate process (an Electron utility
@@ -448,6 +461,31 @@ test.describe('packaged app', () => {
         expect(await call('bundleView:open', id)).toEqual({ ok: false, error: 'view-read-only' })
         expect(await call('bundleView:close')).toEqual({ ok: true })
         expect(await call('bundleView:close')).toEqual({ ok: false })
+      })
+
+      // C3.2(a) PR B2c: the same import through the screens. Nothing is open
+      // now (the view above closed), so the picker shows after a reload. The
+      // native folder dialog stays stubbed to the exported bundle.
+      await test.step('the picker imports a bundle and opens it read-only: banner, Targets notice, close', async () => {
+        await page.reload()
+        await page.waitForLoadState('domcontentloaded')
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        await page.getByTestId('project-import-bundle').click()
+        await expect(page.getByTestId('import-bundle-notice')).toContainText('Recording stops while you view this bundle.')
+        await page.getByTestId('import-bundle-pick').click()
+        const banner = page.getByTestId('bundle-view-banner')
+        await expect(banner).toBeVisible({ timeout: 60_000 })
+        expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(await banner.getAttribute('data-category'))
+        await expect(page.getByTestId('bundle-view-meta')).toContainText('Verified at import')
+        // The excluded marker is a stub in the chain (above); the banner counts the chain's stubs.
+        await expect(page.getByTestId('bundle-view-withheld')).toContainText(/Rows withheld by the exporter: [1-9]/)
+        await expect(page.locator('[data-view-btn="timeline"]')).toHaveAttribute('aria-current', 'page')
+        await page.locator('[data-view-btn="targets"]').click()
+        await expect(page.getByTestId('targets-not-in-view')).toBeVisible()
+        await banner.screenshot({ path: test.info().outputPath('bundle-view-banner.png') })
+        await page.getByTestId('bundle-view-close').click()
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        expect(await page.evaluate(async () => window.redlog.project.active())).toBeNull()
       })
 
       await app.close()

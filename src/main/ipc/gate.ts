@@ -157,11 +157,18 @@ export interface GateControl extends GatedIpc {
   overrideForTest(channel: string, listener: InvokeListener): void
 }
 
+/** The one channel that still runs after a breach in a view. */
+export const QUIT_AFTER_BREACH = 'app:quit'
+
 /** Whether a call on `channel` may run now: 'run', or the reason it may not. */
 function decide(channel: string, mode: IpcMode, breached: boolean): 'run' | 'view-read-only' | 'unclassified' | 'breached' {
   const policy = viewPolicyOf(channel)
   if (policy === undefined) return 'unclassified'
-  if (mode === 'view' && breached) return 'breached'
+  // After a breach in a view, quitting is the one way out the page still
+  // has: app:quit only calls app.quit(), whose will-quit writes nothing into
+  // a view. bundleView:close stays refused, because closing the view would
+  // switch the breached gate back to live, where every channel runs.
+  if (mode === 'view' && breached) return channel === QUIT_AFTER_BREACH ? 'run' : 'breached'
   if (policy === 'allow') return 'run'
   return mode === 'view' ? 'view-read-only' : 'run'
 }

@@ -1,4 +1,9 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer as electronIpc } from 'electron'
+import { gatedIpc } from './gated-ipc'
+
+// #315 item 9: the overlay's invokes meet the gate's refusals as the main
+// window's do (gated-ipc.ts).
+const ipcRenderer = gatedIpc(electronIpc)
 
 export interface IPStatus {
   externalIP: string | null

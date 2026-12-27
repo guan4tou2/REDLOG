@@ -17,6 +17,7 @@ import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
 import { useTick } from '../lib/useTick'
 import { CreateProjectModal } from './CreateProjectModal'
+import { ImportBundleModal } from './ImportBundleModal'
 import { isComposing } from '../lib/ime'
 import { openFailure } from '../lib/openFailure'
 import { recoverySummary } from '../lib/recoverySummary'
@@ -69,7 +70,7 @@ export type PickerPosition = { id: string; offset: number; rowHeight: number }
 
 interface ProjectPickerProps {
   position?: { current: PickerPosition | null }
-  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean }) => void
+  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean; bundleView?: true }) => void
   /** Opened over a project that stays open (UI v2 spec §10.3): the current
    *  project's row carries its recording state, and choosing a row hands it
    *  to the caller's leave flow instead of opening it here. Project actions
@@ -125,6 +126,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
     : undefined
   const setProjects = (fn: (prev: ProjectMeta[]) => ProjectMeta[]): void => updateList((prev) => fn(prev ?? []))
   const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   // #175: read when the dialog opens, so it is the project opened last as of
   // now. Optional on the bridge: an older preload simply offers nothing.
   const [inheritable, setInheritable] = useState<Awaited<ReturnType<typeof window.redlog.project.inheritableScope>>>(null)
@@ -746,15 +748,25 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
             than beside Create in the header. */}
         <div className="mt-3 pt-3 border-t border-redlog-border-subtle flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-xs text-redlog-text-faint">
           {root ? <div data-testid="project-picker-footer" className="min-w-0 flex-1"><LocalPath path={root} t={t} /></div> : <span />}
-          <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
-            {t('project.restoreBackup')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* C3.2(a): someone else's bundle, read-only. Here and not in the
+                switcher: nothing is open, so nothing has to be left first. */}
+            {!switching && typeof window.redlog?.bundleView?.open === 'function' && (
+              <Button level="quiet" size="compact" data-testid="project-import-bundle" disabled={bridgeMissing || !!opening || !!dataTask} onClick={() => setImportOpen(true)}>
+                {t('bundleView.importTitle')}
+              </Button>
+            )}
+            <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
+              {t('project.restoreBackup')}
+            </Button>
+          </div>
         </div>
         <ProjectStorageStatus />
       </div>
       </div>
       </div>
       <CreateProjectModal open={createOpen} root={root} inherit={inheritable} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
+      {!switching && <ImportBundleModal open={importOpen} onClose={() => setImportOpen(false)} onOpened={(p) => { setImportOpen(false); onProjectOpen({ ...p, bundleView: true }) }} />}
     </div>
   )
 }

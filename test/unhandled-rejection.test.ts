@@ -44,3 +44,14 @@ it('stops listening once uninstalled', () => {
   reject(new Error('x'))
   expect(toast).not.toHaveBeenCalled()
 })
+
+it('a view-read-only refusal is an info toast; ipc-gate-breached shows no toast (its banner says it, #463 review)', () => {
+  uninstall()
+  uninstall = installRejectionToast(() => 'failed', () => 'not in a view')
+  reject(new Error('view-read-only'))
+  expect(toast).toHaveBeenCalledWith('not in a view', expect.objectContaining({ type: 'info', key: 'gate-refused' }))
+  toast.mockClear()
+  vi.advanceTimersByTime(REJECTION_TOAST_MS)
+  reject(new Error('ipc-gate-breached'))
+  expect(toast).not.toHaveBeenCalled()
+})

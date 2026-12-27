@@ -820,6 +820,13 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   return { ...verdict(category, problems, sealState, provenance, withheld, redacted), ...(keyChanges ? { keyChanges } : {}), ...(rawTranscripts ? { rawTranscripts } : {}) }
 }
 
+/** The keys operators.json lists, by operator, for a bundle view's banner
+ *  (C3.2(a) B2c): null when the file is unreadable or malformed. */
+export function bundleOperatorKeys(dir: string): Map<string, SignerKey[]> | null {
+  const loaded = loadOperators(dir)
+  return 'error' in loaded || !loaded.readable ? null : loaded.keys
+}
+
 /** Each operator's keys as operators.json lists them (Spec 073 FR-039):
  *  `signerKeys` when the bundle has it, else `signerPubKey` for every row,
  *  which is every bundle from before key history. Empty for an operator with
