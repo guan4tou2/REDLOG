@@ -82,7 +82,7 @@ for (const shell of ['bash', 'zsh'] as const) {
     return new Promise((resolve, reject) => {
       execFile(shell, [...args, `source "$1"; cd "$2"; ${body}; echo "rc=$?"`, 'redlog-attach', hook, posix(work)], {
         encoding: 'utf8', timeout: 30_000,
-        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir) }
+        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir), REDLOG_HOOK_NONINTERACTIVE: '1' }
       }, (error, stdout, stderr) => {
         fs.rmSync(home, { recursive: true, force: true })
         if (error && (error as { killed?: boolean }).killed) { reject(error); return }

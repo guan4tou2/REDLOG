@@ -45,7 +45,9 @@ function shell(argv: string[], script: string): { stdout: string; stderr: string
   const [exe, ...flags] = argv
   const r = spawnSync(exe, [...flags, '-c', script], {
     encoding: 'utf8', timeout: 30_000, input: '',
-    env: { HOME: home, PATH: process.env.PATH ?? '/usr/bin:/bin', TERM: 'dumb' }
+    // `-i -c` reads the rc files a terminal reads, but the hook loads in it
+    // only when asked: it runs the argument, not the terminal.
+    env: { HOME: home, PATH: process.env.PATH ?? '/usr/bin:/bin', TERM: 'dumb', REDLOG_HOOK_NONINTERACTIVE: '1' }
   })
   expect(r.error, String(r.error)).toBeUndefined()
   return { stdout: r.stdout, stderr: r.stderr }

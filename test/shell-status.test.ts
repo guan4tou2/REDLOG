@@ -25,7 +25,7 @@ for (const shell of ['bash', 'zsh'] as const) {
       const posix = (p: string): string => p.split(path.sep).join('/')
       const result = spawnSync(shell, [...args, `source "$1"; ${body}; true`, 'redlog-status', hook], {
         encoding: 'utf8', timeout: 15_000,
-        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir) }
+        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir), REDLOG_HOOK_NONINTERACTIVE: '1' }
       })
       expect(result.error).toBeUndefined()
       expect(result.status, result.stderr).toBe(0)
