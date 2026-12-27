@@ -10,6 +10,8 @@ on:
       - '.gitignore'
       - 'electron-builder.yml'
       - 'electron.vite.config.ts'
+      - 'electron.worker.config.ts'
+      - 'scripts/build-export-worker.mjs'
       - 'package.json'
       - 'package-lock.json'
       - 'hooks/**'

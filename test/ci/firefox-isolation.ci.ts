@@ -53,11 +53,17 @@ describe('the isolated Firefox profile, on a real Firefox', () => {
     let originHits = 0
     const origin = await listen(createHttp((_q, r) => { originHits++; r.end('<title>origin</title>') }))
     const seen: string[] = []
-    // A plain forward proxy: it records the absolute URL and relays the request.
+    const relayed: string[] = []
+    // A plain forward proxy: it records the absolute URL when the request
+    // arrives, relays it, and records it again once the origin has answered.
+    // The test waits on the second: the first came before the relayed request
+    // reached the origin, and a check of the origin right after it read 0 on
+    // a slow runner (#449, run 51990417746).
     const proxy = await listen(createHttp((q, r) => {
       seen.push(q.url ?? '')
       const u = new URL(q.url ?? '')
       const up = httpRequest({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: q.method, headers: q.headers }, (res) => {
+        relayed.push(q.url ?? '')
         r.writeHead(res.statusCode ?? 502, res.headers); res.pipe(r)
       })
       up.on('error', () => { r.statusCode = 502; r.end() })
@@ -65,7 +71,9 @@ describe('the isolated Firefox profile, on a real Firefox', () => {
     }))
     const url = `http://127.0.0.1:${origin}/through-the-proxy`
     launchFirefox(`http://127.0.0.1:${proxy}`, join(tmp('proxy'), 'profile'), url, null)
-    expect(await until(() => seen.includes(url), 45_000), `proxy saw: ${JSON.stringify(seen)}`).toBe(true)
+    expect(await until(() => relayed.includes(url), 45_000), `proxy saw: ${JSON.stringify(seen)}; origin answered: ${JSON.stringify(relayed)}`).toBe(true)
+    // The origin answered that request, so it counted it before the proxy
+    // recorded the answer.
     expect(originHits).toBeGreaterThan(0)
   })
 

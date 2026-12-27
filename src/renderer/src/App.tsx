@@ -15,9 +15,8 @@ import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
 import ProjectPicker, { type PickerPosition } from './components/ProjectPicker'
 import { ProjectStorageStatus } from './components/ProjectStorageStatus'
-import { TargetView } from './components/TargetView'
-import { ScopeStatus } from './components/ScopeStatus'
-import { LootPanel } from './components/LootPanel'
+import { TargetsView } from './components/targets/TargetsView'
+import { TARGETS_VIEW_IDS, isTargetsView } from './lib/targetsRoute'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
@@ -47,9 +46,6 @@ import type { SidebarViewId } from './lib/sidebarOrder'
 import { parseTarget, settingsTarget } from './lib/navigation'
 import { useDisplayZone } from './lib/time'
 import { noteOpenProject } from './lib/verifyResultCache'
-import { TargetsScopeHeader } from './components/TargetsScopeHeader'
-import { EvidenceHeader } from './components/EvidenceHeader'
-import { EvidencePage } from './components/EvidencePage'
 import type { SettingsPage } from './components/Settings'
 import { SettingsSheet } from './components/settings/SettingsSheet'
 import { isMac } from './lib/platform'
@@ -65,7 +61,6 @@ import { ReturnTrail } from './components/ReturnTrail'
 
 // Extracted components
 import { DashboardView } from './components/DashboardView'
-import { ScreenshotsView } from './components/ScreenshotsView'
 
 // Extracted hooks
 import { useVisibility } from './hooks/useVisibility'
@@ -555,6 +550,7 @@ export default function App(): JSX.Element {
         <ErrorBoundary label={id} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
       </div>
     : null
+  const targetsShown = isTargetsView(view) ? view : keep && isTargetsView(keep) ? keep : null
 
   return (
     <FilterProvider>
@@ -608,8 +604,6 @@ export default function App(): JSX.Element {
           onCloseProject={() => { void closeProject() }} onProjectClosed={() => setProject(null)} />}
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && !project.readOnly && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
-          {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
-          {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
             {view === 'dashboard' && (landingHeld
@@ -627,12 +621,16 @@ export default function App(): JSX.Element {
               The arrival counter: a jump in from another page opens a new Timeline
               on what it names. The display zone: see above. */}
           {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} filterRequest={timelineFilterRequest} onFilterRequestApplied={timelineFilterApplied} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
-          {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>)}
-          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow} />}
-          {origin('screenshots', <ScreenshotsView />)}
-          {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} onOpenActivity={() => jump('search')} />)}
-          {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => jump(settingsTarget('scope', { candidate }))} />)}
-          {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
+          {/* UI v2 PR 3a: the six old Targets pages are places in one view,
+              so it is one origin whichever of their ids is on screen or kept. */}
+          {targetsShown && <div key={`targets:${project.id}`} ref={(el) => { for (const id of TARGETS_VIEW_IDS) originRoots.current[id] = el }} data-origin="targets" hidden={!isTargetsView(view)} inert={!isTargetsView(view)} className="h-full min-h-0">
+            <ErrorBoundary label={targetsShown} onGoHome={() => setView('dashboard')}>
+              <TargetsView view={targetsShown} active={isTargetsView(view)} projectId={project.id} onNavigate={navigate}
+                onOpenInTimeline={openInTimeline} onOpenActivity={() => jump('search')} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow}
+                onOpenScopeSettings={(candidate) => jump(settingsTarget('scope', { candidate }))}
+                renderHttp={(on) => <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={on} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>} />
+            </ErrorBoundary>
+          </div>}
           </div>
         </div>
         <InspectorColumn />

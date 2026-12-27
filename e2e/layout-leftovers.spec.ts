@@ -70,7 +70,7 @@ async function rulerEnds(page: Page): Promise<{ pane: Box; first: Box; last: Box
 
 test.afterEach(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
-test('layout leftovers: activity rows at 800x500, ruler end labels, targets header edge', async ({ sharedApp }) => {
+test('layout leftovers: activity rows at 800x500, ruler end labels, targets rules strip edge', async ({ sharedApp }) => {
   test.setTimeout(240_000)
   const { app, page, tmpHome } = sharedApp
   try {
@@ -113,27 +113,30 @@ test('layout leftovers: activity rows at 800x500, ruler end labels, targets head
       expect(r.last.left, `${w}x${h}: last label left ${r.last.left} vs pane left ${r.pane.left}`).toBeGreaterThanOrEqual(r.pane.left - 0.5)
     }
 
-    // (3) Targets, with the body scrolling under its fixed header.
+    // (3) Targets, with the list scrolling under its fixed rules strip. UI v2
+    // PR 3a: the strip replaced the page header; narrow, the list fills the view.
     await resizeMainWindow(app, 800, 500)
     await openView(page, 'targets')
     await expect(page.getByTestId('targets-search')).toBeVisible()
     await page.waitForTimeout(800)
     const edges = await page.evaluate(() => {
-      const header = document.querySelector('[data-testid="targets-scope-header"] > div') as HTMLElement
-      const tabs = document.querySelector('[data-testid="targets-scope-header"] [role="tablist"]') as HTMLElement
-      const toolbar = document.querySelector('[data-testid="targets-search"]')!.parentElement!
-      let scroller: HTMLElement | null = toolbar.parentElement
-      while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+      // The strip's content and the list's content end at one right edge: the
+      // list keeps a scrollbar gutter, the strip an empty one (HEADER_GUTTER).
+      const strip = document.querySelector('[data-testid="scope-context"]') as HTMLElement
+      const master = document.querySelector('[data-testid="targets-master"]') as HTMLElement
+      const rows = document.querySelector('[data-testid="targets-fixed-rows"]') as HTMLElement
+      const before = strip.getBoundingClientRect().top
+      master.scrollTop = master.scrollHeight
       return {
-        header: header.getBoundingClientRect().right,
-        tabs: tabs.getBoundingClientRect().right,
-        toolbar: toolbar.getBoundingClientRect().right,
-        overflows: !!scroller && scroller.scrollHeight > scroller.clientHeight
+        strip: strip.getBoundingClientRect().right,
+        list: rows.getBoundingClientRect().right,
+        stripMoved: strip.getBoundingClientRect().top - before,
+        overflows: master.scrollHeight > master.clientHeight
       }
     })
-    expect(edges.overflows, 'the targets body must overflow for this check to mean anything').toBe(true)
-    expect(Math.abs(edges.header - edges.toolbar), `header right ${edges.header} vs toolbar right ${edges.toolbar}`).toBeLessThanOrEqual(1)
-    expect(Math.abs(edges.tabs - edges.toolbar), `tab underline right ${edges.tabs} vs toolbar right ${edges.toolbar}`).toBeLessThanOrEqual(1)
+    expect(edges.overflows, 'the targets list must overflow for this check to mean anything').toBe(true)
+    expect(edges.stripMoved, 'the rules strip stays put while the list scrolls').toBe(0)
+    expect(Math.abs(edges.strip - edges.list), `strip right ${edges.strip} vs list right ${edges.list}`).toBeLessThanOrEqual(1)
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e

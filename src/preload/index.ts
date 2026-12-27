@@ -351,6 +351,15 @@ const api: RedLogAPI = {
     pickExportDir: () => ipcRenderer.invoke('data:pickExportDir') as Promise<string | null>,
     revealExport: (target: string) => ipcRenderer.invoke('data:revealExport', target) as Promise<boolean>
   },
+  bundleView: {
+    pickAndImport: () => ipcRenderer.invoke('bundleView:pickAndImport'),
+    cancel: () => ipcRenderer.invoke('bundleView:cancel'),
+    onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => {
+      const handler = (_e: unknown, progress: { stage: import('../core/bundle-import/import').ImportProgress }): void => cb(progress)
+      ipcRenderer.on('bundleView:progress', handler)
+      return () => ipcRenderer.removeListener('bundleView:progress', handler)
+    }
+  },
   hooks: {
     detect: () => ipcRenderer.invoke('hooks:detect'),
     terminalPolicy: () => ipcRenderer.invoke('hooks:terminalPolicy'),

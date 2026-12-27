@@ -2,7 +2,7 @@ import { useId, useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import type { ExportDelivery } from '../../../core/export-delivery'
 import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useCompactShell } from '../hooks/useNarrowViewport'
-import { Download, X } from 'lucide-react'
+import { DownloadSimple, X } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { ExportTranscripts } from './ExportTranscripts'
 import { useFocusTrap } from '../lib/useFocusTrap'
@@ -771,7 +771,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
         title={narrow ? t('export.title') : undefined}
         className={`${narrow ? TITLEBAR_ICON : TITLEBAR_CONTROL} border-redlog-border bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover`}
       >
-        <Download size={13} strokeWidth={1.5} aria-hidden />
+        <DownloadSimple size={13} aria-hidden />
         {!narrow && t('export.title')}
       </button>
 
