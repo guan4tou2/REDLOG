@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, ex
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, answerPendingInDialog } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, closeSettings, installOfficialAgentOnPlugins, answerPendingInDialog } from './helpers'
 
 // Spec 080 end to end: a real Claude Code-shaped transcript read by the
 // production tailer, previewed masked in the export dialog, approved in main's
@@ -69,6 +69,9 @@ test.describe.serial('AI transcripts in a bundle by approval', () => {
     // The tailer writes the chained snapshot row once the session is idle (15 s).
     await expect.poll(async () => (await rows()).some(e => e.data.subtype === 'transcript_snapshot'), { timeout: 45_000 }).toBe(true)
     session = String((await rows()).find(e => e.data.subtype === 'transcript_snapshot')!.data.session_id)
+    // The cases below start from the title bar's Export, which the Settings
+    // sheet covers (UI v2 §3.3f).
+    await closeSettings(page)
   })
 
   // A failed assertion followed by a close that does not return reads as a

@@ -17,7 +17,7 @@
 //
 // Only `export-events-file.ts` imports this file.
 
-import { code, fenced } from './markdown-text'
+import { code, fenced, utcTime } from './markdown-text'
 import { kindOf } from './kinds/registry'
 import { kindTagOf } from './kinds/tag'
 
@@ -46,7 +46,7 @@ const scalar = (v: unknown): string | undefined =>
 
 /** Where one row says it came from: time in UTC, the event id, the target. */
 function source(row: EventsMarkdownRow): string {
-  return `${new Date(row.timestamp).toISOString()}, event ${code(row.id)}, target ${row.targetId ? code(row.targetId) : 'no target'}`
+  return `${utcTime(row.timestamp)}, event ${code(row.id)}, target ${row.targetId ? code(row.targetId) : 'no target'}`
 }
 
 const SOURCE_LINE: Record<EventsMarkdownSource, string> = {

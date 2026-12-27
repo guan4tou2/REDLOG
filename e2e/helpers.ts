@@ -258,6 +258,14 @@ export async function openView(page: Page, view: string): Promise<void> {
   // top bar, Targets' pages on its context row; everything else (the overview,
   // the terminal drawer, the tabs inside a page) is a ⌘K palette entry, opened
   // from the omnibar so a focused text field cannot swallow the chord.
+  // Settings is a sheet over the view (UI v2 spec §3.3f). It covers the top
+  // bar, so it is closed before any other view is opened.
+  const sheet = page.getByTestId('settings-sheet')
+  if (view === 'settings') {
+    if (await sheet.isVisible()) return
+  } else if (await sheet.isVisible()) {
+    await closeSettings(page)
+  }
   const direct = page.locator(`[data-view-btn="${view}"]:visible`).first()
   if (view !== 'terminal' && await direct.count()) await direct.click()
   else {
@@ -266,6 +274,10 @@ export async function openView(page: Page, view: string): Promise<void> {
   }
   if (view === 'terminal') {
     await page.getByTestId('terminal-drawer').waitFor({ state: 'visible', timeout: 10_000 })
+    return
+  }
+  if (view === 'settings') {
+    await page.getByTestId('settings-content').waitFor({ state: 'visible', timeout: 10_000 })
     return
   }
   await page.waitForSelector(`[data-testid="view-root"][data-view="${view === 'transcript' ? 'search' : view}"]`, { timeout: 10_000 })
@@ -344,13 +356,28 @@ export async function openCaptureProof(page: Page): Promise<void> {
  * place: it split into retention, chain, sharing and appearance. Reach the
  * category by its stable id instead, the same way `openView` reaches a view.
  */
+/** Closes the Settings sheet with its close control, and waits for it to go. */
+export async function closeSettings(page: Page): Promise<void> {
+  const sheet = page.getByTestId('settings-sheet')
+  if (!(await sheet.isVisible())) return
+  await page.getByTestId('settings-close').click()
+  await expect(sheet).toBeHidden()
+}
+
+/** Opens one Settings group (UI v2 spec §3.3f): the rail's link at 960 layout
+ *  pixels and wider, the section picker below that. Opens the sheet first if
+ *  it is closed, and leaves a plugin's detail for the list. */
 export async function openSettingsPage(page: Page, id: string): Promise<void> {
-  // One column (#590): the list of pages, or a page with a way back to it.
+  if (!(await page.getByTestId('settings-sheet').isVisible())) await openView(page, 'settings')
   const content = page.getByTestId('settings-content')
   await expect(content).toBeVisible()
-  // A plugin detail sits one level below its page, so back may take two steps.
-  for (let i = 0; i < 3 && (await content.getAttribute('data-page')) !== 'home'; i++) await page.getByTestId('settings-back').click()
-  await page.locator(`[data-settings-page="${id}"]`).click()
+  const search = page.getByTestId('settings-search')
+  if (await search.inputValue()) await search.fill('')
+  const back = page.getByTestId('settings-back')
+  if (await back.isVisible()) await back.click()
+  const link = page.locator(`[data-testid="settings-rail"] [data-settings-page="${id}"]`)
+  if (await link.isVisible()) await link.click()
+  else await page.getByTestId('settings-section-select').selectOption(id)
   await expect(content).toHaveAttribute('data-page', id)
 }
 

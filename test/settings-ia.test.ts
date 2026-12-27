@@ -43,44 +43,44 @@ describe('settings information architecture', () => {
     }
   })
 
-  it('keeps the HUD and the loot rules as sections of a page, not pages of their own', () => {
-    // #138 S2: each is set beside the settings it is read with. A page of its
-    // own would be the eleventh row on a home that was cut to ten.
+  it('keeps the HUD and the loot rules as parts of a group, not groups of their own', () => {
+    // #138 S2: each is set beside the settings it is read with.
     const block = /type SettingsPage =([\s\S]*?)\r?\n\r?\n/.exec(SRC)
     expect(block![1]).not.toMatch(/'hud'|'loot'/)
-    expect(SRC).toMatch(/tab === 'general' && <><GeneralPage \/><HudPage/)
-    expect(SRC).toMatch(/tab === 'retention' && <><LootRulesGroup/)
+    expect(SRC).toMatch(/case 'general': return <><GeneralPage \/><HudPage/)
+    expect(SRC).toMatch(/case 'retention': return <><LootRulesGroup/)
   })
 
-  it('routes every declared page to content', () => {
-    // A page in the list with no `tab === 'x'` anywhere renders an empty pane,
+  it('routes every declared group to content', () => {
+    // A group in the list with no `case 'x':` in the router renders nothing,
     // which looks like a bug in the setting rather than a missing route.
-    const unrouted = PAGES.filter((page) => !new RegExp(`tab === '${page}'`).test(SRC))
+    const router = /const groupBody = [\s\S]*?default: return null/.exec(SRC)
+    expect(router, 'group router not found').not.toBeNull()
+    const unrouted = PAGES.filter((page) => !router![0].includes(`case '${page}':`))
     expect(unrouted).toEqual([])
   })
 
-  it('offers every declared page in the home registry', () => {
-    // And the reverse: content reachable by no list entry is content nobody
-    // finds.
-    //
-    // No filtering against PAGES first: that let a page missing from this list
-    // (browser, for a whole release) pass unchecked. An entry the list does
-    // not know about has to fail here, so the next page added cannot slip
-    // past the two checks above the same way.
-    const listed = [...SRC.matchAll(/id: '(\w+)' as SettingsPage|\{ id: '(\w+)', label:/g)]
-      .map((m) => m[1] ?? m[2])
-    expect([...new Set(listed)].sort()).toEqual([...PAGES].sort())
+  // UI v2 spec §3.3f: five numbered sections, each group in exactly one.
+  const sections = (): string[][] => {
+    const block = /const SECTIONS:[\s\S]*?\r?\n\]\r?\n/.exec(SRC)
+    expect(block, 'settings section registry not found').not.toBeNull()
+    return [...block![0].matchAll(/groups: \[([^\]]*)\]/g)].map((m) => [...m[1].matchAll(/'(\w+)'/g)].map((g) => g[1]))
+  }
+
+  it('offers every declared group in exactly one section', () => {
+    // And the reverse: content reachable by no rail entry is content nobody
+    // finds. No filtering against PAGES first: an entry this list does not
+    // know about has to fail here.
+    const listed = sections().flat()
+    expect([...listed].sort()).toEqual([...PAGES].sort())
+    expect(new Set(listed).size).toBe(listed.length)
   })
 
-  it('puts no heading over a single page', () => {
-    // A heading with one entry under it groups nothing and costs a row of
-    // scanning. Evidence and Collaboration were both that.
-    const block = /const HOME_SECTIONS:[\s\S]*?\r?\n\]\r?\n/.exec(SRC)
-    expect(block, 'settings home registry not found').not.toBeNull()
-    const sizes = [...block![0].matchAll(/rows: \[([\s\S]*?)\]/g)]
-      .map((m) => (m[1].match(/\{ id: '/g) ?? []).length)
-    expect(sizes.length).toBeGreaterThan(0)
-    expect(sizes.filter((n) => n < 2)).toEqual([])
+  it('has the five sections of the spec, in order', () => {
+    // The spec names the sections; one of them (network) holds one group,
+    // which is why this replaced the old "no heading over one page" rule.
+    expect(sections().map((groups) => groups.length)).toHaveLength(5)
+    expect(SRC).toMatch(/key: 'project'[\s\S]*key: 'network'[\s\S]*key: 'capture'[\s\S]*key: 'plugins'[\s\S]*key: 'machine'/)
   })
 
   it('names the network page for what is left on it', () => {
@@ -105,7 +105,7 @@ describe('settings information architecture', () => {
     // filtered scope, build an evidence bundle — were actions wearing a
     // settings page. Each was also a fourth place to look for the same verb.
     expect(SRC).not.toMatch(/data\.export(Json|Bundle|ScopeFiltered)/)
-    expect(SRC).not.toMatch(/tab === 'export'/)
+    expect(SRC).not.toMatch(/case 'export':|'export' \|/)
   })
 
   // History: the box once said "Search settings…" but matched page names only,

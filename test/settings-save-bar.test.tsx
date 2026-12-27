@@ -68,9 +68,9 @@ const editNumber = (field: HTMLElement, value: string): void => {
 }
 
 describe('the settings save bar', () => {
-  it('is absent while nothing is being saved, on the home list and on a page', async () => {
+  it('is absent while nothing is being saved, in any section', async () => {
     mount(null)
-    await screen.findByTestId('settings-home')
+    await screen.findByTestId('settings-rail')
     expect(screen.queryByTestId('settings-save-bar')).toBeNull()
     fireEvent.click(document.querySelector('[data-settings-page="network"]') as HTMLElement)
     await screen.findByLabelText(text['settings.checkInterval'])
@@ -85,7 +85,9 @@ describe('the settings save bar', () => {
     const bar = await screen.findByTestId('settings-save-bar', {}, { timeout: 3000 })
     expect(screen.getByTestId('settings-save-saving')).toBeTruthy()
     expect(bar.className).toMatch(/\bshrink-0\b/)
-    expect(bar.previousElementSibling).toBe(screen.getByTestId('settings-content'))
+    // A row of the sheet itself, below the rail and the pane, not inside them.
+    expect(bar.parentElement).toBe(screen.getByTestId('settings-root'))
+    expect(screen.getByTestId('settings-content').contains(bar)).toBe(false)
     await waitFor(() => expect(release).not.toBeNull())
     release!(false)
     await screen.findByTestId('settings-save-failed')
@@ -111,8 +113,9 @@ describe('the settings save bar', () => {
     const field = (): HTMLElement => screen.getByLabelText(text['settings.retentionLoggedTier'])
     await screen.findByLabelText(text['settings.retentionLoggedTier'])
     vi.useFakeTimers()
-    const back = (): void => { fireEvent.click(screen.getByTestId('settings-back')) }
-    // The row also counts the loot rules that are on; the days kept are last.
+    // The rail is on screen beside the group, so its summary is read in place.
+    const back = (): void => {}
+    // The rail also counts the loot rules that are on; the days kept are last.
     const summary = (): string | undefined => screen.getByTestId('settings-home-value-retention').textContent?.split(', ').pop()
 
     editNumber(field(), '14')
@@ -158,29 +161,14 @@ describe('the settings save bar', () => {
     expect(release).toBeNull()
   })
 
-  it('focuses a matched setting and restores the focused result and scroll position on Back', async () => {
+  it('focuses a matched setting and clears the query', async () => {
     mount(null)
     const search = await screen.findByLabelText(text['settings.searchSettings']) as HTMLInputElement
-    const pane = screen.getByTestId('settings-content')
     fireEvent.change(search, { target: { value: 'keep days' } })
-    const result = (): HTMLButtonElement => screen.getByText(text['settings.retentionLoggedTier']).closest('button')!
-    const hit = result()
-    hit.focus()
-    pane.scrollTop = 120
-    fireEvent.click(hit)
-    expect(document.activeElement).toBe(screen.getByLabelText(text['settings.retentionLoggedTier']))
-    const back = screen.getByTestId('settings-back')
-    back.focus()
-    fireEvent.click(back)
-    expect(document.activeElement).toBe(result())
-    expect(pane.scrollTop).toBe(120)
-    expect((screen.getByLabelText(text['settings.searchSettings']) as HTMLInputElement).value).toBe('keep days')
-  })
-
-  it('focuses search when returning from a directly opened page', async () => {
-    mount('retention')
-    fireEvent.click(await screen.findByTestId('settings-back'))
-    expect(document.activeElement).toBe(screen.getByLabelText(text['settings.searchSettings']))
+    fireEvent.click(screen.getByText(text['settings.retentionLoggedTier']).closest('button')!)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(text['settings.retentionLoggedTier'])))
+    expect(search.value).toBe('')
+    expect(screen.getByTestId('settings-content').getAttribute('data-page')).toBe('retention')
   })
 
   it('renders search hits beyond the previous list limit', async () => {

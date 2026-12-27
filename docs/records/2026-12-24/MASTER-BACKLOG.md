@@ -63,6 +63,10 @@
 - [ ] **C3.4 UI v2 打破舊框架改版（見 `docs/records/2026-12-25/UI-V2-REDESIGN-SPEC.md`）**：
   - 拿掉舊 9 頁側邊欄，收斂為 **1 條頂部狀態列 ＋ 3 個主視圖（`Feed` / `Targets` / `Timeline`）＋ 1 個通用右側 Inspector（預設收起）**，圍繞 **指令 / 瀏覽器 / AI** 三大核心篩選晶片與高密度 1–2 行卡片（爆量自動折疊、背景雜訊預設靜音）。
   - 按規格分 4 張 PR 漸進重組現有元件，並同步更新 `docs/UIUX-STANDARD.md`、`DESIGN.md` 與對應 E2E 測試契約。
+  - PR 3b 後續：
+    - Services section deferred: needs a stored or derived per-target source; scan-preview is display-only.
+    - HTTP 的單筆詳情仍在 `HttpHistoryPanel` 自己的分割窗格，尚未改由共用 Inspector（`claimInspector`）承接（P1-5）。
+    - 擷取端沒有記錄標頭截斷，Inspector 無從顯示「標頭已截斷」（P1-5）；需要先在擷取資料加欄位。
 
 ### Pillar 4：專案 Harness、文件統一與三平台發版門檻
 - [ ] **C4.1 專案 Harness 強化**：

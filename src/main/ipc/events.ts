@@ -235,7 +235,7 @@ export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
     } catch { return { ok: false as const } }
   })
 
-  ipc.handle('events:queryScreenshotPage', (_e, opts: { limit?: number; cursor?: string | null; trigger?: string | null }) =>
+  ipc.handle('events:queryScreenshotPage', (_e, opts: { limit?: number; cursor?: string | null; trigger?: string | null; targetId?: string | null }) =>
     ctx.getActiveProject()
       ? queryScreenshotPage(opts ?? {})
       : { items: [], hasMore: false, nextCursor: null })

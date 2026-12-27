@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { measureFocus } from '../visual/focus'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, type RedLogBridge } from './helpers'
+import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, closeSettings, resizeMainWindow, type RedLogBridge } from './helpers'
 
 // The app's frame and first-hour flows: the project picker, workspace
 // navigation, chrome, status bar, rename and scope entry. One Electron launch
@@ -74,18 +74,26 @@ test.describe.serial('project-flow: project flow', () => {
     const viewRoot = page.locator('[data-testid="view-root"]')
 
     // UI-V2-REDESIGN-SPEC §12.2: each number still reaches what it did.
+    // Settings (⌘9 and ⌘,) is a sheet over the view on screen (§3.3f): the
+    // view stays, and Escape closes the sheet (§12.3).
+    const sheet = page.getByTestId('settings-sheet')
     for (const [key, expected] of [
       ['2', 'search'],
       ['3', 'timeline'],
       ['4', 'http_history'],
       ['5', 'targets'],
       ['6', 'evidence'],
-      ['9', 'settings'],
+      ['9', 'evidence'],
       ['2', 'search'],
-      [',', 'settings']
+      [',', 'search']
     ] as const) {
       await page.keyboard.press(`${mod}+${key}`)
       await expect(viewRoot).toHaveAttribute('data-view', expected, { timeout: 2_000 })
+      if (key === '9' || key === ',') {
+        await expect(sheet).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(sheet).toHaveCount(0)
+      }
     }
     // ⌘1 opens the recording status, where the overview was.
     await page.keyboard.press(`${mod}+1`)
@@ -95,7 +103,7 @@ test.describe.serial('project-flow: project flow', () => {
     // ⌘7 and ⌃` open and close the terminal drawer over the page on screen.
     await page.keyboard.press(`${mod}+7`)
     await expect(page.getByTestId('terminal-drawer')).toBeVisible()
-    await expect(viewRoot).toHaveAttribute('data-view', 'settings')
+    await expect(viewRoot).toHaveAttribute('data-view', 'search')
     await page.getByTestId('terminal-drawer-close').click()
     await page.keyboard.press('Control+Backquote')
     await expect(page.getByTestId('terminal-drawer')).toBeVisible()
@@ -295,8 +303,11 @@ test.describe.serial('view-reachability', () => {
     await page.locator('#targets-detail-tab-facts').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     await expect(page.getByTestId('evidence-header')).toBeVisible()
+    // The sheet opens over the place on screen (the facts place, evidence) and moves no view.
     await page.getByTestId('targets-scope-settings').click()
-    await expect(viewRoot()).toHaveAttribute('data-view', 'settings')
+    await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'scope')
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
+    await closeSettings(page)
   })
 
   test('the context row draws no Targets tabs at 1440 × 900, and the views whole, with no scrollbar over them, at 800 × 500', async () => {
@@ -823,7 +834,7 @@ test.describe.serial('scope-entry: scope entry and project identity', () => {
 
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     await page.keyboard.press(`${mod}+,`)
-    await page.click('[data-settings-page="scope"]')
+    await openSettingsPage(page, 'scope')
     // By its own placeholder: the page has three list fields and the labels
     // carry no `for`, so this is the one hook that names the exclude box
     // rather than the targets box above it.
@@ -847,7 +858,7 @@ test.describe.serial('scope-entry: scope entry and project identity', () => {
     // shows the engagement identity — Scope since 0f79e841, where the project's
     // own settings now live. By its stable id, not its visible text: that
     // label has been reworded once already.
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'settings')
+    await expect(page.getByTestId('settings-sheet')).toBeVisible()
     await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'scope')
     const id = page.getByLabel('ID', { exact: true }).first()
     await expect(id).toHaveValue(config.engagement.id)

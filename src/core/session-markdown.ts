@@ -20,7 +20,7 @@
 // the modes and the fence rule from `transcript-reading.ts`.
 
 import type { SessionMarkdownMode } from './transcript-reading'
-import { code, fenced } from './markdown-text'
+import { code, fenced, utcTime } from './markdown-text'
 
 /** The fields of a row this file reads. A delivered RedLogEvent has them. */
 export interface SessionMarkdownRow {
@@ -37,11 +37,10 @@ export interface SessionMarkdownHeader {
 }
 
 const str = (v: unknown): string | undefined => typeof v === 'string' && v ? v : undefined
-const when = (ms: number): string => new Date(ms).toISOString()
 
 /** Where one row says it came from: time in UTC and the event id. */
 function source(row: SessionMarkdownRow): string {
-  return `${when(row.timestamp)}, event ${code(row.id)}`
+  return `${utcTime(row.timestamp)}, event ${code(row.id)}`
 }
 
 function toolInput(input: unknown): { text: string; info: string } {
