@@ -19,6 +19,11 @@ _REDLOG_TOLD_REASON=""
 # nothing. Kept when the file is sourced again in the same shell; not exported,
 # so a child shell starts unrecorded. See `_redlog_warn_dropped`.
 _REDLOG_RECORDED=${_REDLOG_RECORDED:-}
+# `exec bash` / `exec zsh` is the same terminal in the same process: the
+# process id it recorded under says so, exported because the new shell has
+# nothing else from the old one (with a sender, `<outbox>.live` says it too).
+# A child shell is another process and starts unrecorded.
+[[ "${_REDLOG_RECORDED_PID:-}" == "$$" ]] && _REDLOG_RECORDED=1
 # Set when a terminal that loaded with no project open first sees one; cleared
 # once the prompt has said so. See `_redlog_announce_adoption`.
 _REDLOG_ADOPTED=""
@@ -1095,7 +1100,7 @@ _redlog_outbox_poll() {
   _REDLOG_OUTBOX_BEHIND=$waited
   # The sender marks its first delivery with a file of its own: `ok` counts a
   # frame kept in pending/ as well. One test per prompt, until it is there.
-  [[ -n "$_REDLOG_RECORDED" || ! -e "$_REDLOG_OUTBOX.live" ]] || _REDLOG_RECORDED=1
+  [[ -n "$_REDLOG_RECORDED" || ! -e "$_REDLOG_OUTBOX.live" ]] || { _REDLOG_RECORDED=1; export _REDLOG_RECORDED_PID=$$; }
   [[ "$ok$drop$sseq" == *[!0-9]* ]] && return 0
   _REDLOG_OUTBOX_ACKED=$seq
   if (( drop > _REDLOG_OUTBOX_DROP_SEEN && drop > ok )); then
@@ -1404,7 +1409,7 @@ sys.stdout.write(json.dumps(d))
       _redlog_take_scope_reply "$_redlog_reply"
     fi
   fi
-  [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; _REDLOG_RECORDED=1; }
+  [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; _REDLOG_RECORDED=1; export _REDLOG_RECORDED_PID=$$; }
   if [[ "$delivered" != 1 ]]; then
     # Cap spool at 5000 entries — beyond that we accept loss over disk fill.
     #

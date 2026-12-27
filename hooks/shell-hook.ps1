@@ -21,8 +21,9 @@
 # script and every tool that starts PowerShell to run one command.
 #
 # Read from the host's own command line, because nothing else tells these
-# apart: `[Environment]::UserInteractive` is false only for a service, and is
-# true for `pwsh -Command`. `-NoExit` keeps such a shell at a prompt afterwards,
+# apart: `[Environment]::UserInteractive` is true for `pwsh -Command`, and can
+# be false for an interactive shell reached through the OpenSSH service, so it
+# is not read at all. `-NoExit` keeps such a shell at a prompt afterwards,
 # which is how terminal apps start theirs (`-NoExit -Command "<setup>"`, #886),
 # so it counts as interactive; `-NonInteractive` never does. A bare argument
 # (`pwsh script.ps1`) is not read as a script: telling it from the value of a
@@ -35,7 +36,6 @@
 # PTY, with the hook typed in: interactive.
 function _RedLogHostInteractive {
     if ($env:REDLOG_HOOK_NONINTERACTIVE -eq '1') { return $true }
-    if (-not [Environment]::UserInteractive) { return $false }
     if ($Host.Name -eq 'Default Host') { return $false }
     if ($Host.Name -ne 'ConsoleHost') { return $true }
     $windows = [System.IO.Path]::DirectorySeparatorChar -eq '\'

@@ -23,7 +23,7 @@ terminal: `zsh -c`, `zsh -i -c`, `zsh -i <script>`, `bash -c`, `bash -i -c`, a
 non-interactive bash reading `.bashrc` (BASH_ENV, an ssh remote command), and
 PowerShell started with `-Command`, `-File`, `-EncodedCommand`,
 `-CommandWithArgs` (without `-NoExit`) or `-NonInteractive` return at once and
-print nothing. `REDLOG_HOOK_NONINTERACTIVE=1` loads it anyway.
+print nothing. `bash -i <script>` still loads: bash names no such argument. `REDLOG_HOOK_NONINTERACTIVE=1` loads it anyway.
 
 The prompt says a command was not recorded only in a terminal that has
 recorded: RedLog took at least one of its events since the hook loaded.

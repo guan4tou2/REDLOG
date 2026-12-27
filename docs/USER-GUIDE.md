@@ -96,8 +96,8 @@ macOS 上第一次截圖之前，畫面會先說明需要「螢幕錄製」權�
   （`RedLog is not reachable` 或 `no project is open`，每種原因一次）。RedLog 沒啟動、
   或沒開專案時開的終端機不顯示任何連線警告；`redlog status` 仍照實回報 `RedLog not reachable`。
 - hook 只在互動式 shell 載入。`bash -c`、`zsh -c`、`zsh -i -c`、`bash -i -c`、經
-  `BASH_ENV` 讀 rc 的腳本、`pwsh -Command`／`-File`／`-EncodedCommand`、`-NonInteractive`
-  都不載入，也不印任何字。腳本需要 `redlog-run` 時，在該行前加 `REDLOG_HOOK_NONINTERACTIVE=1`。
+  `BASH_ENV` 讀 rc 的腳本、沒有 `-NoExit` 的 `pwsh -Command`／`-File`／`-EncodedCommand`、
+  `-NonInteractive` 都不載入，也不印任何字。腳本需要 `redlog-run` 時，在該行前加 `REDLOG_HOOK_NONINTERACTIVE=1`。
 - 工作目錄名稱照實記錄（含 tab、換行、引號、反斜線）；不是 UTF-8 的位元組記成 U+FFFD（�）。
 - WSL 裡的 Bash、Zsh hook 只送到 `127.0.0.1`，不再改試 Windows 的預設閘道（#345）；RedLog 的 API 只聽 `127.0.0.1`，閘道本來就連不到。
   要即時送達，WSL 需要 mirrored 網路（`%USERPROFILE%\.wslconfig` 寫 `[wsl2]` 與 `networkingMode=mirrored`，再 `wsl --shutdown`），
