@@ -101,7 +101,7 @@ test.describe('plugin explore & manage — batch A journey', () => {
       // it (2026-11-14: the detail no longer has a second one), and a second
       // row opens in turn.
       await expect(page.getByTestId('plugin-details-e2e-clean')).toHaveCount(0)
-      await expect(page.getByTestId('settings-back')).toHaveText(`← ${enT('plugins.back')}`)
+      await expect(page.getByTestId('settings-back')).toHaveText(enT('plugins.back'))
       await page.getByTestId('settings-back').click()
       await page.getByTestId('plugin-details-e2e-clean').click()
       await expect(page.getByTestId('plugin-detail-e2e-clean')).toBeVisible()
@@ -119,7 +119,7 @@ test.describe('plugin explore & manage — batch A journey', () => {
       await resizeMainWindow(app, 800, 700)
       await expect(page.getByTestId('plugin-detail-e2e-empty')).toBeVisible()
       await expect(page.getByTestId('plugin-details-e2e-empty')).toHaveCount(0)
-      await expect(page.getByTestId('settings-back')).toHaveText(`← ${enT('plugins.back')}`)
+      await expect(page.getByTestId('settings-back')).toHaveText(enT('plugins.back'))
       await page.getByTestId('settings-back').click()
       await expect(page.getByTestId('plugin-details-e2e-empty')).toBeVisible()
       await expect(page.getByTestId('plugin-detail-e2e-empty')).toHaveCount(0)

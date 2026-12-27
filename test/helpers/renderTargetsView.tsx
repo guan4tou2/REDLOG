@@ -13,7 +13,7 @@ export function targetsViewProps(view: TargetsViewId = 'targets', over: Partial<
     view, active: true, projectId: 'p',
     onNavigate: vi.fn(), onOpenInTimeline: vi.fn(), onOpenActivity: vi.fn(), onOpenActivityKind: vi.fn(),
     onOpenEvent: vi.fn(), onOpenScopeSettings: vi.fn(),
-    renderHttp: (active) => <div data-testid="http-standin" data-active={String(active)} />,
+    renderHttp: (active, targetId) => <div data-testid="http-standin" data-active={String(active)} data-target={targetId ?? ''} />,
     ...over
   }
 }

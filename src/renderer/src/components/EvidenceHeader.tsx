@@ -17,12 +17,14 @@ const TAB_LABEL: Record<EvidencePage, string> = { evidence: 'evidence.overview',
  *  it is a total: screenshots are counted over the whole project.
  *  Loot has none here, because its page counts matches inside events and a
  *  second number for the same thing would disagree with it. */
-export function EvidenceHeader({ page, onNavigate }: {
+export function EvidenceHeader({ page, onNavigate, targetId = null }: {
   page: EvidencePage
   onNavigate: (page: EvidencePage) => void
+  /** A target's sections (UI v2 PR 3b): the tab's count is that target's. */
+  targetId?: string | null
 }): JSX.Element {
   const { t } = useI18n()
-  const shots = useReadState(() => window.redlog.events.count({ filter: { agentType: 'screenshot' } }))
+  const shots = useReadState(() => window.redlog.events.count({ filter: { agentType: 'screenshot', ...(targetId ? { targetId } : {}) } }), true, [targetId])
   const { retry: retryShots } = shots
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {

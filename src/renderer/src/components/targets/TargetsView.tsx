@@ -1,7 +1,6 @@
 import { CaretLeft } from '@phosphor-icons/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
-import { useSharedFilter } from '../../lib/FilterContext'
 import { useLayoutBelow } from '../../hooks/useNarrowViewport'
 import { SCROLL_GUTTER } from '../../lib/pageLayout'
 import { useEscapeLayer } from '../../lib/escapeStack'
@@ -44,13 +43,13 @@ export interface TargetsViewProps {
   onOpenActivityKind: (agentType: string) => void
   onOpenEvent: (eventId: string, ts: number) => void
   onOpenScopeSettings: (candidate?: string) => void
-  /** HTTP history, which App loads lazily. */
-  renderHttp: (active: boolean) => JSX.Element
+  /** HTTP history, which App loads lazily. `targetId` is the place's
+   *  target, null on All targets. */
+  renderHttp: (active: boolean, targetId: string | null) => JSX.Element
 }
 
 export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimeline, onOpenActivity, onOpenActivityKind, onOpenEvent, onOpenScopeSettings, renderHttp }: TargetsViewProps): JSX.Element {
   const { t } = useI18n()
-  const { filter, setTargetId } = useSharedFilter()
   const rules = useScopeRules()
   const { failed: rulesFailed, configured } = rulesStanding(rules)
   // Below the Inspector's overlay width, one pane at a time (design note answer 3).
@@ -69,8 +68,6 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
   // What a choice here asked for, applied once App's view id has followed it.
   const pending = useRef<{ target: string | null; pane: Pane } | null>(null)
   const lastView = useRef(view)
-  // The shared target this view set for a target's HTTP or Facts & Loot tab.
-  const setByUs = useRef<string | null>(null)
 
   useLayoutEffect(() => {
     if (lastView.current === view) return
@@ -88,15 +85,10 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
     onNavigate(next)
   }
 
-  // Leaving a target for a fixed row gives back the shared target it set.
-  const releaseTarget = (): void => {
-    if (setByUs.current && filter.targetId === setByUs.current) setTargetId(null)
-    setByUs.current = null
-  }
-  const chooseAll = (): void => { releaseTarget(); go('targets', null, 'detail') }
-  const chooseObservations = (): void => { releaseTarget(); go('scope', null, 'detail') }
+  const chooseAll = (): void => go('targets', null, 'detail')
+  const chooseObservations = (): void => go('scope', null, 'detail')
   const chooseTarget = (name: string | null): void => {
-    if (name === null) { releaseTarget(); go('targets', null, pane); return }
+    if (name === null) { go('targets', null, pane); return }
     if (name !== target) { setTargetTab('activity'); setTargetSection('files') }
     go('targets', name, 'detail')
   }
@@ -106,12 +98,11 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
   const tab: TargetsTab | undefined = row === 'target' ? targetTab : arrived.tab
   const section: FactsSection = row === 'target' ? targetSection : arrived.section ?? 'files'
 
-  // A target's HTTP and Facts & Loot read the shared target (3b gives them
-  // their own reads): the context row's chip says which target they show.
-  useEffect(() => {
-    if (row !== 'target' || !target || tab === 'activity') return
-    if (filter.targetId !== target) { setTargetId(target); setByUs.current = target }
-  }, [row, target, tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A target's HTTP and Facts & Loot read that target themselves (PR 3b): the
+  // place names the target, and the shared filter the Feed and Timeline read
+  // is not changed by opening a tab here. On All targets they read the shared
+  // filter, as their pages did.
+  const placeTarget = row === 'target' ? target : null
 
   const chooseTab = (next: TargetsTab): void => {
     if (row === 'target') { setTargetTab(next); return }
@@ -160,13 +151,13 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
 
   const facts = (
     <div className="flex h-full min-h-0 flex-col">
-      <EvidenceHeader page={SECTION_VIEW[section]} onNavigate={chooseSection} />
+      <EvidenceHeader page={SECTION_VIEW[section]} targetId={placeTarget} onNavigate={chooseSection} />
       {/* A floor, not min-h-0: on a short window (200% zoom) the header would
           squeeze the page to nothing; with a floor, the detail scrolls instead. */}
       <div className={`${PAGE_FLOOR} flex-1`}>
-        {section === 'files' && <EvidencePage onNavigate={evidenceNavigate} onOpenActivityKind={onOpenActivityKind} onOpenEvent={onOpenEvent} />}
-        {section === 'screenshots' && <ScreenshotsView />}
-        {section === 'loot' && <LootPanel projectId={projectId} active={detailActive} onOpenInTimeline={onOpenInTimeline} />}
+        {section === 'files' && <EvidencePage targetId={placeTarget} onNavigate={evidenceNavigate} onOpenActivityKind={onOpenActivityKind} onOpenEvent={onOpenEvent} />}
+        {section === 'screenshots' && <ScreenshotsView targetId={placeTarget} />}
+        {section === 'loot' && <LootPanel targetId={placeTarget} projectId={projectId} active={detailActive} onOpenInTimeline={onOpenInTimeline} />}
       </div>
     </div>
   )
@@ -209,7 +200,7 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
           <div className="min-h-0 flex-1 overflow-y-auto">
             {row === 'observations' && <ScopeStatus onOpenInTimeline={onOpenInTimeline} onOpenSettings={onOpenScopeSettings} />}
             {row === 'target' && <div ref={setActivityEl} hidden={tab !== 'activity'} className={`h-full overflow-auto p-pad ${SCROLL_GUTTER}`} />}
-            {tab === 'http' && <div className={`h-full ${PAGE_FLOOR}`}>{renderHttp(detailActive)}</div>}
+            {tab === 'http' && <div className={`h-full ${PAGE_FLOOR}`}>{renderHttp(detailActive, placeTarget)}</div>}
             {tab === 'facts' && facts}
           </div>
         </section>

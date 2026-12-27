@@ -147,6 +147,15 @@ export function deliveryBasis(loaded: DeliveryLoaded): DeliveryBasis {
   }
 }
 
+/** The chain head a delivery record names: the project's, for an export of
+ *  the whole project. A subset (picked events, a selection, a session, a time
+ *  range, the cleanup list) is not that chain, and its file should not name a
+ *  row that is not in it, so the record has none. Every event-file format,
+ *  HAR and the local seal of the exported file go by it. */
+export function exportChainHead(plan: { chainHead: ChainHead | null; request: { subset: { kind: string } } }): ChainHead | null {
+  return plan.request.subset.kind === 'all' ? plan.chainHead : null
+}
+
 /** What left and what was held back (FR-113 `result`), from the summary. */
 export interface DeliveryResult {
   delivered: { chained: number; logged: number }
