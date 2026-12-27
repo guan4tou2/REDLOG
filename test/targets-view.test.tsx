@@ -258,3 +258,4 @@ describe('the scope rules strip heads the list, not the view', () => {
     expect(await within(detail()).findByTestId('target-add-to-scope')).toBeTruthy()
   })
 })
+

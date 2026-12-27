@@ -12,7 +12,7 @@ export const PAGE_SOURCES = {
     { file: 'WslNetworkNotice.tsx' },
     { file: 'RecordTerminalFlow.tsx' },
     { file: 'CapturePreparation.tsx' },
-    { file: 'Settings.tsx', after: "{tab === 'hooks'", before: "{tab === 'captureControl'" },
+    { file: 'Settings.tsx', after: "case 'hooks': return (", before: "case 'agents': return <AgentsPanel" },
     { file: 'settings/OptionalSourceRow.tsx' },
   ],
   // The AI tools' own page (2026-12-01). Spec 049 had folded it into Capture

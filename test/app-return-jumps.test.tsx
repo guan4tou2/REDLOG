@@ -5,6 +5,8 @@
 // back, as the jumps to the Timeline always did: the bar names the page left, back
 // returns to the same page (kept origin, scroll restored), and the key does the
 // same. The sidebar, the palette's page moves and ⌘-number still end the trail.
+// Settings is a sheet over the page (UI v2 spec §3.3f): a link to it opens the
+// sheet, moves no view and leaves the trail as it was.
 // Pages are stand-ins: what is under test is App's routing, trail and kept page.
 
 import { useEffect, useState } from 'react'
@@ -167,58 +169,65 @@ describe('a link inside a page keeps the way back', () => {
     noBar()
   })
 
-  it('a link from Scope to a Settings page: the bar names Scope, back returns to the same Scope page, and the key does too', async () => {
+  it('a link from Scope to a Settings group opens the sheet over Scope; closing it leaves the same Scope page', async () => {
     await mountApp()
     click('nav-scope')
     const input = await screen.findByTestId('scope-input')
     click('scope-settings')
-    expect(viewOf()).toBe('settings')
     expect((await screen.findByTestId('settings-standin')).getAttribute('data-page')).toBe('scope')
-    expect(backLabel('settings-return')).toBe('← Back to Scope')
-    expect(slot('scope')!.hidden).toBe(true)
-    fireEvent.click(within(screen.getByTestId('settings-return')).getByRole('button'))
     expect(viewOf()).toBe('scope')
-    expect(screen.getByTestId('scope-input')).toBe(input)
+    expect(screen.getByTestId('settings-sheet').getAttribute('role')).toBe('dialog')
     noBar()
-    click('scope-settings')
-    fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true })
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(screen.queryByTestId('settings-sheet')).toBeNull()
     expect(viewOf()).toBe('scope')
     expect(screen.getByTestId('scope-input')).toBe(input)
   })
 
-  it('the palette\'s settings hit from Targets: back returns to Targets; its plain page move shows no bar', async () => {
+  it('the rules strip\'s Scope settings link opens the sheet over the Targets place on screen and moves no view', async () => {
+    await mountApp()
+    for (const place of ['targets', 'loot']) {
+      click(`nav-${place}`)
+      const input = await screen.findByTestId(`${place}-input`)
+      click('targets-scope-settings')
+      expect((await screen.findByTestId('settings-standin')).getAttribute('data-page')).toBe('scope')
+      expect(viewOf()).toBe(place)
+      expect(screen.getByTestId(`${place}-input`)).toBe(input)
+      noBar()
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      expect(screen.queryByTestId('settings-sheet')).toBeNull()
+      expect(viewOf()).toBe(place)
+    }
+  })
+
+  it('the palette\'s settings hit from Targets opens the sheet and keeps Targets; its plain page move still moves', async () => {
     await mountApp()
     click('nav-targets')
     const input = await screen.findByTestId('targets-input')
     click('palette-setting')
-    expect(viewOf()).toBe('settings')
+    await screen.findByTestId('settings-standin')
     expect(h.seen.settingsPage).toBe('hooks')
-    expect(backLabel('settings-return')).toBe('← Back to Targets')
-    fireEvent.click(within(screen.getByTestId('settings-return')).getByRole('button'))
+    expect(viewOf()).toBe('targets')
     expect(screen.getByTestId('targets-input')).toBe(input)
-    click('palette-go-scope')
-    expect(viewOf()).toBe('scope')
     noBar()
-    // UI v2 PR 3a: Scope is a place in the Targets view, so the one origin is
-    // on screen; the Targets page it showed is not kept behind it.
-    expect(slot('targets')?.hidden).toBe(false)
-    expect(screen.queryByTestId('targets-page')).toBeNull()
   })
 
-  it('a status-bar link shows the bar; a plain redlog:navigate and the sidebar\'s Settings row do not', async () => {
+  it('a status-bar link and the top bar\'s Settings control open the sheet; neither moves the view or shows a bar', async () => {
     await mountApp()
     click('nav-targets')
     await screen.findByTestId('targets-input')
     click('status-jump')
-    expect(viewOf()).toBe('settings')
+    await screen.findByTestId('settings-standin')
     expect(h.seen.settingsPage).toBe('scope')
-    expect(backLabel('settings-return')).toBe('← Back to Targets')
-    click('nav-targets')
+    expect(viewOf()).toBe('targets')
+    noBar()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     click('status-plain')
     expect(viewOf()).toBe('scope')
     noBar()
     click('nav-settings')
-    expect(viewOf()).toBe('settings')
+    await screen.findByTestId('settings-standin')
+    expect(viewOf()).toBe('scope')
     noBar()
   })
 
@@ -244,16 +253,16 @@ describe('a link inside a page keeps the way back', () => {
     noBar()
   })
 
-  it('Targets → Timeline → Activity → Settings link starts again at Activity: depth stays three, the origin is dropped', async () => {
+  it('Targets → Timeline → Activity, then a Settings link: the sheet opens and the trail of three is kept', async () => {
     await mountApp()
     click('nav-targets')
     click('targets-jump')
     click('timeline-to-activity')
     expect(steps('activity-return')).toEqual(['targets', 'timeline', 'search'])
     act(() => requestJump(settingsTarget('hooks')))
-    expect(viewOf()).toBe('settings')
-    expect(backLabel('settings-return')).toBe('← Back to Activity')
-    expect(slot('targets')).toBeNull()
+    await screen.findByTestId('settings-standin')
+    expect(viewOf()).toBe('search')
+    expect(steps('activity-return')).toEqual(['targets', 'timeline', 'search'])
   })
 })
 

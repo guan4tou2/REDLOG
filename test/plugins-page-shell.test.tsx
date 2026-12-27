@@ -51,32 +51,34 @@ describe('the Plugins page in Settings', () => {
     expect(within(content).getAllByText('Plugins', { exact: true })).toHaveLength(1)
   })
 
-  it('has one back control, and it goes up one level at a time: detail to list, list to Settings', async () => {
+  // The sheet's rail is the way between groups; the one back control is the
+  // plugin detail's, back to the list. It carries no arrow character.
+  it('has one back control, only in a plugin\'s detail, and it returns to the list', async () => {
     const content = await onPlugins()
-    const back = (): HTMLElement => screen.getByTestId('settings-back')
-    expect(back().textContent).toBe('← Back to Settings')
+    expect(screen.queryByTestId('settings-back')).toBeNull()
     fireEvent.click(screen.getByTestId('plugin-details-alpha'))
     const detail = await screen.findByTestId('plugin-detail-alpha')
     // The detail draws no back control of its own.
-    expect(within(detail).queryByText(/Back to/)).toBeNull()
-    expect(within(content).getAllByText(/Back to/)).toHaveLength(1)
-    expect(back().textContent).toBe('← Back to list')
-    fireEvent.click(back())
+    expect(within(detail).queryByText(/Back/)).toBeNull()
+    expect(within(content).getAllByText('Back', { exact: true })).toHaveLength(1)
+    const back = screen.getByTestId('settings-back')
+    expect(back.textContent).toBe('Back')
+    expect(back.textContent).not.toMatch(/[←→‹›]/)
+    expect(back.querySelector('svg')).not.toBeNull()
+    fireEvent.click(back)
     await screen.findByTestId('plugin-details-alpha')
     expect(screen.queryByTestId('plugin-detail-alpha')).toBeNull()
-    expect(back().textContent).toBe('← Back to Settings')
-    fireEvent.click(back())
-    expect(screen.getByTestId('settings-home')).toBeTruthy()
+    expect(screen.queryByTestId('settings-back')).toBeNull()
   })
 
-  it('draws no save bar while nothing is being saved, here or back on the Settings list', async () => {
+  it('draws no save bar while nothing is being saved, here or in another section', async () => {
     // The bar used to carry a permanent "changes save automatically" line on
     // every page but this one; it now appears only for saving / saved / failed
     // (test/settings-save-bar.test.tsx).
     await onPlugins()
     expect(screen.queryByTestId('settings-save-bar')).toBeNull()
-    fireEvent.click(screen.getByTestId('settings-back'))
-    await waitFor(() => expect(screen.getByTestId('settings-home')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-settings-page="general"]') as HTMLElement)
+    await waitFor(() => expect(screen.getByTestId('settings-content').getAttribute('data-section')).toBe('machine'))
     expect(screen.queryByTestId('settings-save-bar')).toBeNull()
   })
 
