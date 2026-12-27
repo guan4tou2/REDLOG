@@ -1,5 +1,7 @@
-// C3.2(a) PR B1, #315 revision 3: import a bundle folder as a read-only view.
-// Opening a view comes in PR B2; this registers the import only.
+// C3.2(a), #315 revision 3: import a bundle folder as a read-only view, and
+// open and close it (PR B2a). The preload exposes only the import until the
+// renderer's view screens land (PR B2c): nothing in the renderer reaches
+// bundleView:open or bundleView:close yet.
 //
 //   bundleView:pickAndImport  folder dialog, then the import in its worker.
 //                             Answers the outcome; a refusal names its stage
@@ -8,17 +10,23 @@
 //   bundleView:cancel         stops the running import; answers once its
 //                             folder is gone.
 //   bundleView:progress       (push) the stage the import has started.
+//   bundleView:open           (id) opens a finished view read-only; denied in
+//                             a view (close it first).
+//   bundleView:close          closes the open view; the one write-free way
+//                             out of a view, so allowed in one.
 
 import { dialog, type BrowserWindow } from 'electron'
 import type { GatedIpc } from './gate'
 import type { BundleImporter, BundleImportOutcome } from '../services/bundle-import-service'
 import type { ImportProgress } from '../../core/bundle-import/import'
+import type { BundleViewSession, ViewCloseResult, ViewOpenResult } from '../services/bundle-view-session'
 
 export type BundleImportResult = BundleImportOutcome | { ok: false; error: 'busy' | 'not-picked' }
 
 export interface BundleViewIpcDeps {
   getMainWindow: () => BrowserWindow | null
   importer: BundleImporter
+  session: BundleViewSession
   /** Test seam: the folder dialog. */
   pickFolder?: (win: BrowserWindow | null) => Promise<string | null>
 }
@@ -48,4 +56,6 @@ export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): v
     }
   })
   ipc.handle('bundleView:cancel', async () => ({ ok: await deps.importer.cancel() }))
+  ipc.handle('bundleView:open', (_event, id: unknown): ViewOpenResult => deps.session.open(id))
+  ipc.handle('bundleView:close', (): ViewCloseResult => deps.session.close())
 }

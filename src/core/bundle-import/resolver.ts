@@ -16,14 +16,25 @@ export function resolveViewFile(viewDir: string, sha256: unknown, maxBytes = 256
   if (typeof sha256 !== 'string' || !SHA256.test(sha256)) return null
   const bundle = path.join(viewDir, 'bundle')
   let files: Array<{ path?: unknown; sha256?: unknown }>
-  try { files = (JSON.parse(fs.readFileSync(path.join(bundle, 'manifest.json'), 'utf8')) as { files: typeof files }).files } catch { return null }
+  const manifest = path.join(bundle, 'manifest.json')
+  // No link anywhere above or at the manifest either.
+  if (!isPlainDir(viewDir) || !isPlainDir(bundle) || !isPlainFile(manifest)) return null
+  try { files = (JSON.parse(fs.readFileSync(manifest, 'utf8')) as { files: typeof files }).files } catch { return null }
   if (!Array.isArray(files)) return null
   const entry = files.find((f) => f?.sha256 === sha256 && typeof f.path === 'string' && relativePathProblem(f.path, IMPORT_LIMITS.depth) === null)
   if (!entry) return null
-  const abs = path.join(bundle, entry.path as string)
+  // Every component from the view folder down is looked at with lstat: each
+  // directory must be one (not a link or a junction), and the leaf a regular
+  // file. The open below adds O_NOFOLLOW for the leaf.
+  const parts = (entry.path as string).split(/[\\/]/).filter(Boolean)
+  let abs = path.join(viewDir, 'bundle')
   let fd: number
   try {
-    if (!fs.lstatSync(abs).isFile()) return null
+    for (const [i, part] of parts.entries()) {
+      abs = path.join(abs, part)
+      const st = fs.lstatSync(abs)
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return null
+    }
     fd = fs.openSync(abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
   } catch { return null }
   try {
@@ -42,4 +53,13 @@ export function resolveViewFile(viewDir: string, sha256: unknown, maxBytes = 256
     }
     return hash.digest('hex') === sha256 ? Buffer.concat(chunks) : null
   } finally { fs.closeSync(fd) }
+}
+
+/** A directory reached without following a link: lstat says directory. */
+function isPlainDir(dir: string): boolean {
+  try { return fs.lstatSync(dir).isDirectory() } catch { return false }
+}
+
+function isPlainFile(file: string): boolean {
+  try { return fs.lstatSync(file).isFile() } catch { return false }
 }

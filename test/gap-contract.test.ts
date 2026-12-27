@@ -17,6 +17,7 @@ import { isContentFreeGapRow } from '../src/core/delivery/selectors'
 import { judgingRow } from '../src/core/delivery/judging-row'
 import { deliveryRedactionPolicy, redactForDelivery } from '../src/core/delivery/redact'
 import { captureGapsFold } from '../src/core/export-plan'
+import { bundleViewGap } from '../src/main/services/bundle-view-session'
 
 const sqlite = requires('better-sqlite3')
 const python = requires('python-cryptography')
@@ -191,6 +192,23 @@ sqlite.describe('a capture gap in an export', () => {
     const dir = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out }).outDir
     const data = JSON.parse(String(shipped(dir).find((r) => r.id === gap.id)?.data)) as Record<string, unknown>
     expect(data).toMatchObject({ source: 'app', reason: 'bundle-view', gap_contract: 1 })
+    const app = verify.verifyBundleDir(dir)
+    expect(app.category, app.problems.join('\n')).toBe('verified')
+    if (python.ok) {
+      const r = py(dir)
+      expect(r.status, r.out).toBe(0)
+      expect(r.out).not.toContain('CAPTURE GAP INVALID')
+    }
+  })
+
+  // C3.2(a) PR B2a writes the row open-ended: the live project stays closed
+  // until the operator opens it again, so no end is known when it is written.
+  sqlite.it('the open-ended bundle-view row the app writes (no gap_ended_at) passes both verifiers too', () => {
+    const written = bundleViewGap(Date.now())
+    expect(written).not.toHaveProperty('gap_ended_at')
+    const gap = events.insertEvent('system', written, { operatorId: OP, engagementId: ENG })!
+    const dir = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out }).outDir
+    expect(shipped(dir).some((r) => r.id === gap.id)).toBe(true)
     const app = verify.verifyBundleDir(dir)
     expect(app.category, app.problems.join('\n')).toBe('verified')
     if (python.ok) {

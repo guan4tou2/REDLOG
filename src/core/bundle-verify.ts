@@ -164,7 +164,8 @@ function* lines(file: string): Generator<{ offset: number; text: string }> {
 
 function parseLine(file: string, n: number, text: string): Row {
   let row: Row
-  try { row = JSON.parse(text) as Row } catch (e) { throw new BundleMalformed(`malformed ${file} at line ${n}: ${(e as Error).message}`, false) }
+  // The line number only: the JSON engine's message can quote the line.
+  try { row = JSON.parse(text) as Row } catch { throw new BundleMalformed(`malformed ${file} at line ${n}: not JSON`) }
   // JSON.parse keeps the last of two equal keys and SQLite's json_extract the
   // first, so a row with one would mean two things; the writer never writes
   // one. Same rule as tools/redlog-verify.py _iter_lines.
@@ -176,15 +177,13 @@ function parseLine(file: string, n: number, text: string): Row {
     try { JSON.parse(row.data) } catch { valid = false }
     if (valid) twice.push(...duplicateJsonKeys(row.data))
   }
-  if (twice.length) throw new BundleMalformed(`malformed ${file} at line ${n}: a key is written twice: ${keyForMessage(twice[0])}`, true)
+  if (twice.length) throw new BundleMalformed(`malformed ${file} at line ${n}: a key is written twice: ${keyForMessage(twice[0])}`)
   return row
 }
-class BundleMalformed extends Error {
-  /** `own`: the message is this file's text alone (a key through
-   *  keyForMessage). Not own: it carries the JSON engine's text, which can
-   *  quote the line. */
-  constructor(message: string, readonly own: boolean) { super(message) }
-}
+/** A line that is not what the writer writes. Its message is this file's
+ *  text alone (a file name, a line number, a key through keyForMessage),
+ *  never the JSON engine's, which can quote the line. */
+class BundleMalformed extends Error {}
 
 /** False when `file` is not under `dir`, or when any part of it below `dir`
  *  is a link (lstat reports a Windows junction as one too). Each part is
@@ -554,7 +553,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     } catch (e) {
       if (fromHook !== undefined && e === fromHook) throw e
       // No error text: a parse error quotes the line, which is the bundle's.
-      if (e instanceof BundleMalformed) return verdict('failed', [`logged evidence unreadable: ${e.own ? e.message : `events_logged.jsonl line ${n} is not JSON`}`])
+      if (e instanceof BundleMalformed) return verdict('failed', [`logged evidence unreadable: ${e.message}`])
       return verdict('failed', [`logged evidence unreadable (${(e as NodeJS.ErrnoException)?.code ?? 'error'})`])
     }
   }

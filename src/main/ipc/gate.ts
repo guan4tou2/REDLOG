@@ -280,8 +280,16 @@ export function createGatedIpc(real: RealIpcMain, opts: GateOptions): GateContro
   // finding like any other (an import-time registration does not get in).
   const electronOwn = new WeakSet<object>()
   for (const name of ELECTRON_OWN_LISTENER_EVENTS) for (const l of real.listeners?.(name) ?? []) electronOwn.add(l as object)
-  for (const [channel, handler] of invokeHandlers(real) ?? []) {
-    if (ELECTRON_OWN_HANDLERS.includes(channel)) electronOwn.add(handler as object)
+  // #315 item 8: Electron's own invoke handlers are blocked in a view. Each is
+  // put behind a wrapper that refuses while the mode is 'view' and calls
+  // Electron's handler otherwise; the wrapper is what the audit accepts.
+  const ownHandlers = invokeHandlers(real)
+  for (const [channel, handler] of [...(ownHandlers ?? [])]) {
+    if (!ELECTRON_OWN_HANDLERS.includes(channel) || typeof handler !== 'function') continue
+    const original = handler as InvokeListener
+    const blocked: InvokeListener = (event, ...args) => opts.mode() === 'view' ? VIEW_READ_ONLY : original(event, ...args)
+    ownHandlers!.set(channel, blocked)
+    electronOwn.add(blocked)
   }
   // Per webContents: the listeners it held at first sight, and those the
   // window and the app added in the task that created it (null until then).

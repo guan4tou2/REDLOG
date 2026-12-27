@@ -20,7 +20,7 @@ import { AlertRuntime, type IPStatusShape } from './services/alert-runtime'
 // Every loadConfig below throws on a config.yaml that is there but unusable
 // rather than handing out defaults; each still reads the file for itself until
 // the single config view (Spec 073).
-import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
+import { loadConfig, prepareOpenConfig, prepareReadOnlyConfig, viewConfig, snapshotScope, DEFAULT_CONFIG, RedLogConfig } from '../core/config'
 import { captureLimits } from '../core/capture-limits'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
@@ -48,7 +48,7 @@ import { eventBus } from '../core/event-bus'
 import { ScreenshotAgent, watchPowerState } from './services/screenshot-agent'
 import { installCapturePrerequisites, registerCapturePrerequisitesIpc } from './services/capture-prerequisites'
 import { allContents, gateMainIpc } from './ipc/gate'
-import { screenshotRequestFile } from './screenshot-protocol'
+import { screenshotRequestFile, viewScreenshotResponse, VIEW_SCREENSHOT_MAX_BYTES } from './screenshot-protocol'
 import { LootDetector } from '../core/loot-detector'
 import { startAnchorLoop, stopAnchorLoop, verifyRandomSample } from '../core/chain-anchor'
 import { startNtpLoop, stopNtpLoop } from '../core/clock'
@@ -122,6 +122,8 @@ import { registerBundleViewIpc } from './ipc/bundle-view'
 import { BundleImporter, type SpawnImportProcess } from './services/bundle-import-service'
 import { importProcessEnv } from './services/bundle-import-protocol'
 import { sweepUnfinishedViews } from '../core/bundle-import/import'
+import { resolveViewFile } from '../core/bundle-import/resolver'
+import { BundleViewSession, bundleViewGap } from './services/bundle-view-session'
 import { RecentExportStore } from './services/recent-export'
 import {
   registerOverlayIpc, setOverlayPassThrough, bindOverlayReleaseShortcut, stopOverlayMouseTracking,
@@ -198,6 +200,11 @@ let mainWindow: BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let forceQuit = false
+// C3.2(a): the open bundle view, if any. Set once in whenReady; its mode is
+// the IPC gate's, and the main-side triggers below read it.
+let bundleView: BundleViewSession | null = null
+/** A bundle view is open: nothing that writes may start from main. */
+function inBundleView(): boolean { return bundleView?.mode() === 'view' }
 // One owned install per dependency, including the wait for login PATH.
 const dependencyInstalls = new Map<PreflightCommand, AbortController>()
 // Which open a timer or a late `.then` belongs to, and the stop that reaches
@@ -475,6 +482,8 @@ function send(win: BrowserWindow | null, channel: string, ...payload: unknown[])
 }
 
 function toggleRecording(): boolean {
+  // A view records nothing, so there is nothing to pause or resume.
+  if (inBundleView()) return !eventBus.paused
   if (eventBus.paused) eventBus.resume('ui')
   else eventBus.pause('ui')
   return !eventBus.paused
@@ -491,6 +500,8 @@ function toggleRecording(): boolean {
 // the tray menu, and the HUD's "detailed" button. Steals focus by design: the
 // operator is about to type a title and notes.
 function triggerBookmark(): void {
+  // A marker is a write, and holdFrame takes a screenshot: neither in a view.
+  if (inBundleView()) return
   // When the operator is in another app, what they want recorded is on screen
   // NOW, before RedLog comes forward. Hold that frame; the marker claims it on
   // save, and an abandoned marker leaves nothing behind (UI/UX audit F2).
@@ -700,6 +711,9 @@ const configStore = createConfigStore({
 /** Something the config diff cannot see changed (plugins, hook exclusions):
  *  re-apply the open project's config for that reason. */
 function reapplyOpenConfig(reason: 'plugins-changed' | 'hook-config'): void {
+  // A view runs with the config RedLog made for it; nothing is re-read from
+  // its folder, which holds no config of the operator's.
+  if (inBundleView()) return
   const dir = openProjectDir()
   const open = projectRuntime.current()
   if (!dir || !open) return
@@ -890,9 +904,11 @@ async function runPendingRecompute(): Promise<void> {
  *  drains the handoff directory, registers an operator or publishes the shell
  *  identity is started; the API stays closed for this project, so a write to it
  *  is refused (503) before it reaches the database. */
-function startReadOnlyProject(project: ProjectMeta, projectDir: string, options: OpenOptions): void {
+function startReadOnlyProject(project: ProjectMeta, projectDir: string, options: OpenOptions, made?: RedLogConfig): void {
   const openedAt = Date.now()
-  const config = prepareReadOnlyConfig(projectDir)
+  // A bundle view passes the config RedLog made for it (viewConfig): its
+  // folder's files are the bundle's claim and are not read.
+  const config = made ?? prepareReadOnlyConfig(projectDir)
   if (projectRuntime.current()) stopProject()
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
@@ -923,6 +939,9 @@ function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
   // A config.yaml that is there but unusable throws here, untouched: its
   // defaults are not its settings.
   const projectDir = getProjectPath(project)
+  // Opening a project from a bundle view closes the view first, so the gate's
+  // mode is 'live' again before any project of the list opens.
+  if (bundleView?.current()) bundleView.close()
   // Spec 073 FR-032: an archived project opens as a read-only session.
   if (isProjectArchived(projectDir)) { startReadOnlyProject(project, projectDir, options); return }
   const config = prepareOpenConfig(projectDir)
@@ -1595,6 +1614,13 @@ app.whenReady().then(() => {
   protocol.handle('redlog-screenshot', async (req) => {
     try {
       // Name checks and real-path containment (no links): screenshot-protocol.ts.
+      // A bundle view serves only what its resolver finds by SHA-256.
+      const view = bundleView?.current()
+      if (view) {
+        const answer = viewScreenshotResponse(req.url, (sha) => resolveViewFile(view.dir, sha, VIEW_SCREENSHOT_MAX_BYTES))
+        if ('status' in answer) return new Response('', { status: answer.status })
+        return new Response(new Uint8Array(answer.body), { status: 200, headers: { 'Content-Type': answer.type } })
+      }
       const target = screenshotRequestFile(req.url, getProjectDir())
       if ('status' in target) return new Response('', { status: target.status })
       const resolved = target.file
@@ -1679,15 +1705,16 @@ app.whenReady().then(() => {
     }
   })
 
-  tray = createTray(mainWindow, () => overlayWindow, toggleRecording, triggerBookmark, () => setOverlayPassThrough(false), isOverlayPassThrough)
+  // In a bundle view there is no HUD to show: the item is disabled.
+  tray = createTray(mainWindow, () => (inBundleView() ? null : overlayWindow), toggleRecording, triggerBookmark, () => setOverlayPassThrough(false), isOverlayPassThrough)
 
   // #315: every channel is registered through the one gate (ipc/gate.ts).
-  // Nothing opens a bundle view yet, so the mode is always 'live' and every
-  // channel runs as before; view PR 1 supplies the view's mode here.
+  // The mode is 'view' while a bundle view is open (bundle-view-session.ts),
+  // and 'live' otherwise, where every channel runs as before.
   // The runtime audit (gate.ts) catches a channel registered around the gate
   // (ipcStrict above says what a finding does).
   const ipc = gateMainIpc({
-    mode: () => 'live',
+    mode: () => (inBundleView() ? 'view' : 'live'),
     // The audit asks which of these schemes are served; only the allowlisted
     // ones may be (gate.ts PROTOCOL_ALLOWLIST).
     protocol,
@@ -1777,7 +1804,27 @@ app.whenReady().then(() => {
   const importer = new BundleImporter({ viewsRoot, projectsRoot: projectsRoot(), spawn: spawnImport })
   // A quit mid-import kills the import; what it left is swept at the next start.
   app.on('will-quit', () => { importer.shutdown() })
-  registerBundleViewIpc(ipc, { getMainWindow: () => mainWindow, importer })
+  bundleView = new BundleViewSession({
+    viewsRoot,
+    canEnterView: () => ipc.canEnterView(allContents()),
+    importBusy: () => importer.busy(),
+    liveProject: () => (projectRuntime.current() ? projectRuntime.project() : null),
+    reopenLive: (meta) => { startProject({ ...meta }) },
+    // Gap 4: the live project says it stopped recording for a view. An
+    // archived project records nothing and its database is read-only.
+    writeLiveGap: () => {
+      const open = projectRuntime.current()
+      const dir = openProjectDir()
+      if (!open || !dir || isProjectArchived(dir)) return
+      const event = ingestEvent('system', bundleViewGap(Date.now()), { engagementId: open.engagementId, operatorId: open.operatorId, bypassPause: true })
+      if (!event) throw new Error('the capture gap was not written')
+    },
+    stopProject,
+    startView: (meta, dir, id) => { startReadOnlyProject(meta, dir, {}, viewConfig(id)) },
+    afterSwitch: () => { if (tray) refreshTrayMenu(tray) },
+    log: (line) => { console.warn(line) }
+  })
+  registerBundleViewIpc(ipc, { getMainWindow: () => mainWindow, importer, session: bundleView })
   registerTerminalIpc(ipc, ipcCtx)
   registerPluginsIpc(ipc, ipcCtx)
   registerOperatorsIpc(ipc, ipcCtx)
@@ -1796,7 +1843,10 @@ app.whenReady().then(() => {
   registerArtifactsIpc(ipc, ipcCtx)
 
   // --- Project management ---
-  registerProjectIpc(ipc, { runtime: projectRuntime, configStore, startProject, stopProject, getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
+  registerProjectIpc(ipc, { runtime: projectRuntime, configStore, startProject,
+    // project:close in a view closes the view, and the mode with it.
+    stopProject: () => { if (bundleView?.current()) bundleView.close(); else stopProject() },
+    getMainWindow: () => mainWindow, integrityHoldMs: testHooks.integrityHoldMs })
 
   // --- IP, pivots, visibility, loot rules, recording (ipc/status.ts) ---
   registerStatusIpc(ipc, {
@@ -1930,6 +1980,8 @@ app.whenReady().then(() => {
   // another app already owns is not an error worth refusing to start over;
   // the palette and the title-bar button still capture.
   if (!globalShortcut.register(QUICK_SHOT_ACCELERATOR, () => {
+    // A screenshot is a write: not in a view.
+    if (inBundleView()) { send(mainWindow, 'screenshot:shortcutResult', { ok: false }); return }
     void screenshotAgent.captureNow('manual', undefined, {
       hideOwnWindows: true,
       targetId: operatorSelectedTarget(selectedTarget()).targetId

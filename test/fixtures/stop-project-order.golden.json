@@ -69,6 +69,7 @@
  "openFresh": {
   "linux": [
    "getProjectPath({id})",
+   "bundleView.current()",
    "isProjectArchived(\"PROJECT_DIR\")",
    "prepareOpenConfig(\"PROJECT_DIR\")",
    "projectRuntime.current()",
@@ -167,6 +168,7 @@
   ],
   "darwin": [
    "getProjectPath({id})",
+   "bundleView.current()",
    "isProjectArchived(\"PROJECT_DIR\")",
    "prepareOpenConfig(\"PROJECT_DIR\")",
    "projectRuntime.current()",
@@ -268,6 +270,7 @@
  },
  "openOverAnOpenProject": [
   "getProjectPath({id})",
+  "bundleView.current()",
   "isProjectArchived(\"PROJECT_DIR\")",
   "prepareOpenConfig(\"PROJECT_DIR\")",
   "projectRuntime.current()",

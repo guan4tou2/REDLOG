@@ -1415,6 +1415,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'config:exportProfile': 'no-event-content:the project profile — scope, hooks and settings — never event rows (FR-113 names the profile export here)',
   'config:get': 'no-event-content:the loaded config, not the record',
   'bundleView:cancel': 'no-event-content:stops the running bundle import; the response is whether one was running',
+  'bundleView:close': 'no-event-content:closes the open bundle view; the response is whether one was open, or a fixed error and an errno-style code',
+  'bundleView:open': 'no-event-content:opens a finished bundle view by its id; the response is the id, or a fixed error, an errno-style code and the gate audit\'s sanitized problem lines',
   'bundleView:pickAndImport': 'no-event-content:a folder chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
   'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
   'config:patch': 'no-event-content:writes config.yaml and logs a system:config_changed row; the response is the new config and its revision',

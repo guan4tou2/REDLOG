@@ -978,6 +978,10 @@
       "class": "app",
       "reason": "Quit flag."
     },
+    "src/main/index.ts#bundleView": {
+      "class": "app",
+      "reason": "C3.2(a): the bundle view session, made once at ready. It holds which view is open, and so the IPC gate's mode."
+    },
     "src/main/index.ts#dependencyInstalls": {
       "class": "app",
       "reason": "In-flight dependency installs."

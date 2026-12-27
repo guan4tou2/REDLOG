@@ -123,7 +123,7 @@ describe('project close and open order, as it is today (Spec 073 T004)', () => {
       const calls = open(platform)
       const at = calls.findIndex((c) => c.startsWith('applyRestoredKeyChange('))
       expect(calls.slice(0, at).map((c) => c.slice(0, c.indexOf('(')))).toEqual([
-        'getProjectPath', 'isProjectArchived', 'prepareOpenConfig', 'projectRuntime.current', 'projectRuntime.begin',
+        'getProjectPath', 'bundleView.current', 'isProjectArchived', 'prepareOpenConfig', 'projectRuntime.current', 'projectRuntime.begin',
         'initDB', 'restrictProjectDirs', 'bindDBEngagement'
       ])
     }

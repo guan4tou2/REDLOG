@@ -44,7 +44,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'agents:causeBridge': allow,
   'agents:sessions': allow,
   'agents:setCauseBridge': deny,
-  'agents:sources': allow, // directory existence only, for the open config's AI-source roots or absolute roots the page names; no file content, no write. In a view those roots are the bundle's claim: view PR 1 decides whether to answer for them
+  'agents:sources': allow, // directory existence only, for the open config's AI-source roots or absolute roots the page names; no file content, no write. A view opens with RedLog's own config (viewConfig), so in a view those roots are the defaults, never the bundle's
 
   // --- app chrome: updates, quit and tray wording, the CLI path ---
   'app:autoCheckForUpdates': allow,
@@ -66,6 +66,10 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
 
   // --- bundle views (C3.2(a)): importing writes the app's views folder ---
   'bundleView:cancel': deny,
+  // The one way out of a view; it stops the view and writes nothing.
+  'bundleView:close': allow,
+  // Opening another view from a view: close this one first.
+  'bundleView:open': deny,
   'bundleView:pickAndImport': deny,
 
   // --- capture browser and proxy ---
@@ -232,7 +236,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'overlay:quickMark': deny,
   'overlay:releaseFocus': allow,
   'overlay:setPassThrough': deny, // saves the pass-through pref
-  'overlay:toggle': allow,
+  'overlay:toggle': deny, // shows the HUD, which has nothing to show in a view; the tray's HUD item is disabled there too
 
   // --- status ---
   'ip:getStatus': allow,
