@@ -203,6 +203,24 @@ export function readOperatorPublicKey(operatorId: string): string | null {
   try { return fs.readFileSync(publicKeyPath(operatorId), 'utf8').trim() || null } catch { return null }
 }
 
+/** The operators this machine can sign as: each id with a private key file
+ *  and a readable public key under the keys folder, sorted. Reads only; never
+ *  creates the folder or a key, and never reads a private key's contents. */
+export function listSigningOperators(): Array<{ operatorId: string; publicKey: string }> {
+  let names: string[]
+  try { names = fs.readdirSync(keysDir()) } catch { return [] }
+  const out: Array<{ operatorId: string; publicKey: string }> = []
+  for (const name of names) {
+    if (!name.endsWith('.key')) continue
+    const operatorId = name.slice(0, -'.key'.length)
+    if (!isSafeOperatorId(operatorId)) continue
+    try { if (!fs.lstatSync(privateKeyPath(operatorId)).isFile()) continue } catch { continue }
+    const publicKey = readOperatorPublicKey(operatorId)
+    if (publicKey) out.push({ operatorId, publicKey })
+  }
+  return out.sort((a, b) => (a.operatorId < b.operatorId ? -1 : a.operatorId > b.operatorId ? 1 : 0))
+}
+
 export function signEvent(canonicalJson: string, operatorId: string): string | null {
   const key = loadKeyObject(operatorId)
   if (!key) return null

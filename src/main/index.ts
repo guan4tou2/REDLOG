@@ -61,7 +61,7 @@ import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { sweepRetention, sweepLoggedTier, sweepBodyStore, sweepArtifactStore } from '../core/retention'
 import { resetBodiesDirCache } from '../core/http-body-store'
-import { getProjectDir as getProjectPath, ProjectMeta, projectsRoot } from '../core/project-manager'
+import { getProjectDir as getProjectPath, ProjectMeta, projectsRoot, listProjectEntries } from '../core/project-manager'
 import { startApiServer, stopApiServer, configureApi, setPrimaryOperator, getApiToken, setAppVersion, getApiPort, setCastProbe, onApiProjectOpen, onApiProjectClose } from '../core/api-server'
 import { createDirectBundleExporter } from '../core/export-direct-bundle'
 import { createApiHarExporter } from '../core/har-export-stream'
@@ -120,6 +120,8 @@ import { registerClipboardIpc } from './ipc/clipboard'
 import { registerDataExportIpc } from './ipc/data-export'
 import { registerBundleViewIpc } from './ipc/bundle-view'
 import { BundleImporter, type SpawnImportProcess } from './services/bundle-import-service'
+import { BundleReexporter } from './services/bundle-reexport-service'
+import { findBundleVerifier } from '../core/bundle-verifier-path'
 import { importProcessEnv } from './services/bundle-import-protocol'
 import { sweepUnfinishedViews } from '../core/bundle-import/import'
 import { prepareViewsRoot, sweepDeletingViews } from '../core/bundle-import/views'
@@ -1819,8 +1821,12 @@ app.whenReady().then(() => {
   const importer = new BundleImporter({ viewsRoot, projectsRoot: projectsRoot(), spawn: spawnImport })
   // A quit mid-import kills the import; what it left is swept at the next start.
   app.on('will-quit', () => { importer.shutdown() })
+  // B2d-2: one re-export at a time, in its worker; a quit stops it.
+  const reexporter = new BundleReexporter({ log: (line) => { console.warn(line) } })
+  app.on('will-quit', () => { reexporter.shutdown() })
   bundleView = new BundleViewSession<ViewFiles>({
     viewsRoot,
+    reexportBusy: (dir) => reexporter.runningView() === dir,
     // B2b: the view's verified manifest, read once, and the one engagement
     // its rows carry. A bundle of several engagements does not open.
     inspect: (view) => {
@@ -1848,7 +1854,16 @@ app.whenReady().then(() => {
     afterSwitch: () => { if (tray) refreshTrayMenu(tray) },
     log: (line) => { console.warn(line) }
   })
-  registerBundleViewIpc(ipc, { getMainWindow: () => mainWindow, importer, session: bundleView })
+  registerBundleViewIpc(ipc, {
+    getMainWindow: () => mainWindow, importer, session: bundleView,
+    reexport: {
+      reexporter,
+      forbidden: () => [app.getPath('userData'), projectsRoot(), viewsRoot],
+      verifierPath: () => findBundleVerifier(__dirname),
+      pluginLiterals: () => pluginDeliveryLiterals(),
+      projects: () => listProjectEntries(),
+    },
+  })
   registerTerminalIpc(ipc, ipcCtx)
   registerPluginsIpc(ipc, ipcCtx)
   registerOperatorsIpc(ipc, ipcCtx)

@@ -67,7 +67,9 @@ export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row bef
 const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'kinds.json', 'intervals.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
   'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac'])
 
-export type ReexportRefusal = 'output-not-a-folder' | 'output-forbidden' | 'view-unreadable' | 'view-changed' | 'signer-conflict' | 'signing-failed' | 'source-redacted' | 'source-inexact' | 'source-malformed'
+export const REEXPORT_REFUSALS = Object.freeze(['output-not-a-folder', 'output-forbidden', 'view-unreadable', 'view-changed', 'signer-conflict', 'signing-failed',
+  'source-redacted', 'source-inexact', 'source-malformed'] as const)
+export type ReexportRefusal = typeof REEXPORT_REFUSALS[number]
 export class ReexportRefused extends Error {
   constructor(readonly code: ReexportRefusal) { super(code) }
 }
@@ -90,6 +92,9 @@ export interface ReexportOptions {
   verifierPath: string
   /** Checked between lines; throws to stop (Cancel). */
   checkCancelled?: () => void
+  /** Told the output folder and the work folder before either holds
+   *  anything, so a caller that has to stop the export hard can remove them. */
+  onReserved?: (paths: { finalDir: string; work: string }) => void
 }
 
 export interface ReexportResult {
@@ -219,6 +224,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   })()
   const work = `${finalDir}.partial-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
   try {
+    opts.onReserved?.({ finalDir, work })
     mkdirPrivate(work)
     // events.jsonl: the source's positions, then the provenance row.
     const eventsHash = crypto.createHash('sha256')
@@ -548,4 +554,15 @@ function deliveryFor(source: Row, at: { exportId: string; at: string; withheld: 
   result.withheld = at.withheld
   if (isObj(result.delivered)) result.delivered = { ...result.delivered, logged: 0 }
   return { ...d, exportId: at.exportId, at: at.at, destination: 'folder' }
+}
+
+/** What stops a view's re-export, known before it runs: a source with any
+ *  redacted row (refused as `source-redacted`; reexportView checks it again).
+ *  Read from the view's verified manifest only; null when nothing is known to. */
+export function reexportPrecheck(viewDir: string): 'source-redacted' | null {
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(viewDir, 'bundle', 'manifest.json'), 'utf8')) as Row
+    const rows = isObj(m.redacted) ? m.redacted.rows : 0
+    return typeof rows === 'number' && rows > 0 ? 'source-redacted' : null
+  } catch { return null }
 }

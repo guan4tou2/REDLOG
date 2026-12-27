@@ -61,6 +61,8 @@ export interface ViewSessionDeps<F = unknown> {
   /** startReadOnlyProject with the meta made here, the config made for the
    *  engagement `inspect` found, and the view's files. */
   startView: (meta: ProjectMeta, projectDir: string, viewId: string, opened: { files: F; engagementId: string }) => void
+  /** B2d-2: a re-export is reading this view folder now. */
+  reexportBusy?: (viewDir: string) => boolean
   /** After every switch (the tray menu reads the mode). */
   afterSwitch?: () => void
   log?: (line: string) => void
@@ -135,6 +137,12 @@ export class BundleViewSession<F = unknown> {
     return { ok: true, id: view.id }
   }
 
+  /** B2d-2: a finished view by id, open or not, unless it is being deleted. */
+  finished(id: unknown): OpenViewState | null {
+    if (typeof id === 'string' && this.deleting.has(id)) return null
+    return this.find(id)
+  }
+
   /** B2e: the finished views, for the project picker. */
   list(): ListedView[] { return listViews(this.deps.viewsRoot) }
 
@@ -145,6 +153,8 @@ export class BundleViewSession<F = unknown> {
     if (this.deps.importBusy()) return { ok: false, error: 'busy' }
     if (!isViewId(id)) return { ok: false, error: 'not-found' }
     if (this.deleting.has(id)) return { ok: false, error: 'busy' }
+    // B2d-2: a view being re-exported is not deleted under its worker.
+    if (this.deps.reexportBusy?.(path.join(this.deps.viewsRoot, id))) return { ok: false, error: 'busy' }
     this.deleting.add(id)
     try {
       const done = await deleteViewFolder(this.deps.viewsRoot, id)

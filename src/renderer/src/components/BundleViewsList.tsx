@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from './Button'
 import { confirm } from './ConfirmDialog'
+import { ReexportDialog } from './ReexportDialog'
 import { useI18n } from '../i18n'
 import { formatDateTime } from '../lib/time'
 import type { ListedView } from '../../../core/bundle-import/views'
@@ -25,6 +26,7 @@ export function BundleViewsList({ disabled, onOpened }: { disabled: boolean; onO
   const [list, setList] = useState<ListState>({ at: 'loading' })
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<RowNote | null>(null)
+  const [reexportId, setReexportId] = useState<string | null>(null)
 
   const load = useCallback(async (): Promise<void> => {
     setList({ at: 'loading' })
@@ -106,6 +108,7 @@ export function BundleViewsList({ disabled, onOpened }: { disabled: boolean; onO
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button size="compact" data-testid="bundle-view-open" disabled={disabled || busy !== null} onClick={() => void open(v.id)}>{t('bundleView.list.open')}</Button>
+                  <Button size="compact" level="quiet" data-testid="bundle-view-reexport" disabled={disabled || busy !== null} onClick={() => setReexportId(v.id)}>{t('bundleView.reexport.open')}</Button>
                   <Button size="compact" level="quiet" data-testid="bundle-view-delete" disabled={disabled || busy !== null} onClick={() => void remove(v)}>{t('bundleView.list.delete')}</Button>
                 </div>
               </div>
@@ -125,6 +128,7 @@ export function BundleViewsList({ disabled, onOpened }: { disabled: boolean; onO
           ))}
         </ul>
       )}
+      <ReexportDialog viewId={reexportId} onClose={() => setReexportId(null)} />
     </section>
   )
 }

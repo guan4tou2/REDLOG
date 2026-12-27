@@ -602,6 +602,12 @@ export interface RedLogAPI {
     list: () => Promise<import('../core/bundle-import/views').ListedView[]>
     /** B2e: delete a finished view's folder; refused in a view. Codes only. */
     delete: (id: string) => Promise<import('../main/services/bundle-view-session').ViewDeleteResult>
+    /** B2d-2: what the re-export dialog offers for a view. */
+    reexportSigners: (id: string) => Promise<import('../main/ipc/bundle-view').ReexportChoices>
+    /** B2d-2: re-check the choice, pick the output folder, re-export. Codes only. */
+    reexport: (id: string, choice: import('../main/ipc/bundle-view').ReexportChoice) => Promise<import('../main/ipc/bundle-view').ReexportResult>
+    /** B2d-2: stop the running re-export. */
+    reexportCancel: () => Promise<{ ok: boolean }>
     /** The stage the running import has started. */
     onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => () => void
   }

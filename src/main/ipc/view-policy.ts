@@ -11,11 +11,15 @@
  *   allow  read-only queries of the open database, navigation (open, close,
  *          list projects), window and app chrome that saves nothing, the
  *          context menu, and the clipboard for text the operator selected.
- *   deny   writes of any kind: export plans and re-export, approvals and
+ *   deny   writes of any kind: export plans, approvals and
  *          delivery marks, notes, pins, markers, screenshots, scope edits,
  *          signing and anchoring, config and prefs saves, hooks, plugins,
  *          capture, the browser, terminals and cast replay, reveal and
  *          open-folder, and links out of the app.
+ *
+ * The one export allowed in a view is the bundle view's own re-export
+ * (`bundleView:reexport`, below), by the owner's ruling: it is the reason to
+ * open a view at all, and it writes nothing this rule protects.
  *
  * A channel that reads a file the config names outside the project (the scope
  * file, storage paths) is `deny` too: in a view the config is the bundle's, so
@@ -82,6 +86,21 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   // Opening another view from a view: close this one first.
   'bundleView:open': deny,
   'bundleView:pickAndImport': deny,
+  // B2d-2, the owner's ruling: re-export is allowed in a view. It reads the
+  // view read-only (its verified copy, and its database through a read-only
+  // connection in the re-export worker) and writes only a new folder inside
+  // the folder the operator picks, refused when that folder is in or under
+  // userData (the views and the app's own files), the projects root or the
+  // view. It writes no project database and no view database, and saves no
+  // config or prefs: the mask words are read from the chosen project's
+  // config.yaml, never written. Main re-checks every choice the renderer
+  // sends (bundle-view.ts) before the folder dialog opens.
+  'bundleView:reexport': allow,
+  // Stops that re-export; it removes only the folders the re-export made.
+  'bundleView:reexportCancel': allow,
+  // Reads the keys folder's file names and public keys, the projects index
+  // and one project's config.yaml, and the view's manifest; writes nothing.
+  'bundleView:reexportSigners': allow,
   'bundleView:withheld': allow,
 
   // --- capture browser and proxy ---

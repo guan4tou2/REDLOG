@@ -190,6 +190,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/main/services/bundle-reexport-worker.ts#flag": {
+      "class": "app",
+      "reason": "The worker's view of the Cancel flag main shares with it (B2d-2): one per worker, which runs one re-export and exits."
+    },
     "src/main/services/bundle-import-worker.ts#started": {
       "class": "app",
       "reason": "C3.2(a): the bundle import process takes one job and ignores any later message; the process is started for that one import and ended after it."
