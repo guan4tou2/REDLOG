@@ -31,7 +31,8 @@ test('POSIX package installs and records with the bundled session helper', async
 for n in 1 2 3 4 5; do
   redlog-session -- /bin/echo packaged-pty-canary-$n || exit $?
 done`], {
-      env: { ...process.env, HOME: tmpHome }, stdio: ['ignore', 'pipe', 'pipe']
+      // `zsh -c` is not interactive; the hook loads there only when asked.
+      env: { ...process.env, HOME: tmpHome, REDLOG_HOOK_NONINTERACTIVE: '1' }, stdio: ['ignore', 'pipe', 'pipe']
     })
     let diagnostics = ''
     child.stderr.on('data', b => { diagnostics += b })

@@ -170,3 +170,15 @@ try {
 } catch {
   // The SQLite binding could not be loaded; requires() reports availability.
 }
+
+// The shell hooks load only in an interactive shell (hooks/shell-zsh-hook.zsh,
+// shell-bash-hook.sh, shell-hook.ps1). Most shell tests drive the hook from
+// `bash -c`, `zsh -c` or `pwsh -Command`, where it would now return at once, so
+// every child of a test file loads it as an interactive terminal does. The
+// guard itself is tested with this variable taken away
+// (test/shell-hook-noninteractive.test.ts).
+process.env.REDLOG_HOOK_NONINTERACTIVE ??= '1'
+// On Windows the shell tests run inside WSL, which sees only what WSLENV names.
+if (process.platform === 'win32' && !(process.env.WSLENV ?? '').split(':').some((e) => e.split('/')[0] === 'REDLOG_HOOK_NONINTERACTIVE')) {
+  process.env.WSLENV = [process.env.WSLENV, 'REDLOG_HOOK_NONINTERACTIVE'].filter(Boolean).join(':')
+}

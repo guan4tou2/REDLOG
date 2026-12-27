@@ -56,7 +56,10 @@ for r in rows:
     print('POST', r['subtype'], r['command'])
 PY`
 
-function prelude(): string {
+/** `identityAtLoad: false` writes the identity only after the hook is
+ *  sourced, so the shell did not load with a project open. */
+function prelude(opts: { identityAtLoad?: boolean } = {}): string {
+  const ident = `printf '{"engagementId":"eng-1","operatorId":"op-1"}' > "$HOME/.redlog/active-identity.json"`
   return `
 set -u
 work=$(mktemp -d)
@@ -71,9 +74,11 @@ trap 'kill $srv 2>/dev/null; rm -rf "$work"' EXIT
 i=0; while [ ! -s "$work/port" ] && [ $i -lt 500 ]; do sleep 0.02; i=$((i + 1)); done
 cat "$work/port" > "$HOME/.redlog/api-port"
 printf 'test-token' > "$HOME/.redlog/api-token"
-printf '{"engagementId":"eng-1","operatorId":"op-1"}' > "$HOME/.redlog/active-identity.json"
+${opts.identityAtLoad === false ? '' : ident}
 _redlog_adapter_dir=${hookPath(target!, '')}
 source ${hookPath(target!, 'shell-common.sh')}
+_redlog_mark_recording_at_load 2>/dev/null
+${opts.identityAtLoad === false ? ident : ''}
 _redlog_outbox_spawn && _redlog_outbox_await && echo SENDER-UP
 `
 }
@@ -119,6 +124,70 @@ PY
     expect(run.stdout).toContain('KEPT command_end nmap -sV 10.0.0.5 eng-1')
     expect(run.stdout).toContain('DIRMODE 0o700')
     expect(run.stderr).not.toContain('[redlog]')
+  }, 120_000)
+
+  // Only a delivery counts as recording: the sender marks `<base>.live` the
+  // first time RedLog takes an event, and until then a drop is not said
+  // (owner, 2026-12-27). Kept in pending/ is not a delivery.
+  it('a drop is said only after this terminal has delivered an event', async () => {
+    const run = await runInShell(target!, `${prelude({ identityAtLoad: false })}
+_redlog_is_recording() { return 0; }
+rm -f "$HOME/.redlog/active-identity.json"
+: > "$work/down"
+_redlog_send_event command_start 'never-delivered'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-1
+_redlog_warn_unsaved 2>&1
+echo MARK-1
+rm -f "$work/down"
+_redlog_send_event command_start 'delivered'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-2
+_redlog_warn_unsaved 2>&1
+echo MARK-2
+: > "$work/down"
+_redlog_send_event command_start 'dropped-after'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-3
+_redlog_warn_unsaved 2>&1
+echo MARK-3
+`, { timeoutMs: 90_000 })
+    const out = run.stdout
+    expect(out, run.stderr.slice(0, 600)).toContain('DRAINED-3')
+    const first = out.slice(0, out.indexOf('MARK-1'))
+    const second = out.slice(out.indexOf('MARK-1'), out.indexOf('MARK-2'))
+    const third = out.slice(out.indexOf('MARK-2'), out.indexOf('MARK-3'))
+    expect(first, out).not.toContain('[redlog]')
+    expect(second, out).not.toContain('[redlog]')
+    expect(third, out).toContain('[redlog] RedLog is not reachable; this terminal is not being recorded')
+  }, 120_000)
+
+  it('an event kept in pending/ is not a delivery: a later drop is not said', async () => {
+    const run = await runInShell(target!, `${prelude({ identityAtLoad: false })}
+_redlog_is_recording() { return 0; }
+: > "$work/down"
+_redlog_send_event command_start 'kept'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-1
+rm -f "$HOME/.redlog/active-identity.json"
+_redlog_send_event command_start 'dropped'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-2
+_redlog_warn_unsaved 2>&1
+echo "LIVE $([ -e "$_REDLOG_OUTBOX.live" ] && echo yes || echo no)"
+`, { timeoutMs: 90_000 })
+    expect(run.stdout, run.stderr.slice(0, 600)).toContain('DRAINED-2')
+    expect(run.stdout).toContain('LIVE no')
+    expect(run.stdout).not.toContain('[redlog]')
+    expect(run.stderr).not.toContain('[redlog]')
+  }, 120_000)
+
+  it('loaded with RedLog running and a project open: a drop before any delivery is said', async () => {
+    const run = await runInShell(target!, `${prelude()}
+_redlog_is_recording() { return 0; }
+rm -f "$HOME/.redlog/active-identity.json"
+: > "$work/down"
+_redlog_send_event command_start 'dropped-first'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED
+_redlog_warn_unsaved 2>&1
+`, { timeoutMs: 90_000 })
+    expect(run.stdout, run.stderr.slice(0, 600)).toContain('DRAINED')
+    expect(run.stdout).toContain('[redlog] RedLog is not reachable; this terminal is not being recorded')
   }, 120_000)
 
   it('a sender killed mid-session is started again and loses nothing', async () => {

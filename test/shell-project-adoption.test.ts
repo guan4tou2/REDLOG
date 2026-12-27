@@ -130,14 +130,15 @@ describeShell('a terminal opened with no project says when a project adopts it',
         expect(count(o.transcript, ADOPTED), o.raw).toBe(0)
       }, 120_000)
 
-      it('(b) loaded with no project: dropped and told, then one line naming the project that adopted it', async () => {
+      // A terminal that has not recorded yet is not told a project is missing
+      // (owner, 2026-12-27): the adoption line is the first thing it says.
+      it('(b) loaded with no project: dropped in silence, then one line naming the project that adopted it', async () => {
         const o = await run({ shell, identity: false, commands: ['echo dropped-cmd', OPEN_A, 'echo after-open', 'echo later-cmd'] })
         const t = o.transcript
-        expect(count(t, NOT_RECORDED), o.raw).toBe(1)
+        expect(count(t, NOT_RECORDED), o.raw).toBe(0)
         expect(count(t, ADOPTED), o.raw).toBe(1)
         expect(t).toContain(ADOPTED_A)
-        // Read as a pair, in this order, and before the next command runs.
-        expect(t.indexOf(NOT_RECORDED)).toBeLessThan(t.indexOf(ADOPTED_A))
+        // Before the next command runs.
         expect(t.indexOf(ADOPTED_A)).toBeLessThan(t.indexOf('after-open\n'))
         expect(named(o, 'echo after-open').map((s) => [s.subtype, s.engagement]), o.raw)
           .toEqual([['command_start', 'eng-A'], ['command_end', 'eng-A']])

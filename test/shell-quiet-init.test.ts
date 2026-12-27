@@ -30,7 +30,9 @@ function start(h: string, argv: string[], input = ''): { stdout: string; stderr:
   const [exe, ...flags] = argv
   const r = spawnSync(exe, flags, {
     encoding: 'utf8', timeout: 60_000, input,
-    env: { HOME: h, PATH: process.env.PATH ?? '/usr/bin:/bin', TERM: 'dumb' }
+    // `-i -c` loads the hook only when asked (it runs the argument, not the
+    // terminal); asked here, so its silence is the hook's own.
+    env: { HOME: h, PATH: process.env.PATH ?? '/usr/bin:/bin', TERM: 'dumb', REDLOG_HOOK_NONINTERACTIVE: '1' }
   })
   expect(r.error, String(r.error)).toBeUndefined()
   return { stdout: r.stdout, stderr: r.stderr }

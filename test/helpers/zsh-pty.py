@@ -198,6 +198,10 @@ class Session:
         # A job that is about tmux sets these itself.
         env.pop("TMUX", None)
         env.pop("TMUX_PANE", None)
+        # The shell here is interactive on a real pty, as a terminal's is, so
+        # the hook's interactive guard is exercised, not switched off by the
+        # variable test/setup.ts sets for `-c` children. A job can set it.
+        env.pop("REDLOG_HOOK_NONINTERACTIVE", None)
         env.update(self.job.get("env", {}))
         home = self.home = self.make_home()
         env["HOME"] = home

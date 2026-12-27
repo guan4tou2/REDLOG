@@ -12,6 +12,22 @@ fi
 # Plain, un-exported: a child shell is a new interpreter and must load.
 [[ "${_REDLOG_HOOK_LOADED_IN:-}" == "$$" ]] && return 0
 
+# A shell that runs a script is not a terminal: `bash -c`, an ssh remote
+# command, a script through BASH_ENV, or a non-interactive bash reading a
+# .bashrc with no early return of its own (macOS ships none). `bash -i -c` is
+# interactive and still runs its argument, not the terminal, so it is left out
+# too (BASH_EXECUTION_STRING is set for `-c`, from bash 3.0). Nothing here
+# loads there, and nothing is said. `REDLOG_HOOK_NONINTERACTIVE=1` loads it
+# anyway (tests that drive the hook from `bash -c`, a script that wants
+# `redlog-run`). The built-in pane is interactive: RedLog starts the shell on a
+# PTY and types the `source` line into it.
+if [[ "${REDLOG_HOOK_NONINTERACTIVE:-}" != 1 ]]; then
+  case $- in
+    *i*) [[ -z "${BASH_EXECUTION_STRING+set}" ]] || return 0 ;;
+    *) return 0 ;;
+  esac
+fi
+
 # The directory part by expansion, as `dirname` would give it: one process
 # fewer on every new terminal.
 _redlog_adapter_dir=${BASH_SOURCE[0]}
@@ -1466,6 +1482,7 @@ _redlog_state --action begin >/dev/null 2>&1
 # sight `_redlog_check_project` compares against: a switch before the first
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+_redlog_mark_recording_at_load
 _redlog_outbox_await
 # Behind the prompt: with thousands left over it is not something to wait for.
 _redlog_bash_files_init

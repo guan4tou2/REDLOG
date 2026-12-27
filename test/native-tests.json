@@ -140,6 +140,7 @@
     "test/shell-attach.test.ts",
     "test/shell-cwd-escaping.test.ts",
     "test/shell-hook-double-source.test.ts",
+    "test/shell-hook-noninteractive.test.ts",
     "test/shell-hook-overhead.test.ts",
     "test/shell-identity-directory.test.ts",
     "test/shell-outbox.test.ts",
