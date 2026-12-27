@@ -120,7 +120,7 @@ function checkManifest(staging: string, limits: ImportLimits): void {
 
 /** Where a parsed value cannot round-trip through SQL or the screen exactly
  *  (B1): integers JS rounded at capture, and lone surrogates. */
-function inexactPaths(value: unknown, at = '', out: Array<{ path: string; reason: string }> = []): Array<{ path: string; reason: string }> {
+export function inexactPaths(value: unknown, at = '', out: Array<{ path: string; reason: string }> = []): Array<{ path: string; reason: string }> {
   if (typeof value === 'number') { if (Number.isInteger(value) && !Number.isSafeInteger(value)) out.push({ path: at || '/', reason: 'integer-beyond-2^53' }) }
   else if (typeof value === 'string') { if (!value.isWellFormed()) out.push({ path: at || '/', reason: 'lone-surrogate' }) }
   else if (Array.isArray(value)) value.forEach((v, i) => inexactPaths(v, `${at}/${i}`, out))

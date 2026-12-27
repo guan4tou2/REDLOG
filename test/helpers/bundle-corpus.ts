@@ -21,24 +21,53 @@ const ENG = 'eng-import'
  *  bearer value (a redaction row), the seal, a logged-tier DNS row, and two values accepted on
  *  purpose and flagged (an integer beyond 2^53, a lone surrogate). Closes the
  *  project's database before it returns. */
-export function exportRealBundle(root: string): { bundle: string; project: string; markerId: string } {
+/** B2d-1: `unsigned`, no operator is made, so no key signs a row;
+ *  `noSecret`, the row with a bearer token (which the export redacts) is left
+ *  out, so no row is redacted; `plant`, one more row with a bearer token,
+ *  written as if by that operator id (a source planting a row). */
+/*  `loot`: a row whose output holds `api_key=<loot>`, a loot row naming it as
+ *  its cause, and a second row holding the bare value, as an older or other
+ *  writer leaves them (the caller turns the export's mask off).
+ *  `plantLogged`: one more logged-tier row, written as if by that operator id.
+ *  `loggedBody`: an HTTP response (a logged-tier row) whose body is that text,
+ *  stored as an attachment no chained row references. */
+export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; plantLogged?: string; loggedBody?: string; loot?: string } = {}): { bundle: string; project: string; markerId: string } {
   const project = path.join(root, 'project')
   fs.mkdirSync(project, { recursive: true })
   fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
   initDB(project); bindDBEngagement(ENG)
-  ops.createOperator({ id: 'op-imp', name: 'op-imp', token: ops.generateToken(), isPrimary: true })
+  if (!opts.unsigned) ops.createOperator({ id: 'op-imp', name: 'op-imp', token: ops.generateToken(), isPrimary: true })
   const ins = (type: string, data: Record<string, unknown>, targetId = DELIVERED_TARGET) =>
     events.insertEvent(type, { _ingest: { target_via: 'explicit' }, ...data }, { operatorId: 'op-imp', targetId })!
   ins('shell', { subtype: 'command_start', command: 'nmap -sV 192.0.2.10', command_id: 'c1', cwd: '/home/op' })
   ins('shell', { subtype: 'command_end', command: 'nmap -sV 192.0.2.10', command_id: 'c1', exit_code: 0, stdout: '22/tcp open ssh\n' })
   const bearer = ['imp-bear', 'er-0123456789abcdef'].join('')
-  ins('shell', { subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}' https://${DELIVERED_TARGET}/`, command_id: 'c2', exit_code: 0, stdout: '{}' })
+  if (!opts.noSecret) ins('shell', { subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}' https://${DELIVERED_TARGET}/`, command_id: 'c2', exit_code: 0, stdout: '{}' })
+  if (opts.loot) {
+    const found = ins('shell', { subtype: 'command_end', command: 'cat .env', command_id: 'c4', exit_code: 0, stdout: `api_key=${opts.loot}\n` }) as { id: string }
+    ins('loot', { subtype: 'loot_detected', type: 'generic_api_key', _causes: [found.id] })
+    ins('shell', { subtype: 'command_end', command: 'grep -r key .', command_id: 'c5', exit_code: 0, stdout: `config.yml: ${opts.loot}\n` })
+  }
+  if (opts.plant) {
+    events.insertEvent('shell', { _ingest: { target_via: 'explicit' }, subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}x' https://${DELIVERED_TARGET}/`, command_id: 'c3', exit_code: 0, stdout: 'planted' },
+      { operatorId: opts.plant, targetId: DELIVERED_TARGET })
+  }
   // Out of scope: withheld, so the bundle carries a stub.
   ins('shell', { subtype: 'command_end', command: 'ping -c1 198.51.100.7', exit_code: 0, stdout: '1 packet' }, '198.51.100.7')
   // B1: kept as the writer wrote them, and flagged.
   ins('marker', { subtype: 'marker', title: 'odd values', big: 2 ** 60 + 1, text: 'half \ud800 pair' })
   // The logged tier: a DNS lookup, so events_logged.jsonl has a row.
   ins('dns', { subtype: 'dns_query', qname: DELIVERED_TARGET, qtype: 'A' })
+  if (opts.loggedBody) {
+    const sha = crypto.createHash('sha256').update(opts.loggedBody).digest('hex')
+    fs.mkdirSync(path.join(project, 'http-bodies'), { recursive: true })
+    fs.writeFileSync(path.join(project, 'http-bodies', `${sha}.body`), opts.loggedBody)
+    ins('scanner', { subtype: 'http_response', flow_id: 'f1', response_body_ref: { sha256: sha, file: `${sha}.body`, size: opts.loggedBody.length, encoding: 'text' } })
+  }
+  if (opts.plantLogged) {
+    events.insertEvent('dns', { _ingest: { target_via: 'explicit' }, subtype: 'dns_query', qname: `planted.${DELIVERED_TARGET}`, qtype: 'A' },
+      { operatorId: opts.plantLogged, targetId: DELIVERED_TARGET })
+  }
   // B1, kind: a chain row claiming to be the seal is a row.
   const marker = ins('marker', { subtype: 'seal', title: 'claims to be the seal' })
   const meta = { id: ENG, name: 'import', path: project, createdAt: 1, lastOpened: 1 }
