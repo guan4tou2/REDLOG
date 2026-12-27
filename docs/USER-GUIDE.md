@@ -92,9 +92,11 @@ macOS 上第一次截圖之前，畫面會先說明需要「螢幕錄製」權�
 - 沒開專案時開的終端機，會綁到之後第一個開啟的專案並提示一次；之後 `redlog status`
   顯示該專案，切換到別的專案時它和其他終端機一樣停止記錄。
 - 限定 Terminal App 時，其他 App 的終端機不載入 hook，啟動時印一行原因。
-- 只有 RedLog 收到過這個終端機的指令之後，終端機才會在失去 RedLog 時提示一次
-  （`RedLog is not reachable` 或 `no project is open`，每種原因一次）。RedLog 沒啟動、
-  或沒開專案時開的終端機不顯示任何連線警告；`redlog status` 仍照實回報 `RedLog not reachable`。
+- 終端機在「正在記錄」時失去 RedLog，才會提示一次（`RedLog is not reachable` 或
+  `no project is open`，每種原因一次；`redlog stop` 後不提示）。「正在記錄」指：開啟時
+  RedLog 正在執行且有開專案（`api-port`、`api-token` 與專案身分檔都在），或 RedLog 已收到過
+  這個終端機的指令。RedLog 沒啟動、或沒開專案時開的終端機，在第一筆指令送達前不顯示任何
+  連線警告；`redlog status` 仍照實回報 `RedLog not reachable`。
 - hook 只在互動式 shell 載入。`bash -c`、`zsh -c`、`zsh -i -c`、`bash -i -c`、經
   `BASH_ENV` 讀 rc 的腳本、沒有 `-NoExit` 的 `pwsh -Command`／`-File`／`-EncodedCommand`、
   `-NonInteractive` 都不載入，也不印任何字。腳本需要 `redlog-run` 時，在該行前加 `REDLOG_HOOK_NONINTERACTIVE=1`。

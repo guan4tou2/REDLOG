@@ -25,13 +25,15 @@ PowerShell started with `-Command`, `-File`, `-EncodedCommand`,
 `-CommandWithArgs` (without `-NoExit`) or `-NonInteractive` return at once and
 print nothing. `bash -i <script>` still loads: bash names no such argument. `REDLOG_HOOK_NONINTERACTIVE=1` loads it anyway.
 
-The prompt says a command was not recorded only in a terminal that has
-recorded: RedLog took at least one of its events since the hook loaded.
+The prompt says a command was not recorded only in a terminal that is
+recording: the hook loaded while RedLog was running with a project open
+(`api-port`, `api-token` and a project identity all present), or RedLog took
+at least one of its events since the hook loaded.
 After that, a loss (`RedLog is not reachable; this terminal is not being
 recorded`, `no project is open in RedLog; …`, and the files-missing lines) is
 said once per reason, as before, and not in a terminal stopped with `redlog
 stop`. A terminal opened while RedLog was not started, or had no project open,
-says nothing; `redlog status` still answers with the true state.
+says nothing until its first delivered command; `redlog status` still answers with the true state.
 `redlog status` asks the running RedLog (`/api/health`, then `/api/recording`)
 and prints one line; the mode and project stay in every state this terminal has
 them. It is the only thing that asks: nothing on the per-command path does.

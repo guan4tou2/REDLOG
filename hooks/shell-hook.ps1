@@ -338,7 +338,8 @@ function _RedLogIsRunning {
 $script:_RedLogUnsaved    = ''
 $script:_RedLogToldReason = ''
 # True once RedLog has taken one of this shell's events: delivered, not kept in
-# the spool. Until then this terminal was never recording, and is never told it
+# the spool; or from load, when RedLog was running with a project open (below).
+# Until then this terminal was never recording, and is never told it
 # stopped (owner, 2026-12-27): RedLog not started, or no project open, says
 # nothing. Kept when the file is loaded again in the same shell.
 if (-not (Test-Path variable:script:_RedLogRecorded)) { $script:_RedLogRecorded = $false }
@@ -350,6 +351,12 @@ function _RedLogHasProject {
     $identFile = Join-Path $script:_RedLogDir 'active-identity.json'
     (Test-Path $identFile) -and (Select-String -Path $identFile -Pattern '"engagementId"' -Quiet)
 }
+
+# Loaded while RedLog is running with a project open (port and token files and
+# a project identity all there): recording from the start, so a loss before the
+# first delivered command is said (coordinator decision, 2026-12-27). Files
+# only; nothing is asked of RedLog.
+if (-not $script:_RedLogRecorded -and (_RedLogIsRunning) -and (_RedLogHasProject)) { $script:_RedLogRecorded = $true }
 
 # A POST that waited and got no answer means the port file is stale: RedLog
 # crashed or was uninstalled, and both leave it behind. Windows does not refuse

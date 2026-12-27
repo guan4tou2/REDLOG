@@ -777,6 +777,7 @@ fi
 # sight `_redlog_check_project` compares against: a switch before the first
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+_redlog_mark_recording_at_load
 _redlog_outbox_await
 
 # A relayed command's directory is removed by the NEXT prompt's `precmd`.

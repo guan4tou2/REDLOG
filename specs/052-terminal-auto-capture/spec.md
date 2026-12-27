@@ -127,8 +127,10 @@ stopped; restart RedLog and confirm recording resumes without re-enrolling.
 1. **Given** an enrolled terminal that has recorded, **When** RedLog is not
    reachable, **Then** commands run normally, the operator is told recording
    has stopped, and the message does not repeat on every prompt. A terminal
-   that never recorded (RedLog not started, or no project open) is told
-   nothing (owner, 2026-12-27).
+   that loaded while RedLog was running with a project open counts as
+   recording from the start. One that loaded with RedLog not started, or no
+   project open, is told nothing until its first delivered command (owner,
+   2026-12-27).
 2. **Given** a recorder failure mid-command, **When** the command finishes,
    **Then** the shell reports the command's own exit code, not the recorder's.
 3. **Given** recording that stopped and later resumed, **When** the operator

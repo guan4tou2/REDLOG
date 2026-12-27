@@ -1482,6 +1482,7 @@ _redlog_state --action begin >/dev/null 2>&1
 # sight `_redlog_check_project` compares against: a switch before the first
 # command is then a switch.
 _redlog_identity_stamp && _REDLOG_IDENTITY_SEEN=$_redlog_stamp
+_redlog_mark_recording_at_load
 _redlog_outbox_await
 # Behind the prompt: with thousands left over it is not something to wait for.
 _redlog_bash_files_init

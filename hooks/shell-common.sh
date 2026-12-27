@@ -14,9 +14,10 @@ _REDLOG_UNSAVED=""
 # delivered event clears it, so a later loss is said again.
 _REDLOG_TOLD_REASON=""
 # Set once RedLog has taken one of this shell's events: delivered, not kept in
-# the spool. Until then the terminal was never recording, so it is never told
-# it stopped (owner, 2026-12-27): RedLog not started, or no project open, says
-# nothing. Kept when the file is sourced again in the same shell; not exported,
+# the spool; or at load, when RedLog was running with a project open
+# (`_redlog_mark_recording_at_load`). Until then the terminal was never
+# recording, so it is never told it stopped (owner, 2026-12-27): RedLog not
+# started, or no project open, says nothing. Kept when the file is sourced again in the same shell; not exported,
 # so a child shell starts unrecorded. See `_redlog_warn_dropped`.
 _REDLOG_RECORDED=${_REDLOG_RECORDED:-}
 # `exec bash` / `exec zsh` is the same terminal in the same process: the
@@ -351,6 +352,17 @@ _redlog_read_text() {
   { IFS= read -r -d '' _redlog_text <"$1"; } 2>/dev/null
   [[ -r "$1" ]] || return 1
   while [[ "$_redlog_text" == *$'\n' ]]; do _redlog_text=${_redlog_text%$'\n'}; done
+  return 0
+}
+
+# A terminal that loads while RedLog is running with a project open (its port
+# and token files and a project identity are all there) is recording from the
+# start, so a loss before its first delivered command is said (coordinator
+# decision, 2026-12-27). Called once by each adapter as it loads. Files only:
+# nothing is asked of RedLog.
+_redlog_mark_recording_at_load() {
+  [[ -z "${_REDLOG_RECORDED:-}" ]] || return 0
+  _redlog_is_running && _redlog_has_project && { _REDLOG_RECORDED=1; export _REDLOG_RECORDED_PID=$$; }
   return 0
 }
 
