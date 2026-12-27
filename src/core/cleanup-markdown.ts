@@ -7,7 +7,7 @@
 // go through the #317 rules (`code`), recorded notes are fenced (`fenced`).
 // Only `export-events-file.ts` imports this file.
 
-import { code, fenced } from './markdown-text'
+import { code, fenced, utcTime } from './markdown-text'
 import { compareCodeUnits } from './code-unit-order'
 import { kindTagOf } from './kinds/tag'
 
@@ -63,7 +63,7 @@ export class CleanupMarkdownList {
       const title = amended.title ?? str(row.data?.title) ?? ''
       const notes = amended.notes ?? str(row.data?.notes) ?? ''
       const target = row.targetId ? code(row.targetId) : 'no target'
-      return `### ${code(title || 'Untitled')}\n\n${new Date(row.timestamp).toISOString()}, event ${code(row.id)}, target ${target}\n\n`
+      return `### ${code(title || 'Untitled')}\n\n${utcTime(row.timestamp)}, event ${code(row.id)}, target ${target}\n\n`
         + (notes ? fenced(notes, 'text') : 'No notes.\n')
     })
     return `# Cleanup to-dos: ${code(header.project)}\n\n`

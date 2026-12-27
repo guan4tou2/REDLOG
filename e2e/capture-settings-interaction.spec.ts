@@ -89,8 +89,10 @@ test.describe('settings interaction journey', () => {
         const pane = page.getByTestId('settings-content')
         await pane.evaluate(el => { el.scrollTop = el.scrollHeight })
         await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+        // A move lands on the group: its heading is scrolled into view
+        // (UI v2 §3.3f), not left wherever the last group's scroll was.
         await openSettingsPage(page, 'plugins')
-        await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBe(0)
+        await expect(page.locator('[data-settings-group="plugins"] [data-group-heading]')).toBeInViewport()
         await openSettingsPage(page, 'hooks')
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
       }
@@ -295,10 +297,7 @@ test('optional AI recovers in its source entry and requires explicit project aut
       await window.redlog.plugins.reload()
     })
     await page.reload()
-    await openView(page, 'settings')
-    const other = page.locator('[data-settings-page="agents"]')
-    await expect(other).toBeVisible()
-    await other.click()
+    await openSettingsPage(page, 'agents')
     const before = await page.evaluate(() => window.redlog.config.get())
     const row = page.getByTestId('agent-source-codex')
     // #138 S2: a disabled integration is restored on its own row, without

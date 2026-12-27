@@ -70,7 +70,9 @@ async function screenshots(browser, origin, side) {
     await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
     await page.goto(origin + '?' + query)
     await page.locator('main').waitFor({ timeout: 5000 })
-    if (name === 'settings') await page.getByTestId('settings-home').waitFor({ timeout: 5000 })
+    // `settings-content` is in both the list-and-page Settings and the sheet
+    // (C3.4), so a base from before the sheet is captured too.
+    if (name === 'settings') await page.getByTestId('settings-content').waitFor({ timeout: 5000 })
     if (name === 'picker') await page.getByRole('option').first().waitFor({ timeout: 5000 })
     if (name === 'focus' || name === 'picker') {
       await page.keyboard.press('Tab')
