@@ -488,6 +488,30 @@ test.describe('packaged app', () => {
         expect(await page.evaluate(async () => window.redlog.project.active())).toBeNull()
       })
 
+      // C3.2(a) PR B2e: both imports above are listed on the picker. One opens
+      // from the list; then each is deleted after the confirmation, and only
+      // its own folder under views/ goes.
+      await test.step('the picker lists the bundle views: one opens from the list, then both are deleted', async () => {
+        const views = join(await app.evaluate(({ app }) => app.getPath('userData')), 'views')
+        const rows = page.getByTestId('bundle-view-row')
+        await expect(rows).toHaveCount(2, { timeout: 30_000 })
+        await page.getByTestId('bundle-view-open').first().click()
+        await expect(page.getByTestId('bundle-view-banner')).toBeVisible({ timeout: 60_000 })
+        await page.getByTestId('bundle-view-close').click()
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        await expect(rows).toHaveCount(2, { timeout: 30_000 })
+        for (const left of [1, 0]) {
+          const id = await rows.first().getAttribute('data-view-id')
+          await page.getByTestId('bundle-view-delete').first().click()
+          await page.getByTestId('confirm-content').getByRole('checkbox').check()
+          await page.getByTestId('confirm-actions').getByRole('button').last().click()
+          await expect(rows).toHaveCount(left, { timeout: 30_000 })
+          expect(readdirSync(views)).not.toContain(id)
+        }
+        await expect(page.getByTestId('bundle-views-status')).toHaveAttribute('data-state', 'empty')
+        expect(readdirSync(views)).toEqual([])
+      })
+
       await app.close()
 
       await test.step('after a restart the project, events and recording are still there and searchable', async () => {

@@ -18,6 +18,7 @@ import { useReadState } from '../lib/readState'
 import { useTick } from '../lib/useTick'
 import { CreateProjectModal } from './CreateProjectModal'
 import { ImportBundleModal } from './ImportBundleModal'
+import { BundleViewsList } from './BundleViewsList'
 import { isComposing } from '../lib/ime'
 import { openFailure } from '../lib/openFailure'
 import { recoverySummary } from '../lib/recoverySummary'
@@ -740,6 +741,12 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
               </Button>}
             </div>
           </div>
+        )}
+
+        {/* C3.2(a) B2e: the imported views, opened or deleted from here; not
+            in the switcher, where a project is open. */}
+        {!switching && typeof window.redlog?.bundleView?.list === 'function' && (
+          <BundleViewsList disabled={bridgeMissing || !!opening || !!dataTask} onOpened={(p) => onProjectOpen({ ...p, bundleView: true })} />
         )}
 
         {/* Where projects live; left out when that read failed or main is

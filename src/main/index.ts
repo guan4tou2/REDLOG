@@ -122,6 +122,7 @@ import { registerBundleViewIpc } from './ipc/bundle-view'
 import { BundleImporter, type SpawnImportProcess } from './services/bundle-import-service'
 import { importProcessEnv } from './services/bundle-import-protocol'
 import { sweepUnfinishedViews } from '../core/bundle-import/import'
+import { prepareViewsRoot, sweepDeletingViews } from '../core/bundle-import/views'
 import { ViewFiles } from '../core/bundle-import/resolver'
 import { viewEngagement, MIXED_ENGAGEMENTS_PROBLEM } from '../core/bundle-import/view-engagement'
 import { BundleViewSession, bundleViewGap } from './services/bundle-view-session'
@@ -1790,7 +1791,19 @@ app.whenReady().then(() => {
   // the projects index. A view an import left unfinished (a crash, or a quit
   // mid-import, which ends the worker with the app) is deleted here.
   const viewsRoot = path.join(app.getPath('userData'), 'views')
-  try { sweepUnfinishedViews(viewsRoot) } catch (e) { console.warn(`[bundle-view] the startup sweep failed (${(e as NodeJS.ErrnoException).code ?? 'error'})`) }
+  // B2e: a link as the views root is replaced by a real folder first.
+  // Neither sweep runs unless it is a real folder now.
+  let viewsRootReal = false
+  try {
+    const rootState = prepareViewsRoot(viewsRoot)
+    if (rootState !== 'ok' && rootState !== 'absent') console.warn(`[bundle-view] views folder check: ${rootState}`) // once, the state only
+    viewsRootReal = rootState === 'ok' || rootState === 'replaced-link'
+  } catch (e) { console.warn(`[bundle-view] the views folder check failed (${(e as NodeJS.ErrnoException).code ?? 'error'})`) }
+  if (viewsRootReal) {
+    try { sweepUnfinishedViews(viewsRoot) } catch (e) { console.warn(`[bundle-view] the startup sweep failed (${(e as NodeJS.ErrnoException).code ?? 'error'})`) }
+    // B2e: what a delete left between its rename and its removal; off main's path.
+    void sweepDeletingViews(viewsRoot).catch(() => {})
+  }
   // The import runs in a separate process: an Electron utility process with a
   // capped heap, its own database handle, only the import protocol for IPC,
   // and none of main's environment (bundle-import-protocol.ts).
