@@ -11,7 +11,17 @@ import { ScreenshotsView } from '../../src/renderer/src/components/ScreenshotsVi
 import { EvidencePage } from '../../src/renderer/src/components/EvidencePage'
 import type { TargetsViewProps } from '../../src/renderer/src/components/targets/TargetsView'
 
+// The rules strip's Scope settings link, which TargetsView shows over every place.
 export function TargetsViewStandIn(p: TargetsViewProps): JSX.Element {
+  return (
+    <>
+      <button data-testid="targets-scope-settings" onClick={() => p.onOpenScopeSettings()}>scope settings</button>
+      <TargetsPlace {...p} />
+    </>
+  )
+}
+
+function TargetsPlace(p: TargetsViewProps): JSX.Element {
   switch (p.view) {
     case 'http_history': return p.renderHttp(p.active)
     case 'scope': return <ScopeStatus onOpenInTimeline={p.onOpenInTimeline} onOpenSettings={p.onOpenScopeSettings} />

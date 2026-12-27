@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { initDB, closeDB } from '../src/core/db/index'
 import {
-  aggregateTargets, queryEvents, queryEventsPage, countEvents, queryHttpFlowPage
+  aggregateTargets, queryEvents, queryEventsPage, countEvents, queryHttpFlowPage, queryScreenshotPage
 } from '../src/core/db/events'
 import { registerDataExportIpc } from '../src/main/ipc/data-export'
 import { ExportPlanRegistry } from '../src/core/export-plan'
@@ -103,6 +103,37 @@ describe('one case-insensitive target predicate', () => {
     const timelineTotal = countEvents({ filter: { targetId: 'example.com' }, excludeHousekeeping: true })
     expect(timelineTotal).toBe(7)
     expect(aggregateTargets().find((t) => t.target.toLowerCase() === 'example.com')?.eventCount).toBe(timelineTotal)
+  })
+
+  // UI v2 PR 3b: a target's Facts & Loot reads its files, screenshots and
+  // loot by the same predicate, so the count the Files section shows and the
+  // list each section draws agree in any casing, and a row with no target is
+  // in neither.
+  it("a target's evidence count and list agree across casings", async () => {
+    const evidence = [
+      row('events', 'Example.COM', { agentType: 'file_transfer', subtype: 'artifact_added', data: { name: 'a.txt' } }),
+      row('events_logged', 'example.com', { agentType: 'file_transfer', subtype: 'artifact_added', data: { name: 'b.txt' } }),
+      row('events', null, { agentType: 'file_transfer', subtype: 'artifact_added', data: { name: 'none.txt' } }),
+      row('events', 'EXAMPLE.com', { agentType: 'screenshot', subtype: 'capture', data: { trigger: 'manual', file_path: 's1.png' } }),
+      row('events_logged', 'example.com', { agentType: 'screenshot', subtype: 'capture', data: { trigger: 'manual', file_path: 's2.png' } }),
+      row('events', null, { agentType: 'screenshot', subtype: 'capture', data: { trigger: 'manual', file_path: 's3.png' } }),
+      row('events', 'Example.COM', { agentType: 'loot', subtype: 'credential', data: { type: 'password' } }),
+      row('events', null, { agentType: 'loot', subtype: 'credential', data: { type: 'password' } })
+    ]
+    for (const r of evidence) insertFixtureRow({ ...r, data: { _ingest: { target_via: r.targetId ? 'explicit' : 'none' }, ...r.data } })
+    const pick = (ids: string[]): string[] => ids.filter((id) => evidence.some((e) => e.id === id)).sort()
+    const ofTarget = (agentType: string): string[] => evidence.filter((e) => e.agentType === agentType && e.targetId).map((e) => e.id).sort()
+
+    for (const agentType of ['file_transfer', 'loot']) {
+      const listed = pick(queryEventsPage({ agentType, targetId: 'example.COM', limit: 50 }).items.map((e) => e.id))
+      expect(listed, agentType).toEqual(ofTarget(agentType))
+      expect(countEvents({ filter: { agentType, targetId: 'EXAMPLE.COM' } }), agentType).toBe(listed.length)
+    }
+    const shots = pick(queryScreenshotPage({ targetId: 'example.COM', limit: 50 }).items.map((e) => e.id))
+    expect(shots).toEqual(ofTarget('screenshot'))
+    expect(countEvents({ filter: { agentType: 'screenshot', targetId: 'Example.com' } })).toBe(shots.length)
+    // Unnamed, every screenshot, the one with no target among them.
+    expect(pick(queryScreenshotPage({ limit: 50 }).items.map((e) => e.id))).toHaveLength(3)
   })
 
   it('selects neither a longer address nor an observation that names it', async () => {

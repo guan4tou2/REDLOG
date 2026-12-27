@@ -154,7 +154,10 @@ function ShotCard({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
   </div>
 }
 
-export function ScreenshotsView(): JSX.Element {
+/** A target's own screenshots (UI v2 PR 3b): `targetId` reads only that
+ *  target's, by target_id in any casing (the one target predicate). Without
+ *  it, every screenshot in the project. */
+export function ScreenshotsView({ targetId = null }: { targetId?: string | null } = {}): JSX.Element {
   const readOnly = useProjectReadOnly()
   // Re-render when the display zone changes; the status bar names the zone.
   useDisplayZone()
@@ -173,6 +176,8 @@ export function ScreenshotsView(): JSX.Element {
   const [mode, setMode] = useState<ViewMode>(readViewMode)
   const triggerFilterRef = useRef(triggerFilter)
   triggerFilterRef.current = triggerFilter
+  const targetRef = useRef(targetId)
+  targetRef.current = targetId
   const { t } = useI18n()
   // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
   const pasteRoot = useRef<HTMLDivElement>(null)
@@ -188,12 +193,13 @@ export function ScreenshotsView(): JSX.Element {
   // before is dropped. A failed read is not "no screenshots": it says so and
   // offers the read again.
   const shotRead = useLivePagedQuery<RedLogEvent>({
-    key: JSON.stringify(triggerFilter),
+    key: JSON.stringify([triggerFilter, targetId]),
     fetch: async (cursor, signal) => {
       const page = await window.redlog.events.queryScreenshotPage({
         limit: PAGE_SIZE,
         ...(cursor ? { cursor } : {}),
-        trigger: triggerFilter
+        trigger: triggerFilter,
+        ...(targetId ? { targetId } : {})
       })
       const deleted = page.deletedIds
       if (!signal.cancelled && deleted?.length) {
@@ -221,7 +227,9 @@ export function ScreenshotsView(): JSX.Element {
       for (const event of events) {
         if (event.agentType === 'screenshot') {
           const tf = triggerFilterRef.current
-          if (!tf || event.data?.trigger === tf) {
+          const target = targetRef.current
+          const ofTarget = !target || (event.targetId ?? '').toLowerCase() === target.toLowerCase()
+          if (ofTarget && (!tf || event.data?.trigger === tf)) {
             updateShots((prev) => {
               if (prev.some((e) => e.id === event.id)) return prev
               return [event, ...prev]

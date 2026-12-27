@@ -1,4 +1,6 @@
 import { Button, FIELD_FOCUS_RING } from './Button'
+import { IconButton } from './IconButton'
+import { CaretLeft, X } from '@phosphor-icons/react'
 import { SectionLabel } from './SectionLabel'
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { useI18n } from '../i18n'
@@ -28,45 +30,43 @@ import RetentionPage from './settings/RetentionPage'
 import DeliveryRulesGroup from './settings/DeliveryRulesGroup'
 import { searchSettings, type SettingsHit } from '../lib/settingsSearch'
 import { isComposing } from '../lib/ime'
+import { useProjectReadOnly } from '../lib/shellStore'
+import { useLayoutBelow } from '../hooks/useNarrowViewport'
 import { applyConfigPatch, diffConfig, rebaseDraft, valueAtPath, type ConfigPatchOp, type ConfigSaveResult } from '../../../core/config-patch'
 
 const AboutPage = lazy(() => import('./settings/AboutPage'))
 
 // Existing settings routes. A typo must fail typechecking, not open an empty pane.
-// Ten pages (#138 S2): the HUD is a section of `general`, and the loot rules
-// are a section of `retention`, each beside the settings it is read with.
+// Ten groups (#138 S2): the HUD is part of `general`, and the loot rules are
+// part of `retention`, each beside the settings it is read with. A route is
+// a group inside one of the sheet's five sections (UI v2 spec §3.3f).
 export type SettingsPage =
   | 'hooks' | 'browser' | 'agents' | 'captureControl'
   | 'scope' | 'network' | 'retention'
   | 'general' | 'plugins' | 'about'
 
-type HomeBadge = 'local' | 'mixed'
-interface HomeRow { id: SettingsPage; label: string; badge?: HomeBadge }
+type SettingsSection = 'project' | 'network' | 'capture' | 'plugins' | 'machine'
 
-/** The settings home: blocks of one-line rows, each the page's own name (the
- *  same string as the page's heading), the page's current value when it is
- *  cheap and certain, and `›`. */
-// A badge marks a row that crosses its block's line, and nothing else (B7):
-// capture sources and project settings belong to the open project, so saying
-// "this project" on each row repeated the block's own heading. The command
-// hook installs on the machine for every project; retention mixes both.
-const HOME_SECTIONS: Array<{ key: 'capture' | 'project' | 'machine'; rows: HomeRow[] }> = [
-  // What has to be connected before anything is recorded, in the order it is
-  // connected: the shell, then HTTP, then the AI tools, then the sources that
-  // are off unless asked for. The AI tools have their own row: they were the
-  // first block of "other capture sources", a name that did not say so.
-  { key: 'capture', rows: [
-    { id: 'hooks', label: 'settings.pageHooks', badge: 'local' }, { id: 'browser', label: 'settings.pageBrowser' }, { id: 'agents', label: 'settings.pageAgents' }, { id: 'captureControl', label: 'settings.pageCaptureControl' }
-  ] },
-  // Project settings and adjacent retention and privacy controls.
-  { key: 'project', rows: [
-    { id: 'scope', label: 'settings.pageScope' }, { id: 'network', label: 'settings.pageNetwork' }, { id: 'retention', label: 'settings.pageRetention', badge: 'mixed' }
-  ] },
-  // What belongs to this machine whichever project is open, the version last.
-  { key: 'machine', rows: [
-    { id: 'general', label: 'settings.pageGeneral' }, { id: 'plugins', label: 'settings.pagePlugins' }, { id: 'about', label: 'settings.pageAbout' }
-  ] }
+/** The five sections, in their numbered order, and the groups of each
+ *  (spec §3.3f, §6). Masking, retention and delivery rules are section 1
+ *  (§17 item 5); the machine-wide groups are section 5. */
+const SECTIONS: ReadonlyArray<{ key: SettingsSection; groups: readonly SettingsPage[] }> = [
+  { key: 'project', groups: ['scope', 'retention'] },
+  { key: 'network', groups: ['network'] },
+  { key: 'capture', groups: ['hooks', 'browser', 'captureControl'] },
+  { key: 'plugins', groups: ['agents', 'plugins'] },
+  { key: 'machine', groups: ['general', 'about'] }
 ]
+const GROUP_LABEL: Record<SettingsPage, string> = {
+  scope: 'settings.pageScope', retention: 'settings.pageRetention', network: 'settings.pageNetwork',
+  hooks: 'settings.pageHooks', browser: 'settings.pageBrowser', captureControl: 'settings.pageCaptureControl',
+  agents: 'settings.pageAgents', plugins: 'settings.pagePlugins', general: 'settings.pageGeneral', about: 'settings.pageAbout'
+}
+/** A group whose settings are not all of its section's kind says so (spec
+ *  §6.12, B7): commands belong to this machine, the data rules to the project
+ *  and to the machine, and plugins are installed on this machine. */
+const GROUP_BADGE: Partial<Record<SettingsPage, 'local' | 'mixed'>> = { hooks: 'local', retention: 'mixed', plugins: 'local' }
+const sectionOf = (page: SettingsPage): SettingsSection => SECTIONS.find((s) => s.groups.includes(page))?.key ?? 'project'
 
 const CAPTURE_STATES = ['stopped', 'starting', 'running', 'unavailable', 'failed'] as const
 type CaptureState = typeof CAPTURE_STATES[number]
@@ -76,84 +76,81 @@ interface HomeReads {
   /** The shell hooks that are installed, by id and name; [] is "none". */
   shells: Array<{ id: string; name: string }> | null
   capture: { state: CaptureState; listener: string | null } | null
+  /** The reads that failed: their value is "unknown", never 0 or "stopped". */
+  failed: ReadonlySet<'lootRules' | 'plugins' | 'shells' | 'capture'>
 }
 
-/** What the home shows that needs a read from main. `null` is "not known":
- *  still loading, or the read failed — never drawn as 0 or as "stopped". Read
- *  again each time the home list is shown, so a plugin installed or a hook
- *  connected a moment ago is counted. */
-function useHomeCounts(onHome: boolean): HomeReads {
+/** What the section rail shows that needs a read from main. `null` is "not
+ *  known yet"; a read that failed is in `failed` and shows "unknown", never 0
+ *  or "stopped". Read once each time the sheet opens, so a plugin installed or
+ *  a hook connected a moment ago is counted. */
+function useHomeCounts(): HomeReads {
   const [lootRules, setLootRules] = useState<Array<{ id: string }> | null>(null)
   const [plugins, setPlugins] = useState<number | null>(null)
   const [shells, setShells] = useState<HomeReads['shells']>(null)
   const [capture, setCapture] = useState<HomeReads['capture']>(null)
+  const [failed, setFailed] = useState<HomeReads['failed']>(new Set())
   useEffect(() => {
-    if (!onHome) return
     let live = true
+    const fail = (key: 'lootRules' | 'plugins' | 'shells' | 'capture') => (): void => {
+      if (live) setFailed((was) => new Set([...was, key]))
+    }
     // Started inside a promise, so a bridge without the call (a window whose
     // preload predates it) is a failed read like any other, not a crash.
     Promise.resolve().then(() => window.redlog.loot.rules())
-      .then((r) => { if (live) setLootRules(Array.isArray(r) ? r : null) }, () => { if (live) setLootRules(null) })
+      .then((r) => { if (!live) return; if (Array.isArray(r)) setLootRules(r); else fail('lootRules')() }, fail('lootRules'))
     Promise.resolve().then(() => window.redlog.plugins.list() as Promise<unknown>)
-      .then((r) => { if (live) setPlugins(Array.isArray(r) ? r.filter((p) => !isHiddenPlugin(p as { id: string; status: string })).length : null) },
-        () => { if (live) setPlugins(null) })
-    // The same two reads the pages behind these rows make, so the row cannot
-    // say something its page does not.
+      .then((r) => {
+        if (!live) return
+        if (Array.isArray(r)) setPlugins(r.filter((p) => !isHiddenPlugin(p as { id: string; status: string })).length)
+        else fail('plugins')()
+      }, fail('plugins'))
+    // The same two reads the groups behind these rows make, so the rail
+    // cannot say something its group does not.
     Promise.resolve().then(() => window.redlog.hooks.detect() as Promise<unknown>)
       .then((r) => {
         if (!live) return
-        setShells(Array.isArray(r)
-          ? (r as HookInfo[]).filter((h) => h.builtin && h.id !== 'mitmproxy' && h.installed).map((h) => ({ id: h.id, name: h.name }))
-          : null)
-      }, () => { if (live) setShells(null) })
+        if (!Array.isArray(r)) { fail('shells')(); return }
+        setShells((r as HookInfo[]).filter((h) => h.builtin && h.id !== 'mitmproxy' && h.installed).map((h) => ({ id: h.id, name: h.name })))
+      }, fail('shells'))
     Promise.resolve().then(() => window.redlog.httpCapture.status() as Promise<{ state?: unknown; url?: unknown } | null>)
       .then((r) => {
         if (!live) return
         const state = CAPTURE_STATES.find((known) => known === r?.state)
         let listener: string | null = null
         if (typeof r?.url === 'string') { try { listener = new URL(r.url).host } catch { listener = r.url } }
-        setCapture(state ? { state, listener } : null)
-      }, () => { if (live) setCapture(null) })
+        if (state) setCapture({ state, listener }); else fail('capture')()
+      }, fail('capture'))
     return () => { live = false }
-  }, [onHome])
-  return { lootRules, plugins, shells, capture }
+  }, [])
+  return { lootRules, plugins, shells, capture, failed }
 }
 
-const SETTINGS_ROW = `w-full text-left px-pad py-[calc(var(--gap)*0.75)] min-h-[max(var(--row-h),calc(32px/var(--app-zoom,0.9)))] pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] hover:bg-redlog-elevated first:rounded-t-lg last:rounded-b-lg ${FIELD_FOCUS_RING}`
+const RAIL_ROW = `w-full text-left px-2 py-1 min-h-[max(var(--row-h),calc(32px/var(--app-zoom,0.9)))] pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] rounded hover:bg-redlog-elevated ${FIELD_FOCUS_RING}`
 
-function SettingsHomeRow({ row, title, value, onOpen, t }: {
-  row: HomeRow; title: string; value: HomeValue | null; onOpen: () => void; t: (k: string, v?: Record<string, string | number>) => string
+/** One group in the section rail: its name and, beside it, its current value
+ *  when that is cheap and certain (spec §6 item 12, "a summary by the name"). */
+function RailGroupLink({ page, title, value, badge, current, onOpen }: {
+  page: SettingsPage; title: string; value: HomeValue | null; badge: string | null; current: boolean; onOpen: () => void
 }): JSX.Element {
   return (
-    <button
-      data-settings-page={row.id}
-      data-settings-entry={`${row.id}:${row.label}`}
-      onClick={onOpen}
-      className={`${SETTINGS_ROW} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-[var(--gap)] gap-y-1 @min-[32rem]:grid-cols-[minmax(0,1fr)_auto_auto]`}
-    >
-      <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span data-testid={`settings-home-title-${row.id}`} className="text-sm font-medium text-redlog-text">{title}</span>
-        {row.badge && <span className="shrink-0 text-xs px-1.5 rounded border border-redlog-border-subtle text-redlog-text-dim">{t(`settings.home.badge.${row.badge}`)}</span>}
-      </span>
-      {value && <span data-testid={`settings-home-value-${row.id}`} className={`min-w-0 col-start-1 row-start-2 @min-[32rem]:col-start-2 @min-[32rem]:row-start-1 text-xs tabular-nums ${value.attention ? 'text-redlog-warn' : 'text-redlog-text-dim'}`}>{value.text}</span>}
-      <span aria-hidden="true" className="col-start-2 row-start-1 @min-[32rem]:col-start-3 text-xs text-redlog-text-dim">›</span>
+    <button type="button" data-settings-page={page} aria-current={current ? 'location' : undefined} onClick={onOpen}
+      className={`${RAIL_ROW} block ${current ? 'bg-redlog-elevated text-redlog-text' : 'text-redlog-text-dim'}`}>
+      <span data-testid={`settings-home-title-${page}`} className="block text-xs">{title}</span>
+      {badge && <span data-testid={`settings-home-badge-${page}`} className="block text-xs text-redlog-text-faint">{badge}</span>}
+      {/* The line is there while the value loads, so the rail does not move. */}
+      <span data-testid={`settings-home-value-${page}`} className={`block min-h-4 text-xs tabular-nums ${value?.attention ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}>{value?.text ?? ''}</span>
     </button>
   )
 }
 
-function SettingsSkeleton({ home }: { home: boolean }): JSX.Element {
+function SettingsSkeleton(): JSX.Element {
   return (
     <div className="p-pad space-y-4">
-      <div className={`rounded bg-redlog-elevated ${home ? 'h-7 w-24' : 'h-8 w-48 max-w-full'}`} />
-      {home && <div className="h-10 rounded bg-redlog-elevated" />}
-      {(home ? HOME_SECTIONS.map((section) => section.rows.length) : [3]).map((rows, index) => (
-        <div key={index} className="space-y-1">
-          <div className="h-4 w-24 rounded bg-redlog-elevated" />
-          <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
-            {Array.from({ length: rows }, (_, i) => <div key={i} className="h-10" />)}
-          </div>
-        </div>
-      ))}
+      <div className="h-8 w-48 max-w-full rounded bg-redlog-elevated" />
+      <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
+        {Array.from({ length: 3 }, (_, i) => <div key={i} className="h-10" />)}
+      </div>
     </div>
   )
 }
@@ -169,6 +166,7 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
   t: (k: string, v?: Record<string, string | number>) => string): HomeValue | null {
   switch (id) {
     case 'hooks': {
+      if (reads.failed.has('shells')) return { text: t('settings.home.value.unknown') }
       if (!reads.shells) return null
       if (reads.shells.length === 0) return { text: t('settings.home.value.hooksNone'), attention: true }
       // Named as the page names them: bash on Windows is Git Bash there.
@@ -176,6 +174,7 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
       return { text: t('settings.home.value.hooks', { names: names.join(t('settings.home.value.listSeparator')) }) }
     }
     case 'browser': {
+      if (reads.failed.has('capture')) return { text: t('settings.home.value.unknown') }
       if (!reads.capture) return null
       const { state, listener } = reads.capture
       const said = t(`httpCapture.state.${state}`)
@@ -193,7 +192,9 @@ function homeValue(id: SettingsPage, config: ConfigState, reads: HomeReads, plat
       const lists = t('settings.home.value.ipLists', { n: config.network?.whitelist?.length ?? 0, m: config.network?.blacklist?.length ?? 0 })
       return { text: config.network?.offline === true ? `${lists}, ${t('settings.offline')}` : lists }
     }
-    case 'plugins': return reads.plugins === null ? null : { text: t('settings.home.value.plugins', { n: reads.plugins }) }
+    case 'plugins':
+      if (reads.failed.has('plugins')) return { text: t('settings.home.value.unknown') }
+      return reads.plugins === null ? null : { text: t('settings.home.value.plugins', { n: reads.plugins }) }
     case 'retention': {
       // The page's two counts, each only when it is known: the loot rules that
       // are on need a read, the days kept are in the config in hand.
@@ -242,9 +243,13 @@ function pageOfSource(page: SettingsPage, sourceId?: string | null): SettingsPag
   return page === 'captureControl' && sourceId?.startsWith(AGENT_SOURCE) ? 'agents' : page
 }
 
-/** `request` is the page a link asked for (lib/navigation.ts). A new object
- *  per request, so asking again for the same page switches back to it. */
-export default function Settings({ request = null }: { request?: { page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null } = {}): JSX.Element {
+/** `request` is the group a link asked for (lib/navigation.ts); null opens
+ *  section 1. A new object per request, so asking again for the same group
+ *  goes back to it. `onClose` closes the sheet (SettingsSheet). */
+export default function Settings({ request = null, onClose }: {
+  request?: { page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null
+  onClose?: () => void
+} = {}): JSX.Element {
   // The form edits the draft. Each patch uses the baseline for conflict
   // checks, while the home summary reads the latest confirmed config.
   const [config, setConfigState] = useState<ConfigState | null>(null)
@@ -260,73 +265,63 @@ export default function Settings({ request = null }: { request?: { page: Setting
   const unsaved = (): ConfigPatchOp[] => (baseline.current && draft.current ? diffConfig(baseline.current, draft.current) : [])
   const conflictAt = useRef<SaveConflict | null>(null)
   const failed = useRef(false)
-  // `null` is the home list. Settings is one column: a list of pages, and a
-  // page opened from it with a way back (#590) — no second sidebar. A link that
-  // names a page (`request`) lands on that page directly.
-  const [tab, setTab] = useState<SettingsPage | null>(request ? pageOfSource(request.page, request.sourceId) : null)
+  // The group a link or the rail asked for, and so the section on screen
+  // (spec §3.3f). Every group of a section is on screen at once; the group is
+  // where it scrolls to.
+  const firstGroup = request ? pageOfSource(request.page, request.sourceId) : 'scope'
+  const [group, setGroup] = useState<SettingsPage>(firstGroup)
+  const section = sectionOf(group)
+  // Bumped by every move, so a move to the group already chosen scrolls again.
+  const [moved, setMoved] = useState(0)
+  // How many times each group has been moved to. A group is drawn afresh when
+  // it is moved to, as a page was when it was opened: what it read (the AI
+  // tools a moment after one was installed beside it) is read again.
+  const [visits, setVisits] = useState<Partial<Record<SettingsPage, number>>>({})
   // Spec 066: a link between an integration's plugin detail and its Capture
   // sources row. View-only; each side clears it once it has landed.
   const [pluginFocus, setPluginFocus] = useState<{ pluginId: string } | null>(null)
   // The plugin whose detail is open, in place of the plugin list. Held here so
-  // the one back control above the page can say where it goes: to the list
-  // from a detail, to Settings from the list.
+  // the Back control above the list can return to it.
   const [pluginDetail, setPluginDetail] = useState<string | null>(null)
-  useEffect(() => { if (tab !== 'plugins') setPluginDetail(null) }, [tab])
-  // The capture source (health id) the Capture sources page should land on:
+  useEffect(() => { if (section !== 'plugins') setPluginDetail(null) }, [section])
+  // The capture source (health id) the Capture sources group should land on:
   // from a dashboard warning (`request.sourceId`) or from a plugin's detail.
   const [captureFocus, setCaptureFocus] = useState<string | null>(request?.sourceId ?? null)
   const [pageQuery, setPageQuery] = useState('')
   const [findText, setFindText] = useState<SettingsHit | null>(null)
   const pane = useRef<HTMLDivElement | null>(null)
-  const pageHeading = useRef<HTMLHeadingElement | null>(null)
-  const homeSearch = useRef<HTMLInputElement | null>(null)
-  const homeOrigin = useRef<{ entry: string; scrollTop: number; fromSearch: boolean } | null>(null)
-  // Keep offsets in this settings visit only. A search hit or a direct
-  // link always takes precedence over the last reading position.
-  const offsets = useRef(new Map<SettingsPage, number>())
-  const returnedHome = useRef(false)
-  const openHomePage = (page: SettingsPage, key: string, hit?: SettingsHit): void => {
-    homeOrigin.current = { entry: `${page}:${key}`, scrollTop: pane.current?.scrollTop ?? 0, fromSearch: !!hit }
+  const search = useRef<HTMLInputElement | null>(null)
+  const readOnly = useProjectReadOnly()
+  const narrow = useLayoutBelow(960)
+  const goTo = (page: SettingsPage, hit?: SettingsHit): void => {
     setFindText(hit ?? null)
-    setTab(page)
+    setGroup(page)
+    setMoved((n) => n + 1)
+    setVisits((was) => ({ ...was, [page]: (was[page] ?? 0) + 1 }))
   }
   useEffect(() => {
     if (!request) return
-    homeOrigin.current = null
-    if (pane.current) pane.current.scrollTop = 0
-    setTab(pageOfSource(request.page, request.sourceId))
     setCaptureFocus(request.sourceId ?? null)
-    setFindText(null)
+    goTo(pageOfSource(request.page, request.sourceId))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request])
+  // A move puts the group at the top and its heading in focus, so keyboard
+  // and screen-reader users land where the link said. The first render waits
+  // for the form, which arrives after the config read.
+  const landed = useRef(-1)
   useLayoutEffect(() => {
     const root = pane.current
-    if (!root) return
-    const origin = homeOrigin.current
-    if (tab === null) {
-      const row = origin && root.querySelector<HTMLElement>(`[data-settings-entry="${origin.entry}"]`)
-      const target = row ?? homeSearch.current
-      if (origin || returnedHome.current) target?.focus({ preventScroll: true })
-      root.scrollTop = row && origin ? origin.scrollTop : 0
-      row?.scrollIntoView?.({ block: 'nearest' })
-      homeOrigin.current = null
-      returnedHome.current = false
-    } else {
-      const top = origin && !findText ? offsets.current.get(tab) ?? 0 : 0
-      root.scrollTop = top
-      if (origin) {
-        // After restoring a long page, focus a visible control instead
-        // of leaving keyboard users on a heading above the viewport.
-        const bounds = root.getBoundingClientRect()
-        const visible = top > 0 && Array.from(root.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary,a[href]')).find(el => {
-          const box = el.getBoundingClientRect()
-          return el.tabIndex >= 0 && box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom
-        })
-        ;(visible || pageHeading.current)?.focus({ preventScroll: true })
-      }
-    }
-  }, [tab])
+    if (!root || landed.current === moved) return
+    const heading = root.querySelector<HTMLElement>(`[data-settings-group="${group}"] [data-group-heading]`)
+    if (!heading) return
+    landed.current = moved
+    root.scrollTop = 0
+    heading.scrollIntoView?.({ block: 'start' })
+    // A link to one capture source lands on that source's row instead.
+    if (moved > 0 && !captureFocus) heading.focus({ preventScroll: true })
+  })
   useEffect(() => {
-    if (!findText || findText.page !== tab || !pane.current) return
+    if (!findText || sectionOf(findText.page) !== section || !pane.current) return
     const root = pane.current
     const locate = (): boolean => {
       const els = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, label, p, span, button, summary, [title]'))
@@ -335,7 +330,7 @@ export default function Settings({ request = null }: { request?: { page: Setting
         ?? els.find((e) => e.textContent?.includes(findText.text))
       if (!el) return false
       // A delayed match may arrive after the operator already moved on.
-      if (document.activeElement === pageHeading.current) {
+      if (document.activeElement?.hasAttribute('data-group-heading')) {
         const disclosure = el.closest('details')
         if (disclosure) disclosure.open = true
         const control = el.closest('label')?.control ?? el.closest<HTMLElement>('a[href], button, summary, [tabindex]')
@@ -355,11 +350,11 @@ export default function Settings({ request = null }: { request?: { page: Setting
     const observer = new MutationObserver(() => { if (locate()) observer.disconnect() })
     observer.observe(root, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [findText, tab])
+  }, [findText, section])
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [hooks, setHooks] = useState<HookInfo[]>([])
   const { t } = useI18n()
-  const homeCounts = useHomeCounts(tab === null)
+  const homeCounts = useHomeCounts()
 
   useEffect(() => {
     loadConfig()
@@ -618,177 +613,221 @@ export default function Settings({ request = null }: { request?: { page: Setting
           onClick={loadConfig}
         >{t('common.retry')}</Button>
       </div>
-    ) : <StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton home={tab === null} />} />
+    ) : <StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton />} />
   }
 
   const q = pageQuery.trim().toLowerCase()
-  const pageLabel = new Map(HOME_SECTIONS.flatMap(section => section.rows.map(row => [row.id, t(row.label)] as const)))
-  const hits = tab === null ? searchSettings(pageQuery, t, undefined, window.redlog.platform) : []
-  // Page-name matches and field matches share one result list.
-  const matchedPages = HOME_SECTIONS.flatMap(section => section.rows)
-    .filter(row => tab === null && q && pageLabel.get(row.id)?.toLowerCase().includes(q))
-  for (const row of matchedPages) {
-    if (!hits.some(hit => hit.page === row.id)) hits.push({ page: row.id, key: row.label, text: pageLabel.get(row.id)! })
+  const groupLabel = (page: SettingsPage): string => t(GROUP_LABEL[page])
+  const hits = q ? searchSettings(pageQuery, t, undefined, window.redlog.platform) : []
+  // Group-name matches and field matches share one result list.
+  for (const page of SECTIONS.flatMap((sec) => sec.groups)) {
+    if (q && groupLabel(page).toLowerCase().includes(q) && !hits.some((hit) => hit.page === page)) {
+      hits.push({ page, key: GROUP_LABEL[page], text: groupLabel(page) })
+    }
   }
+  const openHit = (hit: SettingsHit): void => { setPageQuery(''); goTo(hit.page, hit) }
 
+  // Enter opens the first result; the arrows move between the results and
+  // back to the field. Escape is the sheet's (spec §12.3): it closes the sheet
+  // with a query in the field too.
   const onSearchKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (isComposing(e) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return }
-    if (e.key === 'Escape' && pageQuery) {
-      e.preventDefault()
-      e.stopPropagation()
-      setPageQuery('')
-      homeSearch.current?.focus()
-      return
-    }
     if (!hits.length || !['Enter', 'ArrowDown', 'ArrowUp'].includes(e.key)) return
-    const rows = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-settings-entry]'))
+    // The field is in the top bar and the results are in the pane: one list.
+    const rows = Array.from((pane.current ?? e.currentTarget).querySelectorAll<HTMLButtonElement>('button[data-settings-entry]'))
     if (e.key === 'Enter') {
-      if (e.target === homeSearch.current) { e.preventDefault(); rows[0]?.click() }
+      if (e.target === search.current) { e.preventDefault(); rows[0]?.click() }
       return
     }
     const at = rows.indexOf(e.target as HTMLButtonElement)
     const next = e.key === 'ArrowDown' ? at + 1 : at < 0 ? rows.length - 1 : at - 1
     e.preventDefault()
-    const destination = rows[next] ?? homeSearch.current
-    destination?.focus()
+    ;(rows[next] ?? search.current)?.focus()
   }
 
-  const back = (): void => {
-    if (tab === 'plugins' && pluginDetail !== null) { setPluginDetail(null); return }
-    if (tab && pane.current && homeOrigin.current && !homeOrigin.current.fromSearch) {
-      offsets.current.set(tab, pane.current.scrollTop)
-    }
-    returnedHome.current = true
-    setFindText(null)
-    setTab(null)
-  }
-
-  const onDetailKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+  // An open disclosure folds on Escape while the focus is inside it; the
+  // Escape is then answered here, and the sheet stays open. The plugin detail
+  // goes back with ⌘[ or Alt+←, as a page does.
+  const onContentKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (e.defaultPrevented || isComposing(e) || e.ctrlKey || e.shiftKey) return
-    const keyboardBack = window.redlog.platform === 'darwin'
-      ? e.metaKey && e.key === '[' : e.altKey && e.key === 'ArrowLeft'
-    const escape = e.key === 'Escape' && !e.altKey && !e.metaKey
-    if (!(escape || (keyboardBack && homeOrigin.current))) return
-    e.preventDefault()
-    e.stopPropagation()
-    const details = (e.target as HTMLElement).closest('details[open]')
-    if (escape && details instanceof HTMLDetailsElement) {
+    if (e.key === 'Escape' && !e.altKey && !e.metaKey) {
+      const details = (e.target as HTMLElement).closest('details[open]')
+      if (!(details instanceof HTMLDetailsElement)) return
+      e.preventDefault()
+      e.stopPropagation()
       details.open = false
       details.querySelector('summary')?.focus()
       return
     }
-    back()
+    const keyboardBack = window.redlog.platform === 'darwin' ? e.metaKey && e.key === '[' : e.altKey && e.key === 'ArrowLeft'
+    if (keyboardBack && section === 'plugins' && pluginDetail !== null) {
+      e.preventDefault()
+      setPluginDetail(null)
+    }
+  }
+
+  const sectionTitle = (key: SettingsSection): string => t(`settings.section.${key}`)
+  const groups = SECTIONS.find((sec) => sec.key === section)?.groups ?? []
+  // Spec §10.2: in a read-only project sections 1 to 4 stay where they are,
+  // disabled; section 5, this machine's, is usable.
+  const locked = readOnly && section !== 'machine'
+
+  const groupBody = (page: SettingsPage): JSX.Element | null => {
+    switch (page) {
+      case 'general': return <><GeneralPage /><HudPage t={t} /></>
+      case 'browser': return <BrowserPage config={config} setConfig={setConfig} t={t} />
+      case 'network': return <NetworkPage config={config} setConfig={setConfig} t={t} />
+      case 'scope': return <><ScopePage candidate={request?.scopeCandidate} config={config} setConfig={setConfig} t={t} /><ProjectSettings config={config} setConfig={setConfig} /></>
+      case 'hooks': return (
+        <>
+          {/* C2.1: what this machine has, each row opening the group whose
+              flow sets it up; the shell hook's install is in this group. */}
+          <FieldGroup title={t('environmentScan.title')}>
+            <EnvironmentScanList t={t} onOpen={(target) => { const next = parseTarget(target).settingsPage; if (next) goTo(next) }} />
+          </FieldGroup>
+          <HooksPanel hooks={hooks} setHooks={setHooks} t={t} />
+          <LocalFootprintGroup t={t} />
+          {/* Windows only. Still shown elsewhere while the project has it on,
+              so a project brought from Windows can turn it off. */}
+          {(isWindows || config.optionalCapture?.powershellTranscript === true) && (
+            <OptionalSourceRow source="powershellTranscript" title={t('settings.powershellTranscriptGroup')}
+              hint={t('settings.powershellTranscriptEnableHint')} config={config} setConfig={setConfig} t={t} />
+          )}
+          {isWindows && <WslPanel t={t} />}
+        </>
+      )
+      // Optional AI integrations are installed per tool and authorized per
+      // project, both on the tool's own row (#138 S2).
+      case 'agents': return <AgentsPanel config={config} setConfig={setConfig} t={t}
+        onOpenPlugins={(pluginId) => { setPluginFocus({ pluginId }); goTo('plugins') }}
+        focusAgentKind={captureFocus?.startsWith(AGENT_SOURCE) ? captureFocus.slice(AGENT_SOURCE.length) : null}
+        onFocusHandled={() => setCaptureFocus(null)} />
+      case 'captureControl': return <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => goTo('plugins')} onOpenPage={(next) => goTo(next)}
+        focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />
+      // What is looked for in the record and what leaves with a delivery,
+      // then how long the record is kept.
+      case 'retention': return <><LootRulesGroup config={config} setConfig={setConfig} t={t}><MaskWordsGroup config={config} setConfig={setConfig} t={t} /></LootRulesGroup><DeliveryRulesGroup t={t} /><RetentionPage config={config} setConfig={setConfig} t={t} /></>
+      case 'plugins': return (
+        <>
+          {pluginDetail !== null && (
+            <Button size="compact" level="quiet" data-testid="settings-back" onClick={() => setPluginDetail(null)}>
+              <CaretLeft size={14} aria-hidden className="mr-1 inline" />{t('plugins.back')}
+            </Button>
+          )}
+          <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
+            selectedId={pluginDetail} onSelect={setPluginDetail}
+            onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); goTo('agents') }} />
+        </>
+      )
+      case 'about': return (
+        <Suspense fallback={<StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton />} />}>
+          <AboutPage t={t} />
+        </Suspense>
+      )
+      default: return null
+    }
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <div ref={pane} data-testid="settings-content" data-page={tab ?? 'home'}
-        onKeyDown={tab === 'general' || tab === 'about' ? onDetailKey : undefined}
-        className="flex-1 min-w-0 min-h-0 overflow-y-auto p-pad space-y-4 [overflow-wrap:anywhere]">
-        {tab === null ? (
-          <div className="@container space-y-4" data-testid="settings-home" onKeyDown={onSearchKey}>
-            <h1 className="text-lg font-semibold text-redlog-text">{t('sidebar.settings')}</h1>
-            <input
-              ref={homeSearch}
-              value={pageQuery}
-              onChange={(e) => setPageQuery(e.target.value)}
-              placeholder={t('settings.searchSettings')}
-              aria-label={t('settings.searchSettings')}
-              className={`w-full px-3 py-2 bg-redlog-elevated border border-redlog-border rounded text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent/60 ${FIELD_FOCUS_RING}`}
-            />
-            {q !== '' && hits.length === 0 && (
-              <p role="status" title={pageQuery} className="line-clamp-2 my-4 text-xs text-redlog-text-faint text-center">
-                {t('settings.noSettingMatches', { query: pageQuery })}
-              </p>
-            )}
-            {!q && <nav aria-label={t('settings.categories')} className="space-y-section">
-              {HOME_SECTIONS.map((sec) => {
-                const rows = sec.rows
-                if (rows.length === 0) return null
-                return (
-                  <section key={sec.key} aria-label={t(`settings.home.group.${sec.key}`)}>
-                    <SectionLabel className="pb-1">{t(`settings.home.group.${sec.key}`)}</SectionLabel>
-                    <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
-                      {rows.map((row) => (
-                        <SettingsHomeRow key={row.id} row={row} t={t}
-                          title={pageLabel.get(row.id) ?? row.id}
-                          value={homeValue(row.id, confirmed, homeCounts, window.redlog.platform, t)}
-                          onOpen={() => openHomePage(row.id, row.label)} />
-                      ))}
-                    </div>
-                  </section>
-                )
-              })}
-            </nav>}
-            {hits.length > 0 && (
-              <section data-testid="settings-search-results">
-                <SectionLabel className="pb-1">{t('settings.searchResults')}</SectionLabel>
-                <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
-                  {hits.map((h) => (
-                    <button
-                      key={`${h.page}:${h.key}`}
-                      data-settings-entry={`${h.page}:${h.key}`}
-                      onClick={() => openHomePage(h.page, h.key, h)}
-                      className={`${SETTINGS_ROW} text-xs text-redlog-text-dim`}
-                    >
-                      <span className="block [overflow-wrap:anywhere]">{h.text}</span>
-                      <span className="block text-redlog-text-faint">{pageLabel.get(h.page)}</span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-          </div>
+    <div className="flex flex-col h-full min-h-0" data-testid="settings-root">
+      {/* The sheet's fixed top: its name, the search over every section, and
+          the close control. */}
+      <div className="shrink-0 flex items-center gap-3 px-pad py-2 border-b border-redlog-border" onKeyDown={onSearchKey}>
+        <h1 className="shrink-0 text-base font-semibold text-redlog-text">{t('sidebar.settings')}</h1>
+        <input
+          ref={search}
+          type="search"
+          data-testid="settings-search"
+          value={pageQuery}
+          onChange={(e) => setPageQuery(e.target.value)}
+          placeholder={t('settings.searchSettings')}
+          aria-label={t('settings.searchSettings')}
+          className={`min-w-0 flex-1 px-3 py-1.5 bg-redlog-elevated border border-redlog-border rounded text-sm text-redlog-text placeholder-redlog-muted focus:border-redlog-accent/60 ${FIELD_FOCUS_RING}`}
+        />
+        {onClose && (
+          <IconButton label={t('common.close')} data-testid="settings-close" onClick={onClose}
+            className="h-7 w-7 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text">
+            <X size={16} aria-hidden />
+          </IconButton>
+        )}
+      </div>
+      <div className={`flex-1 min-h-0 flex ${narrow ? 'flex-col' : ''}`}>
+        {narrow ? (
+          // Under 960 px the rail becomes one picker of every group, by section.
+          <label className="shrink-0 flex items-center gap-2 px-pad py-2 border-b border-redlog-border-subtle text-xs text-redlog-text-dim">
+            <span className="shrink-0">{t('settings.sectionPicker')}</span>
+            <select data-testid="settings-section-select" value={group} onChange={(e) => goTo(e.target.value as SettingsPage)}
+              className={`min-w-0 flex-1 min-h-[var(--control-h)] bg-redlog-surface border border-redlog-border rounded px-2 text-xs text-redlog-text ${FIELD_FOCUS_RING}`}>
+              {SECTIONS.map((sec) => (
+                <optgroup key={sec.key} label={sectionTitle(sec.key)}>
+                  {sec.groups.map((page) => <option key={page} value={page}>{groupLabel(page)}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </label>
         ) : (
-          <div className="flex items-center gap-3 pb-1">
-            <Button size="compact" level="quiet" data-testid="settings-back" onClick={back}>
-              ← {tab === 'plugins' && pluginDetail !== null ? t('plugins.back') : t('nav.backTo', { view: t('sidebar.settings') })}
-            </Button>
-            <h2 ref={pageHeading} tabIndex={-1} className="text-base font-semibold text-redlog-text">{pageLabel.get(tab)}</h2>
-          </div>
+          <nav aria-label={t('settings.categories')} data-testid="settings-rail"
+            className="shrink-0 w-60 overflow-y-auto border-r border-redlog-border-subtle p-2 space-y-3">
+            {SECTIONS.map((sec) => (
+              <section key={sec.key} data-settings-section={sec.key} aria-label={sectionTitle(sec.key)}>
+                <SectionLabel className="px-2 pb-1">{sectionTitle(sec.key)}</SectionLabel>
+                {sec.groups.map((page) => (
+                  <RailGroupLink key={page} page={page} title={groupLabel(page)} current={page === group}
+                    badge={GROUP_BADGE[page] ? t(`settings.home.badge.${GROUP_BADGE[page]}`) : null}
+                    value={homeValue(page, confirmed, homeCounts, window.redlog.platform, t)}
+                    onOpen={() => goTo(page)} />
+                ))}
+              </section>
+            ))}
+          </nav>
         )}
-        {tab === 'general' && <><GeneralPage /><HudPage t={t} /></>}
-        {tab === 'browser' && <BrowserPage config={config} setConfig={setConfig} t={t} />}
-        {tab === 'network' && <NetworkPage config={config} setConfig={setConfig} t={t} />}
-        {tab === 'scope' && <><ScopePage candidate={request?.scopeCandidate} config={config} setConfig={setConfig} t={t} /><ProjectSettings config={config} setConfig={setConfig} /></>}
-        {tab === 'hooks' && (
-          <>
-            {/* C2.1: what this machine has, each row opening the page whose
-                flow sets it up; the shell hook's install is on this page. */}
-            <FieldGroup title={t('environmentScan.title')}>
-              <EnvironmentScanList t={t} onOpen={(target) => { const next = parseTarget(target).settingsPage; if (next) setTab(next) }} />
-            </FieldGroup>
-            <HooksPanel hooks={hooks} setHooks={setHooks} t={t} />
-            <LocalFootprintGroup t={t} />
-            {/* Windows only. Still shown elsewhere while the project has it on,
-                so a project brought from Windows can turn it off. */}
-            {(isWindows || config.optionalCapture?.powershellTranscript === true) && (
-              <OptionalSourceRow source="powershellTranscript" title={t('settings.powershellTranscriptGroup')}
-                hint={t('settings.powershellTranscriptEnableHint')} config={config} setConfig={setConfig} t={t} />
-            )}
-            {isWindows && <WslPanel t={t} />}
-          </>
-        )}
-        {/* Optional AI integrations are installed per tool and authorized per
-            project, both on the tool's own row (#138 S2). */}
-        {tab === 'agents' && <AgentsPanel config={config} setConfig={setConfig} t={t}
-          onOpenPlugins={(pluginId) => { setPluginFocus({ pluginId }); setTab('plugins') }}
-          focusAgentKind={captureFocus?.startsWith(AGENT_SOURCE) ? captureFocus.slice(AGENT_SOURCE.length) : null}
-          onFocusHandled={() => setCaptureFocus(null)} />}
-        {tab === 'captureControl' && <CaptureControlPage config={config} setConfig={setConfig} t={t} onOpenPlugins={() => setTab('plugins')} onOpenPage={setTab}
-          focusSource={captureFocus} onFocusHandled={() => setCaptureFocus(null)} />}
-        {/* What is looked for in the record and what leaves with a delivery,
-            then how long the record is kept. */}
-        {tab === 'retention' && <><LootRulesGroup config={config} setConfig={setConfig} t={t}><MaskWordsGroup config={config} setConfig={setConfig} t={t} /></LootRulesGroup><DeliveryRulesGroup t={t} /><RetentionPage config={config} setConfig={setConfig} t={t} /></>}
-        {tab === 'plugins' && <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
-          selectedId={pluginDetail} onSelect={setPluginDetail}
-          onOpenCaptureSources={(agentKind) => { setCaptureFocus(`${AGENT_SOURCE}${agentKind}`); setTab('agents') }} />}
-        {tab === 'about' && (
-          <Suspense fallback={<StagedLoading label={t('settings.loading')} skeleton={<SettingsSkeleton home={false} />} />}>
-            <AboutPage t={t} />
-          </Suspense>
-        )}
+        <div ref={pane} data-testid="settings-content" data-page={group} data-section={section}
+          role="region" aria-label={q ? t('settings.searchResults') : sectionTitle(section)}
+          onKeyDown={onContentKey}
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto p-pad space-y-4 [overflow-wrap:anywhere]">
+          {q ? (
+            <div onKeyDown={onSearchKey}>
+              {hits.length === 0 ? (
+                <p role="status" title={pageQuery} className="line-clamp-2 my-4 text-xs text-redlog-text-faint text-center">
+                  {t('settings.noSettingMatches', { query: pageQuery })}
+                </p>
+              ) : (
+                <section data-testid="settings-search-results">
+                  <SectionLabel className="pb-1">{t('settings.searchResults')}</SectionLabel>
+                  <div className="divide-y divide-redlog-border-subtle rounded-lg border border-redlog-border bg-redlog-surface">
+                    {hits.map((h) => (
+                      <button
+                        key={`${h.page}:${h.key}`}
+                        type="button"
+                        data-settings-entry={`${h.page}:${h.key}`}
+                        onClick={() => openHit(h)}
+                        className={`${RAIL_ROW} rounded-none text-xs text-redlog-text-dim`}
+                      >
+                        <span className="block [overflow-wrap:anywhere]">{h.text}</span>
+                        <span className="block text-redlog-text-faint">{sectionTitle(sectionOf(h.page))}, {groupLabel(h.page)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          ) : (
+            <>
+              {locked && <p role="note" data-testid="settings-read-only" className="text-xs text-redlog-text-dim">{t('settings.readOnlySection')}</p>}
+              {/* A disabled fieldset disables every control inside it and keeps
+                  each where it is (spec §10.2). */}
+              <fieldset disabled={locked} className="m-0 p-0 border-0 min-w-0 space-y-section">
+                {groups.map((page) => (
+                  <section key={`${page}:${visits[page] ?? 0}`} data-settings-group={page} aria-labelledby={`settings-group-${page}`} className="space-y-4">
+                    <h3 id={`settings-group-${page}`} data-group-heading tabIndex={-1} className="text-sm font-semibold text-redlog-text outline-none">{groupLabel(page)}</h3>
+                    {groupBody(page)}
+                  </section>
+                ))}
+              </fieldset>
+            </>
+          )}
+        </div>
       </div>
 
       {saveState !== 'idle' && <div data-testid="settings-save-bar" className="shrink-0 min-w-0 px-pad py-2 border-t border-redlog-border bg-redlog-surface">

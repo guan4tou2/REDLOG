@@ -423,7 +423,7 @@ export interface RedLogAPI {
      *  the whole timeline (both tiers) — replaces a capped client-side rollup. */
     aggregateTargets: () => Promise<import('../core/db/events').TargetAggregate[]>
     queryBackgroundHosts: () => Promise<import('../core/http-browser-own').BackgroundHostsReply>
-    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) => Promise<{
+    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null; targetId?: string | null }) => Promise<{
       items: RedLogEvent[]
       hasMore: boolean
       deletedIds?: string[]
