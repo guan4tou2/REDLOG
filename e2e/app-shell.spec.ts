@@ -303,9 +303,10 @@ test.describe.serial('view-reachability', () => {
     await page.locator('#targets-detail-tab-facts').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     await expect(page.getByTestId('evidence-header')).toBeVisible()
+    // The sheet opens over the place on screen (the facts place, evidence) and moves no view.
     await page.getByTestId('targets-scope-settings').click()
     await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'scope')
-    await expect(viewRoot()).toHaveAttribute('data-view', 'targets')
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
     await closeSettings(page)
   })
 

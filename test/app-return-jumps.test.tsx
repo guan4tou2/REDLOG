@@ -184,6 +184,22 @@ describe('a link inside a page keeps the way back', () => {
     expect(screen.getByTestId('scope-input')).toBe(input)
   })
 
+  it('the rules strip\'s Scope settings link opens the sheet over the Targets place on screen and moves no view', async () => {
+    await mountApp()
+    for (const place of ['targets', 'loot']) {
+      click(`nav-${place}`)
+      const input = await screen.findByTestId(`${place}-input`)
+      click('targets-scope-settings')
+      expect((await screen.findByTestId('settings-standin')).getAttribute('data-page')).toBe('scope')
+      expect(viewOf()).toBe(place)
+      expect(screen.getByTestId(`${place}-input`)).toBe(input)
+      noBar()
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+      expect(screen.queryByTestId('settings-sheet')).toBeNull()
+      expect(viewOf()).toBe(place)
+    }
+  })
+
   it('the palette\'s settings hit from Targets opens the sheet and keeps Targets; its plain page move still moves', async () => {
     await mountApp()
     click('nav-targets')
