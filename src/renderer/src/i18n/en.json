@@ -173,7 +173,7 @@
   "bundleView.keys": "Keys",
   "bundleView.keysUnrecorded": "This view was imported before its keys were recorded. Import the bundle again to see them.",
   "bundleView.liveCloses": "The open project {{name}} closes, and records that it stopped.",
-  "bundleView.more": "{{count}} more not shown",
+  "bundleView.more": "{{count}} more not listed",
   "bundleView.newKey": "New key",
   "bundleView.noKey": "none",
   "bundleView.notEndorsed": "The new key is not endorsed by the old one.",

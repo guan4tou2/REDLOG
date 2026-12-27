@@ -6,7 +6,7 @@
 // the outcome precisely so a caller can show it (lib/clipboard.ts).
 
 import { useEffect, useState } from 'react'
-import { Check } from 'lucide-react'
+import { Check } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { writeClipboard } from '../lib/clipboard'
 import { toast } from './Toast'

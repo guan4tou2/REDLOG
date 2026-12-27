@@ -6,7 +6,7 @@
 // full explanation and the platform's remedy. Not dismissible: the condition is
 // still true until the host can answer.
 
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import { isMac, isWindows } from '../../lib/platform'
 import { ToolbarPopover } from './ToolbarPopover'
 
@@ -30,7 +30,7 @@ export function AttributionStatus({ blind, t }: { blind: boolean; t: Translate }
       data-testid="timeline-attribution-status"
       className="shrink-0 flex items-center gap-1.5 pl-2 pr-0.5 rounded border border-redlog-warn/50 bg-redlog-warn/12 text-xs text-redlog-warn whitespace-nowrap"
     >
-      <TriangleAlert size={14} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
+      <Warning size={14} aria-hidden="true" className="shrink-0" />
       <span>{t('timeline.attribution.status')}</span>
       <ToolbarPopover
         label={t('timeline.attribution.details')}

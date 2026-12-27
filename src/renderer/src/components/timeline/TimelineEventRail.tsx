@@ -8,7 +8,7 @@
 // the single roving tab stop, and a card is reached by its own tabIndex.
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { foldByCause, statusSummary } from '../../lib/timelineFold'
 import { buildCard } from '../../lib/timelineCard'
 import type { RedLogEvent } from '../../../../core/db/event-types'
@@ -197,7 +197,7 @@ export function TimelineEventRail({
               className="flex items-center gap-2 px-4 py-1 cursor-pointer text-xs hover:bg-redlog-elevated/20"
               onClick={() => toggle(parent.id)}
             >
-              {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />}
+              {open ? <CaretDown size={16} aria-hidden className="text-redlog-text-faint shrink-0" /> : <CaretRight size={16} aria-hidden className="text-redlog-text-faint shrink-0" />}
               <span className="text-redlog-text-faint font-mono tabular-nums shrink-0">
                 {buildCard(parent, { t, titleOf, pluginTypes: shared.pluginTypes }).time}
               </span>

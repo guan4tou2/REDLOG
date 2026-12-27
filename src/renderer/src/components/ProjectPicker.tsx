@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { Ellipsis, Plus, Search } from 'lucide-react'
+import { DotsThree, MagnifyingGlass, Plus } from '@phosphor-icons/react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
@@ -600,7 +600,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
             {listRead.phase === 'loaded' && <span data-testid="project-search-count" role="status" className="px-2 py-0.5 text-xs font-mono font-bold rounded bg-redlog-elevated border border-redlog-border">{searching ? `${filtered.length} / ${projects.length}` : filtered.length}</span>}
           </div>}
           {!switching && <Button ref={createRef} level={listFailed ? 'quiet' : 'primary'} data-testid="project-new" disabled={bridgeMissing || listFailed || !!opening} onClick={() => setCreateOpen(true)}>
-            <Plus size={14} strokeWidth={2.5} aria-hidden />{t('project.newTitle')}
+            <Plus size={14} aria-hidden />{t('project.newTitle')}
           </Button>}
         </div>
         {dataTask && <p data-testid="project-data-task" role="status" className="mb-3 text-xs text-redlog-text-dim [overflow-wrap:anywhere]">
@@ -622,7 +622,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
           </div>
         </div>}
         {hasRecent && <div className="relative mb-3">
-          <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
             className={`w-full bg-redlog-elevated border border-redlog-border rounded pl-9 pr-3.5 h-[var(--control-h)] font-mono text-xs text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
         </div>}
@@ -682,7 +682,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
                 else showActions(p, e.currentTarget)
               }}
               className={`${ROW_ACTIONS} h-7 w-7 pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] pointer-coarse:min-w-[calc(44px/var(--app-zoom,0.9))] text-redlog-text-dim hover:bg-redlog-elevated-hover hover:text-redlog-text`}>
-              <Ellipsis size={17} aria-hidden />
+              <DotsThree size={17} aria-hidden />
             </IconButton>}
           </div>
           })}

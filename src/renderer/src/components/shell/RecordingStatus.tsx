@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, Info, Pause, Play, TriangleAlert } from 'lucide-react'
+import { CaretDown, Info, Pause, Play, Warning } from '@phosphor-icons/react'
 import type { CaptureHealthInfo, CaptureSourceInfo } from '../../../../preload/api-contract'
 import { useI18n } from '../../i18n'
 import { useCaptureHealthState } from '../../lib/useCaptureHealth'
@@ -152,7 +152,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
           onClick={() => { void toggleRecordingWithFeedback(t) }}
           className="border-redlog-warn/60 text-redlog-warn"
         >
-          <Play size={14} strokeWidth={1.5} aria-hidden />
+          <Play size={14} aria-hidden />
           {/* The word stays at every width: it is the state. */}
           <span>{t('titlebar.resume')}</span>
         </Button>
@@ -177,7 +177,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             pair is paused, a ring is unknown or read-only. */}
         <span data-testid="recording-status-mark" data-mark={readOnly || recording === null ? 'ring' : recording ? 'dot' : 'paused'} aria-hidden className="inline-flex shrink-0">
           {paused
-            ? <Pause size={12} strokeWidth={2} className="text-redlog-warn" />
+            ? <Pause size={12} className="text-redlog-warn" />
             : <span className={`h-2 w-2 rounded-full ${readOnly || recording === null ? 'border border-redlog-muted' : dot}`} />}
         </span>
         {/* Read-only is said in words at every width, ahead of any count
@@ -194,8 +194,8 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             title={compact ? t('shell.issuesLabel', { count: issueCount }) : undefined}>
             {/* Compact, the tier is the icon beside the number. */}
             {compact && (attention > 0
-              ? <TriangleAlert size={12} strokeWidth={1.5} aria-hidden />
-              : <Info size={12} strokeWidth={1.5} aria-hidden />)}
+              ? <Warning size={12} aria-hidden />
+              : <Info size={12} aria-hidden />)}
             {compact ? issueCount : issueText}
           </span>
         )}
@@ -203,7 +203,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
           <span data-testid="recording-status-core" className={`font-mono tabular-nums ${failing ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}
             aria-label={t('shell.coreReadyLabel', { ready, total: 3 })}>{ready}/3</span>
         )}
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
+        <CaretDown size={16} aria-hidden />
       </button>
       {open && (
         <div

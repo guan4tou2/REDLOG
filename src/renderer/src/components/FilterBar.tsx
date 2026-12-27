@@ -1,7 +1,7 @@
 import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
 import { FilterChip } from './FilterChip'
 import { useState, useRef, useEffect } from 'react'
-import { Filter, X, ChevronDown } from 'lucide-react'
+import { CaretDown, Funnel, X } from '@phosphor-icons/react'
 import { TimeRangeFields } from './TimeRangeFields'
 import { useSharedFilter, conditionLabels } from '../lib/FilterContext'
 import { useI18n } from '../i18n'
@@ -37,14 +37,14 @@ export function FilterBar({ inline = false, oneLine = false }: { inline?: boolea
           className={`flex shrink-0 items-center gap-1 min-h-6 text-redlog-text-dim hover:text-redlog-text transition-colors ${HIT_AREA}`}
           title={t('filter.title')}
         >
-          <Filter size={12} strokeWidth={1.5} />
+          <Funnel size={12} />
           <span>{t('filter.title')}</span>
           {activeCount > 0 && (
             <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-redlog-elevated text-redlog-text text-xs font-medium tabular-nums">
               {activeCount}
             </span>
           )}
-          <ChevronDown size={10} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+          <CaretDown size={10} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
         </button>
 
         {/* Active filter chips — always visible */}

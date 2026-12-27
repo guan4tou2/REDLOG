@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { ActivityDeliveryAction, ActivityKind, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
@@ -600,7 +600,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => openReader(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => openReader(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} aria-hidden /></Button>
                 {onOpen && <Button size="compact" data-testid="activity-locate" onClick={() => onOpen(item.anchor.id, item.anchor.timestamp)}>{t('activity.reader.locate')}</Button>}
               </div>
               {/* Hit counts are on the row while a query is active, and the

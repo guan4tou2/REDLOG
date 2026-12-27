@@ -6,7 +6,7 @@ import { LoadingSpinner } from './Feedback'
 import { useContainerWidth } from '../hooks/useContainerWidth'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, CaretLeft, CaretRight, SidebarSimple, SquareSplitVertical, X } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { formatWhen, formatDateTime, formatSize, formatElapsedMs } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -677,7 +677,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     title={t('timeline.stepPrev')}
                     aria-label={t('timeline.stepPrev')}
                     className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
-                  ><ChevronLeft size={14} aria-hidden /></button>
+                  ><CaretLeft size={14} aria-hidden /></button>
                   <button
                     data-testid="http-detail-step-next"
                     onClick={() => stepDetail(1)}
@@ -685,7 +685,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     title={t('timeline.stepNext')}
                     aria-label={t('timeline.stepNext')}
                     className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
-                  ><ChevronRight size={14} aria-hidden /></button>
+                  ><CaretRight size={14} aria-hidden /></button>
                 </div>
 
                 {detailEvent && onOpenInTimeline && (
@@ -693,7 +693,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     onClick={() => { const d = detailEvent.data; onOpenInTimeline(detailEvent.id, typeof d.timestamp === 'number' ? d.timestamp : Date.now()) }}
                     title={t('common.openAtMoment')}
                     className="text-xs text-redlog-text-dim hover:text-redlog-text font-mono px-1.5 py-0.5 rounded border border-redlog-border-subtle hover:bg-redlog-elevated/40"
-                  ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /> {t('httpHistory.openInTimeline')}</button>
+                  ><ArrowUpRight size={16} aria-hidden className="inline-block align-middle" /> {t('httpHistory.openInTimeline')}</button>
                 )}
                 <div className="flex-1" />
 
@@ -708,8 +708,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                   className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40 disabled:opacity-40"
                 >
                   {layout === 'bottom'
-                    ? <PanelBottom size={14} aria-hidden />
-                    : <PanelRight size={14} aria-hidden />}
+                    ? <SquareSplitVertical size={14} aria-hidden />
+                    : <SidebarSimple mirrored size={14} aria-hidden />}
                 </button>
                 <IconButton
                   label={t('httpHistory.closeDetail')}

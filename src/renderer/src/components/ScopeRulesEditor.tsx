@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { X } from '@phosphor-icons/react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { diffConfig } from '../../../core/config-patch'
 import { applyScopeImport, planScopeImport, type ForeignScope } from '../../../core/scope-import'
@@ -182,7 +182,7 @@ export function ScopeRulesEditor({ rules }: { rules: ScopeRulesRead }): JSX.Elem
           {kind === 'exclude' && <span className="font-sans text-redlog-text-faint">{t('targetsScope.exclude')}</span>}
           <IconButton label={t('common.removeItem', { item: rule })} disabled={busy || readOnly} onClick={() => { void remove(rule, kind) }}
             className="ml-auto shrink-0 text-redlog-text-faint hover:text-redlog-text disabled:opacity-40">
-            <X size={14} strokeWidth={1.5} aria-hidden />
+            <X size={14} aria-hidden />
           </IconButton>
         </li>
       ))}

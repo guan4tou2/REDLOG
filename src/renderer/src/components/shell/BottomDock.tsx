@@ -1,5 +1,5 @@
 import { useId, useRef, type KeyboardEvent } from 'react'
-import { X } from 'lucide-react'
+import { X } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { closeTerminalDrawer, selectDockTab, useShell, type DockTab } from '../../lib/shellStore'
 import { replayStore, useReplaySession } from '../../lib/replayStore'
@@ -100,7 +100,7 @@ export function BottomDock(): JSX.Element | null {
               className={shown === 'replay' ? SELECTED_CHIP : ''}
             >{t('replay.title')}</Button>
             <IconButton label={t('replay.close')} data-testid="dock-replay-close" onClick={() => replayStore.close()}>
-              <X size={14} strokeWidth={1.5} aria-hidden />
+              <X size={14} aria-hidden />
             </IconButton>
           </span>}
         </div>
@@ -109,7 +109,7 @@ export function BottomDock(): JSX.Element | null {
             it loaded with no way back to it (no terminal to open): its own
             close button is the way out. */}
         {!readOnly && <IconButton label={t('dock.close')} aria-keyshortcuts={shown === 'terminal' ? 'Control+`' : undefined} className="ml-auto" data-testid="terminal-drawer-close" onClick={closeTerminalDrawer}>
-          <X size={16} strokeWidth={1.5} aria-hidden />
+          <X size={16} aria-hidden />
         </IconButton>}
       </div>
       {open && terminalLive && !readOnly && <TerminalDrawer hidden={shown !== 'terminal'} id={ids.terminalPanel} labelledBy={ids.terminalTab} />}

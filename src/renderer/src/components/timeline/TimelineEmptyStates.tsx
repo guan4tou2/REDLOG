@@ -1,4 +1,4 @@
-import { Rows3 } from 'lucide-react'
+import { Rows } from '@phosphor-icons/react'
 import { Button } from '../Button'
 import { Kbd } from '../Kbd'
 import { QUICK_MARK_ACCELERATOR } from '../../lib/shortcuts'
@@ -49,7 +49,7 @@ export function TimelineNoEvents({ t }: { t: T }): JSX.Element {
   return (
     <div className="flex flex-col items-center gap-3 text-center px-8">
       <div className="w-16 h-16 rounded-full bg-redlog-surface border border-redlog-border flex items-center justify-center">
-        <Rows3 size={24} strokeWidth={1.5} aria-hidden className="text-redlog-muted" />
+        <Rows size={24} aria-hidden className="text-redlog-muted" />
       </div>
       <p className="text-sm text-redlog-text-dim">{t('timeline.noEvents')}</p>
       {/* B9: the one thing an operator can add before anything is captured. */}
