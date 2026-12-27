@@ -498,9 +498,9 @@
       "class": "project-legacy",
       "reason": "Read-only handle on the open project."
     },
-    "src/core/db/index.ts#boundEngagement": {
+    "src/core/db/index.ts#bound": {
       "class": "project-legacy",
-      "reason": "Engagement the database is bound to."
+      "reason": "Engagement the database is bound to, and a bundle view's files."
     },
     "src/core/db/index.ts#generation": {
       "class": "project-legacy",

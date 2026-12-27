@@ -2,7 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { resolveContainedFile } from './contained-file'
 import crypto from 'crypto'
-import { getProjectDir } from './db/index'
+import { getProjectDir, viewFiles } from './db/index'
+import type { ViewFiles } from './bundle-import/resolver'
 
 const INLINE_THRESHOLD = 4096
 
@@ -91,6 +92,9 @@ export function storeBody(body: {
 }
 
 function readStoredBytes(ref: BodyRef): Buffer | null {
+  // In a bundle view a row's file name is never joined to a folder: its body
+  // is read by SHA-256 through readViewBody.
+  if (viewFiles()) return null
   try {
     const dir = bodiesDir()
     // ref.file comes from the renderer via httpBody:read and from event data.
@@ -106,6 +110,13 @@ function readStoredBytes(ref: BodyRef): Buffer | null {
 
 function encodeRaw(raw: Buffer, ref: BodyRef): string {
   return ref.encoding === 'base64' ? raw.toString('base64') : raw.toString('utf-8')
+}
+
+/** httpBody:read in a bundle view: the listed file with the ref's SHA-256,
+ *  checked as it is read (#315 B3); null for anything else. */
+export async function readViewBody(files: ViewFiles, ref: BodyRef, maxBytes: number): Promise<string | null> {
+  const raw = await files.read(ref?.sha256, maxBytes)
+  return raw ? encodeRaw(raw, ref) : null
 }
 
 export function readBody(ref: BodyRef): string | null {

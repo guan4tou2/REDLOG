@@ -178,6 +178,10 @@ const SITES: Record<string, SiteEntry> = {
     internal: 3, notEvents: 2,
     why: 'C3.2(a) bundle import: two re-serialize a line, and its `data`, the verifier just read, to compare with the text and drop it (the round-trip rule); one rewrites each row read back from the view database and hashes it for the recheck, then drops the text; the other two are the bundle version in a refusal and the list of a row\'s column names stored with its line.'
   },
+  'src/core/bundle-import/view-marks.ts': {
+    notEvents: 1,
+    why: 'C3.2(a) B2b: the row ids the renderer asked about, bound as one JSON array for `json_each` in the flagged-value query; no event content.'
+  },
   'src/core/bundle-import/import.ts': {
     notEvents: 1,
     why: 'C3.2(a): the view\'s completion file (a version, a time and the verdict category); no event content.'

@@ -76,9 +76,9 @@ function readCastHeaderMs(castPath: string): number | null {
   } catch { return null } finally { if (fd !== null) fs.closeSync(fd) }
 }
 
-async function readSingleCastSlice(castPath: string, startMs: number, endMs: number, budget: number): Promise<CastSlice | null> {
+async function readSingleCastSlice(castPath: string, startMs: number, endMs: number, budget: number, fd?: number): Promise<CastSlice | null> {
   let stat: fs.Stats
-  try { stat = fs.statSync(castPath) } catch { return null }
+  try { stat = fd === undefined ? fs.statSync(castPath) : fs.fstatSync(fd) } catch { return null }
   // v0.6.93 P0-G: bail on oversized files rather than slurping them into RAM.
   // `MAX_CAST_BYTES` (50MB) mirrors terminal-manager's write-time cap.
   if (stat.size > MAX_CAST_BYTES) return null
@@ -87,7 +87,10 @@ async function readSingleCastSlice(castPath: string, startMs: number, endMs: num
   // treat "\r\n" as a single line terminator so Windows-authored casts don't
   // confuse the JSON parser. Errors on the stream (permission denied mid-read,
   // disk hiccup) resolve to null — the caller sees "failed to read cast".
-  const stream = fs.createReadStream(castPath, { encoding: 'utf8' })
+  // A handle the caller opened and checked (a bundle view's part) is read
+  // from its start and left open for the caller to close.
+  const stream = fd === undefined ? fs.createReadStream(castPath, { encoding: 'utf8' })
+    : fs.createReadStream(castPath, { encoding: 'utf8', fd, start: 0, autoClose: false })
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity })
 
   let header: { timestamp?: number } | null = null
@@ -214,12 +217,16 @@ function combineSpans(spans: Array<{ first: number; last: number } | null>): { f
   return known.length ? { first: Math.min(...known.map(s => s.first)), last: Math.max(...known.map(s => s.last)) } : null
 }
 
-export async function readCastSlice(castPath: string, startMs: number, endMs: number, budget = MAX_CAST_BYTES): Promise<CastSlice | null> {
+/** An opened recording's parts, in order: read through these handles only,
+ *  never by listing the folder again (a bundle view's, ViewFiles.openCast). */
+export type OpenedCastParts = ReadonlyArray<{ file: string; fd: number }>
+
+export async function readCastSlice(castPath: string, startMs: number, endMs: number, budget = MAX_CAST_BYTES, opened?: OpenedCastParts): Promise<CastSlice | null> {
   try {
     const slices: CastSlice[] = []
     let readBytes = 0
-    for (const part of castParts(castPath)) {
-      const slice = await readSingleCastSlice(part, startMs, endMs, budget - readBytes)
+    for (const part of opened ?? castParts(castPath).map((file) => ({ file, fd: undefined }))) {
+      const slice = await readSingleCastSlice(part.file, startMs, endMs, budget - readBytes, part.fd)
       if (!slice) return null
       slices.push(slice); readBytes += slice.bytes
       if (slice.truncated) break

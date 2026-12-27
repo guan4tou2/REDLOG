@@ -26,9 +26,9 @@ import { classifyScope, isPersonalDomain } from '../../core/scope-evaluator'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { setEventNote, getEventNote, getAnnotatedIds } from '../../core/db/event-notes'
 import { getPinnedIds, setPinned } from '../../core/db/event-pins'
-import { dbReadOnly } from '../../core/db/index'
+import { dbReadOnly, viewFiles } from '../../core/db/index'
 import { attributionStats } from '../../core/socket-attribution'
-import { readBody as readHttpBody, type BodyRef } from '../../core/http-body-store'
+import { readBody as readHttpBody, readViewBody, type BodyRef } from '../../core/http-body-store'
 import { httpBodyIndexProgress } from '../../core/http-body-index'
 import type { GatedIpc } from './gate'
 
@@ -131,6 +131,8 @@ export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
     } catch { return false }
   })
 
+  /** The most of one body httpBody:read returns in a view. */
+  const VIEW_BODY_MAX_BYTES = 64 * 1024 ** 2
   const deniedContent = () => ({ ok: false as const, status: 'denied' as const, message: 'Content project changed; reopen the source' })
   const prepared = async <T>(projectId: string, eventId: string, read: () => T) => {
     if (!contentAllowed(projectId)) return deniedContent()
@@ -311,6 +313,9 @@ export function registerEventsIpc(ipc: GatedIpc, ctx: IpcContext): void {
 
   ipc.handle('httpBody:read', (_e, ref: BodyRef) => {
     if (!ctx.getActiveProject()) return null
+    // In a bundle view: by the ref's SHA-256 among the verified manifest's files.
+    const files = viewFiles()
+    if (files) return readViewBody(files, ref, VIEW_BODY_MAX_BYTES)
     return readHttpBody(ref)
   })
 }

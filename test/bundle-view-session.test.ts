@@ -10,7 +10,7 @@ import { viewScreenshotResponse } from '../src/main/screenshot-protocol'
 import { viewConfig } from '../src/core/config'
 import { gapShapeProblem } from '../src/core/gap-contract'
 import { VIEW_COMPLETE } from '../src/core/bundle-import/import'
-import { resolveViewFile } from '../src/core/bundle-import/resolver'
+import { ViewFiles } from '../src/core/bundle-import/resolver'
 
 const LIVE = { id: 'live-1', name: 'live', createdAt: 1, lastOpened: 1, path: '/p/live-1' }
 /** A failure whose message names a path: none of it may reach the answer. */
@@ -36,13 +36,19 @@ function session(root: string, over: Partial<ViewSessionDeps> = {}) {
   let s: BundleViewSession | null = null
   const deps: ViewSessionDeps = {
     viewsRoot: root,
+    inspect: () => ({ ok: true, files: 'files', engagementId: 'eng-1' }),
     canEnterView: () => { calls.push(`audit:${s!.mode()}`); return { ok: true } },
     importBusy: () => false,
     liveProject: () => LIVE,
     reopenLive: (meta) => { calls.push(`reopen:${s!.mode()}:${meta.id}`) },
     writeLiveGap: () => { calls.push(`gap:${s!.mode()}`) },
     stopProject: () => { calls.push(`stop:${s!.mode()}`) },
-    startView: (meta, dir, id) => { calls.push(`start:${s!.mode()}:${id}`); expect(dir).toBe(path.join(root, id, 'project')); expect(meta.path).toBe(dir) },
+    startView: (meta, dir, id, opened) => {
+      calls.push(`start:${s!.mode()}:${id}`)
+      expect(dir).toBe(path.join(root, id, 'project'))
+      expect(meta.path).toBe(dir)
+      expect(opened).toEqual({ files: 'files', engagementId: 'eng-1' })
+    },
     afterSwitch: () => { calls.push(`switched:${s!.mode()}`) },
     ...over
   }
@@ -106,6 +112,23 @@ describe('opening a bundle view', () => {
     fs.symlinkSync(path.join(root, id, VIEW_COMPLETE), db)
     const { s, calls } = session(root)
     expect(s.open(id)).toEqual({ ok: false, error: 'not-found' })
+    expect(calls).toEqual([])
+  })
+
+  it('a bundle of several engagements: mixed-engagements, sanitized problem, and nothing stops', () => {
+    const { root, id } = viewsRoot()
+    const { s, calls } = session(root, { inspect: () => ({ ok: false, error: 'mixed-engagements', problems: ['two engagements \u202Ehere'] }) })
+    const r = s.open(id)
+    expect(r).toEqual({ ok: false, error: 'mixed-engagements', problems: ['two engagements here'] })
+    expect(calls).toEqual([])
+    expect(s.mode()).toBe('live')
+  })
+
+  it('a view whose files cannot be read: not-found; a throw from inspect answers its code only', () => {
+    const { root, id } = viewsRoot()
+    expect(session(root, { inspect: () => ({ ok: false, error: 'not-found' }) }).s.open(id)).toEqual({ ok: false, error: 'not-found' })
+    const { s, calls } = session(root, { inspect: () => { throw pathError('SQLITE_CORRUPT') } })
+    expect(s.open(id)).toEqual({ ok: false, error: 'open-failed', code: 'SQLITE_CORRUPT' })
     expect(calls).toEqual([])
   })
 
@@ -231,9 +254,9 @@ describe('what a view opens with: made by RedLog, nothing from the bundle', () =
     expect(meta.archivedAt).toBeGreaterThan(0)
   })
 
-  it('the config is the defaults with the view\'s engagement id, whatever the folder holds', () => {
-    const config = viewConfig('abc')
-    expect(config.engagement.id).toBe('view-abc')
+  it('the config is the defaults with the engagement the view\'s rows carry, whatever the folder holds', () => {
+    const config = viewConfig('eng-from-rows')
+    expect(config.engagement.id).toBe('eng-from-rows')
     expect(config.scope?.targets ?? []).toEqual([])
   })
 
@@ -249,11 +272,11 @@ describe('redlog-screenshot:// in a view', () => {
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1])
   const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex')
   const files = new Map([[sha(PNG), PNG], [sha(JPEG), JPEG], [sha(Buffer.from('text')), Buffer.from('text')]])
-  const resolve = vi.fn((h: string) => files.get(h) ?? null)
+  const resolve = vi.fn(async (h: string) => files.get(h) ?? null)
 
-  it('serves a PNG or JPEG the resolver finds by SHA-256', () => {
-    expect(viewScreenshotResponse(`redlog-screenshot://${sha(PNG)}`, resolve)).toEqual({ body: PNG, type: 'image/png' })
-    expect(viewScreenshotResponse(`redlog-screenshot://local/${sha(JPEG).toUpperCase()}`, resolve)).toEqual({ body: JPEG, type: 'image/jpeg' })
+  it('serves a PNG or JPEG the resolver finds by SHA-256', async () => {
+    expect(await viewScreenshotResponse(`redlog-screenshot://${sha(PNG)}`, resolve)).toEqual({ body: PNG, type: 'image/png' })
+    expect(await viewScreenshotResponse(`redlog-screenshot://local/${sha(JPEG).toUpperCase()}`, resolve)).toEqual({ body: JPEG, type: 'image/jpeg' })
   })
 
   it.each([
@@ -261,12 +284,12 @@ describe('redlog-screenshot:// in a view', () => {
     'redlog-screenshot://shot-1.jpg',
     'redlog-screenshot://view/..%2F..%2Fbundle%2Fmanifest.json',
     `redlog-screenshot://${'0'.repeat(64)}`
-  ])('%s: 404', (url) => {
-    expect(viewScreenshotResponse(url, resolve)).toEqual({ status: 404 })
+  ])('%s: 404', async (url) => {
+    expect(await viewScreenshotResponse(url, resolve)).toEqual({ status: 404 })
   })
 
-  it('a listed file that is not an image: 404', () => {
-    expect(viewScreenshotResponse(`redlog-screenshot://${sha(Buffer.from('text'))}`, resolve)).toEqual({ status: 404 })
+  it('a listed file that is not an image: 404', async () => {
+    expect(await viewScreenshotResponse(`redlog-screenshot://${sha(Buffer.from('text'))}`, resolve)).toEqual({ status: 404 })
   })
 })
 
@@ -279,7 +302,7 @@ describe('the view resolver follows no link at any component', () => {
     const sha = crypto.createHash('sha256').update(body).digest('hex')
     fs.mkdirSync(path.join(dir, 'bundle', 'attachments'), { recursive: true })
     fs.writeFileSync(path.join(dir, 'bundle', 'attachments', 'a.bin'), body)
-    fs.writeFileSync(path.join(dir, 'bundle', 'manifest.json'), JSON.stringify({ files: [{ path: 'attachments/a.bin', sha256: sha }] }))
+    fs.writeFileSync(path.join(dir, 'bundle', 'manifest.json'), JSON.stringify({ files: [{ path: 'attachments/a.bin', sha256: sha, bytes: body.length }] }))
     return { dir, sha, body }
   }
   /** Replace `rel` under `dir` with a link to a copy of it elsewhere: a
@@ -295,27 +318,32 @@ describe('the view resolver follows no link at any component', () => {
     fs.symlinkSync(target, path.join(dir, rel), isDir ? 'junction' : 'file')
   }
 
-  it('resolves the listed file when every component is plain', () => {
+  it('resolves the listed file when every component is plain', async () => {
     const v = view()
-    expect(resolveViewFile(v.dir, v.sha)?.equals(v.body)).toBe(true)
+    expect((await ViewFiles.open(v.dir)!.read(v.sha))?.equals(v.body)).toBe(true)
   })
 
   it.each([
     ['a directory on the way', 'bundle/attachments'],
     ['the bundle folder', 'bundle']
-  ])('%s replaced by a junction: not in this bundle', (_label, rel) => {
+  ])('%s replaced by a junction: not in this bundle', async (_label, rel) => {
     const v = view()
+    const files = ViewFiles.open(v.dir)
     linkInstead(v.dir, rel)
-    expect(resolveViewFile(v.dir, v.sha)).toBeNull()
+    // Opened before the swap or after it: nothing is read through the link.
+    expect(await files!.read(v.sha)).toBeNull()
+    expect(ViewFiles.open(v.dir)?.entry(v.sha) ?? null).toBeNull()
   })
 
   // A file link needs a privilege a Windows runner does not have (skip-baseline.json).
   it.skipIf(process.platform === 'win32').each([
     ['the manifest', 'bundle/manifest.json'],
     ['the file itself', 'bundle/attachments/a.bin']
-  ])('%s replaced by a link: not in this bundle', (_label, rel) => {
+  ])('%s replaced by a link: not in this bundle', async (_label, rel) => {
     const v = view()
+    const files = ViewFiles.open(v.dir)
     linkInstead(v.dir, rel)
-    expect(resolveViewFile(v.dir, v.sha)).toBeNull()
+    expect(await files!.read(v.sha)).toBeNull()
+    expect(ViewFiles.open(v.dir)?.entry(v.sha) ?? null).toBeNull()
   })
 })

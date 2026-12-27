@@ -521,11 +521,12 @@ export function prepareReadOnlyConfig(projectDir: string): RedLogConfig {
 
 /** The config of a bundle view (#315 R5): RedLog's defaults, made here and
  *  never read from a file, so nothing the bundle says configures anything.
- *  The engagement id names the view; the view's database handle is read-only,
- *  so the id is never written to a row. */
-export function viewConfig(viewId: string): RedLogConfig {
+ *  The engagement id is the one the view's own rows carry (viewEngagement,
+ *  B2b), so the app's reads, which filter by it, show them; the view's
+ *  database handle is read-only, so the id is never written to a row. */
+export function viewConfig(engagementId: string): RedLogConfig {
   const config = defaults()
-  config.engagement = { ...config.engagement, id: `view-${viewId}` }
+  config.engagement = { ...config.engagement, id: engagementId }
   return config
 }
 

@@ -25,7 +25,7 @@ import { captureLimits } from '../core/capture-limits'
 import { debugLog } from '../core/debug-log'
 import { unsavedGapForProject } from '../core/unsaved-gap'
 import { diffSecurityConfig, describeOpsecDelta } from './config-audit'
-import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB, type OpenOptions } from '../core/db/index'
+import { initDB, closeDB, getProjectDir, bindDBEngagement, openArchivedProjectDB, viewFiles, type OpenOptions } from '../core/db/index'
 import { isProjectArchived } from '../core/project-archive'
 import { carryOverDoNotExport } from '../core/delivery/carry-over'
 import { applyRestoredKeyChange } from '../core/signing-key-change'
@@ -122,7 +122,8 @@ import { registerBundleViewIpc } from './ipc/bundle-view'
 import { BundleImporter, type SpawnImportProcess } from './services/bundle-import-service'
 import { importProcessEnv } from './services/bundle-import-protocol'
 import { sweepUnfinishedViews } from '../core/bundle-import/import'
-import { resolveViewFile } from '../core/bundle-import/resolver'
+import { ViewFiles } from '../core/bundle-import/resolver'
+import { viewEngagement, MIXED_ENGAGEMENTS_PROBLEM } from '../core/bundle-import/view-engagement'
 import { BundleViewSession, bundleViewGap } from './services/bundle-view-session'
 import { RecentExportStore } from './services/recent-export'
 import {
@@ -202,7 +203,7 @@ let tray: Tray | null = null
 let forceQuit = false
 // C3.2(a): the open bundle view, if any. Set once in whenReady; its mode is
 // the IPC gate's, and the main-side triggers below read it.
-let bundleView: BundleViewSession | null = null
+let bundleView: BundleViewSession<ViewFiles> | null = null
 /** A bundle view is open: nothing that writes may start from main. */
 function inBundleView(): boolean { return bundleView?.mode() === 'view' }
 // One owned install per dependency, including the wait for login PATH.
@@ -904,7 +905,7 @@ async function runPendingRecompute(): Promise<void> {
  *  drains the handoff directory, registers an operator or publishes the shell
  *  identity is started; the API stays closed for this project, so a write to it
  *  is refused (503) before it reaches the database. */
-function startReadOnlyProject(project: ProjectMeta, projectDir: string, options: OpenOptions, made?: RedLogConfig): void {
+function startReadOnlyProject(project: ProjectMeta, projectDir: string, options: OpenOptions, made?: RedLogConfig, files?: ViewFiles): void {
   const openedAt = Date.now()
   // A bundle view passes the config RedLog made for it (viewConfig): its
   // folder's files are the bundle's claim and are not read.
@@ -912,7 +913,8 @@ function startReadOnlyProject(project: ProjectMeta, projectDir: string, options:
   if (projectRuntime.current()) stopProject()
   const opening = projectRuntime.begin(project, { engagementId: config.engagement.id, operatorId: config.operator.id })
   try {
-    openArchivedProjectDB(projectDir, config.engagement.id, options)
+    // A view's bodies, attachments and casts are read through its files only.
+    openArchivedProjectDB(projectDir, config.engagement.id, { ...options, viewFiles: files })
     projectQueries.start({ projectDir, engagementId: opening.engagementId, generation: opening.generation, archived: true }, opening.signal)
     projectRuntime.activate(opening)
   } catch (error) {
@@ -1615,9 +1617,9 @@ app.whenReady().then(() => {
     try {
       // Name checks and real-path containment (no links): screenshot-protocol.ts.
       // A bundle view serves only what its resolver finds by SHA-256.
-      const view = bundleView?.current()
-      if (view) {
-        const answer = viewScreenshotResponse(req.url, (sha) => resolveViewFile(view.dir, sha, VIEW_SCREENSHOT_MAX_BYTES))
+      if (bundleView?.current()) {
+        const files = viewFiles()
+        const answer = await viewScreenshotResponse(req.url, (sha) => files ? files.read(sha, VIEW_SCREENSHOT_MAX_BYTES) : Promise.resolve(null))
         if ('status' in answer) return new Response('', { status: answer.status })
         return new Response(new Uint8Array(answer.body), { status: 200, headers: { 'Content-Type': answer.type } })
       }
@@ -1804,8 +1806,17 @@ app.whenReady().then(() => {
   const importer = new BundleImporter({ viewsRoot, projectsRoot: projectsRoot(), spawn: spawnImport })
   // A quit mid-import kills the import; what it left is swept at the next start.
   app.on('will-quit', () => { importer.shutdown() })
-  bundleView = new BundleViewSession({
+  bundleView = new BundleViewSession<ViewFiles>({
     viewsRoot,
+    // B2b: the view's verified manifest, read once, and the one engagement
+    // its rows carry. A bundle of several engagements does not open.
+    inspect: (view) => {
+      const files = ViewFiles.open(view.dir)
+      if (!files) return { ok: false, error: 'not-found' }
+      const engagement = viewEngagement(view.projectDir, files.manifestEngagement, `view-${view.id}`)
+      return engagement.ok ? { ok: true, files, engagementId: engagement.engagementId }
+        : { ok: false, error: 'mixed-engagements', problems: [MIXED_ENGAGEMENTS_PROBLEM] }
+    },
     canEnterView: () => ipc.canEnterView(allContents()),
     importBusy: () => importer.busy(),
     liveProject: () => (projectRuntime.current() ? projectRuntime.project() : null),
@@ -1820,7 +1831,7 @@ app.whenReady().then(() => {
       if (!event) throw new Error('the capture gap was not written')
     },
     stopProject,
-    startView: (meta, dir, id) => { startReadOnlyProject(meta, dir, {}, viewConfig(id)) },
+    startView: (meta, dir, _id, opened) => { startReadOnlyProject(meta, dir, {}, viewConfig(opened.engagementId), opened.files) },
     afterSwitch: () => { if (tray) refreshTrayMenu(tray) },
     log: (line) => { console.warn(line) }
   })
