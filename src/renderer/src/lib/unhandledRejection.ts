@@ -1,4 +1,5 @@
 import { toast } from '../components/Toast'
+import { GATE_REFUSALS } from '../../../core/gate-refusal'
 
 /** Bursts of unhandled rejections show one toast per this window. */
 export const REJECTION_TOAST_MS = 2000
@@ -15,13 +16,21 @@ export const REJECTION_TOAST_MS = 2000
  * This is the last resort, not the failure handling: a write the operator
  * started should still say what failed through `runMutation`.
  */
-export function installRejectionToast(message: () => string): () => void {
+export function installRejectionToast(message: () => string,
+  /** What a call refused as view-read-only says (a bundle view's deny
+   *  channels, #315 item 9): an info toast, not an error. An
+   *  ipc-gate-breached refusal shows no toast: GateBreachedBanner says it. */
+  refused?: () => string): () => void {
   let last = -Infinity
   const onRejection = (event: Event): void => {
     const now = Date.now()
     if (now - last < REJECTION_TOAST_MS) return
     last = now
     const reason = (event as PromiseRejectionEvent).reason
+    if (refused && reason instanceof Error && (GATE_REFUSALS as readonly string[]).includes(reason.message)) {
+      if (reason.message === 'view-read-only') toast(refused(), { type: 'info', key: 'gate-refused' })
+      return
+    }
     toast(message(), {
       type: 'error',
       key: 'unhandled-rejection',

@@ -31,7 +31,6 @@ const BORDER_OPACITY_BASELINE: Record<string, number[]> = {
   'DashboardView.tsx': [50, 50],
   'HttpDetail.tsx': [60, 60],
   'ReturnTrail.tsx': [60],
-  'Sidebar.tsx': [40],
   'StatusBar.tsx': [50],
   'timeline/TimelineDetailPane.tsx': [50],
   'timeline/TimelineMoreItems.tsx': [50],
@@ -64,6 +63,13 @@ describe('UIUX §21 · source rules', () => {
       return opacities.length ? [[f.replace(/^src\/renderer\/src\/components\//, ''), opacities.sort((a, b) => a - b)]] : []
     }))
     expect(actual).toEqual(BORDER_OPACITY_BASELINE)
+  })
+
+  // UI v2 design bans: no pulse. Loading skeletons are static at their final
+  // height, and a status dot is emphasised by its colour or a ring.
+  it('no pulse animation anywhere in the renderer', () => {
+    const bad = RENDERER.filter(({ src }) => /\banimate-pulse|\banimate-ping\b/.test(src)).map((x) => x.f)
+    expect(bad).toEqual([])
   })
 
   it('no text-white anywhere in the renderer', () => {
@@ -152,5 +158,36 @@ describe('UIUX §21 · source rules', () => {
       .filter(({ src }) => /text-redlog-danger[^"']*"[^>]*>\s*\d/.test(src))
       .map((x) => x.f)
     expect(bad).toEqual([])
+  })
+})
+
+// Icons are Phosphor, at one weight (DESIGN.md, UIUX-STANDARD): regular,
+// whose stroke matches the 1.5px the interface was drawn with. Lucide is gone:
+// no renderer file and no visual-preview file imports it, and the package is
+// not a dependency, so a second icon set cannot come back unnoticed.
+describe('icon library', () => {
+  it('imports no Lucide anywhere in the renderer or the visual preview, and does not depend on it', () => {
+    const preview = fs.readFileSync(path.join(ROOT, 'visual', 'preview.tsx'), 'utf-8')
+    const lucide = [...RENDERER, { f: 'visual/preview.tsx', src: preview }]
+      .filter(({ src }) => /from ['"]lucide-react['"]|require\(['"]lucide-react['"]\)/.test(src)).map(({ f }) => f)
+    expect(lucide).toEqual([])
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'))
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }['lucide-react']).toBeUndefined()
+  })
+
+  it('draws every Phosphor icon at the regular weight', () => {
+    const offenders: string[] = []
+    for (const { f, src } of RENDERER) {
+      const m = /import \{([^}]*)\} from ['"]@phosphor-icons\/react['"]/.exec(src)
+      if (!m) continue
+      const names = m[1].split(',').map((p) => p.trim()).filter((p) => p && !p.startsWith('type '))
+        .map((p) => p.split(/\s+as\s+/).pop()!)
+      for (const name of names) {
+        const tag = new RegExp(`<${name}\\b[^>]*\\bweight=(?!["']regular["'])`, 'g')
+        if (tag.test(src)) offenders.push(`${f}: <${name} weight=…>`)
+      }
+      if (/IconContext/.test(src)) offenders.push(`${f}: IconContext`)
+    }
+    expect(offenders).toEqual([])
   })
 })

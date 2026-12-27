@@ -1,6 +1,8 @@
 // Starts the built app from <repo>/out with its own home and talks to it with
 // no test tool attached: the main process over the Node inspector, pages over
 // the DevTools port, both with Runtime.evaluate only.
+// Written on Windows 11; it also runs on macOS (the Electron binary inside
+// Electron.app, and a plain kill instead of taskkill). Other OSes are untested.
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import fs from 'node:fs'
@@ -26,9 +28,9 @@ export async function launch(repo, home, { inspectPort = 9401, cdpPort = 9402, e
   const e = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
     CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex'), ...extraEnv }
   for (const k of ['SHELL', 'MSYSTEM', 'REDLOG_E2E', 'NODE_ENV', 'MSYS_NO_PATHCONV']) delete e[k]
-  const child = spawn(path.join(repo, 'node_modules/electron/dist/electron.exe'),
+  const child = spawn(path.join(repo, process.platform === 'darwin' ? 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron' : 'node_modules/electron/dist/electron.exe'),
     [`--inspect=${inspectPort}`, path.join(repo, 'out/main/index.js'), `--remote-debugging-port=${cdpPort}`], { cwd: repo, env: e, stdio: 'ignore' })
-  const kill = () => spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
+  const kill = () => process.platform === 'win32' ? spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']) : (() => { try { child.kill('SIGKILL') } catch {} })()
   const targets = async (port) => { try { return await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() } catch { return [] } }
   let main
   for (let i = 0; i < 120 && !main; i++) { await sleep(500); const t = (await targets(inspectPort))[0]; if (t) main = session(t.webSocketDebuggerUrl) }
@@ -52,14 +54,13 @@ export async function launch(repo, home, { inspectPort = 9401, cdpPort = 9402, e
 }
 
 export async function openProject(win, name) {
-  const until = async (expr, ms = 60_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await win.evaluate(expr)) return true; await sleep(300) } throw new Error(`timeout: ${expr}`) }
-  await until(`!!document.querySelector('[data-testid="project-picker"]')`)
+  // Through the bridge, as e2e/helpers.ts openTestProject does: the picker's
+  // markup changed with UI v2 and had no data-testid="project-row" left.
+  const until = async (expr, ms = 60_000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (await win.evaluate(expr)) return true } catch {} await sleep(300) } throw new Error(`timeout: ${expr}`) }
+  await until(`!!window.redlog?.project`)
   await win.evaluate(`localStorage.setItem('redlog-locale', 'en')`)
-  const has = await win.evaluate(`window.redlog.project.list().then((l) => l.some((p) => p.name === ${JSON.stringify(name)}))`)
-  if (!has) await win.evaluate(`window.redlog.project.create(${JSON.stringify(name)}).then(() => true)`)
-  if (!has) { await win.send('Page.reload'); await sleep(2500) }
-  await until(`!!document.querySelector('[data-testid="project-row"]')`)
-  await win.evaluate(`[...document.querySelectorAll('[data-testid="project-row"]')].find((r) => r.textContent.includes(${JSON.stringify(name)})).click()`)
-  await until(`!document.querySelector('[data-testid="project-picker"]')`)
+  await win.evaluate(`(async () => { const l = await window.redlog.project.list(); const p = l.find((x) => x.name === ${JSON.stringify(name)}) ?? await window.redlog.project.create(${JSON.stringify(name)}); await window.redlog.project.open(p.id); return true })()`)
+  await win.send('Page.reload'); await sleep(2500)
+  await until(`!!document.querySelector('[data-testid="view-root"]')`)
   await sleep(3000)
 }

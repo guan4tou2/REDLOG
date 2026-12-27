@@ -46,6 +46,58 @@ export interface OutputPumpOptions {
   timers?: OutputTimers
 }
 
+/** The longest a command_end waits for its pane (`whenPaneQuiet`). Well under
+ *  the shortest deadline a sender gives such a POST: the shell hook's direct
+ *  POST of an event it built itself has 1 s (`_redlog_post ... 1` in
+ *  hooks/shell-common.sh). A wait that reached the client's deadline would
+ *  make it spool a row the server then commits, and the spool would replay it
+ *  outside the dedup window: a duplicate end and a stalled prompt.
+ *  test/terminal-end-drain.test.ts holds the two together. */
+export const TERMINAL_END_DRAIN_MAX_MS = 500
+
+/** What `whenPaneQuiet` reads of a pane, each time it looks. */
+export interface PaneReadState {
+  /** The pane is gone or finished: nothing more will be read. */
+  gone: boolean
+  /** The pump has stopped the pty reading (renderer back-pressure). */
+  paused: boolean
+  /** When the pty last delivered data, in the timers' clock. */
+  lastActivity: number
+}
+
+/** Resolves once the pane has read what its shell already wrote: the pty is
+ *  not paused and has delivered nothing for `quietMs` since the call; at
+ *  `maxMs`, whatever it says (the pump's own stall timer resumes a paused pty
+ *  well before).
+ *
+ *  The quiet counts from the call, never from before it. The shell writes a
+ *  command's last bytes to the terminal and then posts the end; those bytes
+ *  can still be in the pty, unread, when the end arrives, so a pane that has
+ *  read nothing for a while has not yet shown it is caught up. Waiting
+ *  `quietMs` from the end's arrival lets the event loop read what is there
+ *  (e2e/terminal-session-rotation.spec.ts, main CI at b785468c).
+ *
+ *  A built-in terminal's command_end closes its byte range at the cast size
+ *  when it is ingested (core/ingest.ts). The shell sends it once its output is
+ *  written to the terminal, not once the app has read it: the tail can still
+ *  be in the pty, more so while the pump holds it paused, and the shell
+ *  outbox (#25) posts within milliseconds of the prompt. */
+export function whenPaneQuiet(state: () => PaneReadState, opts: { quietMs: number; maxMs: number; tickMs?: number; timers?: OutputTimers }): Promise<void> {
+  const timers = opts.timers ?? realTimers
+  const tick = opts.tickMs ?? 5
+  const arrived = timers.now()
+  const deadline = arrived + opts.maxMs
+  return new Promise((resolve) => {
+    const look = (): void => {
+      const s = state()
+      const now = timers.now()
+      if (s.gone || now >= deadline || (!s.paused && now - Math.max(s.lastActivity, arrived) >= opts.quietMs)) { resolve(); return }
+      timers.set(look, tick)
+    }
+    look()
+  })
+}
+
 /** Characters between renderer acknowledgements (TerminalView). */
 export const ACK_EVERY_CHARS = 5_000
 

@@ -48,7 +48,7 @@ const LEVEL: Record<ButtonLevel, string> = {
   // Bordered, not bare. "Quiet" is about weight, not about whether the
   // operator can see where the control is: an unframed label gives no hit
   // area and no edge, so its target has to be guessed.
-  quiet: 'border-redlog-border text-redlog-text-dim enabled:hover:text-redlog-text enabled:hover:bg-redlog-elevated aria-pressed:bg-redlog-elevated aria-pressed:text-redlog-text aria-pressed:border-redlog-text-dim aria-pressed:underline underline-offset-4',
+  quiet: 'border-redlog-border text-redlog-text-dim enabled:hover:text-redlog-text enabled:hover:bg-redlog-elevated aria-pressed:bg-redlog-elevated aria-pressed:text-redlog-text aria-pressed:border-redlog-text-dim aria-pressed:underline aria-checked:bg-redlog-elevated aria-checked:text-redlog-text aria-checked:border-redlog-text-dim aria-checked:underline underline-offset-4',
   // The only other fill in the system.
   danger: 'border-transparent bg-redlog-danger text-redlog-on-danger enabled:hover:bg-redlog-danger-hover'
 }

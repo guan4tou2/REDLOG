@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { CaretDown, CaretUp } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { SectionLabel } from './SectionLabel'
 import { computeCaptureReadiness, primaryCaptureAction, type CaptureAction } from '../lib/captureReadiness'
@@ -502,7 +502,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
               <span className="block text-xs text-redlog-text-faint">
                 <span data-testid="own-shell-last">{t(ownShellKey(s), ownShellVars(s))}</span>
                 {s.enrolled && s.enrolled.total > 0 && (
-                  <span>{' · '}{t('capture.terminalEnrolled', {
+                  <span>{', '}{t('capture.terminalEnrolled', {
                     recording: s.enrolled.recording, total: s.enrolled.total
                   })}</span>
                 )}
@@ -703,7 +703,7 @@ export function CaptureHealthCard({ capture, unknown, projectId, onNavigate, onR
             className="min-h-7 w-full text-left text-xs font-medium text-redlog-text-dim hover:text-redlog-text"
             title={t('capture.auditHint')}
           >
-            {t('capture.manageWithHidden', { count: sources.length })} {manage ? <ChevronUp size={16} strokeWidth={1.5} aria-hidden className="inline align-text-bottom" /> : <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="inline align-text-bottom" />}
+            {t('capture.manageWithHidden', { count: sources.length })} {manage ? <CaretUp size={16} aria-hidden className="inline align-text-bottom" /> : <CaretDown size={16} aria-hidden className="inline align-text-bottom" />}
           </button>
         </div>
         {manage && <>

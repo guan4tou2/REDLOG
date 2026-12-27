@@ -1,11 +1,11 @@
 import { PAGE_BODY } from '../lib/pageLayout'
 import { useState, useEffect, useCallback } from 'react'
-import { Globe } from 'lucide-react'
+import { launchedToast, launchErrorText } from '../lib/browserLaunchOutcome'
+import { Globe } from '@phosphor-icons/react'
 import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { SectionLabel } from './SectionLabel'
 import IPStatusCard from './IPStatusCard'
-import { FirstRunView } from './FirstRunView'
 import { CaptureHealthCard } from './CaptureHealth'
 import { DashboardIssues } from './DashboardIssues'
 import { useI18n } from '../i18n'
@@ -93,6 +93,31 @@ function SummaryRow({ label, children }: { label: string; children: React.ReactN
   )
 }
 
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+/** Start the capture browser and say how it went. The launch button and the
+ *  command palette share it (UI v2 P1-8). Resolves to whether it is running. */
+export async function launchCaptureBrowser(t: Translate, onNavigate: (v: string) => void): Promise<boolean> {
+  const failed = (detail: string | undefined): void => {
+    toast(t('browser.failed'), {
+      type: 'error',
+      why: t('browser.failedWhy', { page: t('settings.pageBrowser') }),
+      detail,
+      action: { label: t('browser.openSettings'), onClick: () => onNavigate(settingsTarget('browser')) }
+    })
+  }
+  try {
+    const r = await window.redlog.browser.launch()
+    if (!r.ok) { failed(launchErrorText(r, t)); return false }
+    const said = launchedToast(r)
+    toast(t(said.key), said.level)
+    return true
+  } catch (err) {
+    failed(err instanceof Error ? err.message : String(err))
+    return false
+  }
+}
+
 export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) => void }): JSX.Element {
   const [running, setRunning] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -124,25 +149,10 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
         await window.redlog.browser.stop()
         setRunning(false)
         toast(t('browser.stopped'), 'info')
-      } else {
-        const r = await window.redlog.browser.launch()
-        if (r.ok) {
-          setRunning(true)
-          if (r.unrecorded) toast(t('browser.launchedUnrecorded'), 'warning')
-          else toast(t('browser.launched'), 'success')
-        } else {
-          toast(t('browser.failed'), {
-            type: 'error',
-            why: t('browser.failedWhy', { page: t('settings.pageBrowser') }),
-            detail: r.error,
-            action: { label: t('browser.openSettings'), onClick: () => onNavigate(settingsTarget('browser')) }
-          })
-        }
-      }
+      } else if (await launchCaptureBrowser(t, onNavigate)) setRunning(true)
     } catch (err) {
-      toast(t(running ? 'capture.actionFailed' : 'browser.failed'), {
+      toast(t('capture.actionFailed'), {
         type: 'error',
-        why: running ? undefined : t('browser.failedWhy', { page: t('settings.pageBrowser') }),
         detail: err instanceof Error ? err.message : String(err),
         action: { label: t('browser.openSettings'), onClick: () => onNavigate(settingsTarget('browser')) }
       })
@@ -173,13 +183,13 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
           : 'bg-redlog-elevated/60 text-redlog-text-dim border-redlog-border/50 hover:bg-redlog-elevated-hover/60 hover:text-redlog-text'
       }`}
     >
-      {narrow ? <Globe size={14} strokeWidth={1.75} aria-hidden /> : busy ? '…' : label}
+      {narrow ? <Globe size={14} aria-hidden /> : busy ? '…' : label}
     </button>
     </div>
   )
 }
 
-export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; firstRun?: boolean; projectName: string }): JSX.Element {
+export function DashboardView({ onNavigate, onOpenEvent }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; projectName: string }): JSX.Element {
   const { eventCount, loggedCount, chainLen, countsUnknown, loading: countsLoading } = useAppCounts()
   const [config, setConfig] = useState<Record<string, Record<string, unknown>> | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
@@ -255,34 +265,12 @@ export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { o
     return (
       <div role="status" aria-label={t('common.loading')} data-testid="dashboard-loading" className="p-pad overflow-auto scroll-p-1 h-full"><div className={`${PAGE_BODY} space-y-section`}>
         {[40, 32, 20].map((height) => (
-          <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad animate-pulse" style={{ minHeight: `${height / 4}rem` }}>
+          <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad" style={{ minHeight: `${height / 4}rem` }}>
             <div className="h-3 w-32 max-w-full bg-redlog-elevated rounded mb-3" />
             <div className="h-5 w-1/2 bg-redlog-elevated rounded" />
           </div>
         ))}
       </div></div>
-    )
-  }
-
-  // §22 / turn 9a. Nothing has been captured yet, so the dashboard's three
-  // empty stat cards and ten-source checklist have nothing to describe. Same
-  // view id, so every route and every spec that says `dashboard` still works.
-  if (firstRun) {
-    return (
-      <FirstRunView
-        onNavigate={onNavigate}
-        renderCaptureCard={() => (
-          capture
-            ? <CaptureHealthCard
-                capture={capture}
-                unknown={unknown}
-                projectId={projectId}
-                onNavigate={onNavigate}
-                onRefresh={refreshCapture}
-              />
-            : <></>
-        )}
-      />
     )
   }
 

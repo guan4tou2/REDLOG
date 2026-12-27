@@ -142,6 +142,37 @@ test.describe.serial('command I/O capture', () => {
     expect(JSON.stringify(io)).not.toContain('REDLOG_IO_MARKER_OUTPUT')
   })
 
+  /** The command_start's time next to the cast's frames, as absolute ms:
+   *  the frame times are relative to the pane's start, which the terminal
+   *  state file records as `startedAt`. */
+  async function rangeDiagnostic(end: { id: string; data?: Record<string, unknown> }): Promise<string> {
+    try {
+      const io = end.data?.io as { ref?: string; off?: number; len?: number } | undefined
+      const start = (await events()).find((e) => e.data?.subtype === 'command_start' && e.data?.command_id === end.data?.command_id)
+      let startedAt = NaN
+      try { startedAt = Number(JSON.parse(readFileSync(join(tmpHome, '.redlog', 'terminals', 'io-test.json'), 'utf8')).startedAt) } catch { /* */ }
+      const raw = readFileSync(String(io?.ref), 'utf8')
+      const lines = raw.split('\n')
+      let offset = Buffer.byteLength(lines[0] + '\n')
+      const frames: string[] = []
+      for (const line of lines.slice(1)) {
+        if (!line) continue
+        const [t, kind, data] = JSON.parse(line) as [number, string, string]
+        const at = Number.isFinite(startedAt) ? Math.round(startedAt + t * 1000) : `+${t}s`
+        frames.push(`@${offset} ${String(at)} ${kind} ${JSON.stringify(String(data).slice(0, 40))}`)
+        offset += Buffer.byteLength(line + '\n')
+      }
+      return [
+        `command_start source_timestamp ${String(start?.data?.source_timestamp)}, command_end ${String(end.data?.source_timestamp)}`,
+        `io off ${String(io?.off)} len ${String(io?.len)}, pane startedAt ${String(startedAt)}`,
+        `frames (byte offset, ms, kind, data): first ${frames[0] ?? '-'}; last ${frames[frames.length - 1] ?? '-'}`,
+        ...frames.slice(-12)
+      ].join('\n')
+    } catch (e) {
+      return `[no range diagnostic: ${(e as Error).message}]`
+    }
+  }
+
   test('replay resolves the output through the byte range', async () => {
     const marker = (await events()).find(
       (e) => e.data?.subtype === 'command_end' && String(e.data?.command ?? '').includes('REDLOG_IO_MARKER_OUTPUT')
@@ -156,8 +187,11 @@ test.describe.serial('command I/O capture', () => {
     expect(res.status).toBe(200)
     const body = await res.json() as { text?: string; bytes?: number }
     expect(body.bytes, 'replay returned an empty slice').toBeGreaterThan(0)
-    // The echo's own output must be inside the bracketed range.
-    expect(body.text, 'the byte range did not cover the command output').toContain('REDLOG_IO_MARKER_OUTPUT')
+    // The echo's own output must be inside the bracketed range. On failure,
+    // say where the start was placed against the cast's own frame times (#25:
+    // with the shell outbox the start arrives after its output, so only its
+    // source_timestamp places it).
+    expect(body.text, `the byte range did not cover the command output\n${await rangeDiagnostic(marker!)}`).toContain('REDLOG_IO_MARKER_OUTPUT')
   })
   test('a command crosses cast parts and its bundle keeps every saved part', async () => {
     await page.evaluate(async () => {

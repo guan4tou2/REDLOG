@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import crypto from 'crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { launchWithTempHome, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openView, resizeMainWindow } from './helpers'
 
 // Spec 073 US6-3, US6-4, FR-031, FR-032 (T052), on the built app: archive a
 // closed project from the picker; opening it is a read-only session that says
@@ -80,6 +80,36 @@ test('archive: read-only open refuses API, settings and handoff writes, bytes un
     await expect(page.getByRole('button', { name: 'Launch capture browser' })).toHaveCount(0)
     expect(await page.evaluate(() => window.redlog.project.active())).toMatchObject({ id: project.id, readOnly: true })
     expect(existsSync(join(redlog, 'active-identity.json'))).toBe(false)
+
+    // UI v2 §10.2: the top row says read-only in words, and the page controls
+    // that write stay in place, disabled, with the reason.
+    await expect(page.getByTestId('recording-status-readonly')).toHaveText('Read-only')
+    await openView(page, 'evidence')
+    await expect(page.getByTestId('evidence-add-file')).toBeDisabled()
+    await expect(page.getByTestId('evidence-add-file')).toHaveAttribute('title', 'A read-only project cannot be changed')
+    await openView(page, 'targets')
+    for (const id of ['scope-rules-input', 'scope-import']) {
+      await expect(page.getByTestId(id), id).toBeDisabled()
+      await expect(page.getByTestId(id), id).toHaveAttribute('title', 'A read-only project cannot be changed')
+    }
+    // The terminal stays in the recording popover, disabled, and no drawer opens.
+    await page.getByTestId('recording-status').click()
+    await expect(page.getByTestId('recording-popover-terminal')).toBeDisabled()
+    await expect(page.getByTestId('recording-popover-terminal')).toHaveAttribute('title', 'A read-only project cannot be changed')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
+    // Main refuses the Targets and Screenshots writes by name, whatever the
+    // page draws: the current target (set and cleared), adding to the scope,
+    // and a screenshot. The config's bytes are checked again at close.
+    expect(await page.evaluate(() => window.redlog.targetContext.set('10.0.0.9'))).toEqual({ ok: false, target: null, error: 'project-archived' })
+    expect(await page.evaluate(() => window.redlog.targetContext.set(null))).toEqual({ ok: false, target: null, error: 'project-archived' })
+    // TargetView names the open project; a call that does not is refused by
+    // the identity check before the archive is looked at.
+    expect(await page.evaluate((id) => window.redlog.scope.addTarget('10.0.1.7', { expectProjectId: id }), project.id)).toEqual({ ok: false, error: 'project-archived' })
+    expect(await page.evaluate(() => window.redlog.scope.addTarget('10.0.1.7'))).toEqual({ ok: false, error: 'project-changed' })
+    expect(await page.evaluate(() => window.redlog.screenshot.capture())).toBeNull()
+    expect(existsSync(join(project.path, 'screenshots')) ? readdirSync(join(project.path, 'screenshots')) : []).toEqual([])
+    await openView(page, 'dashboard')
 
     // The API is closed for an archived project: the write is refused before
     // it reaches the database.

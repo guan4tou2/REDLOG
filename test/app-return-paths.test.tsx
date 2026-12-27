@@ -68,8 +68,11 @@ vi.mock('../src/renderer/src/lib/addArtifacts', () => ({
   addArtifactsWithFeedback: async (_t: unknown, onShow?: (id: string, ts: number) => void) => { if (onShow) h.state.shows.push(onShow) },
   addDroppedWithFeedback: async () => {}
 }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({
-  default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
+// The top bar's view tabs stand in for every page move (UI v2: there is no
+// sidebar; the palette reaches the pages the tabs do not show).
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({
+  ContextRow: () => null,
+  ViewTabs: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
     <nav>{['dashboard', 'timeline', 'loot'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )
@@ -90,12 +93,12 @@ vi.mock('../src/renderer/src/components/CommandPalette', () => ({
 vi.mock('../src/renderer/src/components/ProjectPicker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/StatusBar', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
-vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayDrawer: () => null }))
+vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayPanel: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ExportMenu', () => ({ ExportMenu: () => null }))
-vi.mock('../src/renderer/src/components/TargetsScopeHeader', () => ({ TargetsScopeHeader: () => null }))
-vi.mock('../src/renderer/src/components/EvidenceHeader', () => ({ EvidenceHeader: () => null }))
+// UI v2 PR 3a: App mounts one Targets view; the stand-in shows the page each id names.
+vi.mock('../src/renderer/src/components/targets/TargetsView', async () => ({ TargetsView: (await import('./helpers/targetsViewStandIn')).TargetsViewStandIn }))
 vi.mock('../src/renderer/src/components/FilterBar', () => ({ FilterBar: () => null }))
 vi.mock('../src/renderer/src/components/DashboardView', () => ({ DashboardView: () => <div data-testid="dashboard-page" />, LaunchBrowserButton: () => null }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ default: () => null }))

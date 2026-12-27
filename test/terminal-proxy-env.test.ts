@@ -38,7 +38,9 @@ describe('built-in terminal managed proxy environment', () => {
     ]
     for (const file of scripts) {
       const source = readFileSync(join(process.cwd(), file), 'utf8')
-      const internalCurlLines = source.split('\n').filter((line) => line.includes('curl ') && line.includes('/api/'))
+      // `curl` or `_redlog_curl_authed`: the bare health probes that matched
+      // `curl ` alone were removed with the WSL gateway fallback (#302).
+      const internalCurlLines = source.split('\n').filter((line) => /\bcurl\b|_redlog_curl_authed\b/.test(line) && line.includes('/api/'))
       expect(internalCurlLines.length, file).toBeGreaterThan(0)
       expect(internalCurlLines.every((line) => line.includes("--noproxy '*'")), file).toBe(true)
     }

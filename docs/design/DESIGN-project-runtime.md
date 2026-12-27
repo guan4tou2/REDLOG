@@ -1,8 +1,8 @@
 # Project runtime and the refactor order — 2026-10-30
 
-> **Status:** current for §1–§3; §4 is a dated snapshot  
+> **Status:** current; the step status in the §3 table was last updated 2026-10-31  
 > **Scope:** project runtime and the R0–R8 refactor order  
-> **Last verified:** spot-checked 2026-11-11 at `9f60882d`: `src/core/project-runtime.ts` exists; the rest not re-verified in this pass
+> **Last verified:** 2026-12-25 at `main@bb409ddf`: §4's four R1b changes hold in the code (`upgradeAnchor` takes `dbGeneration()`, `stopProject` stops the capture browser, `currentEngagementId` and the `activeProject` module variable are gone, `main/operator-change.ts` calls `setOperator`); the rest not re-verified in this pass
 
 A review of the proposal to move REDLOG from accumulated features to domain
 modules, checked against `main@78a4cbd3`, and the first slice of it (R1a)
@@ -11,7 +11,9 @@ modular monolith reached by strangler-fig steps that each merge on their own
 and leave every saved project readable. This note records which of its
 premises held against the code, what R1a changed, and what comes next.
 
-§1–§3 are agreed. §4 is a dated snapshot and will go stale.
+§1–§4 are agreed. The 2026-10-31 status list that was §4 was removed on
+2026-12-25; §4 now keeps the R1b changes it described and its one-at-a-time
+rule for `src/main/index.ts`.
 
 ## 1. What the proposal got right, checked
 
@@ -135,7 +137,7 @@ it was meant to prevent is real and smaller than the whole lifecycle.
 |---|---|---|
 | **R0** | real-source e2e runs in CI | done (#464) — a skipped real-source spec fails the job |
 | **R1a** | runtime generation, signal, owned timers; the two defects above | done (#466) — see §2 |
-| R1b | services onto `onStop`, one per change; identity from `current()` | `stopProject` order unchanged, each move pinned by a test |
+| R1b | services onto `onStop`, one per change; identity from `current()` | `stopProject` order unchanged, each move pinned by a test; changes 1–4 done, see §4 |
 | **R1c** | write guard, `dbGeneration`, the audit's switch-time writes | done (#467) — see §2b |
 | R2 | ingest stages made explicit (policy, identity, provenance, enrichment, write, derive, notify) | A→B binding, pause, queue-full gap, unconfirmed delivery, dedup, hash chain — as characterization tests first |
 | R3 | `api-server.ts` split by capability, no framework | loopback/host/token/size/project-identity checks stay in one unskippable entry |
@@ -146,49 +148,51 @@ Not doing, as the proposal argues: Tauri, another database, microservices,
 plugin-izing the core, global state stores, a bulk move of `src/core/`, any
 evidence-schema change during a refactor.
 
-## 4. Snapshot (2026-10-31)
+## 4. R1b: what moved onto the runtime
 
-- Merged: R0 (#464), R1a (#466), R1c (#467).
-- R1b, one service per change:
-  1. **Done.** `upgradeAnchor` takes `dbGeneration` before the calendar waits,
-     as `anchorNow` does, and returns null when it moved. `upgradeAllPending`
-     stops walking the old project's list at the same point.
-  2. **Done, by closing rather than restarting.** The capture browser's profile
-     is `<project>/browser-profile`, so its cookies and sign-ins are the
-     launching engagement's. After a switch it kept sending HTTP into the next
-     project through the restarted proxy, while its navigations went
-     unrecorded. Re-attaching the CDP monitor would have recorded the next
-     project's evidence from the last one's sessions, so `stopProject` stops
-     the browser instead. `e2e/capture-browser-project-switch.spec.ts` pins
-     this; it is POSIX-only (a `#!/bin/sh` stand-in) and runs in CI.
-  3. **Identity from the open's context.** `currentEngagementId` and
-     `currentOperatorId` are gone. Every capture service holds the open's
-     `ProjectContext` by reference and reads the identity when it writes, so
-     nothing copies it at configure time. `main/index.ts` reads
-     `projectRuntime.current()`, or the opening context inside an open's own
-     work. Once `stopProject` has closed the runtime, nothing in `index.ts`
-     writes; the services still finish their stop-time writes through the
-     context they hold, and the R1c guard refuses anything late.
-     Operator changes made in Settings take effect for every source at once
-     (`main/operator-change.ts`): the runtime's `setOperator`, the spool
-     identity file the shell hooks and HTTP addon stamp from, and the API's
-     primary operator (same token, new operator). Events already spooled keep
-     the operator they were captured under. The HTTP addon now refuses a
-     late event by engagement only, so an operator change in the same
-     project is no longer taken for a switch.
-  4. Done: `activeProject` is retired. `begin` keeps a frozen copy of the
-     open's `ProjectMeta`; `project()` returns it from `begin` until `close`
-     starts, and `renameProject(context, name)` replaces it for the live open
-     only. "Is a project open" and "which one" now have the same answer as
-     "which open is this", where the module variable was set after the DB
-     opened and cleared near the end of `stopProject`, on moments of its own.
-     The one behaviour that moved: the open project reads as none from the
-     first line of `stopProject` rather than its last. Nothing in that function
-     asks, and nothing asynchronous can run inside it.
-- R1b and anything else that edits `src/main/index.ts` run one at a time: #464
-  and R1c met there in one function.
-- R2 is unblocked by R0. It starts with the characterization tests in §3, not
-  with moving code.
-- Beside the refactor, not in it: the rest of #291 (a hard kill loses up to
-  64 queued events with no record, the HAR does not carry a stream's end
-  state, soak runs). None of it needs `src/main/index.ts`.
+Each change moved one service, as §3 requires.
+
+**One at a time in `src/main/index.ts`.** R1b and any other change that edits
+`src/main/index.ts` run one at a time, not in parallel: #464 and R1c met there
+in one function. Specs 071, 072 and 073 cite this rule as this section.
+
+1. **Done.** `upgradeAnchor` takes `dbGeneration` before the calendar waits,
+   as `anchorNow` does, and returns null when it moved. `upgradeAllPending`
+   stops walking the old project's list at the same point.
+2. **Done, by closing rather than restarting.** The capture browser's profile
+   is `<project>/browser-profile`, so its cookies and sign-ins are the
+   launching engagement's. After a switch it kept sending HTTP into the next
+   project through the restarted proxy, while its navigations went
+   unrecorded. Re-attaching the CDP monitor would have recorded the next
+   project's evidence from the last one's sessions, so `stopProject` stops
+   the browser instead. `e2e/capture-browser-project-switch.spec.ts` pins
+   this; it is POSIX-only (a `#!/bin/sh` stand-in) and runs in CI.
+3. **Identity from the open's context.** `currentEngagementId` and
+   `currentOperatorId` are gone. Every capture service holds the open's
+   `ProjectContext` by reference and reads the identity when it writes, so
+   nothing copies it at configure time. `main/index.ts` reads
+   `projectRuntime.current()`, or the opening context inside an open's own
+   work. Once `stopProject` has closed the runtime, nothing in `index.ts`
+   writes; the services still finish their stop-time writes through the
+   context they hold, and the R1c guard refuses anything late.
+   Operator changes made in Settings take effect for every source at once
+   (`main/operator-change.ts`): the runtime's `setOperator`, the spool
+   identity file the shell hooks and HTTP addon stamp from, and the API's
+   primary operator (same token, new operator). Events already spooled keep
+   the operator they were captured under. The HTTP addon now refuses a
+   late event by engagement only, so an operator change in the same
+   project is no longer taken for a switch.
+4. Done: `activeProject` is retired. `begin` keeps a frozen copy of the
+   open's `ProjectMeta`; `project()` returns it from `begin` until `close`
+   starts, and `renameProject(context, name)` replaces it for the live open
+   only. "Is a project open" and "which one" now have the same answer as
+   "which open is this", where the module variable was set after the DB
+   opened and cleared near the end of `stopProject`, on moments of its own.
+   The one behaviour that moved: the open project reads as none from the
+   first line of `stopProject` rather than its last. Nothing in that function
+   asks, and nothing asynchronous can run inside it.
+
+Outside the refactor, and not needing `src/main/index.ts`: the rest of the
+old repository's #291 (a hard kill loses up to 64 queued events with no
+record, the HAR does not carry a stream's end state, soak runs). This was
+written 2026-10-31 and not re-checked.

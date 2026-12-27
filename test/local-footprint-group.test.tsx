@@ -11,9 +11,12 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 const DIRTY = {
   hooks: [{ id: 'shell-zsh', name: 'Zsh Shell', files: ['~/.zshrc'] }, { id: 'shell-bash', name: 'Bash Shell', files: ['~/.bashrc', '~/.bash_profile'] }],
   hookDir: '~/.redlog',
+  causeScripts: null,
+  causeBridgeUnreadable: [] as string[],
+  causeBridgeFailed: [] as Array<{ file: string; reason: string }>,
   ca: { sha1: 'AB12', untrust: 'sudo security delete-certificate -Z AB12 /Library/Keychains/System.keychain' }
 }
-const CLEAN = { hooks: [], hookDir: '~/.redlog', ca: DIRTY.ca }
+const CLEAN = { ...DIRTY, hooks: [] }
 
 function Host(): JSX.Element { const { t } = useI18n(); return <LocalFootprintGroup t={t} /> }
 function mount(hooks: Record<string, unknown>) {
@@ -41,6 +44,20 @@ describe('Changes on this machine', () => {
     expect(screen.queryByTestId('local-footprint-restore')).toBeNull()
     // The CA is still the operator's to remove.
     expect(screen.getByTestId('local-footprint-ca')).toBeTruthy()
+  })
+
+  // Security review of #354, lows 4 and 5.
+  it('says where the cause bridge may still be on, and lists its scripts', async () => {
+    mount({ footprint: async () => ({
+      ...CLEAN, causeScripts: '~/.redlog/agent-cause', causeBridgeUnreadable: ['~/.claude/settings.json'],
+      causeBridgeFailed: [{ file: '~/cfg/settings.json', reason: 'EACCES: permission denied' }]
+    }) })
+    expect((await screen.findByTestId('local-footprint-bridge-unreadable')).textContent).toContain('~/.claude/settings.json')
+    const failed = screen.getByTestId('local-footprint-bridge-failed').textContent ?? ''
+    expect(failed).toContain('~/cfg/settings.json')
+    expect(failed).toContain('EACCES: permission denied')
+    expect(failed).not.toContain('JSON')
+    expect(screen.getByTestId('local-footprint').textContent).toContain('~/.redlog/agent-cause')
   })
 
   it('says when it could not read, and reads again on Retry', async () => {

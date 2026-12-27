@@ -65,6 +65,9 @@ FAKE
 chmod +x "$work/bin/curl"
 export PATH="$work/bin:$PATH"
 unset _REDLOG_DIR _REDLOG_HOST WSL_DISTRO_NAME REDLOG_EXTERNAL_SESSION REDLOG_TERMINAL REDLOG_TERMINAL_ID REDLOG_PAYLOAD_BUILDER
+# The prompt-time sender (curl) is what the fake curl stands in for; the outbox
+# sender that replaces it on the prompt has its own test (#25).
+export REDLOG_SENDER=off
 printf '%s\\n' 'unsetopt BG_NICE 2>/dev/null' 'PS1=' 'source "${hookDir()}/shell-zsh-hook.zsh"' ${JSON.stringify(rcAfter)} > "$ZDOTDIR/.zshrc"
 printf '%s\\n' 'PS1=' 'source "${hookDir()}/shell-bash-hook.sh"' ${JSON.stringify(rcAfter)} > "$work/bashrc"
 ${sessions.map((_, i) => run(i)).join('\n')}

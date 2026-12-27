@@ -29,6 +29,18 @@ The rules below are additional and apply to every agent working in this repo.
   from it. A note there that the terminal font shortcuts were unbound outlived
   the fix and was filed as a new defect.
 
+## Before you change or add something
+
+- Before you change a module listed in `docs/postmortems/README.md`, read its
+  postmortem. Each one names the regression that module has had and the test or
+  gate that now catches it.
+- Every feature serves "records completely" or "no manual notes" (owner,
+  2026-12-25). Do not build anything that serves neither. Do not add a
+  top-level page or a settings page.
+- The cut list is `docs/records/2026-12-24/MASTER-BACKLOG.md` §三. Items there
+  marked as cut are not planned; do not start them. Items marked as deferred
+  wait for v1.0+.
+
 ## Carrying a task through verification
 
 - For multi-step work, name the observable result that will confirm success

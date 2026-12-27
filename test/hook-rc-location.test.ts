@@ -122,7 +122,7 @@ zsh.describe('zsh honours ZDOTDIR set in ~/.zshenv', () => {
     expect(zshLoaded(false)).toBe(false)
     expect(installed('shell-zsh')).toBe(false)
 
-    expect(hooks.removeInstalledHooks()).toContain('shell-zsh')
+    expect(hooks.removeInstalledHooks().removed).toContain('shell-zsh')
     expect(read('.zshrc')).toBe('alias home-rc=true')
     expect(read('zdot/.zshrc')).toBeNull()
   })
@@ -195,7 +195,7 @@ bash.describe('bash: reachable from login and non-login interactive shells', () 
     expect(bashLoads(true)).toBe(0)
     expect(installed('shell-bash')).toBe(false)
     // Still enrolled for removal and for the upgrade refresh.
-    expect(hooks.removeInstalledHooks()).toContain('shell-bash')
+    expect(hooks.removeInstalledHooks().removed).toContain('shell-bash')
     expect(read('.bashrc')).toBe('alias ll="ls -l"\n')
   })
 

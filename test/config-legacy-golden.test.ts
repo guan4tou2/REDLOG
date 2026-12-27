@@ -206,9 +206,12 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
 
   it('a file written before ruling 7 keeps its three screenshot keys through a load and a save', () => {
     const golden = JSON.parse(fs.readFileSync(GOLDEN, 'utf8')) as Record<string, RedLogConfig>
-    expect(golden['hand-pre-ruling7-screenshot'].screenshot).toEqual({ quality: 85, ...RULING7_KEYS })
+    // The new default block is added beside them, switched off: the old
+    // `intervalSec` does not turn it on.
+    const PERIODIC_OFF = { periodic: { enabled: false, intervalSec: 60, diffThreshold: 5 } }
+    expect(golden['hand-pre-ruling7-screenshot'].screenshot).toEqual({ quality: 85, ...RULING7_KEYS, ...PERIODIC_OFF })
     const loaded = load('hand-pre-ruling7-screenshot')
-    expect(loaded.screenshot).toEqual({ quality: 85, ...RULING7_KEYS })
+    expect(loaded.screenshot).toEqual({ quality: 85, ...RULING7_KEYS, ...PERIODIC_OFF })
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-legacy-'))
     try {
       saveConfig(dir, loaded)
@@ -239,6 +242,11 @@ describe('config.yaml shapes in the field, as loadConfig reads them today (Spec 
     expect(frozen.packs).toEqual({ hostMonitors: false, windowsOutput: false })
     delete frozen.packs
     const today = JSON.parse(JSON.stringify(DEFAULT_CONFIG))
+    // The owner's ruling of 2026-12-25 (§3) brought periodic capture back in a
+    // block of its own, off by default; v1 had none. A v1 file's top-level
+    // keys above are still not read (test/periodic-screenshot-agent.test.ts).
+    expect(today.screenshot.periodic).toEqual({ enabled: false, intervalSec: 60, diffThreshold: 5 })
+    delete today.screenshot.periodic
     expect(today.optionalCapture).toEqual(ALL_OFF)
     delete today.optionalCapture
     expect(today).toEqual(frozen)

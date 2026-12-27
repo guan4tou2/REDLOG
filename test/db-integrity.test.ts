@@ -234,6 +234,28 @@ sqlite.describe('the database check on open and recovery into a copy (FR-039a)',
     expect(r.report.chain).toEqual({ walked: ROWS + 1, breaks: [] })
   })
 
+  // Windows: a scanner holding a file in the new folder refuses its rename for
+  // a moment, as for a backup (test/project-backup.test.ts).
+  sqlite.it('a recovered copy whose folder is held for a moment is renamed once it is let go, and one that never is leaves nothing', async () => {
+    const rename = fs.renameSync
+    let refused = 0
+    let limit = 2
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(from).endsWith('.partial') && refused < limit) { refused++; throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }) }
+      rename(from, to)
+    })
+    try {
+      const first = await recover.recoverProject(project, PROJECT, dest, { appVersion: 'test', availableBytes: plenty, now: Date.UTC(2026, 11, 25, 9, 30) })
+      expect(first).toMatchObject({ ok: true })
+      expect(refused).toBe(2)
+      refused = 0; limit = Infinity
+      const second = await recover.recoverProject(project, PROJECT, dest, { appVersion: 'test', availableBytes: plenty, now: Date.UTC(2026, 11, 25, 9, 31) })
+      expect(second).toMatchObject({ ok: false, reason: 'failed' })
+    } finally { spy.mockRestore() }
+    expect(fs.readdirSync(dest).filter((n) => n.endsWith('.partial'))).toEqual([])
+    expect(fs.readdirSync(dest)).toHaveLength(1)
+  })
+
   sqlite.it('recovery refuses before it writes: no space, a folder in the way, no database', async () => {
     expect(await recover.recoverProject(project, PROJECT, dest, { appVersion: 'test', availableBytes: async () => 10 })).toMatchObject({ ok: false, reason: 'no-space' })
     expect(await recover.recoverProject(project, PROJECT, dest, { appVersion: 'test', availableBytes: async () => null })).toMatchObject({ ok: false, reason: 'space-unknown' })

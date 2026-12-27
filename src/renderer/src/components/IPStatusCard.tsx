@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { usePivotRead, type ActivePivot } from '../lib/usePivots'
@@ -132,7 +132,7 @@ export default function IPStatusCard(): JSX.Element {
   const tag = offline ? <Tag tone="neutral" testid="ip-state">{t('ip.lookupOffline')}</Tag>
     : lookupFailed ? <Tag tone="err" testid="ip-state">{t('ip.lookupFailed')}</Tag>
     : safety === 'safe' ? <Tag tone="ok" testid="ip-state">{t('ip.safeIp')}</Tag>
-      : safety === 'exposed' ? <Tag tone="err" testid="ip-state"><span className="h-2 w-2 rounded-full bg-redlog-danger animate-pulse" />{t('ip.exposedIp')}</Tag>
+      : safety === 'exposed' ? <Tag tone="err" testid="ip-state"><span className="h-2 w-2 rounded-full bg-redlog-danger ring-2 ring-redlog-danger/30" />{t('ip.exposedIp')}</Tag>
         : <Tag tone="warn" testid="ip-state">{t('ip.unknownIp')}</Tag>
 
   return (
@@ -158,7 +158,7 @@ export default function IPStatusCard(): JSX.Element {
 
       {!offline && safety === 'exposed' && !lookupFailed && (
         <p className="text-xs text-redlog-danger/90 flex items-start gap-1.5">
-          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+          <Warning size={16} aria-hidden className="shrink-0" />
           <span>{t('ip.exposedHint')}</span>
         </p>
       )}

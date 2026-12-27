@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { copyFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow, REPO_ROOT } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow, REPO_ROOT } from './helpers'
 
 // #176 on the real app: a Burp project options file imported on the Targets
 // page. The native file picker is the one thing replaced (`showOpenDialog`
@@ -45,7 +45,7 @@ test.describe.serial('Burp and Caido scope import (#176)', () => {
       await resizeMainWindow(app, w, h)
       await page.waitForTimeout(300)
       if (focus) await page.getByTestId(focus).scrollIntoViewIfNeeded()
-      await page.screenshot({ path: join(SHOTS, `${name}-${w}x${h}.png`) })
+      await captureWindow(app, join(SHOTS, `${name}-${w}x${h}.png`))
     }
     await resizeMainWindow(app, 1600, 1000)
   }

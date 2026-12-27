@@ -1,5 +1,9 @@
+import { InexactMarker } from './BundleViewBanner'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronUp } from 'lucide-react'
+import { PinToggle } from './PinBasket'
+import { togglePin, useIsPinned, usePinBasket } from '../lib/pinBasket'
+import { useProjectReadOnly } from '../lib/shellStore'
+import { CaretDown, CaretLeft, CaretUp } from '@phosphor-icons/react'
 import type { ActivityMembersPage, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { RedLogEvent } from '../../../core/db/events'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
@@ -30,7 +34,7 @@ export function sourceLabel(event: RedLogEvent, t: T): string {
       : subtype === 'tool_call' ? t('content.field.tool_input')
         : subtype === 'tool_result' ? t(isAgentEvent(event) ? 'content.field.output_agent' : 'content.field.output')
           : subtype === SCOPE_VIOLATION_SUBTYPE ? eventTitle(event, t) : subtype
-  return `${what} · ${formatWhen(event.timestamp, { seconds: true })}`
+  return `${what}, ${formatWhen(event.timestamp, { seconds: true })}`
 }
 
 export function readActivitySources(request: ActivityRequest, ref: ActivitySummary, snapshot: ActivityPage['snapshot'], limit: number, cursor?: string): Promise<ActivityMembersPage> {
@@ -145,7 +149,7 @@ function ReaderSources({ item, request, snapshot, active, filtering, onChoose }:
             return <button key={r.event.id} type="button" role="tab" aria-selected={on} data-testid="reader-source-tab" data-event-id={r.event.id}
               onClick={() => setSelected(r.event.id)}
               className={`px-2 py-1 rounded text-xs whitespace-nowrap ${on ? 'bg-redlog-elevated text-redlog-text' : 'text-redlog-text-dim hover:text-redlog-text'}`}>
-              {filtering && <span className="text-redlog-text-faint">{r.matched ? t('activity.matchLabel') : t('activity.contextLabel')} · </span>}{sourceLabel(r.event, t)}
+              {filtering && <span className="text-redlog-text-faint">{r.matched ? t('activity.matchLabel') : t('activity.contextLabel')}, </span>}{sourceLabel(r.event, t)}
             </button>
           })}
         </div>
@@ -168,6 +172,8 @@ const BEHIND_ROWS = 2
  *  list: the way back and the step controls, the open row once more, then the
  *  existing saved-content reader, unchanged. It has no scroll area of its own:
  *  the list's scroll area holds it. */
+const selectPinsReadOnly = (s: { readOnly: boolean }): boolean => s.readOnly
+
 export function ActivityReader({ items, index, request, snapshot, active, filtering, excluded, deliveryRevision, hasMore, loading, onStep, onClose, onLocate }: {
   items: ActivitySummary[]; index: number; request: ActivityRequest; snapshot: ActivityPage['snapshot']
   active: boolean; filtering: boolean; excluded?: boolean; deliveryRevision?: number
@@ -211,6 +217,13 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
           : state === 'operator-excluded' || (state === undefined && deliveryId === item.anchor.id && excluded) ? t('timeline.doNotExportActive') : null
   const atStart = index <= 0
   const atEnd = index >= items.length - 1 && !hasMore
+  // UI v2 §13.1: the row read here goes in or out of the evidence basket. A
+  // "do not deliver" mark wins over the pin, and the toggle says so.
+  const pinned = useIsPinned(deliveryId)
+  const pinsReadOnly = usePinBasket(selectPinsReadOnly)
+  const projectReadOnly = useProjectReadOnly()
+  const [pinning, setPinning] = useState(false)
+  const notDelivered = state === 'operator-excluded' || (state === undefined && deliveryId === item.anchor.id && !!excluded)
   return (
     <section ref={root} aria-label={t('activity.reader.title')} data-testid="activity-reader" tabIndex={-1}
       onKeyDown={e => {
@@ -224,13 +237,13 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
       }}
       className="min-w-0 pb-4 outline-none">
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-xs">
-        <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><ChevronLeft size={14} aria-hidden />{t('activity.pageTitle')}</Button>
+        <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><CaretLeft size={14} aria-hidden />{t('activity.pageTitle')}</Button>
         <div className="flex items-center gap-1 text-redlog-text-faint">
           <IconButton label={t('activity.reader.prev')} data-testid="reader-prev" disabled={atStart} onClick={() => onStep(-1)}
-            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronUp size={14} aria-hidden /></IconButton>
+            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><CaretUp size={14} aria-hidden /></IconButton>
           <span data-testid="reader-counter" className="px-1 font-mono text-redlog-text-dim">{t('activity.reader.counter', { index: index + 1, total: items.length })}{hasMore ? '+' : ''}</span>
           <IconButton label={t('activity.reader.next')} data-testid="reader-next" disabled={atEnd || loading} onClick={() => onStep(1)}
-            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronDown size={14} aria-hidden /></IconButton>
+            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><CaretDown size={14} aria-hidden /></IconButton>
           <kbd aria-hidden className="ml-1 font-mono">Esc</kbd>
         </div>
       </div>
@@ -241,12 +254,15 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
       <div className="mt-2">
         <ActivityRowStatic item={item} filtering={filtering} place="reader" />
       </div>
+      <InexactMarker eventId={current?.id} />
       <div className="mt-3 min-w-0">
         <ReaderSources key={item.id} item={item} request={request} snapshot={snapshot} active={active} filtering={filtering} onChoose={(event) => setChosen({ itemId: item.id, event })} />
       </div>
-      {onLocate && <div className="mt-3">
-        <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>
-      </div>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {onLocate && <Button size="compact" data-testid="reader-locate" disabled={!current} onClick={() => current && onLocate(current)}>{t('activity.reader.locate')}</Button>}
+        <PinToggle pinned={pinned} doNotDeliver={notDelivered} readOnly={pinsReadOnly || projectReadOnly} busy={pinning}
+          onToggle={() => { setPinning(true); void togglePin(deliveryId).finally(() => setPinning(false)) }} />
+      </div>
       {index + 1 < items.length && <div aria-hidden="true" className="pointer-events-none mt-4 select-none opacity-45">
         {items.slice(index + 1, index + 1 + BEHIND_ROWS).map(next => <ActivityRowStatic key={next.id} item={next} filtering={filtering} place="behind" />)}
       </div>}

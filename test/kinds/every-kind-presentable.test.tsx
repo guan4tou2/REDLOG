@@ -185,6 +185,8 @@ const RED_READER: readonly string[] = [
   'system:body_evicted',
   'system:browser_launched',
   'system:capture_gap',
+  'system:capture_source_down',
+  'system:capture_source_up',
   'system:cast_evicted',
   'system:cast_pruned',
   'system:chain_sample_broken',

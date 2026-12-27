@@ -12,7 +12,7 @@ export const PAGE_SOURCES = {
     { file: 'WslNetworkNotice.tsx' },
     { file: 'RecordTerminalFlow.tsx' },
     { file: 'CapturePreparation.tsx' },
-    { file: 'Settings.tsx', after: "{tab === 'hooks'", before: "{tab === 'captureControl'" },
+    { file: 'Settings.tsx', after: "case 'hooks': return (", before: "case 'agents': return <AgentsPanel" },
     { file: 'settings/OptionalSourceRow.tsx' },
   ],
   // The AI tools' own page (2026-12-01). Spec 049 had folded it into Capture
@@ -26,6 +26,8 @@ export const PAGE_SOURCES = {
     { file: 'settings/CaptureControlPage.tsx' },
     { file: 'settings/OptionalSourceRow.tsx' },
     { file: 'settings/ExternalCaptureGroup.tsx' },
+    // C3.4: the periodic screenshots group, a file of its own since PR 3.
+    { file: 'settings/PeriodicScreenshotGroup.tsx' },
     // The last-delivered line every source row carries (T028). It is a
     // separate file so the AI rows and the optional rows say it the same way,
     // and it is listed here so its words are searchable too.
@@ -41,7 +43,7 @@ export const PAGE_SOURCES = {
   network: [{ file: 'settings/NetworkPage.tsx' }],
   plugins: [{ file: 'settings/PluginsPanel.tsx' }],
   general: [{ file: 'settings/GeneralPage.tsx' }, { file: 'settings/HudPage.tsx' }],
-  about: [{ file: 'settings/AboutPage.tsx' }]
+  about: [{ file: 'settings/AboutPage.tsx' }, { file: 'settings/LocalApiGroup.tsx' }]
 }
 
 const KEY = /\bt\(\s*['"]([a-zA-Z]+\.[A-Za-z0-9_.]+)['"]/g

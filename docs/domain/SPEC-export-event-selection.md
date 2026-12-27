@@ -141,6 +141,53 @@ Current format semantics:
 | Evidence Bundle | Chained + logged snapshot and approved IDs | No | Yes | Unsupported; resolution is blocked |
 | HAR | Logged scanner snapshot | Time + target | Body references only | Unsupported; resolution is blocked |
 | Timeline slice | Chained + logged snapshot | Time + target | No | Yes |
+| Session Markdown | One AI session's rows in the snapshot | The session only | No | Yes |
+
+**Session Markdown (C3.3a, 2026-12-25).** The request is `format: 'markdown'`
+with `subset.kind: 'session'` and `transcriptMode` (`conversation`,
+`commands` or `full`), and normalization refuses any other subset, a missing
+or unknown reading, and a reading on any other format. The reading is part of
+the normalized request, so it is part of the fingerprint the operator
+approves. The plan, the preview, `deliver()`'s masking and withholding and the
+worker's digest check are the JSON path's; only the writer differs
+(`session-markdown.ts`). It writes the delivered rows the reading shows, in
+delivery order, with each row's UTC time and event id, recorded text in
+fences no backtick run can close, a header naming the session, reading and
+plan, and a closing section with how many delivered rows the reading shows,
+how many of the session's rows were withheld and why, and the delivery
+record. The view's target and Verified filters and folded steps do not change
+the file. The file name ends in `.md`. A single-line field (an event id, a
+tool name or tool-use id, a non-numeric exit status, the agent or the session)
+is never written raw: line breaks, C0/C1 controls, bidi characters and the
+zero-width and invisible characters (U+200B–U+200D, U+2060–U+2064, U+FEFF)
+are removed, then it goes into inline code whose delimiter is longer than any
+backtick run inside it, in headings too, so no field can open HTML, a link,
+an image or a heading, or be autolinked, where the file is rendered (#317
+security review). Only `export-events-file.ts` imports the row writer
+(`test/delivery/serializer-sites.test.ts` enforces it); the renderer takes the
+reading list and the fence rule from `transcript-reading.ts`.
+
+### The evidence basket as a pick (C3.3b, 2026-12-25)
+
+The operator's pinned rows (UI v2 spec section 13.1) reach an export only as
+the subset `{ kind: 'picked', projectId, eventIds }`: the basket's ids when the
+dialog opened. Normalizing sorts and de-duplicates the ids, so the plan does
+not depend on pin order; an empty pick, one over 5000 ids, a non-string id, or
+any format but JSON, NDJSON and the evidence bundle is refused. A pick for a
+project other than the open one is refused as `project-changed`.
+
+Membership is the picked rows at the plan's snapshot, plus the saved output of
+a picked command whose output was stored apart from its end row, as a
+selection carries it. A picked id stored after the snapshot or removed since is
+not found. A pick is bounded like an activity or a session: a bundle's files
+are attributed from the whole snapshot. `deliver()` judges every member as in
+any export, so a pin never overrides a "do not deliver" mark, the scope or an
+unanswered row (DECISIONS 2026-12-25 section 4 item 3).
+
+The pins themselves are in the project's `event_pins` side table, local and
+off the chain like `event_notes`. No export reads that table, and in a
+read-only project (archived, or a bundle opened to read) pins can be read but
+not changed.
 
 ### Evidence Bundle attachments (Spec 040)
 

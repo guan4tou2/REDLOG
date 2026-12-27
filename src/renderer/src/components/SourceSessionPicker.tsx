@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { CaretDown } from '@phosphor-icons/react'
 import type { SourceSession, SourceSessionPage } from '../../../core/source-sessions'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
 import { useI18n } from '../i18n'
@@ -20,7 +20,7 @@ function boundedQuery(text: string): string {
 /** Time, source and a stored-event count — what a person recognises a
  *  conversation by. The raw ids are the second line of an option, not this. */
 function sessionLabel(item: SourceSession, t: Translate): string {
-  return `${formatDateTime(item.lastAt)} · ${agentSourceName(item.source)} · ${t('targets.events', { count: item.eventCount })}`
+  return `${formatDateTime(item.lastAt)}, ${agentSourceName(item.source)}, ${t('targets.events', { count: item.eventCount })}`
 }
 
 export default function SourceSessionPicker({kind,provider,value,onChange,onSources}: {
@@ -134,7 +134,7 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
         onKeyDown={e=>{if(!open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();openList()}}}
         className="inline-flex max-w-full min-w-0 items-center gap-2 rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs hover:bg-redlog-elevated-hover">
         <span className="truncate" title={label}>{label}</span>
-        <ChevronDown size={14} aria-hidden className="shrink-0 text-redlog-text-dim" />
+        <CaretDown size={14} aria-hidden className="shrink-0 text-redlog-text-dim" />
       </button>
       {open && <div onMouseDown={e=>{if(e.target!==field.current)e.preventDefault()}}
         className="absolute left-0 top-full z-30 mt-1 w-[28rem] max-w-[90vw] rounded-lg border border-redlog-border bg-redlog-surface shadow-lg">
@@ -151,7 +151,7 @@ export default function SourceSessionPicker({kind,provider,value,onChange,onSour
             className={`cursor-pointer px-3 py-1.5 text-xs ${index===active?'bg-redlog-elevated-hover':''} ${(entry?.token ?? '')===(value?.token ?? '')?'text-redlog-text':'text-redlog-text-dim'}`}>
             {entry
               ? <><div className="truncate" title={sessionLabel(entry,t)}>{sessionLabel(entry,t)}</div>
-                <div className="truncate font-mono text-xs text-redlog-text-faint" title={`${entry.sessionId} · ${entry.captureSessionId}`}>{entry.sessionId} · {entry.captureSessionId.slice(-8)}</div></>
+                <div className="truncate font-mono text-xs text-redlog-text-faint" title={`${entry.sessionId}, ${entry.captureSessionId}`}>{entry.sessionId}, {entry.captureSessionId.slice(-8)}</div></>
               : t('workspace.allSessions')}
           </li>)}
         </ul>

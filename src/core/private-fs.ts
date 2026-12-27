@@ -87,8 +87,10 @@ export function retryBusy(op: () => void): void {
  *  Windows the rename is a replace that a reader holding the target open
  *  without delete sharing refuses; that is retried briefly and then thrown,
  *  leaving the old file. */
-export function writePrivateFileAtomic(target: string, text: string): void {
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`)
+export function writePrivateFileAtomic(target: string, text: string, opts: { tmpDir?: string } = {}): void {
+  // `tmpDir` must be on the target's volume: a rename does not cross one.
+  // A caller passes a folder whose ACL the temp file should inherit.
+  const tmp = path.join(opts.tmpDir ?? path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`)
   // A rename needs only the directory to be writable. A target the owner made
   // read-only refused the old in-place write, and still refuses this one.
   try { fs.accessSync(target, fs.constants.W_OK) } catch (e) {
@@ -166,4 +168,6 @@ export function restrictRedlogHome(home: string = os.homedir()): void {
 
   restrictTree(path.join(root, 'pending'))
   restrictTree(path.join(root, 'inflight'))
+  // The shell hooks' outboxes (#25): originals waiting for their sender.
+  restrictTree(path.join(root, 'outbox'))
 }

@@ -6,14 +6,14 @@
 
 ## 狀態如何讀
 
-共 80 份，含 44 份 Verified、7 份 Implemented、27 份 Draft、2 份 Withdrawn。統計取自各份 `spec.md` 的 Status 欄位。
+共 81 份，含 44 份 Verified、7 份 Implemented、28 份 Draft、2 份 Withdrawn。統計取自各份 `spec.md` 的 Status 欄位。
 
 - `spec.md`：需求與正式狀態；`plan.md`：實作安排；`tasks.md`：執行項；`verification.md`／acceptance：測試及原生證據。部分舊 Draft 沒有完整 plan／tasks，先按現況補足而非增加平行 spec。
 - Implemented 表示不能當成未實作重做；Draft 可包含已合併的局部實作。unchecked 代表整項尚未完成，不代表其中每個子步驟都沒有程式碼。
 - Verified 的適用版本、平台與限制以該 verification 為準，不移植到新 build 或新平台；Withdrawn 不列待辦。
 - 更新狀態須依專案 gate 及實際證據，僅有 CI 綠燈、文件整理或相關 issue 合併都不足以代替完整驗收。
 
-## 功能規格（047–080）
+## 功能規格（047–081）
 
 | Spec | 正式狀態 | 剩餘工作／接續方式 |
 |---|---|---|
@@ -51,6 +51,7 @@
 | [078 時間軸指令區間——每個終端機一條軌](078-timeline-command-intervals/spec.md) | Draft | S1–S3 已合併（#832、#834、#835），T051 介面規格與 T053 術語已對齊。待 S4 不完整區間顯示及 S5 的 e2e 與效能量測。[逐項任務](078-timeline-command-intervals/tasks.md) |
 | [079 保存內容索引以有界切片追趕，搜尋頁說明進度](079-body-index-catch-up-in-slices/spec.md) | Implemented | 2026-11-30 起草並實作（issue #881）。主行程仍是共用索引唯一的寫入者；完整走訪改為從零水位以 50 ms 的片推進，開專案後在背景進行，追趕期間搜尋回答已背書的部分並顯示進度。單次停頓的下限是一個參照；把寫入者移到 `heavy` 仍屬 074 FR-040。未標 Verified：issue 的驗收（Windows 上單次停頓不超過 1 秒）未在原機器重量。 |
 | [080 AI 原始副本經預覽與核准放進一份匯出](080-approved-ai-transcripts-in-export/spec.md) | Draft | 2026-12-25 起草（issue #14，決定 2026-12-25 §2）。核心、核准列、manifest 與兩個 verifier 在 PR 1；匯出對話框的預覽與核准在 PR 2。[逐項任務](080-approved-ai-transcripts-in-export/tasks.md) |
+| [081 事後清理待辦是標記的一種類型](081-cleanup-todo-marker/spec.md) | Draft | 2026-12-25 起草（決定 2026-12-25 §4 第 4 點）。沿用 `marker` 種類，加 `data.category: "cleanup"`；只有 app 能寫入；Markdown 清理清單依賴 PR #317。C3.4 PR 2 的前置條件。[逐項任務](081-cleanup-todo-marker/tasks.md) |
 
 ### 071–075 的跨規格順序
 

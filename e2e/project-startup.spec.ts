@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { launchWithTempHome, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, resizeMainWindow } from './helpers'
 
 test('startup: keyboard create, draft focus, search, narrow layout and restart persistence', async () => {
   test.setTimeout(90_000)
@@ -22,7 +22,8 @@ test('startup: keyboard create, draft focus, search, narrow layout and restart p
     await trigger.click()
     await expect(name).toHaveValue('Startup Lab')
     await name.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: an empty project opens on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     // Six projects, so the filter has something to hide (the box is always shown, Spec 068 D1′).
     const saved = await page.evaluate(async () => {
       for (let i = 1; i <= 5; i++) await window.redlog.project.create(`Filler ${i}`)
@@ -43,29 +44,32 @@ test('startup: keyboard create, draft focus, search, narrow layout and restart p
     await expect(page.getByRole('button', { name: 'Filler 1', exact: true })).toHaveCount(0)
     // Enter opens the selected match (the only one here), in the box where the operator typed
     await search.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: Startup Lab is still empty, so every open lands on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     await page.evaluate(() => window.redlog.project.close())
     await page.reload()
     await expect(page.getByRole('searchbox', { name: 'Search projects' })).toHaveValue('')
     await resizeMainWindow(app, 760, 600)
     await page.evaluate(() => { document.body.style.setProperty('--app-zoom', '1.125') })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await page.screenshot({ path: test.info().outputPath('startup-narrow-large-text.png') })
+    await captureWindow(app, test.info().outputPath('startup-narrow-large-text.png'))
     await trigger.click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Cancel' })).toBeInViewport()
-    await page.screenshot({ path: test.info().outputPath('startup-create-narrow-large-text.png') })
+    await captureWindow(app, test.info().outputPath('startup-create-narrow-large-text.png'))
     await page.keyboard.press('Escape')
     await row.focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: Startup Lab is still empty, so every open lands on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     await app.close()
     const restarted = await launchWithTempHome(undefined, { home: tmpHome })
     app = restarted.app
     page = restarted.page
     await expect(page.getByRole('button', { name: 'Startup Lab', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Startup Lab', exact: true }).press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: Startup Lab is still empty, so every open lands on the Feed's Day-0 cards.
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     const after = await page.evaluate(() => window.redlog.project.list())
     expect(after).toHaveLength(6)
     expect(after.find(p => p.name === 'Startup Lab')?.id).toBe(saved.find(p => p.name === 'Startup Lab')?.id)

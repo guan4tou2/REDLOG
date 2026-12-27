@@ -1,13 +1,16 @@
 import { useId, useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
 import type { ExportDelivery } from '../../../core/export-delivery'
 import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
-import { useNarrowViewport } from '../hooks/useNarrowViewport'
-import { Download, X } from 'lucide-react'
+import { useCompactShell } from '../hooks/useNarrowViewport'
+import { DownloadSimple, X } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
+import { ExportTranscripts } from './ExportTranscripts'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { toast } from './Toast'
 import { useViewExport, OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
+import { pickedSubset, PINNED_EXPORT_SOURCE } from '../lib/pinBasket'
 import { formatDateTime } from '../lib/time'
+import { useEscapeLayer } from '../lib/escapeStack'
 import { useSharedFilter, toEventFilter } from '../lib/FilterContext'
 import { capabilitiesFor } from '../../../core/export-capabilities'
 import { selectionConditions, subsetNarrows, subsetSummary } from '../lib/exportSubsetText'
@@ -100,7 +103,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
     <div data-testid="export-attachments" className="px-3 py-1 border-t border-redlog-border mt-1 text-xs">
       <p className="text-redlog-text-dim mb-1">
         {t('export.attachments.title')}
-        {unredactable > 0 && <> · <span>{t('export.attachments.unredactableCount', { count: unredactable })}</span></>}
+        {unredactable > 0 && <>, <span>{t('export.attachments.unredactableCount', { count: unredactable })}</span></>}
       </p>
       {rows.some(a => a.status === 'included') && <p className="text-redlog-text-faint mb-1">{t('export.attachments.rawBoundary')}</p>}
       <ul className="max-h-48 overflow-auto space-y-0.5">
@@ -117,7 +120,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
             ...(a.source ? [a.source] : []),
             fmtBytes(a.bytes),
             ...(a.status !== 'included' ? [t(`export.attachments.status.${a.status}`, { count: a.withheldRows ?? 0 })] : [])
-          ].join(' · ')
+          ].join(', ')
           return (
             <li key={a.id} data-testid={`export-attachment-${a.id}`} data-status={a.status} className="flex items-start gap-2 min-h-8 py-1">
               <input
@@ -130,7 +133,7 @@ function AttachmentList({ rows, onToggle, busy, t }: {
               />
               <span className="flex-1 min-w-0">
                 <span className="block truncate font-mono text-redlog-text" title={a.id}>
-                  {t(`export.attachments.kind.${a.kind}`)} · {name}
+                  {t(`export.attachments.kind.${a.kind}`)}, {name}
                 </span>
                 {a.unredactable && <span className="block text-redlog-warn">{t('export.attachments.unredactable')}</span>}
                 <span
@@ -171,7 +174,11 @@ function captureGapReason(t: (key: string, params?: Record<string, string>) => s
     case 'gap-unsaved': return t('export.preview.captureGapUnsaved')
     case 'proxy-stopped': return t('export.preview.captureGapProxyStopped')
     case 'delivery-interrupted': return t('export.preview.captureGapDeliveryInterrupted')
+    case 'source-unreadable': return t('export.preview.captureGapSourceUnreadable')
+    case 'source-unverified': return t('export.preview.captureGapSourceUnverified')
     case 'unspecified': return t('export.preview.captureGapAiPaused')
+    case 'source-failed': return t('export.preview.captureGapSourceFailed')
+    case 'source-unavailable': return t('export.preview.captureGapSourceUnavailable')
     default: return reason
   }
 }
@@ -238,7 +245,7 @@ function RedactionSection({ preview, expanded, onToggle, piiScrubbing, scrubPii,
           <ul className="max-h-48 overflow-auto space-y-1 text-redlog-text-dim" aria-label={t('export.redaction.entries')}>
             {preview.entries.map(({ source, at, field, rules }, i) => (
               <li key={i} className="break-words">
-                {t(`export.redaction.source.${source}`)} · {formatDateTime(at, { seconds: true })} · {t(`export.redaction.field.${field}`)} · {rules.join(', ')}
+                {t(`export.redaction.source.${source}`)}, {formatDateTime(at, { seconds: true })}, {t(`export.redaction.field.${field}`)}, {rules.join(', ')}
               </li>
             ))}
           </ul>
@@ -303,7 +310,7 @@ function QuestionList({ questions, split, onAnswer, onSplit, disabled, t }: {
       {questions.map((q) => {
         const { label, session } = questionLabel(q.key, split, t)
         const level = q.rulePattern ? always[q.key] : undefined
-        const detail = q.conflict ? [q.conflict.ruleLabel, ...q.conflict.scopeEntries].join(' · ') : label
+        const detail = q.conflict ? [q.conflict.ruleLabel, ...q.conflict.scopeEntries].join(', ') : label
         return (
           <li key={q.key} data-testid="export-question" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs py-0.5">
             <span className="min-w-0 flex-1 truncate text-redlog-text-dim" title={q.conflict ? detail : q.key}>
@@ -411,6 +418,8 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
         </>
       ) : null}
       <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn testId="export-inclusion-operatorExcluded" />
+      {/* Of those, the periodic screenshots nobody picked (owner ruling 2026-12-25 §3). */}
+      <PreviewRow label={t('export.inclusion.automatic')} value={counts.automaticScreenshots ?? 0} testId="export-inclusion-automatic" />
       <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn testId="export-inclusion-cleared" />
       <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn testId="export-inclusion-reclassified" />
     </div>
@@ -421,11 +430,23 @@ const FORMAT_KEY = 'redlog.export.format'
 
 /** Codes the export IPC returns that mean something specific to the operator;
  *  anything else is shown as the raw message alone. */
-const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination'])
+const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination', 'raw-transcripts-policy-changed'])
+
+/** The view's request without its transcript reading, which only Markdown carries. */
+function withoutReading(request: ExportRequest | undefined): Omit<ExportRequest, 'transcriptMode'> | undefined {
+  if (!request) return undefined
+  const { transcriptMode: _reading, ...rest } = request
+  return rest
+}
+
+/** Markdown is offered for one AI session that says which reading it is in. */
+function markdownOffered(selection: { subset: ExportSubset; request?: ExportRequest } | null): boolean {
+  return selection?.subset.kind === 'session' && !!selection.request?.transcriptMode
+}
 
 export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps): JSX.Element {
-  const { t } = useI18n()
-  const narrow = useNarrowViewport()
+  const { t, locale } = useI18n()
+  const narrow = useCompactShell()
   const viewExport = useViewExport()
   const { filter } = useSharedFilter()
   const currentSubset: ExportSubset = viewExport?.request.subset ?? { kind: 'selection', projection: 'events', filter: toEventFilter(filter) }
@@ -505,9 +526,11 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   }, [])
 
   const requestFor = (next: typeof draft): ExportRequest => ({
-    ...selection.current?.request,
+    ...withoutReading(selection.current?.request),
     format: next.format,
-    subset: next.range === 'all' ? { kind: 'all' } : selection.current!.subset,
+    // Markdown is the one session in the reading the view gave (C3.3a).
+    ...(next.format === 'markdown' ? { transcriptMode: selection.current?.request?.transcriptMode } : {}),
+    subset: next.range === 'all' && next.format !== 'markdown' ? { kind: 'all' } : selection.current!.subset,
     // A format that cannot scrub has no control for it; the plan's Policy row
     // then says nothing was scrubbed rather than the request being refused.
     scrubPii: next.scrubPii && capabilitiesFor(next.format).piiScrubbing,
@@ -551,10 +574,18 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     catch { setRevealError(true) }
   }
 
-  const openDialog = (): void => {
-    selection.current = JSON.parse(JSON.stringify({ subset: currentSubset, request: viewExport?.request, disabledReason: viewExport?.disabledReason }))
-    const format = viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
-      ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' ? 'bundle' : draft.format
+  // `picked` is the evidence basket's explicit pick (lib/pinBasket.ts): the
+  // dialog opens on it, frozen like any selection, and plans it as main
+  // delivers every subset, so a pinned row marked "do not deliver" stays out.
+  const openDialog = (asked?: ExportFormat, picked?: ExportSubset): void => {
+    selection.current = JSON.parse(JSON.stringify(picked ? { subset: picked } : { subset: currentSubset, request: viewExport?.request, disabledReason: viewExport?.disabledReason }))
+    // A view's own button can ask for its format: the transcript's Markdown
+    // button opens this dialog on Markdown, through the same preview.
+    const markdown = asked === 'markdown' && markdownOffered(selection.current)
+    const format = picked
+      ? draft.format === 'json' || draft.format === 'ndjson' ? draft.format : 'bundle'
+      : markdown ? 'markdown' : viewExport?.request.format === 'har' || viewExport?.request.format === 'timeline'
+        ? viewExport.request.format : draft.format === 'har' || draft.format === 'timeline' || draft.format === 'markdown' ? 'bundle' : draft.format
     setDestDir(null)
     setReceipt(null)
     setRevealError(false)
@@ -563,7 +594,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     restoreRedactionFocus.current = false
     setOpen(true)
     void loadRecent()
-    updateDraft({ ...draft, format, range: 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
+    updateDraft({ ...draft, format, range: markdown || picked ? 'current' : 'all', excludeAttachments: [], includeAttachments: [], splitGroups: [], scrubPii: false })
   }
 
   // The Evidence page's Export button asks for this dialog by event, so the
@@ -573,7 +604,14 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const openState = useRef({ open, busy })
   openState.current = { open, busy }
   useEffect(() => {
-    const onRequest = (): void => { if (!openState.current.open && !openState.current.busy) openRequest.current() }
+    const onRequest = (event: Event): void => {
+      if (openState.current.open || openState.current.busy) return
+      const detail = (event as CustomEvent<{ format?: ExportFormat; source?: string } | null>).detail
+      if (detail?.source !== PINNED_EXPORT_SOURCE) { openRequest.current(detail?.format); return }
+      // An empty or unloaded basket opens nothing: there is no pick to plan.
+      const picked = pickedSubset()
+      if (picked) openRequest.current(undefined, picked)
+    }
     window.addEventListener(OPEN_EXPORT_EVENT, onRequest)
     return () => window.removeEventListener(OPEN_EXPORT_EVENT, onRequest)
   }, [])
@@ -582,7 +620,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     if (format === 'json' || format === 'ndjson' || format === 'bundle') {
       try { localStorage.setItem(FORMAT_KEY, format) } catch { /* convenience only */ }
     }
-    updateDraft({ ...draft, format })
+    // Markdown has no whole-project form: it is the session on screen.
+    updateDraft({ ...draft, format, ...(format === 'markdown' ? { range: 'current' as const } : {}) })
   }
 
   const toggleAttachment = (id: string): void => {
@@ -623,17 +662,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     setOpen(false)
   }
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      // Ignored while busy, but still this dialog's: nothing behind it closes.
-      e.preventDefault(); e.stopPropagation()
-      if (!busy) closeAll()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, busy])
+  // Ignored while busy, but still this sheet's: nothing behind it closes.
+  useEscapeLayer(2, open, () => { if (!busy) closeAll() })
   useEffect(() => { live.current = true; return () => { live.current = false; ++previewSequence.current; ++recentSequence.current } }, [])
 
   const confirmExport = async (): Promise<void> => {
@@ -713,11 +743,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   // HAR is planned for any selection (the exchanges among it) or the whole
   // project; an activity or a session it cannot carry. The Timeline format is
   // the visible slice, so it stays with the Timeline.
-  const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session'
+  const operation = selection.current?.subset.kind === 'activity' || selection.current?.subset.kind === 'session' || selection.current?.subset.kind === 'picked'
   // Two tiers (#138 S5): what is handed over is a button in plain sight; the
   // raw dumps sit behind one select.
   const formats: ExportFormat[] = ['bundle', ...(viewFormat === 'har' || !operation ? ['har' as const] : [])]
-  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : [])]
+  const otherFormats: ExportFormat[] = ['json', 'ndjson', ...(viewFormat === 'timeline' ? ['timeline' as const] : []),
+    ...(markdownOffered(selection.current) ? ['markdown' as const] : [])]
   const otherFormat = otherFormats.includes(draft.format) ? draft.format : ''
   const withheld = completion?.counts ? withheldLine(completion.counts, t) : null
   const capability = capabilitiesFor(draft.format)
@@ -735,11 +766,12 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
         disabled={busy}
         aria-expanded={open}
         aria-haspopup="dialog"
+        data-testid="titlebar-export"
         aria-label={t('export.title')}
         title={narrow ? t('export.title') : undefined}
         className={`${narrow ? TITLEBAR_ICON : TITLEBAR_CONTROL} border-redlog-border bg-redlog-elevated text-redlog-text-dim hover:text-redlog-text hover:bg-redlog-elevated-hover`}
       >
-        <Download size={13} strokeWidth={1.5} aria-hidden />
+        <DownloadSimple size={13} aria-hidden />
         {!narrow && t('export.title')}
       </button>
 
@@ -787,8 +819,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             <div className="px-3 pt-3 pb-2 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="min-w-0 text-redlog-text-dim">
                 {t('export.rangeLabel')}
-                <select aria-label={t('export.rangeLabel')} value={draft.range} disabled={busy} onChange={e => updateDraft({ ...draft, range: e.target.value as 'current' | 'all' })} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
-                  <option value="current">{t('export.current')}</option>
+                <select aria-label={t('export.rangeLabel')} value={draft.range} disabled={busy || draft.format === 'markdown'} onChange={e => updateDraft({ ...draft, range: e.target.value as 'current' | 'all' })} className="mt-1 block w-full bg-redlog-elevated border border-redlog-border rounded px-2 py-1.5 text-redlog-text">
+                  <option value="current">{selection.current?.subset.kind === 'picked' ? subsetSummary(selection.current.subset, t) : t('export.current')}</option>
                   <option value="all">{t('export.range.all')}</option>
                 </select>
               </label>
@@ -841,8 +873,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                             {resolvedPlan.request.subset.kind === 'all'
                               ? t('export.preview.subsetAll')
                               : resolvedPlan.request.subset.kind === 'selection'
-                                ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(' · ')}</span>
-                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session'
+                                ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(', ')}</span>
+                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked' || resolvedPlan.request.subset.kind === 'cleanup'
                                   ? subsetSummary(resolvedPlan.request.subset,t)
                                 : <>
                                   {formatDateTime(resolvedPlan.request.subset.since, { seconds: true })}
@@ -860,7 +892,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                               {[
                                 ...(resolvedPlan.request.scopeOnly ? [t('export.preview.policyScopeOnly')] : []),
                                 ...(resolvedPlan.request.scrubPii && !resolvedPlan.redactionPreview ? [t('export.preview.policyScrubPii')] : [])
-                              ].join(' · ')}
+                              ].join(', ')}
                             </span>
                           </div>
                         )}
@@ -950,6 +982,10 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         <AttachmentList rows={resolvedPlan.attachments ?? []} onToggle={toggleAttachment} busy={busy || previewLoading} t={t} />
                       </>
                     )}
+                    {/* Spec 080: only a bundle of the whole project can carry AI transcripts. */}
+                    {resolvedPlan.request.format === 'bundle' && resolvedPlan.request.subset.kind === 'all' && (
+                      <ExportTranscripts key={resolvedPlan.id} planId={resolvedPlan.id} locale={locale} disabled={busy || previewLoading} t={t} />
+                    )}
                     <PreviewRow label={t('export.preview.unsupportedAttachments')} value={resolvedPlan.counts.unsupported} warn />
                     <PreviewRow label={t('export.preview.truncatedOutputs')} value={resolvedPlan.counts.truncatedOutputs ?? 0} warn />
                     <PreviewRow label={t('export.preview.pauseWindows')} value={resolvedPlan.counts.pauseWindows ?? 0} warn />
@@ -958,7 +994,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                         t('export.preview.captureGapsCount', { count: String(gap.gaps) }),
                         ...(gap.skippedUnits > 0 ? [t('export.preview.captureGapsSkipped', { count: String(gap.skippedUnits) })] : []),
                         ...(gap.unknownAmount > 0 ? [t('export.preview.captureGapsUnknown', { count: String(gap.unknownAmount) })] : [])
-                      ].join(' · ')} />
+                      ].join(', ')} />
                     ))}
                     {(resolvedPlan.counts.interruptedRecordings ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedRecordings')} value={resolvedPlan.counts.interruptedRecordings!} warn />}
                     {(resolvedPlan.counts.interruptedCommands ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedCommands')} value={resolvedPlan.counts.interruptedCommands!} warn />}
@@ -994,7 +1030,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             </div>
             <div className="shrink-0 bg-redlog-surface border-t border-redlog-border px-3 py-2 flex gap-2 justify-end">
               <Button size="compact" level="quiet" type="button" onClick={closeAll} disabled={busy}>{t(completion ? 'common.close' : 'common.cancel')}</Button>
-              {completion && <Button size="compact" level="secondary" onClick={openDialog}>{t('export.another')}</Button>}
+              {completion && <Button size="compact" level="secondary" onClick={() => openDialog()}>{t('export.another')}</Button>}
               {(completion || (resolvedPlan && !previewLoading)) && <Button size="compact" level="primary"
                 data-testid={completion ? 'export-reveal' : 'export-confirm'}
                 onClick={() => { if (completion) void reveal(); else void confirmExport() }}

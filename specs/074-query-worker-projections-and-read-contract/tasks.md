@@ -52,11 +52,14 @@
 每一項：先加「經 worker 與直接呼叫 deep-equal」的等價測試；改通道為代理；T011／T012 的基準下降；T010 對應的 `it.fails` 若因此翻正則翻正。
 
 - [ ] T030 [US1] `executeEventQuery`（`events:runQuery` 與 `GET /api/events/search`，`heavy`，`supersedes` = 搜尋框）。
+  - 2026-12-26（#19）：`events:runQuery` 已移到 `heavy` lane；主行程只加上作用中範圍、事後填 `bodyCoverage.projectId`。沒有設 `supersedes`：Search、Timeline、逐字稿各自呼叫同一個 channel，以 kind 互相取代會讓一個畫面的讀取被另一個畫面作廢。`GET /api/events/search` 也已移到同一條路徑（main 的 `readProjectQuery`，與 IPC 共用）：狀態碼與回應與在主行程時相同，worker 允許清單上的拒絕訊息原文保留，其他失敗的 `detail` 為 `failed` 或 `project-changed`，不再帶內部錯誤文字；`deliver()` 仍在主行程。API 等價：`test/api-search-worker.test.ts`。等價：`test/search-query-worker.test.ts`；量測：`test/main-thread-stall-200k.test.ts`（`REDLOG_PERF=1`）。
 - [ ] T031 [US1] `queryActivityPage`／`Members`、`querySourceSessions`（`heavy`；TEMP 投影固定在 `heavy` 的讀取連線，FR-007）。
+  - 2026-12-25（#19）：`queryActivityPage`、`queryActivityMembers` 與排除用的 `queryActivityMatchingIds` 已移到 `heavy` lane；主行程只組請求、寫排除標記。等價：`test/activity-query-worker.test.ts`；量測：`test/main-thread-stall-200k.test.ts`（`REDLOG_PERF=1`）。`querySourceSessions` 於 2026-12-26 也移到 `heavy`（`events:sourceSessions`）。
 - [ ] T032 [P] [US1] `distinctHosts`、`distinctAgentTypes`、`getLootCount`、`casts:search`（含 `backfillCastIndex`）。
 - [ ] T033 [P] [US1] `countEvents`、`spanEvents`、`queryEvents`（並夾限 `limit`）、`GET /api/events`、`/api/events/count`。
 - [ ] T034 [P] [US1] `matchEventIds`、`queryEventsPage`、`queryHttpFlowPage`、`queryScreenshotPage`、`commandOutput`／`commandEnds`／`queryByFlowId`／`streamCompletion`／`toolCounterparts`（`interactive`）；`causalChain`、`content:*`、`httpBody:read`、`/api/http-body/:sha`（`heavy`）。
-- [ ] T035 [P] `GET /api/export/har` 改走既有匯出 worker（`runExportTask` 的 `har`），主行程不再組字串。
+- [x] T035 [P] `GET /api/export/har` 改走既有匯出 worker（`runExportTask` 的 `har`），主行程不再組字串。
+  - 2026-12-25（#19）：新增 `api-har` 任務，worker 與無 exporter 的 API server 都執行同一個 `writeApiHar`（`har-export-stream.ts`，經 `fileDeliveryMask` 與 `deliver()`）；主行程只先寫範圍版本、事後封存並送出。等價：`test/api-har-worker.test.ts`；量測：`test/api-har-stall.test.ts`（`REDLOG_PERF=1`）。
 - [ ] T036 [US1] 主行程不再匯入 `getReadonlyDB`；刪除 `db/index.ts:516-529` 與 `event-queries.ts:353` 的錯誤前提註解，改寫為「主行程只有寫入連線；讀取在讀取服務」。T012 的基準到 0。
 - [ ] T037 [US1] 開啟探針的斷言：T018 的白名單只剩與讀取無關的項目（例如開專案的 spool 排空，屬 071 T013）。
 - [ ] T038 [Win] e2e：Windows 上專案切換時有查詢在途（記憶：Windows 只能手動或另有 runner）。

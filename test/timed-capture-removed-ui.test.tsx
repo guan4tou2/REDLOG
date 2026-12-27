@@ -9,7 +9,10 @@ import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 
 // Ruling 7 (2026-11-12, carried out 2026-11-18): no periodic screenshots, no
-// screenshot when a command ends. Rulings 96 and 97 (2026-12-11) brought the
+// screenshot when a command ends. The owner's ruling of 2026-12-25 (§3) brings
+// periodic capture back behind its own switch, off by default
+// (test/periodic-screenshot-settings.test.tsx); an old file's keys below still
+// show no interval, and "screenshot when a command ends" stays removed. Rulings 96 and 97 (2026-12-11) brought the
 // unasked update check back, at launch and at the project picker, without a
 // switch: About still has no toggle for it. Manual screenshots stay, and so
 // does the one image option they use: JPEG quality.

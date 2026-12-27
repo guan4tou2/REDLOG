@@ -1,3 +1,4 @@
+import { CAUSE_BRIDGE_ID, causeBridgeFootprint, removeCauseBridgeHooks, type CauseBridgeFailure, type CauseBridgeRemoval } from './agent-cause-bridge'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, rmSync, rmdirSync } from 'fs'
 import { dirname, isAbsolute, join } from 'path'
 import { homedir, tmpdir } from 'os'
@@ -1075,8 +1076,11 @@ export function refreshInstalledHooks(): string[] {
 /** What the uninstaller's `--remove-hooks` run does on this side: take every
  *  enrolment out of the rc or profile that holds it. The uninstaller keeps
  *  ~/.redlog, so without this a PowerShell profile went on dot-sourcing the
- *  hook copy there for an app that was gone. Returns the ids removed. */
-export function removeInstalledHooks(): string[] {
+ *  hook copy there for an app that was gone. Returns the ids removed, and
+ *  what the Claude Code cause bridge's removal left: the settings files that
+ *  are not JSON, and the ones RedLog could not write. Restore shows them; the
+ *  uninstaller logs them and keeps the bridge's scripts while any is left. */
+export function removeInstalledHooks(): { removed: string[]; causeBridge: CauseBridgeRemoval } {
   const removed: string[] = []
   for (const plugin of allManifests()) {
     // The line is what has to go, so ask whether it is there — not whether
@@ -1088,7 +1092,11 @@ export function removeInstalledHooks(): string[] {
         : false
     if (sourced && uninstallHook(plugin.id).success) removed.push(plugin.id)
   }
-  return removed
+  // The Claude Code cause bridge is not a plugin, and its hooks were left in
+  // ~/.claude/settings.json by Restore and the uninstaller (#294).
+  const causeBridge = removeCauseBridgeHooks()
+  if (causeBridge.removed.length > 0) removed.push(CAUSE_BRIDGE_ID)
+  return { removed, causeBridge }
 }
 
 /** Everything RedLog has changed on this machine outside its own data, in one
@@ -1107,6 +1115,18 @@ export interface LocalFootprint {
    *  privileges, so this is the CA that exists and the command that removes
    *  it from the store if it was added. */
   ca: { sha1: string; untrust: string } | null
+  /** `~/.redlog/agent-cause` when it exists: the Claude Code cause bridge's
+   *  scripts. Kept by Restore, as the hook copies are (a session already
+   *  running still sources them); the uninstaller removes them. */
+  causeScripts: string | null
+  /** Settings files the cause bridge was written to that are not JSON now,
+   *  as `~/…`: neither Restore nor the uninstaller changes them, so the
+   *  bridge may still be on there (security review of #354). */
+  causeBridgeUnreadable: string[]
+  /** Settings files RedLog could not read or write (permission denied, or
+   *  the file kept changing while RedLog wrote it), as `~/…`, with the
+   *  reason. The bridge may still be on there too. */
+  causeBridgeFailed: CauseBridgeFailure[]
 }
 
 function footprintFiles(plugin: PluginManifest): string[] {
@@ -1134,21 +1154,34 @@ export function localFootprint(): LocalFootprint {
   const hooks = allManifests()
     .map((plugin) => ({ id: plugin.id, name: plugin.name, files: footprintFiles(plugin) }))
     .filter((h) => h.files.length > 0)
+  const bridge = causeBridgeFootprint()
+  if (bridge.files.length > 0) {
+    hooks.push({ id: CAUSE_BRIDGE_ID, name: 'Claude Code cause bridge', files: bridge.files.map((f) => tildePath(f)) })
+  }
   const dir = join(homedir(), '.redlog')
   const ca = readMitmproxyCa()
   return {
     hooks,
     hookDir: existsSync(dir) ? tildePath(dir) : null,
-    ca: ca ? { sha1: ca.sha1, untrust: caUntrustCommand(ca) } : null
+    ca: ca ? { sha1: ca.sha1, untrust: caUntrustCommand(ca) } : null,
+    causeScripts: bridge.scripts ? tildePath(bridge.scripts) : null,
+    causeBridgeUnreadable: bridge.unreadable.map((f) => tildePath(f)),
+    causeBridgeFailed: bridge.failed.map((f) => ({ file: tildePath(f.file), reason: f.reason }))
   }
 }
 
 /** Restore: take every hook line out, as uninstalling RedLog does, and say
  *  what is left — the CA step, which needs the operator's privileges. */
 export function restoreLocalFootprint(): { removed: string[]; footprint: LocalFootprint } {
-  const removed = removeInstalledHooks()
+  const { removed, causeBridge } = removeInstalledHooks()
   invalidateHooksCache()
-  return { removed, footprint: localFootprint() }
+  const footprint = localFootprint()
+  // A write that failed is known only here: reading the file again works.
+  for (const f of causeBridge.failed) {
+    const file = tildePath(f.file)
+    if (!footprint.causeBridgeFailed.some((x) => x.file === file)) footprint.causeBridgeFailed.push({ file, reason: f.reason })
+  }
+  return { removed, footprint }
 }
 
 // Removal outlives the manifest (08-plugin-system F3).

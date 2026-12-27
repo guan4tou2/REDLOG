@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, act, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import App from '../src/renderer/src/App'
+import { isTargetsView } from '../src/renderer/src/lib/targetsRoute'
 import { keepOnJump, keptView, restoreScroll } from '../src/renderer/src/lib/keptOrigin'
 
 const h = vi.hoisted(() => {
@@ -44,8 +45,11 @@ vi.mock('../src/renderer/src/components/LootPanel', () => ({ LootPanel: h.page('
 vi.mock('../src/renderer/src/components/ScreenshotsView', () => ({ ScreenshotsView: h.page('screenshots') }))
 vi.mock('../src/renderer/src/components/HttpHistoryPanel', () => ({ HttpHistoryPanel: h.page('http_history') }))
 vi.mock('../src/renderer/src/components/Timeline', () => ({ default: () => <div data-testid="timeline-standin" /> }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({
-  default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
+// The top bar's view tabs stand in for every page move (UI v2: there is no
+// sidebar; the palette reaches the pages the tabs do not show).
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({
+  ContextRow: () => null,
+  ViewTabs: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
     <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'screenshots', 'http_history'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )
@@ -65,12 +69,12 @@ vi.mock('../src/renderer/src/components/ProjectPicker', () => ({
 // The scope question reads the shared counts this harness does not provide.
 vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
 vi.mock('../src/renderer/src/components/StatusBar', () => ({ default: () => null }))
-vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayDrawer: () => null }))
+vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayPanel: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ExportMenu', () => ({ ExportMenu: () => null }))
-vi.mock('../src/renderer/src/components/TargetsScopeHeader', () => ({ TargetsScopeHeader: () => null }))
-vi.mock('../src/renderer/src/components/EvidenceHeader', () => ({ EvidenceHeader: () => null }))
+// UI v2 PR 3a: App mounts one Targets view; the stand-in shows the page each id names.
+vi.mock('../src/renderer/src/components/targets/TargetsView', async () => ({ TargetsView: (await import('./helpers/targetsViewStandIn')).TargetsViewStandIn }))
 vi.mock('../src/renderer/src/components/FilterBar', () => ({ FilterBar: () => null }))
 vi.mock('../src/renderer/src/components/DashboardView', () => ({ DashboardView: () => <div data-testid="dashboard-standin" />, LaunchBrowserButton: () => null }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ default: () => null }))
@@ -99,7 +103,8 @@ async function mountApp(): Promise<void> {
 }
 
 const viewRoot = (): HTMLElement => screen.getByTestId('view-root')
-const slot = (id: string): HTMLElement | null => document.querySelector(`[data-origin="${id}"]`)
+// UI v2 PR 3a: the six old Targets pages are one origin, the Targets view's.
+const slot = (id: string): HTMLElement | null => document.querySelector(`[data-origin="${isTargetsView(id) ? 'targets' : id}"]`)
 function back(): void {
   fireEvent.click(within(screen.getByTestId('timeline-return')).getByRole('button'))
 }
@@ -170,7 +175,8 @@ describe('App keeps the Timeline jump origin mounted (#692)', () => {
     fireEvent.click(screen.getByTestId('loot-jump'))
     expect(slot('loot')).toBeTruthy()
     fireEvent.click(screen.getByTestId('nav-targets'))
-    expect(slot('loot')).toBeNull()
+    // UI v2 PR 3a: Loot and Targets are one origin, now on screen and not kept.
+    expect(slot('loot')?.hidden).toBe(false)
     expect(screen.queryByTestId('loot-page')).toBeNull()
     fireEvent.click(screen.getByTestId('nav-loot'))
     expect(h.mounts.loot).toBe(2)

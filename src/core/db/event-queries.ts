@@ -1,4 +1,5 @@
 import { readActivitySnapshot } from './dataset-snapshot'
+import { isEventSource, sourceAgentTypes, sourceHoldsAgentType } from '../event-source'
 import { createHash } from 'node:crypto'
 import type { ActivitySnapshot } from '../activity-contract'
 import { decodeSourceSession } from '../source-sessions'
@@ -20,13 +21,20 @@ import type { ParsedQuery, QueryCondition } from '../query/contract'
 import { toFtsMatch } from '../query/fts-match'
 import { compareCodeUnits } from '../code-unit-order'
 import { builtinTerminalRecordingSql } from '../ingest/builtin-terminal'
+import { exactKind } from '../kinds/registry'
+import { cleanupTodoPredicate } from '../marker-category'
+import { BUILTIN_TERMINAL_TAG } from '../kinds/types'
 import { httpExchangeSql } from '../activity-projection'
+import { defaultPickCommandForCache, extractTargetFromToolInput } from '../agent-tool-target'
 
 /** Operator-selected predicates shared by investigation surfaces. Scope rules
  * are attached by trusted main-process code for `inScopeOnly` or `hidePersonal`. */
 export interface EventFilter {
   targetId?: string
   agentType?: string
+  /** UI v2 source chip (event-source.ts). A value it does not know matches
+   *  nothing, so a wrong value cannot read as "everything". */
+  source?: string
   since?: number
   before?: number
   inScopeOnly?: boolean
@@ -35,6 +43,13 @@ export interface EventFilter {
   personalDomains?: string[]
   /** Spec 038: `chained` reads the chained tier only; absent reads both. */
   tier?: 'chained'
+  /** UI v2 §13.7: only cleanup to-dos (marker-category isCleanupTodo). The
+   *  caller asks; the main process decides from each stored row. */
+  cleanupTodo?: boolean
+  /** UI v2 §9.3: only the rows in the operator's evidence basket. The caller
+   *  sends no ids: main reads its own pins table (db/event-pins.ts), so the
+   *  request stays one flag and the basket's bound (PIN_LIMIT) is the table's. */
+  pinned?: boolean
 }
 
 const scopeActive = (filter: EventFilter): boolean =>
@@ -108,6 +123,14 @@ export function targetPredicate(column: string): string {
   return `${column} = ? COLLATE NOCASE`
 }
 
+/** The rows of the evidence basket. A project from before the pins table
+ *  (an archived one, which is never migrated) has no pins, so the filter
+ *  matches nothing there rather than failing the read. */
+function pinnedPredicate(idColumn: string): string {
+  const table = getReadonlyDB().prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_pins'`).get()
+  return table ? `${idColumn} IN (SELECT event_id FROM event_pins)` : '0 = 1'
+}
+
 /** The one evaluator of the shared filter. `arm` is the tier whose SQL this
  *  is: a filter can exclude a whole tier, so a caller building both arms from
  *  one call could not express it. Required so that a new caller cannot forget.
@@ -126,9 +149,19 @@ function appendEventFilter(
   // rest, so the arm still runs and its count is an honest 0.
   if (filter.tier === 'chained' && arm === 'logged') conditions.push('0 = 1')
   if (filter.agentType) { conditions.push(`${col('agent_type')} = ?`); params.push(filter.agentType) }
+  if (filter.source !== undefined) {
+    if (!isEventSource(filter.source)) conditions.push('0 = 1')
+    else {
+      const types = sourceAgentTypes(filter.source)
+      conditions.push(`${col('agent_type')} ${'in' in types ? 'IN' : 'NOT IN'} (SELECT value FROM json_each(?))`)
+      params.push(JSON.stringify('in' in types ? types.in : types.notIn))
+    }
+  }
   if (filter.since != null) { conditions.push(`${col('timestamp')} >= ?`); params.push(filter.since) }
   if (filter.before != null) { conditions.push(`${col('timestamp')} <= ?`); params.push(filter.before) }
   if (filter.targetId) { conditions.push(targetPredicate(col('target_id'))); params.push(filter.targetId) }
+  if (filter.cleanupTodo === true) { const p = cleanupTodoPredicate(col); conditions.push(p.sql); params.push(...p.params) }
+  if (filter.pinned === true) conditions.push(pinnedPredicate(col('id')))
   appendTargetPolicy(filter, col('target_id'), conditions, params, ids, memo)
 }
 
@@ -260,6 +293,9 @@ export interface EventQueryOptions extends Omit<EventFilter, 'tier'> {
    *  with a lower bound return the rows nearest that bound. Rows come back in
    *  the order asked for. */
   order?: 'newest' | 'oldest'
+  /** Newest first only: rows strictly after this key in the display order, the
+   *  keyset an API page hands back as its cursor (query-page.ts). */
+  after?: CursorKey
 }
 
 export interface HttpFlowPage {
@@ -294,7 +330,9 @@ export interface HttpFlowQueryOptions extends EventFilter {
 }
 
 export function queryHttpFlowPage(opts: HttpFlowQueryOptions): HttpFlowPage {
-  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner')) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
+  // A source chip whose types leave out `scanner` (UI v2: Commands, AI,
+  // Markers, Other) holds no HTTP flow, as a type that is not `scanner` does.
+  if (opts.tier === 'chained' || (opts.agentType && opts.agentType !== 'scanner') || (opts.source !== undefined && !sourceHoldsAgentType(opts.source, 'scanner'))) return { items: [], flowCount: 0, hasMore: false, nextCursor: null }
   const db = getReadonlyDB()
   const limit = Math.max(1, opts.limit ?? 200)
   const cursor = decodeHttpFlowCursor(opts.cursor)
@@ -395,6 +433,12 @@ export function queryEvents(opts: EventQueryOptions): RedLogEvent[] {
   chainedParams.push(...params)
   loggedConds.push(...conditions)
   loggedParams.push(...params)
+  if (opts.after) {
+    if (order !== 'DESC') throw new Error('queryEvents: after needs newest-first order')
+    const c = buildPerArmCursorWhere(opts.after, 'chained'), l = buildPerArmCursorWhere(opts.after, 'logged')
+    chainedConds.push(c.sql); chainedParams.push(...c.params)
+    loggedConds.push(l.sql); loggedParams.push(...l.params)
+  }
   if (snap) {
     chainedConds.push('rowid <= ?')
     chainedParams.push(snap.chainedMaxRowId)
@@ -805,6 +849,8 @@ export function queryScreenshotPage(opts: {
   limit?: number
   cursor?: string | null
   trigger?: string | null
+  /** One target's screenshots (UI v2 PR 3b), by the one target predicate. */
+  targetId?: string | null
 }): QueryPage<RedLogEvent> & { deletedIds: string[] } {
   const db = getReadonlyDB()
   const limit = opts.limit ?? 100
@@ -816,6 +862,10 @@ export function queryScreenshotPage(opts: {
   if (opts.trigger) {
     baseConds.push("json_extract(data, '$.trigger') = ?")
     baseParams.push(opts.trigger)
+  }
+  if (opts.targetId) {
+    baseConds.push(targetPredicate('target_id'))
+    baseParams.push(opts.targetId)
   }
 
   const chainedConds = [...baseConds]
@@ -911,12 +961,64 @@ export function queryEventById(id: string): RedLogEvent | null {
 /** A pane can have many recordings in the same project. Resolve the exact
  * recording identity, never whichever pane start happens to fit a page. */
 export function queryBuiltinTerminalSessionStart(recordingId: string): RedLogEvent | null {
-  const row = getReadonlyDB().prepare(`SELECT * FROM events
+  const row = getReadonlyDB().prepare(`SELECT *, rowid AS _row FROM events
     WHERE agent_type = 'shell' AND subtype = 'session_start'
       AND ${builtinTerminalRecordingSql()}
       AND json_extract(data, '$.recordingId') = ?
     ORDER BY rowid DESC LIMIT 1`).get(recordingId) as Record<string, unknown> | undefined
   return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
+/** The command rows (start, end, output) of one recording, in both tiers, up
+ *  to `untilMs`: those that name `recordingId`, and those of its pane
+ *  (`terminalId`) inside the recording's time (`fromMs` to `toMs`) whatever
+ *  recording they name, or none. Whatever wrote them: replay asks deliver()
+ *  about each, and a forged row can only make it refuse more (#328). */
+export function queryCommandRowsOfRecording(
+  recording: { recordingId: string; terminalId: string; fromMs: number; toMs: number }, untilMs: number
+): RedLogEvent[] {
+  const ids: string[] = []
+  for (const k of ['shell:command_start', 'shell:command_end', 'shell:command_output'] as const) { const id = exactKind(k)?.id; if (id) ids.push(id) }
+  if (ids.length !== 3) throw new Error('command kinds missing from the registry')
+  const agent = ids[0].slice(0, ids[0].indexOf(':'))
+  const [start, end, output] = ids.map(id => id.slice(id.indexOf(':') + 1))
+  const where = `WHERE agent_type = ? AND (subtype = ? OR subtype = ? OR subtype = ?) AND timestamp <= ?
+      AND (json_extract(data, '$.recordingId') = ?
+        OR (json_extract(data, '$.terminalId') = ? AND timestamp >= ? AND timestamp <= ?))`
+  const args = [agent, start, end, output, untilMs, recording.recordingId, recording.terminalId, recording.fromMs, recording.toMs]
+  const db = getReadonlyDB()
+  const chained = db.prepare(`SELECT *, rowid AS _row FROM events ${where}`).all(...args) as Array<Record<string, unknown>>
+  const logged = db.prepare(`SELECT *, rowid AS _row FROM events_logged ${where}`).all(...args) as Array<Record<string, unknown>>
+  return [...chained.map(row => rowToEvent({ ...row, tier: 'chained' })), ...logged.map(row => rowToEvent({ ...row, tier: 'logged' }))]
+}
+
+/** The in-process session_end of a recording, or null while it is live. */
+export function queryBuiltinTerminalSessionEnd(recordingId: string): RedLogEvent | null {
+  const id = exactKind('shell:session_end')?.id
+  if (!id) return null
+  const cut = id.indexOf(':')
+  const row = getReadonlyDB().prepare(`SELECT * FROM events
+    WHERE agent_type = ? AND subtype = ?
+      AND ${builtinTerminalRecordingSql()}
+      AND json_extract(data, '$.recordingId') = ?
+    ORDER BY rowid DESC LIMIT 1`).get(id.slice(0, cut), id.slice(cut + 1), recordingId) as Record<string, unknown> | undefined
+  return row ? rowToEvent({ ...row, tier: 'chained' }) : null
+}
+
+/** The time of the command end stored last before `beforeRow` in one
+ *  built-in terminal recording, after its start at `afterRow` (#328): where a
+ *  replay read by time must begin, so it never takes in the command before. */
+export function queryPreviousBuiltinCommandEndAt(recordingId: string, afterRow: number, beforeRow: number): number | null {
+  // The kind comes from the registry, bound as two parameters.
+  const id = exactKind('shell:command_end')?.id
+  if (!id) return null
+  const cut = id.indexOf(':')
+  const row = getReadonlyDB().prepare(`SELECT timestamp FROM events
+    WHERE rowid > ? AND rowid < ? AND agent_type = ? AND subtype = ?
+      AND json_extract(data, '$.source') = ?
+      AND json_extract(data, '$.recordingId') = ?
+    ORDER BY rowid DESC LIMIT 1`).get(afterRow, beforeRow, id.slice(0, cut), id.slice(cut + 1), BUILTIN_TERMINAL_TAG, recordingId) as { timestamp: number } | undefined
+  return row ? row.timestamp : null
 }
 
 export function queryBuiltinTerminalSessions(): RedLogEvent[] {
@@ -1425,6 +1527,10 @@ export interface ToolCauseEvidence {
   agentType: string
   subtype: string
   command?: string
+  /** One run's rows share it: its command_start, output and command_end. */
+  commandId?: string
+  /** The row's own target, as RedLog recorded it. */
+  target?: string
 }
 
 const CAUSE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -1464,7 +1570,8 @@ export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[
   const json = JSON.stringify(pairs)
   const arm = (table: string): string => `
     SELECT json_extract(e.data, '$.agent_cause.tool_use_id') AS tool, e.id, e.timestamp, e.agent_type,
-           json_extract(e.data, '$.subtype') AS sub, json_extract(e.data, '$.command') AS command
+           json_extract(e.data, '$.subtype') AS sub, json_extract(e.data, '$.command') AS command,
+           json_extract(e.data, '$.command_id') AS run, e.target_id AS target
     FROM ${table} e
     JOIN json_each(?) k
       ON json_extract(k.value, '$.t') = json_extract(e.data, '$.agent_cause.tool_use_id')
@@ -1473,7 +1580,7 @@ export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[
       AND e.agent_type IN ('shell', 'scanner')
       AND json_extract(e.data, '$.agent_cause.agent') = 'claude-code'`
   const rows = db.prepare(`SELECT * FROM (${arm('events')} UNION ALL ${arm('events_logged')}) ORDER BY timestamp, id`)
-    .all(json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS, json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS) as Array<{ tool: string; id: string; timestamp: number; agent_type: string; sub: unknown; command: unknown }>
+    .all(json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS, json, from - CAUSE_SKEW_MS, to + CAUSE_RUN_MS) as Array<{ tool: string; id: string; timestamp: number; agent_type: string; sub: unknown; command: unknown; run: unknown; target: unknown }>
   const seen = new Set<string>()
   const out: ToolCauseEvidence[] = []
   for (const row of rows) {
@@ -1482,8 +1589,40 @@ export function fetchToolCauseEvidence(keys: ToolCauseKey[]): ToolCauseEvidence[
     out.push({
       toolUseId: row.tool, eventId: row.id, timestamp: row.timestamp, agentType: row.agent_type,
       subtype: typeof row.sub === 'string' ? row.sub : '',
-      ...(typeof row.command === 'string' ? { command: row.command } : {})
+      ...(typeof row.command === 'string' ? { command: row.command } : {}),
+      ...(typeof row.run === 'string' && row.run ? { commandId: row.run } : {}),
+      ...(typeof row.target === 'string' && row.target ? { target: row.target } : {})
     })
+  }
+  return out
+}
+
+const MAX_TOOL_TARGETS = 2000
+
+/** #15: the host each AI tool call aims at, read from its tool input with the
+ *  tailer's own picker and extractor (agent-tool-target.ts), so the
+ *  Transcript's target filter and the scope warning agree. Agent rows only,
+ *  at most MAX_TOOL_TARGETS ids per ask; a call with no host is left out. */
+export function fetchToolTargets(eventIds: string[]): Array<{ eventId: string; target: string }> {
+  if (!Array.isArray(eventIds) || eventIds.length > MAX_TOOL_TARGETS || eventIds.some((id) => typeof id !== 'string' || id.length > 128)) {
+    throw new Error('Invalid tool target ids')
+  }
+  if (eventIds.length === 0) return []
+  const db = getReadonlyDB()
+  const json = JSON.stringify(eventIds)
+  const arm = (table: string): string => `
+    SELECT e.id, json_extract(e.data, '$.tool_name') AS tool, json_extract(e.data, '$.tool_input') AS input
+    FROM ${table} e JOIN json_each(?) k ON k.value = e.id
+    WHERE e.agent_type = 'agent'`
+  const rows = db.prepare(`${arm('events')} UNION ALL ${arm('events_logged')}`).all(json, json) as Array<{ id: string; tool: unknown; input: unknown }>
+  const out: Array<{ eventId: string; target: string }> = []
+  for (const row of rows) {
+    let input: unknown
+    try { input = typeof row.input === 'string' ? JSON.parse(row.input) : null } catch { continue }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) continue
+    const raw = defaultPickCommandForCache(typeof row.tool === 'string' ? row.tool : undefined, input as Record<string, unknown>)
+    const target = raw ? extractTargetFromToolInput(raw) : null
+    if (target) out.push({ eventId: row.id, target })
   }
   return out
 }
@@ -1543,4 +1682,23 @@ export function fetchToolCounterparts(keys: ToolPairKey[]): RedLogEvent[] {
     ) ${CANONICAL_ORDER}`).all(keysJson, keysJson) as Array<Record<string, unknown>>
 
   return rows.map(rowToEvent)
+}
+
+/** The most ids one cleanupTodoIds call may name: one screen of rows. */
+export const CLEANUP_TODO_IDS_MAX = 500
+
+/** UI v2 §13.7: which of these rows are cleanup to-dos, for the 「事後清理」
+ *  label. The renderer names rows; whether each is a to-do is worked out here
+ *  from the stored row, never taken from the caller. A to-do is a chained
+ *  marker, so only the chained tier is read. */
+export function cleanupTodoIds(ids: unknown): string[] {
+  if (!Array.isArray(ids) || ids.length > CLEANUP_TODO_IDS_MAX || ids.some(id => typeof id !== 'string' || id.length === 0 || id.length > 128)) {
+    throw new Error('Invalid cleanup to-do lookup')
+  }
+  if (ids.length === 0) return []
+  const p = cleanupTodoPredicate(name => name)
+  const rows = getReadonlyDB().prepare(
+    `SELECT id FROM events WHERE id IN (${ids.map(() => '?').join(',')}) AND ${p.sql}`
+  ).all(...ids, ...p.params) as Array<{ id: string }>
+  return rows.map(r => r.id)
 }

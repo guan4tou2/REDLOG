@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { Ellipsis, Plus, Search } from 'lucide-react'
+import { DotsThree, MagnifyingGlass, Plus } from '@phosphor-icons/react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
@@ -17,6 +17,8 @@ import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
 import { useTick } from '../lib/useTick'
 import { CreateProjectModal } from './CreateProjectModal'
+import { ImportBundleModal } from './ImportBundleModal'
+import { BundleViewsList } from './BundleViewsList'
 import { isComposing } from '../lib/ime'
 import { openFailure } from '../lib/openFailure'
 import { recoverySummary } from '../lib/recoverySummary'
@@ -69,10 +71,15 @@ export type PickerPosition = { id: string; offset: number; rowHeight: number }
 
 interface ProjectPickerProps {
   position?: { current: PickerPosition | null }
-  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean }) => void
+  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean; bundleView?: true }) => void
+  /** Opened over a project that stays open (UI v2 spec §10.3): the current
+   *  project's row carries its recording state, and choosing a row hands it
+   *  to the caller's leave flow instead of opening it here. Project actions
+   *  and "new project" stay on the full picker, where nothing is open. */
+  switching?: { currentId: string; currentState: string; onSwitch: (target: { id: string; name: string }) => void }
 }
 
-export default function ProjectPicker({ onProjectOpen, position }: ProjectPickerProps): JSX.Element {
+export default function ProjectPicker({ onProjectOpen, position, switching }: ProjectPickerProps): JSX.Element {
   // The list is a read that can be pending, empty, or fail — three different
   // screens (#298). `projects` is what is known; `listRead.phase` says how far
   // to trust it. A failed refresh keeps the last known list.
@@ -120,6 +127,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     : undefined
   const setProjects = (fn: (prev: ProjectMeta[]) => ProjectMeta[]): void => updateList((prev) => fn(prev ?? []))
   const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   // #175: read when the dialog opens, so it is the project opened last as of
   // now. Optional on the bridge: an older preload simply offers nothing.
   const [inheritable, setInheritable] = useState<Awaited<ReturnType<typeof window.redlog.project.inheritableScope>>>(null)
@@ -258,6 +266,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
 
   async function handleOpen(id: string): Promise<void> {
     if (openPending.current || listFailed) return
+    if (switching) { switching.onSwitch({ id, name: labelOf(id) }); return }
     openPending.current = true
     setOpening(id)
     try {
@@ -529,7 +538,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     // Rename and the row's own buttons keep their keys.
     if (e.target instanceof HTMLInputElement || (e.target instanceof HTMLButtonElement && !e.target.hasAttribute('data-project-row'))) return
     if (isComposing(e) || !selected || listFailed || opening || renamingId) return
-    if (e.key === 'F2') { e.preventDefault(); startRename(selected) }
+    if (e.key === 'F2') { if (!switching) { e.preventDefault(); startRename(selected) } }
     else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
       e.preventDefault()
       const trigger = e.currentTarget.querySelector<HTMLButtonElement>('[aria-selected=true] [data-project-actions]')
@@ -575,10 +584,10 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
     <div className="h-full flex flex-col bg-redlog-bg text-redlog-text" data-testid="project-picker">
       <div inert={createOpen} className="flex-1 min-h-0 flex flex-col">
       {/* Draggable title bar zone */}
-      <div
+      {!switching && <div
         className="h-10 shrink-0"
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-      />
+      />}
       {/* The panel is as tall as its content, up to the window: past that the
           list scrolls inside it, so it shows as many rows as fit. */}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-[clamp(0.5rem,2vh,2.5rem)] flex flex-col" style={{ justifyContent: 'safe center' }}>
@@ -591,9 +600,9 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
             <SectionLabel>{t('project.recent')}</SectionLabel>
             {listRead.phase === 'loaded' && <span data-testid="project-search-count" role="status" className="px-2 py-0.5 text-xs font-mono font-bold rounded bg-redlog-elevated border border-redlog-border">{searching ? `${filtered.length} / ${projects.length}` : filtered.length}</span>}
           </div>}
-          <Button ref={createRef} level={listFailed ? 'quiet' : 'primary'} data-testid="project-new" disabled={bridgeMissing || listFailed || !!opening} onClick={() => setCreateOpen(true)}>
-            <Plus size={14} strokeWidth={2.5} aria-hidden />{t('project.newTitle')}
-          </Button>
+          {!switching && <Button ref={createRef} level={listFailed ? 'quiet' : 'primary'} data-testid="project-new" disabled={bridgeMissing || listFailed || !!opening} onClick={() => setCreateOpen(true)}>
+            <Plus size={14} aria-hidden />{t('project.newTitle')}
+          </Button>}
         </div>
         {dataTask && <p data-testid="project-data-task" role="status" className="mb-3 text-xs text-redlog-text-dim [overflow-wrap:anywhere]">
           {dataTask.kind === 'backup' ? t('project.backingUp', { name: dataTask.name })
@@ -614,7 +623,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
           </div>
         </div>}
         {hasRecent && <div className="relative mb-3">
-          <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
             className={`w-full bg-redlog-elevated border border-redlog-border rounded pl-9 pr-3.5 h-[var(--control-h)] font-mono text-xs text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
         </div>}
@@ -639,7 +648,7 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
               style={windowed ? { position: 'absolute', left: 0, right: '0.25rem', top: start } : undefined}
               title={t('project.created', { date: formatDate(p.createdAt) })}
               onContextMenu={e => {
-                if (renamingId || listFailed || opening) return
+                if (switching || renamingId || listFailed || opening) return
                 const trigger = e.currentTarget.querySelector<HTMLButtonElement>('[data-project-actions]')
                 if (trigger) { e.preventDefault(); showActions(p, trigger) }
               }}
@@ -651,20 +660,21 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
               if (e.key === 'Escape') { e.preventDefault(); dismissToast(`rename:${p.id}`); finishRename(p.id) }
             }} onBlur={() => void handleRenameCommit(p.id)} className={`min-w-0 bg-redlog-surface border border-redlog-border rounded px-2 py-1 ${FIELD_FOCUS_RING}`} /> :
             <button data-project-row={p.id} data-project-open type="button" disabled={listFailed || !!opening} aria-label={label} tabIndex={isSel ? 0 : -1}
-              aria-keyshortcuts="F2 Shift+F10" onFocus={() => setSelectedId(p.id)}
+              aria-keyshortcuts={switching ? undefined : 'F2 Shift+F10'} onFocus={() => setSelectedId(p.id)}
               className={`min-w-0 text-left rounded py-0.5 ${FIELD_FOCUS_RING} disabled:opacity-60`}>
               <span title={p.name} className="line-clamp-2 [overflow-wrap:anywhere] @min-[40rem]:block @min-[40rem]:truncate font-mono text-xs font-medium text-redlog-text">{p.name}</span>
               {duplicateName && <span className="block break-all text-xs text-redlog-text-dim font-mono">{p.id}</span>}
             </button>}
             <div className={ROW_META}>
+              {switching?.currentId === p.id && <span data-testid="project-current-state" className="whitespace-nowrap text-xs text-redlog-warn">{switching.currentState}</span>}
               {p.archivedAt !== undefined && <span data-testid="project-archived" className="whitespace-nowrap text-xs text-redlog-text-dim">{t('project.archived')}</span>}
               <ScopeBadge summary={scopeFor(p.id)} t={t} />
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-faint">
-                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened} · ${openedDay}` : opened}
+                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened}, ${openedDay}` : opened}
               </span>
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-dim @min-[40rem]:w-16 @min-[40rem]:text-right">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
             </div>
-            <IconButton label={t('project.actions', { name: label })} data-project-actions
+            {!switching && <IconButton label={t('project.actions', { name: label })} data-project-actions
               aria-haspopup="menu" aria-expanded={actions?.project.id === p.id} tabIndex={isSel ? 0 : -1}
               disabled={listFailed || !!renamingId || !!opening}
               onClick={e => {
@@ -673,8 +683,8 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
                 else showActions(p, e.currentTarget)
               }}
               className={`${ROW_ACTIONS} h-7 w-7 pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] pointer-coarse:min-w-[calc(44px/var(--app-zoom,0.9))] text-redlog-text-dim hover:bg-redlog-elevated-hover hover:text-redlog-text`}>
-              <Ellipsis size={17} aria-hidden />
-            </IconButton>
+              <DotsThree size={17} aria-hidden />
+            </IconButton>}
           </div>
           })}
         </div>
@@ -733,21 +743,37 @@ export default function ProjectPicker({ onProjectOpen, position }: ProjectPicker
           </div>
         )}
 
+        {/* C3.2(a) B2e: the imported views, opened or deleted from here; not
+            in the switcher, where a project is open. */}
+        {!switching && typeof window.redlog?.bundleView?.list === 'function' && (
+          <BundleViewsList disabled={bridgeMissing || !!opening || !!dataTask} onOpened={(p) => onProjectOpen({ ...p, bundleView: true })} />
+        )}
+
         {/* Where projects live; left out when that read failed or main is
             older than the call. */}
         {/* Spec 073 FR-039. Rare, so it sits with where projects live rather
             than beside Create in the header. */}
         <div className="mt-3 pt-3 border-t border-redlog-border-subtle flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-xs text-redlog-text-faint">
           {root ? <div data-testid="project-picker-footer" className="min-w-0 flex-1"><LocalPath path={root} t={t} /></div> : <span />}
-          <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
-            {t('project.restoreBackup')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* C3.2(a): someone else's bundle, read-only. Here and not in the
+                switcher: nothing is open, so nothing has to be left first. */}
+            {!switching && typeof window.redlog?.bundleView?.open === 'function' && (
+              <Button level="quiet" size="compact" data-testid="project-import-bundle" disabled={bridgeMissing || !!opening || !!dataTask} onClick={() => setImportOpen(true)}>
+                {t('bundleView.importTitle')}
+              </Button>
+            )}
+            <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
+              {t('project.restoreBackup')}
+            </Button>
+          </div>
         </div>
         <ProjectStorageStatus />
       </div>
       </div>
       </div>
       <CreateProjectModal open={createOpen} root={root} inherit={inheritable} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
+      {!switching && <ImportBundleModal open={importOpen} onClose={() => setImportOpen(false)} onOpened={(p) => { setImportOpen(false); onProjectOpen({ ...p, bundleView: true }) }} />}
     </div>
   )
 }

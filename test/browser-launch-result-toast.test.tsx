@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, waitFor, act } from '@testing-library/react'
-import { I18nProvider } from '../src/renderer/src/i18n'
+import { I18nProvider, useI18n } from '../src/renderer/src/i18n'
 import { LaunchBrowserButton } from '../src/renderer/src/components/DashboardView'
 import BrowserPanel from '../src/renderer/src/components/settings/BrowserPanel'
 import { ToastContainer } from '../src/renderer/src/components/Toast'
@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const bridge = (launch: () => Promise<unknown>): void => {
   ;(window as unknown as { redlog: unknown }).redlog = {
-    browser: { status: async () => ({ running: false }), onExited: () => () => {}, detect: async () => null, launch, stop: vi.fn() },
+    browser: { status: async () => ({ running: false }), onExited: () => () => {}, detect: async () => null, list: async () => [], launch, stop: vi.fn() },
     httpCapture: { status: async () => ({ state: 'stopped', url: null }) }
   }
 }
@@ -80,3 +80,36 @@ describe('settings launch button', () => {
     expect(await screen.findByText('The browser ended before RedLog could read it.')).toBeTruthy()
   })
 })
+
+describe('a Firefox launch says what is recorded (browser choice)', () => {
+  it('names HTTP only, and warns when Firefox cannot trust the capture CA', async () => {
+    render(<I18nProvider><LaunchBrowserButton onNavigate={() => {}} /><ToastContainer /></I18nProvider>)
+    bridge(async () => ({ ok: true, transport: 'none', reason: 'not_chromium', family: 'firefox', caTrust: 'imported' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Launch capture browser' }))
+    expect(await screen.findByText('Firefox launched through the proxy. RedLog records its HTTP traffic only.')).toBeTruthy()
+    cleanup()
+    render(<I18nProvider><LaunchBrowserButton onNavigate={() => {}} /><ToastContainer /></I18nProvider>)
+    bridge(async () => ({ ok: true, transport: 'none', reason: 'not_chromium', family: 'firefox', caTrust: 'no-certutil' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Launch capture browser' }))
+    expect(await screen.findByText(/does not trust RedLog's certificate: NSS certutil is not installed/)).toBeTruthy()
+    expect(screen.queryByText(SAYS_STARTED)).toBeNull()
+  })
+})
+
+describe('a launch that did not start says why in the operator\'s language', () => {
+  it('translates the launcher\'s code, with the browser\'s name, and not its English', async () => {
+    localStorage.setItem('redlog-locale', 'zh-TW')
+    try {
+      bridge(async () => ({ ok: false, code: 'chosen-missing', name: 'Brave', error: 'Brave is not installed here. Choose another browser in Settings.' }))
+      render(<I18nProvider><TranslatedPanel /><ToastContainer /></I18nProvider>)
+      fireEvent.click(await screen.findByRole('button', { name: '啟動擷取瀏覽器' }))
+      expect(await screen.findByText('這台電腦沒有安裝 Brave。請在設定中改選其他瀏覽器。')).toBeTruthy()
+      expect(screen.queryByText(/is not installed here/)).toBeNull()
+    } finally { localStorage.removeItem('redlog-locale') }
+  })
+})
+
+function TranslatedPanel(): JSX.Element {
+  const { t } = useI18n()
+  return <BrowserPanel t={t} config={{} as never} setConfig={() => {}} />
+}

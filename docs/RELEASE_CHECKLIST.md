@@ -20,6 +20,10 @@ Record actual run IDs/results; never turn an untested platform into a pass.
   demo data: rendered from the app's components with the demo fixture, or taken
   from a copy started with an isolated home. Never from the operator's own
   desktop or project. The caption says which.
+- [ ] Wiki in sync with docs/: the [GitHub wiki](https://github.com/guan4tou2/REDLOG/wiki)
+  only points to files under `docs/`. Open each wiki page and check that its
+  links resolve and that it states nothing the linked `docs/` file contradicts;
+  fix the wiki, not `docs/`.
 - [ ] Run the ordered repository gates from CLAUDE.md: typecheck, Spec Kit,
   architecture, i18n, then npm test. Read actual pass/skip/failure counts.
 - [ ] Build and run the affected Electron journeys; tests must use the selected

@@ -1,4 +1,3 @@
-import type { IpcMain } from 'electron'
 import { shell } from 'electron'
 import path from 'path'
 import { homedir } from 'os'
@@ -16,6 +15,7 @@ import { invalidateHooksCache } from '../../core/capture-health'
 import { invalidateHooksCache as invalidateHooksDetectCache } from '../../core/hooks-manager'
 import { insertEvent } from '../../core/db/events'
 import { eventBus } from '../../core/event-bus'
+import type { GatedIpc } from './gate'
 
 // Serialise LoadedPlugin to a UI-friendly shape (drop absolute dirs/hashes we
 // don't need in the renderer; keep what the panel renders + acts on).
@@ -61,10 +61,10 @@ function auditPluginChange(ctx: IpcContext, changed: Record<string, { from: unkn
   } catch { /* additive: the state change is not undone by a failed log */ }
 }
 
-export function registerPluginsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
-  ipcMain.handle('plugins:list', () => pluginView())
+export function registerPluginsIpc(ipc: GatedIpc, ctx: IpcContext): void {
+  ipc.handle('plugins:list', () => pluginView())
   const officialAgents = createOfficialAgentPluginManager(path.join(homedir(), '.redlog', 'plugins'))
-  ipcMain.handle('plugins:officialAgents', () => officialAgents.list())
+  ipc.handle('plugins:officialAgents', () => officialAgents.list())
   const mutateOfficialAgent = (operation: 'install' | 'uninstall', agentKind: unknown) => {
     const before = officialAgents.list().find(entry => entry.agentKind === agentKind)
     const result = officialAgents[operation](agentKind)
@@ -87,19 +87,19 @@ export function registerPluginsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     }
     return result
   }
-  ipcMain.handle('plugins:installOfficialAgent', (_e, agentKind: unknown) => mutateOfficialAgent('install', agentKind))
-  ipcMain.handle('plugins:uninstallOfficialAgent', (_e, agentKind: unknown) => mutateOfficialAgent('uninstall', agentKind))
+  ipc.handle('plugins:installOfficialAgent', (_e, agentKind: unknown) => mutateOfficialAgent('install', agentKind))
+  ipc.handle('plugins:uninstallOfficialAgent', (_e, agentKind: unknown) => mutateOfficialAgent('uninstall', agentKind))
   // Dry run on pasted text: writes nothing, emits nothing.
-  ipcMain.handle('plugins:testSample', (_e, text: unknown) => {
+  ipc.handle('plugins:testSample', (_e, text: unknown) => {
     const project = ctx.getActiveProject()
     const disabledRules = project ? loadConfig(getProjectPath(project)).loot?.disabledRules ?? [] : []
     return testSample(typeof text === 'string' ? text : '', { disabledRules })
   })
-  ipcMain.handle('plugins:eventTypes', () => listEventTypes())
-  ipcMain.handle('plugins:reload', () => { invalidateHooksCache(); invalidateHooksDetectCache(); reloadPlugins(); ctx.onPluginsChanged(); return pluginView() })
+  ipc.handle('plugins:eventTypes', () => listEventTypes())
+  ipc.handle('plugins:reload', () => { invalidateHooksCache(); invalidateHooksDetectCache(); reloadPlugins(); ctx.onPluginsChanged(); return pluginView() })
   // Open the user plugin dir in Finder/Explorer so operators can drop new
   // plugin folders in and reload without hunting for the path.
-  ipcMain.handle('plugins:openFolder', async () => {
+  ipc.handle('plugins:openFolder', async () => {
     const dir = path.join(homedir(), '.redlog', 'plugins')
     try { await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 }) } catch { /* ignore */ }
     shell.openPath(dir)
@@ -111,7 +111,7 @@ export function registerPluginsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // the project's own capture switches, never plugins, so a handed-over record
   // could have a gap in it that nothing in the record explains. The flag is
   // app-wide, so the gap is not even confined to the project it was thrown in.
-  ipcMain.handle('plugins:setEnabled', (_e, id: string, enabled: boolean) => {
+  ipc.handle('plugins:setEnabled', (_e, id: string, enabled: boolean) => {
     if (officialAgents.list().some(entry => entry.pluginId === id)) throw new Error('Manage official AI integrations in capture sources')
     const before = listPlugins().find((p) => p.manifest.id === id)
     setPluginEnabled(id, enabled)
@@ -125,7 +125,7 @@ export function registerPluginsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
   // the commands it names, so the grant and the revoke are as much a part of
   // the record as enable/disable are: a handed-over record has to be able to
   // explain why a source started or stopped.
-  ipcMain.handle('plugins:grant', (_e, id: string) => {
+  ipc.handle('plugins:grant', (_e, id: string) => {
     const project = ctx.getActiveProject()
     const opId = project ? loadConfig(getProjectPath(project)).operator.id : 'unknown'
     const before = listPlugins().find((p) => p.manifest.id === id)
@@ -140,7 +140,7 @@ export function registerPluginsIpc(ipcMain: IpcMain, ctx: IpcContext): void {
     }
     return { ...r, plugins: pluginView() }
   })
-  ipcMain.handle('plugins:revoke', (_e, id: string) => {
+  ipc.handle('plugins:revoke', (_e, id: string) => {
     const before = listPlugins().find((p) => p.manifest.id === id)
     revokePluginTrust(id)
     invalidateHooksCache(); invalidateHooksDetectCache(); ctx.onPluginsChanged()

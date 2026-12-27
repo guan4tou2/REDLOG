@@ -3,46 +3,22 @@ import { existsSync, mkdirSync } from 'fs'
 import path from 'path'
 import os from 'os'
 import type { BrowserConfig } from '../../core/browser-defaults'
+import { detectBrowsers as detectBrowsersOn, resolveBrowser, BROWSER_CATALOG, type BrowserFamily, type DetectedBrowser } from '../../core/browser-catalog'
+import { buildFirefoxArgs, prepareFirefoxProfile, type FirefoxCaTrust } from './firefox-profile'
 
-const MAC_CANDIDATES = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
-]
+// The browsers this machine has, from the catalogue (core/browser-catalog.ts).
+export function detectBrowsers(): DetectedBrowser[] {
+  return detectBrowsersOn(os.platform(), existsSync, os.homedir(), {
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
+    PROGRAMFILES: process.env.PROGRAMFILES,
+    'PROGRAMFILES(X86)': process.env['PROGRAMFILES(X86)']
+  })
+}
 
-// Per-user Chrome installs (`Chrome for me only`) land under
-// %LOCALAPPDATA%\Google\Chrome\Application\ and are the default when a
-// non-admin runs the installer. Missing them meant every non-admin Chrome
-// user saw "No Chromium-based browser found". Audit P2-5.
-const WIN_LOCAL_APP_DATA = process.env.LOCALAPPDATA ?? ''
-const WIN_CANDIDATES = [
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-  ...(WIN_LOCAL_APP_DATA ? [
-    `${WIN_LOCAL_APP_DATA}\\Google\\Chrome\\Application\\chrome.exe`,
-    `${WIN_LOCAL_APP_DATA}\\Microsoft\\Edge\\Application\\msedge.exe`,
-    `${WIN_LOCAL_APP_DATA}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe`
-  ] : [])
-]
-
-const LINUX_CANDIDATES = [
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-  '/usr/bin/brave-browser',
-  '/usr/bin/microsoft-edge'
-]
-
+/** The browser auto-detect would launch: the first supported one found. */
 export function detectBrowser(): string | null {
-  const candidates =
-    os.platform() === 'darwin' ? MAC_CANDIDATES :
-    os.platform() === 'win32' ? WIN_CANDIDATES :
-    LINUX_CANDIDATES
-  return candidates.find((p) => existsSync(p)) ?? null
+  const r = resolveBrowser({ binary: '' }, detectBrowsers())
+  return 'path' in r ? r.path : null
 }
 
 // Chrome's own background traffic, kept out of the engagement record.
@@ -114,12 +90,41 @@ const QUIET_ARGS = [
   `--gcm-checkin-url=https://gcm.${OFFLINE_SUFFIX}/checkin`
 ]
 
+// #275: Chrome keys the profile's cookie and password store from the OS
+// secret store: the login keychain on macOS ("Chrome Safe Storage"), the
+// desktop keyring on Linux. With no usable one (a fresh account, a managed
+// Mac, an SSH session, a HOME without Library/Keychains), the first navigation
+// waits on it: measured on macOS 27.3 with Chrome 159 under a HOME with no
+// keychain, 2.6-6.7 s before the first page loaded, against 0.3-0.9 s with
+// the switch; the original report saw it hang outright. A locked keychain can
+// also put up an unlock prompt.
+//
+// RedLog's own profile does not need the OS store, so it does not ask it.
+// What that costs: the profile's cookies and saved logins are encrypted with
+// a fixed key instead, so at rest they are as readable as the rest of the
+// project folder (0700), which already holds every captured request and
+// response, cookies included. A profile made before this change loses its
+// cookies and saved logins once, because they were encrypted with the
+// keychain's key. The operator's own profile is given these switches only
+// under the e2e harness, whose fake HOME never has a keychain: there a real
+// Chrome otherwise puts up macOS's "keychain not found" dialog on the
+// owner's screen. Windows keys the store from DPAPI and has no such wait.
+function secretStoreArgs(platform: NodeJS.Platform): string[] {
+  if (platform === 'darwin') return ['--use-mock-keychain']
+  if (platform === 'linux') return ['--password-store=basic']
+  return []
+}
+
 /** `trustSpki`: the managed proxy CA's public-key pin. RedLog's own profile
  *  trusts that one CA by it, so HTTPS works without a root certificate in the
  *  OS trust store. Every other certificate is still checked, and the operator's
  *  own profile is never pinned. Chrome ignores the switch without
  *  --user-data-dir, which only the isolated profile passes. */
-export function buildArgs(cfg: BrowserConfig, profileDir: string, opts: { trustSpki?: string | null } = {}): string[] {
+export function buildArgs(
+  cfg: BrowserConfig,
+  profileDir: string,
+  opts: { trustSpki?: string | null; platform?: NodeJS.Platform; e2e?: boolean } = {}
+): string[] {
   const args: string[] = []
   if (cfg.proxy) {
     args.push(`--proxy-server=${cfg.proxy}`)
@@ -142,6 +147,7 @@ export function buildArgs(cfg: BrowserConfig, profileDir: string, opts: { trustS
   // wants a port on this browser too can add one in extraArgs; Chrome serves
   // both.
   if (cfg.cdpPort > 0) args.push(PIPE_FLAG)
+  if (cfg.isolateProfile || opts.e2e) args.push(...secretStoreArgs(opts.platform ?? process.platform))
   if (cfg.isolateProfile) {
     args.push(`--user-data-dir=${profileDir}`)
     args.push('--no-first-run', '--no-default-browser-check')
@@ -198,45 +204,72 @@ function announceExit(): void {
   }
 }
 
+export type LaunchErrorCode = 'already-running' | 'chosen-missing' | 'unsupported' | 'none-found' | 'binary-missing' | 'firefox-needs-isolation'
+
 export interface LaunchResult {
   ok: boolean
   pid?: number
   binary?: string
   args?: string[]
   profileDir?: string
+  /** English, for logs and the CLI. The UI shows `code` instead. */
   error?: string
+  /** Why a launch did not start, for the UI to say in the operator's language. */
+  code?: LaunchErrorCode
+  /** The browser `code` is about, by its catalogue name. */
+  name?: string
   /** Set by `settleLaunch` once the browser has answered (or not) on its pipe. */
   transport?: 'pipe' | 'none'
   /** The browser's own product string, from `Browser.getVersion`. */
   product?: string
-  /** Why `transport` is `none`: no answer in time, or the operator turned the pipe off. */
-  reason?: 'no_answer' | 'disabled'
+  /** Why `transport` is `none`: no answer in time, the operator turned the
+   *  pipe off, or a Firefox, which has no pipe. */
+  reason?: 'no_answer' | 'disabled' | 'not_chromium'
   /** Started, but RedLog cannot read it, so it is not recording it. */
   unrecorded?: boolean
+  family?: BrowserFamily
+  /** Firefox: whether the capture CA is in its profile (firefox-profile.ts). */
+  caTrust?: FirefoxCaTrust
 }
 
 export function isBrowserRunning(): boolean {
   return !!child && child.exitCode === null && !child.killed
 }
 
-export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { trustSpki?: string | null } = {}): LaunchResult {
+export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { trustSpki?: string | null; caPath?: string | null; e2e?: boolean } = {}): LaunchResult {
   if (isBrowserRunning()) {
-    return { ok: false, error: 'A RedLog browser is already running', pid: child?.pid }
+    return { ok: false, code: 'already-running', error: 'A RedLog browser is already running', pid: child?.pid }
   }
 
-  const binary = cfg.binary || detectBrowser()
-  if (!binary) {
-    return { ok: false, error: 'No Chromium-based browser found. Set the binary path in Settings ▸ Data.' }
+  const resolved = resolveBrowser(cfg, detectBrowsers())
+  if ('error' in resolved) {
+    const name = BROWSER_CATALOG.find((b) => b.id === resolved.id)?.name ?? resolved.id
+    if (resolved.error === 'unsupported') return { ok: false, code: 'unsupported', name, error: `${name} cannot be RedLog's capture browser: it takes no command-line switches for a profile or a proxy.` }
+    if (resolved.error === 'chosen-missing') return { ok: false, code: 'chosen-missing', name, error: `${name} is not installed here. Choose another browser in Settings.` }
+    return { ok: false, code: 'none-found', error: 'No supported browser found. Choose one or set the binary path in Settings.' }
   }
+  const binary = resolved.path
   if (!existsSync(binary)) {
-    return { ok: false, error: `Browser binary not found: ${binary}` }
+    return { ok: false, code: 'binary-missing', name: binary, error: `Browser binary not found: ${binary}` }
+  }
+  const family = resolved.family
+
+  if (family === 'firefox') {
+    // Path A only. The operator's own Firefox is theirs to point at the proxy
+    // (path B); RedLog never starts or locks that profile.
+    if (!cfg.isolateProfile) return { ok: false, code: 'firefox-needs-isolation', error: 'RedLog starts Firefox only with its own profile. Point your own Firefox at the proxy instead.' }
+    const profileDir = path.join(projectDir, 'browser-profile-firefox')
+    const caTrust = prepareFirefoxProfile(cfg, profileDir, opts.caPath ?? null)
+    return spawnBrowser(binary, buildFirefoxArgs(cfg, profileDir), profileDir, { family, caTrust })
   }
 
   const profileDir = path.join(projectDir, 'browser-profile')
   if (cfg.isolateProfile) mkdirSync(profileDir, { recursive: true, mode: 0o700 })
 
-  const args = buildArgs(cfg, profileDir, opts)
+  return spawnBrowser(binary, buildArgs(cfg, profileDir, opts), profileDir, { family })
+}
 
+function spawnBrowser(binary: string, args: string[], profileDir: string, extra: Pick<LaunchResult, 'family' | 'caTrust'>): LaunchResult {
   try {
     // fds 3 and 4 are the --remote-debugging-pipe. Chrome exits when they
     // close, so a RedLog that dies takes its capture browser with it.
@@ -255,7 +288,7 @@ export function launchBrowser(cfg: BrowserConfig, projectDir: string, opts: { tr
       if (child === spawned) child = null
       announceExit()
     })
-    return { ok: true, pid: spawned.pid, binary, args, profileDir }
+    return { ok: true, pid: spawned.pid, binary, args, profileDir, ...extra }
   } catch (e) {
     child = null
     return { ok: false, error: (e as Error).message }

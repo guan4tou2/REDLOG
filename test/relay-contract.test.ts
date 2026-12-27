@@ -257,6 +257,8 @@ chmod +x "\$H/bin/curl"
 # this HOME's token stale and look in the Windows profile (#326). This is the
 # native scenario test/shell-redlog-run.test.ts runs; CI has no such variable.
 unset WSL_DISTRO_NAME
+# The prompt-time sender (curl) is what the shim stands in for (#25).
+export REDLOG_SENDER=off
 export HOME="\$H"
 export PATH="\$H/bin:\$PATH"
 export REDLOG_TEST_PAYLOADS="\$H/payloads.jsonl"

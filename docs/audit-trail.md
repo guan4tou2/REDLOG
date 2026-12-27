@@ -153,7 +153,7 @@ redlog-cli chain verify --full
 ## Retention & export
 
 - All anchors stay in `<project>/timeline.db` for the life of the project.
-- **Evidence bundle** (`redlog-cli export bundle`) — produces a self-contained directory with `events.jsonl`, `chain_anchors.json`, `operators.json`, `screenshots/`, `casts/`, `manifest.json` (SHA-256 per file + chain head + latest anchor + signing operator), `manifest.sha256`, and **`manifest.hmac`** (HMAC-SHA-256 of `manifest.json` keyed by the primary operator's `token_hash`; verifiable by anyone with that operator's token via `sha256(token) == token_hash`). Off-machine tampering flips both the SHA and the HMAC. **The bundle carried
+- **Evidence bundle** (`redlog-cli export bundle`) — produces a self-contained directory with `events.jsonl`, `chain_anchors.json`, `operators.json`, `screenshots/`, `casts/`, `manifest.json` (SHA-256 per file + chain head + latest anchor + signing operator), `manifest.sha256`, and **`manifest.hmac`** (HMAC-SHA-256 of `manifest.json` keyed by the primary operator's `token_hash`, the SHA-256 of the operator token that was current when the bundle was exported). Its `token_hash_prefix`, and `signedBy.tokenHashPrefix` in the manifest, are the first 16 hex characters of that hash: they name the token in force at export, not the current one. The HMAC is checked by hand, by anyone holding that token: `sha256(token) == token_hash`, then the HMAC over `manifest.json`. The shipped verifiers (the app's and `redlog-verify.py`) do not read `manifest.hmac`; they check the chain, the file digests and the event signatures, which a token rotation does not change. After a token rotation (Settings, About) RedLog keeps neither the old token nor its hash, so the hand check of a bundle exported before it needs the old token, kept by the operator. Off-machine tampering flips both the SHA and the HMAC. **The bundle carried
 `quickmarks.json` until bundleVersion 3.** Those rows were private bookmarks —
 never chained, never signed, editable in place, and never opened by the bundled
 verifier — so the tampering they permitted was on-machine and pre-export, which
@@ -182,6 +182,10 @@ Evidence page (Verify). The rules live in one place —
 `test/evidence-vectors.test.ts` runs both verifiers over the same tampered
 bundles and compares their verdicts. The standalone script uses its built-in
 Ed25519 verifier when the optional `cryptography` package is unavailable.
+A console that cannot show a character the report contains (a Windows code
+page such as cp1252) prints it as a `\uXXXX` escape instead of failing; to
+read every character as written, run `python -X utf8 redlog-verify.py …` in a
+UTF-8 terminal.
 
 ### What each part of a bundle is checked against
 
@@ -383,6 +387,15 @@ only an approval this app process recorded, once.
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown
 `sealVersion` or unknown fields. It still checks any supported evidence.
+
+**One meaning per row.** Both verifiers fail a bundle (exit 1) in which a line
+of `events.jsonl` or `events_logged.jsonl`, or the `data` it carries, writes a
+key twice in one object. JSON parsers keep the last of two equal keys and
+SQLite's `json_extract` the first, so the hash would cover one value and a
+query of the same row would read another. RedLog's writer never writes one.
+The message names the file, the line and the key. The key comes from the
+bundle, so both verifiers print it with control and bidi characters removed, a
+lone surrogate as U+FFFD, and at most 200 characters followed by `…`.
 
 ### Exit codes
 

@@ -22,6 +22,7 @@ import { exportBundle } from '../src/core/bundle-export'
 import crypto from 'node:crypto'
 import { writeDeliveryMark } from '../src/core/delivery/marks'
 import { directScope } from './helpers/delivered-fixtures'
+import { directWorkerRead } from './helpers/direct-worker-read'
 function addExportEvent(table: 'events' | 'events_logged', id: string, ts: number, targetId: string, data: Record<string, unknown> = {}): void {
  // `agentType` is the row's kind, not part of its data: a screenshot row is
  // `agentType: 'screenshot'`, which is how the listing and the counts find one.
@@ -375,8 +376,11 @@ it('declares a recording whose own session row is the marked row', async () =>{
 // arrangements are tested because the pane lookup's answer depends on the order
 // the snapshot is walked in, and only one of them was wrong.
 function twoRecordingsFixture(markedIn: 'first' | 'second'): void {
- addExportEvent('events','rec-1-end',10,'a.test',{subtype:'session_end',terminalId:'term-one',recordingId:'rec-1',castPath:'casts/first.cast'})
- addExportEvent('events','rec-2-end',30,'a.test',{subtype:'session_end',terminalId:'term-one',recordingId:'rec-2',castPath:'casts/second.cast'})
+ // The session rows are the terminal's own, written in process: only those
+ // say which cast a recording id names (#328).
+ const own={source:'builtin-terminal',_ingest:{target_via:'explicit',producer:'in-process'}}
+ addExportEvent('events','rec-1-end',10,'a.test',{subtype:'session_end',terminalId:'term-one',recordingId:'rec-1',castPath:'casts/first.cast',...own})
+ addExportEvent('events','rec-2-end',30,'a.test',{subtype:'session_end',terminalId:'term-one',recordingId:'rec-2',castPath:'casts/second.cast',...own})
  const marked=markedIn==='first'?{recordingId:'rec-1',ts:20}:{recordingId:'rec-2',ts:40}
  addExportEvent('events','marked-start',marked.ts,'a.test',{subtype:'command_start',terminalId:'term-one',recordingId:marked.recordingId,command_id:'secret-command',command:'secret-op'})
  addExportEvent('events','clean-end',markedIn==='first'?40:20,'a.test',{subtype:'command_end',terminalId:'term-one',recordingId:markedIn==='first'?'rec-2':'rec-1',command_id:'clean-command',command:'ls'})
@@ -670,12 +674,12 @@ it('keeps explicitly in-scope loopback in Activity, HTTP, Loot, counts and both 
   insertFixture('events', `loot-${n}`, 300 + n, { targetId, agentType: 'loot', subtype: 'loot_detected', data: { matches: [{}] } })
  }
  registerEventsIpc({ handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) } as never,
-  { getActiveProject: () => ({ id: 'eng-1', path: dir }), getCurrentEngagementId: () => 'eng-1' } as never)
+  { getActiveProject: () => ({ id: 'eng-1', path: dir }), getCurrentEngagementId: () => 'eng-1', readQuery: directWorkerRead } as never)
  const call = (channel: string, request: unknown) => handlers.get(channel)!({}, request)
  const filter = { hidePersonal: true }
  const parsed = parseQuery('')
  if (!parsed.ok) throw new Error('query')
- const activity = call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, filter: { ...filter, agentType: 'shell' } })
+ const activity = await call('events:activityPage', { projectId: 'eng-1', parsed: parsed.parsed, filter: { ...filter, agentType: 'shell' } })
  expect(activity.totalGroups, 'Activity shows and counts the in-scope command').toBe(1)
  expect(call('events:queryHttpFlowPage', filter)).toMatchObject({ flowCount: 1, items: [{ id: 'http-1' }] })
  expect(call('events:queryPage', { ...filter, agentType: 'loot' })).toMatchObject({ items: [{ id: 'loot-1' }] })

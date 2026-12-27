@@ -52,6 +52,8 @@ import { literalAtAnyEscaping, operatorPiiReplacements } from './pii'
 import { credentialRulesDescription, detectCredentialUse, type CredentialKind } from '../credential-detector'
 import { DETECT_AS_LOOT, SECRET_SHAPES, type SecretShapeId } from '../secret-patterns'
 import { KEY_CHANGE_FIELDS, KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
+import { isContentFreeGap } from '../gap-contract'
+import { runBounded } from '../bounded-regex'
 
 export type RedactionRuleId =
   | 'denylist' | 'loot' | 'header' | 'cookie' | 'too-deep'
@@ -123,6 +125,9 @@ export interface DeliveryRedactionPolicy {
   /** In no particular order: every match of every literal is collected and
    *  merged, so the order literals are tried in cannot change the result. */
   readonly literals: readonly CompiledLiteral[]
+  /** The literal mask words in their NFC and NFD forms, searched in the text
+   *  a URL-encoded run decodes to (see encodedWordSpans). */
+  readonly maskWords: readonly string[]
   /** A prefilter over `literals`, or null below PREFILTER_MIN_LITERALS. It only
    *  skips literals whose regex cannot match a leaf; the output is the same
    *  with or without it (see buildLiteralIndex). */
@@ -144,6 +149,8 @@ export interface DeliveryRedactionPolicy {
   readonly hexRun: RegExp
   /** Flag `i`, no `g`: only `.test` is used on it. */
   readonly hexKeyword: RegExp
+  /** `jwt_three_segment`, for a JWT read across a line break. */
+  readonly jwtWhole: RegExp
   /** The patterns `operatorPiiReplacements` builds, flag `g`; empty without `pii`. */
   readonly pii: readonly RegExp[]
   /** Exactly one marker of any rule id. */
@@ -201,21 +208,64 @@ export const NEVER_REWRITTEN: ReadonlyArray<{ where: string; reason: string }> =
   { where: '/redactions (subtree)', reason: 'These are write-time positions and are never scanned; they are dropped from a row that had anything else replaced.' },
   { where: '/<name>_ref/file, /<name>_ref/sha256, /<name>_ref/encoding (leaves)', reason: 'They point at a stored body and carry its checksum, and a rewritten pointer or checksum fails the verifier; other members of the object are scanned.' },
   { where: '/selector (subtree, system:delivery_mark rows only)', reason: 'It names the rows a mark covers by id, and rewriting it changes what the mark covers.' },
-  { where: '/publicKey, /previousPublicKey, /fingerprint, /reason, /endorsement (system:signing_key_added rows that carry nothing else and a known reason)', reason: 'A signing-key change is read by every verifier for what it says; a rewritten key, fingerprint or endorsement fails it, and it holds public keys and signatures, no evidence.' }
+  { where: '/publicKey, /previousPublicKey, /fingerprint, /reason, /endorsement (system:signing_key_added rows that carry nothing else and a known reason)', reason: 'A signing-key change is read by every verifier for what it says; a rewritten key, fingerprint or endorsement fails it, and it holds public keys and signatures, no evidence.' },
+  { where: '/ (system capture gap rows of exactly the gap contract\'s shape)', reason: 'Every value in such a row is a count, a time, a code or a spool file name from a closed form, never evidence, and every verifier refuses one that is not.' }
 ]
 
 // ── The policy ──────────────────────────────────────────────────────────────
 
 const isPatternEntry = (e: string): boolean => e.startsWith('/') && e.endsWith('/') && e.length > 2
 
+/** The forms one literal mask word is written in where it is still the same
+ *  word: its NFC and NFD Unicode forms, each as a URL writes it (percent-encoded
+ *  in upper- and lower-case hex, and with `+` for a space) and as a JSON encoder
+ *  that escapes every non-ASCII character writes it (`\u6a5f`, either case).
+ *  Letter case is not folded: an entry matches in the case it was written. */
+function maskWordForms(entry: string): Set<string> {
+  const forms = new Set<string>([entry])
+  for (const base of new Set([entry, entry.normalize('NFC'), entry.normalize('NFD')])) {
+    forms.add(base)
+    let encoded: string | null = null
+    try { encoded = encodeURIComponent(base) } catch { /* a lone surrogate has no URL form */ }
+    if (encoded !== null && encoded !== base) {
+      forms.add(encoded)
+      forms.add(encoded.replace(/%[0-9A-F]{2}/g, (h) => h.toLowerCase()))
+      forms.add(encoded.replaceAll('%20', '+'))
+      // Encoded twice, as a URL inside a query value (`next=`, `redirect=`) is.
+      const twice = encodeURIComponent(encoded)
+      forms.add(twice)
+      forms.add(twice.replace(/%[0-9A-F]{2}/g, (h) => h.toLowerCase()))
+    }
+    if (/[^\x00-\x7f]/.test(base)) {
+      const u = (upper: boolean): string => Array.from(base).map((c) => {
+        if (c.charCodeAt(0) < 0x80) return c
+        let out = ''
+        for (let i = 0; i < c.length; i++) {
+          const hex = c.charCodeAt(i).toString(16).padStart(4, '0')
+          out += `\\u${upper ? hex.toUpperCase() : hex}`
+        }
+        return out
+      }).join('')
+      forms.add(u(false))
+      forms.add(u(true))
+    }
+  }
+  return forms
+}
+
 export function deliveryRedactionPolicy(input: DeliveryRedactionInput): DeliveryRedactionPolicy {
   const clean = (list: readonly unknown[]): Set<string> =>
     new Set(list.filter((v): v is string => typeof v === 'string' && v.length > 0))
   const deny = new Set<string>()
+  const words = new Set<string>()
   const patterns = new Map<string, RegExp>()
   input.denylist.forEach((entry, index) => {
     if (typeof entry !== 'string' || entry.length === 0) return
-    if (!isPatternEntry(entry)) { deny.add(entry); return }
+    if (!isPatternEntry(entry)) {
+      for (const form of maskWordForms(entry)) deny.add(form)
+      for (const form of [entry, entry.normalize('NFC'), entry.normalize('NFD')]) words.add(form)
+      return
+    }
     if (patterns.has(entry)) return
     try { patterns.set(entry, new RegExp(entry.slice(1, -1))) }
     // The message never holds the entry: it may be the secret itself.
@@ -234,6 +284,7 @@ export function deliveryRedactionPolicy(input: DeliveryRedactionInput): Delivery
   const literals = all.map(({ rule, value }) => ({ rule, re: new RegExp(literalAtAnyEscaping(value), 'g') }))
   return {
     literals,
+    maskWords: [...words],
     literalIndex: literals.length >= PREFILTER_MIN_LITERALS ? buildLiteralIndex(all.map((a) => a.value)) : null,
     denyPatterns: [...patterns.values()],
     // `d` only where a capture group's position is needed.
@@ -248,6 +299,7 @@ export function deliveryRedactionPolicy(input: DeliveryRedactionInput): Delivery
     keyed: new RegExp(KEYED_SOURCE, KEYED_FLAGS),
     hexRun: new RegExp(HEX_RUN_SOURCE, HEX_RUN_FLAGS),
     hexKeyword: new RegExp(HEX_KEYWORD_SOURCE, HEX_KEYWORD_FLAGS),
+    jwtWhole: shape('jwt_three_segment'),
     pii: piiPatterns(input.pii),
     marker: new RegExp(`^\\[REDACTED:(?:${Object.keys(RULE_IDS).join('|')})\\]$`),
     policyVersion: createHash('sha256').update(builtInRulesDescription(), 'utf8').digest('hex').slice(0, 12)
@@ -345,8 +397,10 @@ const HEADER_LINE_FLAGS = 'gi'
 
 /** The characters of a name inside text. */
 const NAME_CLASS = String.raw`[A-Za-z0-9_.\-\[\]%]`
-/** `name=value` and `name: value` inside text; group 1 is the name, group 2 the
- *  separator. A name starts where the character before it is not a NAME_CLASS
+/** `name=value`, `name = value` and `name: value` inside text; group 1 is the
+ *  name, group 2 the separator. Spaces and tabs before `=`, and then after it,
+ *  are part of the separator, as `aws configure` writes its credentials file;
+ *  `name= next` is still an empty value, and `==` is a comparison. A name starts where the character before it is not a NAME_CLASS
  *  character (any other character, a backslash included, or the start of the
  *  leaf), or directly after a backslash and `n`, `r` or `t`. Inside a run of
  *  NAME_CLASS the first alternative admits no position, and the second only the
@@ -358,7 +412,7 @@ const NAME_CLASS = String.raw`[A-Za-z0-9_.\-\[\]%]`
  *  the name finds no separator at once (the next character is a name
  *  character), and the whitespace around `:` is read by the one start that
  *  precedes it. So every character is read a bounded number of times. */
-const ASSIGN_SOURCE = String.raw`(?:(?<!${NAME_CLASS})|(?<=\\[nrt]))(${NAME_CLASS}+)(=|[ \t]*:[ \t]*)`
+const ASSIGN_SOURCE = String.raw`(?:(?<!${NAME_CLASS})|(?<=\\[nrt]))(${NAME_CLASS}+)(=(?!=)|[ \t]+=(?!=)[ \t]*|[ \t]*:[ \t]*)`
 const ASSIGN_FLAGS = 'g'
 /** `"name": "value"` at any level of JSON escaping, and with single quotes.
  *  The key is delimited by its quotes, so it holds any character except a
@@ -375,12 +429,14 @@ const ASSIGN_FLAGS = 'g'
 const KEYED_SOURCE = String.raw`(["'])([^"'\\\r\n]+)(\\*)\1[ \t\r\n]*:[ \t\r\n]*(\\*)(["'])`
 const KEYED_FLAGS = 'g'
 /** 32 or more hex characters that are neither preceded nor followed by a letter
- *  or digit. The lookbehind admits one start per run. */
-const HEX_RUN_SOURCE = String.raw`(?<![A-Za-z0-9])[0-9a-fA-F]{32}[0-9a-fA-F]*(?![A-Za-z0-9])`
+ *  or digit, or that follow a JSON-escaped line break or tab (`\n`, `\r`,
+ *  `\t`: an odd number of backslashes; `\\t` is an escaped backslash and a
+ *  letter). The lookbehinds admit one start per run. */
+const HEX_RUN_SOURCE = String.raw`(?:(?<![A-Za-z0-9])|(?<=(?<!\\)(?:\\\\)*\\[nrt]))[0-9a-fA-F]{32}[0-9a-fA-F]*(?![A-Za-z0-9])`
 const HEX_RUN_FLAGS = 'g'
 /** A word that makes a hex run a key. `hash`, `sha`, `md5`, `checksum` and
  *  `digest` are not here: a file hash is evidence. */
-const HEX_KEYWORD_SOURCE = String.raw`(?<![A-Za-z])(?:key|apikey|secret|token|password|passwd|pwd|ntlm|hmac|auth|session|signature)(?![A-Za-z])`
+const HEX_KEYWORD_SOURCE = String.raw`(?<![A-Za-z])(?:key|apikey|secret|token|password|passwd|pwd|ntlm|nt|hmac|auth|session|signature)(?![A-Za-z])`
 const HEX_KEYWORD_FLAGS = 'i'
 /** How far before a hex run the keyword is looked for, on the same line. The
  *  keyword is tested on the sliced window, so a keyword that begins exactly at
@@ -541,24 +597,54 @@ function literalSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]
   }
 }
 
+/** Time the denylist's patterns may take on one leaf. A sound pattern over a
+ *  5 MiB body takes well under this. */
+export const DELIVERY_PATTERN_BUDGET_MS = 2000
+
+/** A denylist pattern ran out of time. The delivery stops rather than going
+ *  on without it: what it would have masked would leave in the clear. */
+export class DenyPatternTimeout extends Error {
+  constructor(readonly index: number) {
+    // The message never holds the entry: it may be the secret itself.
+    super(`denylist pattern ${index + 1} took longer than ${DELIVERY_PATTERN_BUDGET_MS} ms; fix or remove it in Settings, Mask words`)
+    this.name = 'DenyPatternTimeout'
+  }
+}
+
 /** The denylist's pattern entries, as the write side matches them: each run of
  *  16 or more token characters is tested alone, and a match takes the whole
- *  run. The runs are collected once per leaf. */
+ *  run. The runs are collected once per leaf, and every pattern runs on them
+ *  in the bounded worker: the patterns are the operator's, typed into
+ *  Settings, and one that backtracks without end would hang the export. */
 function denyPatternSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
   if (policy.denyPatterns.length === 0) return
   const re = policy.longRun
   re.lastIndex = 0
+  const runs: Array<{ start: number; end: number }> = []
+  const tokens: string[] = []
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
-    const token = m[0]
-    if (policy.denyPatterns.some((p) => p.test(token))) out.push({ start: m.index, end: m.index + token.length, rule: 'denylist' })
+    runs.push({ start: m.index, end: m.index + m[0].length })
+    tokens.push(m[0])
   }
+  if (tokens.length === 0) return
+  const res = runBounded(
+    policy.denyPatterns.map((p) => ({ source: p.source, flags: p.flags, group: 0, each: true })),
+    tokens.join('\n'),
+    DELIVERY_PATTERN_BUDGET_MS
+  )
+  if (!res.ok) throw new DenyPatternTimeout(res.stuckAt)
+  const hit = new Set<number>()
+  for (const found of res.matches) for (const f of found) hit.add(f.index)
+  for (const i of [...hit].sort((a, b) => a - b)) out.push({ ...runs[i], rule: 'denylist' })
 }
 
 /** `Name: value` inside text. The span is the value; it runs to a line break,
  *  or, when the name is directly preceded by a quote, to the closing quote, or
- *  to the end of the leaf. A two-character `\n` inside JSON-escaped text is not
- *  a line break: it errs towards removing more. The closing quote is decided by
+ *  to the end of the leaf. A JSON-escaped `\r` or `\n` (a run of backslashes,
+ *  then `r` or `n`) ends it too: a header value holds no line break, and in an
+ *  escaped HTTP message (nuclei's `request`, a HAR string) the next escaped
+ *  line is the next header, not this value. The closing quote is decided by
  *  counting backslashes, as for JSON text: with `n` backslashes directly before
  *  the OPENING quote, a same quote character with `c` backslashes directly
  *  before it closes the value when `c % (2n + 2) === n`; any other is part of
@@ -568,6 +654,7 @@ function denyPatternSpans(text: string, policy: DeliveryRedactionPolicy, out: Sp
 function headerLineSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
   const re = policy.headerLine
   re.lastIndex = 0
+  const level = escapeLevels(text)
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     const start = m.index + m[0].length
@@ -575,7 +662,10 @@ function headerLineSpans(text: string, policy: DeliveryRedactionPolicy, out: Spa
     const quote = before === '"' || before === "'" ? before : ''
     let n = 0
     if (quote !== '') for (let i = m.index - 2; i >= 0 && text[i] === '\\'; i--) n++
-    const { end, stop } = valueRange(text, start, quote, n)
+    // A value in a JSON string with no quote of its own ends at that string's
+    // closing quote, or at an escaped line break in it.
+    const lv = level(m.index)
+    const { end, stop } = quote === '' && lv >= 0 ? valueRange(text, start, '"', lv, lv) : valueRange(text, start, quote, n, lv)
     if (end > start) {
       const name = m[1].toLowerCase()
       out.push({ start, end, rule: name === 'cookie' || name === 'set-cookie' ? 'cookie' : 'header' })
@@ -584,22 +674,81 @@ function headerLineSpans(text: string, policy: DeliveryRedactionPolicy, out: Spa
   }
 }
 
+/** For positions read in increasing order: the escaping level of the JSON
+ *  string a position is in, as the count of backslashes before that string's
+ *  opening quote (0 for `"`, 1 for `\"`, 3 for `\\\"`), or -1 when the
+ *  position is not in one. A string opens at a quote whose last character
+ *  before it (past its backslashes and blanks) is `:` or `[`, and it closes
+ *  at a quote with as many backslashes (modulo `2 n + 2`) or at a real line
+ *  break. A string opened inside it at a deeper level (`:\"` in a level-0
+ *  string) is tracked too, and is left at its own closing quote. Any other
+ *  quote is content: an escaped `\"` in a value does not end the string.
+ *  Text that is not JSON (a shell line, `-H "Cookie: …"`) is at -1. `openers`
+ *  widens the characters that open a string: the hex scan also takes `,` (an
+ *  array element). The header and name scans keep `:` and `[`, so a raw
+ *  `x,"Cookie: …"` is read as raw text. Each character is read once over all
+ *  calls. */
+/** How many open strings, from the innermost, a quote is checked against. */
+const MAX_OPEN_SEARCH = 8
+
+function escapeLevels(text: string, openers = ':['): (pos: number) => number {
+  let i = 0
+  let run = 0
+  let sig = ''
+  // The open strings, innermost last: each one's count of backslashes before
+  // its opening quote.
+  const open: number[] = []
+  return (pos: number): number => {
+    for (; i < pos && i < text.length; i++) {
+      const c = text[i]
+      if (c === '\r' || c === '\n') { open.length = 0; run = 0; sig = ''; continue }
+      if (c === '"') {
+        const top = open.length > 0 ? open[open.length - 1] : -1
+        // The innermost string's closing quote; or a deeper string's opening
+        // quote; any other quote (`p\"w` in a level-0 string) is content.
+        // A quote that closes an outer string closes the ones opened inside it
+        // too (`:\"` in a value read as an opening that never closed).
+        let closes = -1
+        for (let j = open.length - 1; j >= 0 && j >= open.length - MAX_OPEN_SEARCH; j--) {
+          if (run % (2 * open[j] + 2) === open[j]) { closes = j; break }
+        }
+        if (closes >= 0) open.length = closes
+        else if (run > top && sig !== '' && openers.includes(sig)) open.push(run)
+        sig = c
+        run = 0
+        continue
+      }
+      if (c === '\\') { run++; continue }
+      run = 0
+      if (c !== ' ' && c !== '\t') sig = c
+    }
+    return open.length > 0 ? open[open.length - 1] : -1
+  }
+}
+
 /** Where a value that starts at `start` ends: at its closing quote, a real line
  *  break, or the end of the leaf. With `n` backslashes directly before the
  *  OPENING quote, a `quote` character with `c` backslashes directly before it
  *  closes the value when `c % (2n + 2) === n`; the value then ends `n`
  *  characters before that quote (those backslashes belong to the quote). With
- *  `quote === ''` nothing closes it. `stop` is where the scan ended, and the
- *  caller resumes there. One forward pass, carrying the count of consecutive
+ *  `quote === ''` nothing closes it. With `level >= 0` (the value is in a JSON
+ *  string at that level, see escapeLevels) a JSON-escaped line break ends it
+ *  too: `r` or `n` after `c` backslashes with `c % (2 level + 2) === level + 1`
+ *  (an odd count at level 0), and the value ends before that break's
+ *  backslashes. In raw text (`level === -1`) a backslash and `n` are two
+ *  characters of the value. `stop` is where the scan ended, and the caller
+ *  resumes there. One forward pass, carrying the count of consecutive
  *  backslashes. */
-function valueRange(text: string, start: number, quote: string, n: number): { end: number; stop: number } {
+function valueRange(text: string, start: number, quote: string, n: number, level = -1): { end: number; stop: number } {
   const modulus = 2 * n + 2
+  const breakModulus = 2 * level + 2
   let stop = start
   let end = -1
   let run = 0
   while (stop < text.length) {
     const c = text[stop]
     if (c === '\r' || c === '\n') break
+    if (level >= 0 && (c === 'r' || c === 'n') && run % breakModulus === level + 1) { stop -= level + 1; break }
     if (c === quote && run % modulus === n) { end = Math.max(start, stop - n); break }
     run = c === '\\' ? run + 1 : 0
     stop++
@@ -612,6 +761,9 @@ function isRuleIdClose(v: string): boolean {
   return v.endsWith(']') && Object.prototype.hasOwnProperty.call(RULE_IDS, v.slice(0, -1))
 }
 
+/** The AWS credentials-file names that take a value after `= `. */
+const AWS_INI_NAME = /^aws_(?:secret_access_key|session_token|access_key_id)$/i
+
 /** Where an unquoted `name=value` value stops. */
 const UNQUOTED_STOP = /[&;#\s"'<>]/
 
@@ -622,10 +774,12 @@ const UNQUOTED_STOP = /[&;#\s"'<>]/
 function assignSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
   const re = policy.assign
   re.lastIndex = 0
+  const level = escapeLevels(text)
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     const rule = nameRule(m[1])
     if (rule === null) { re.lastIndex = m.index + 1; continue }
+    const sep = m[2].trim()
     const vs = m.index + m[0].length
     const before = m.index > 0 ? text[m.index - 1] : ''
     let k = 0
@@ -634,29 +788,53 @@ function assignSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[])
     let start = vs
     let end: number
     let stop: number
-    if (m[2] !== '=' && (before === '"' || before === "'")) {
+    if (sep !== '=' && (before === '"' || before === "'")) {
       // `-H "Name: value"`: the name's own quote closes the value, as for a
       // header line. This comes before the value-quote case, or the closing
       // quote of `"Name:"` would be read as the opening quote of a value.
       let n = 0
       for (let i = m.index - 2; i >= 0 && text[i] === '\\'; i--) n++
-      ;({ end, stop } = valueRange(text, vs, before, n))
+      ;({ end, stop } = valueRange(text, vs, before, n, rule !== 'named' ? level(m.index) : -1))
     } else if (q === '"' || q === "'") {
       start = vs + k + 1
       ;({ end, stop } = valueRange(text, start, q, k))
-    } else if (m[2] === '=') {
-      stop = vs
-      while (stop < text.length && !UNQUOTED_STOP.test(text[stop])) stop++
-      end = stop
-      if (stop < text.length && (text[stop] === '"' || text[stop] === "'")) while (end > vs && text[end - 1] === '\\') end--
+    } else if (sep === '=') {
+      // `aws configure set` and hand-edited credentials files write the three
+      // AWS keys as `name= value`. Only these names: for any other name a blank
+      // after `=` is an empty value (`name= next`).
+      let quotedAfterBlank = ''
+      let quotedEscapes = 0
+      if (m[2] === '=' && AWS_INI_NAME.test(m[1])) {
+        let from = vs
+        while (text[from] === ' ' || text[from] === '\t') from++
+        start = from
+        // `name= "value"`: the quoted value, as for `name="value"`, at any
+        // escaping level (`name= \"value\"` in JSON text).
+        let bs = 0
+        while (text[from + bs] === '\\') bs++
+        if (from > vs && (text[from + bs] === '"' || text[from + bs] === "'")) { quotedAfterBlank = text[from + bs]; quotedEscapes = bs }
+      }
+      if (quotedAfterBlank !== '') {
+        start += quotedEscapes + 1
+        ;({ end, stop } = valueRange(text, start, quotedAfterBlank, quotedEscapes))
+      } else {
+        stop = start
+        while (stop < text.length && !UNQUOTED_STOP.test(text[stop])) stop++
+        end = stop
+        if (stop < text.length && (text[stop] === '"' || text[stop] === "'")) while (end > start && text[end - 1] === '\\') end--
+      }
     } else {
-      ;({ end, stop } = valueRange(text, vs, '', 0))
+      // A header name read here ends where the header-line rule ends it.
+      // In a JSON string the value ends at that string's closing quote; a header
+      // name's value also at an escaped line break in it.
+      const lv = level(m.index)
+      ;({ end, stop } = lv >= 0 ? valueRange(text, vs, '"', lv, rule !== 'named' ? lv : -1) : valueRange(text, vs, '', 0, -1))
     }
     // NAME_CLASS holds `[`, so `word[REDACTED:id]` reads as the name
     // `word[REDACTED`, a colon and the value `id]`: the engine's own marker
     // right after a name character. Only that, exactly, is left alone; any
     // other value after such a name is replaced like any value.
-    if (m[2] === ':' && m[1].endsWith('[REDACTED') && end - start <= MAX_MARKER_LENGTH && isRuleIdClose(text.slice(start, end))) {
+    if (sep === ':' && m[1].endsWith('[REDACTED') && end - start <= MAX_MARKER_LENGTH && isRuleIdClose(text.slice(start, end))) {
       re.lastIndex = stop
       continue
     }
@@ -688,17 +866,423 @@ function keyedSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]):
   }
 }
 
+/** The word a colon directly before a hex run follows, when it names a file
+ *  hash: `md5:<hex>` is evidence, not an NT hash. */
+/** The key whose string value a hex run opens: `"md5":"` (at any escaping
+ *  level) before the run. Read in the 64-character window only. */
+/** A path under a well-known root (`/etc/…`, `/home/…`, `C:\Windows\…`), or
+ *  any path of at least two segments (`./src/app.js`, `/srv/x/y`). One
+ *  segment after a slash (`/Zq7pw`, `./x`, `C:/pw`) is not a path. Read on at
+ *  most 256 characters. */
+const KNOWN_ROOT_PATH = /^(?:\/(?:etc|usr|home|var|opt|tmp|bin|sbin|lib|lib64|root|srv|proc|sys|dev|mnt|media|run|boot|Users|Library|Applications|System|private|Volumes)(?:[\\/]|$)|[A-Za-z]:[\\/]+(?:Windows|Users|Program Files|ProgramData)(?:[\\/]|$))/i
+const SEGMENTED_PATH = /^(?:\.{1,2}[\\/]+|~[\\/]+|\/|[A-Za-z]:[\\/]+)[\w.@+-]+(?:[\\/]+[\w.@+ -]+)+$/
+const isPathLike = (s: string): boolean => KNOWN_ROOT_PATH.test(s) || SEGMENTED_PATH.test(s)
+/** The text after a hash's colon up to a blank or a quote, at most 256
+ *  characters, without the backslashes of an escaped closing quote. */
+function pathCandidate(text: string, from: number): string {
+  let i = from
+  while (i < text.length && i - from < 256 && !/[\s"']/.test(text[i])) i++
+  while (i > from && text[i - 1] === '\\') i--
+  return text.slice(from, i)
+}
+const JSON_KEY_BEFORE = /([A-Za-z0-9_.-]+)\\*"[ \t]*:[ \t]*\\*"$/
+
+const HEX_HASH_LABEL = /(?<![A-Za-z0-9])(?:md5|sha\d*|hash|checksum|digest|etag|crc\d*|sum|fingerprint|id)$/i
+
 /** A run of 32 or more hex characters with a key word in the 64 characters
- *  before it on the same line. */
+ *  before it on the same line. And a run of exactly 32 (an NT hash's length)
+ *  as credential dumps print one: after a colon (`user:<hash>`, `NT:<hash>`),
+ *  where a colon after a file-hash label (`md5:`, `sha1:`, `hash:` …) does not
+ *  count; and in a cracked-hash line, `<hash>:<cleartext>` with no blank after
+ *  the colon, where the run starts its line (after an indent, or a JSON-escaped
+ *  line break), follows `$NT$` (John) or follows a colon (`user:<hash>:<plain>`)
+ *  and takes the cleartext with it, to the line's end (the JSON string's end,
+ *  or an escaped line break, when the line is in one: see valueRange). A
+ *  listing such as `<hash>: /path` or `request <hash>: 200 OK` is neither. */
 function hexKeySpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
   const re = policy.hexRun
   re.lastIndex = 0
+  const level = escapeLevels(text, ':[,')
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
-    let window = text.slice(Math.max(0, m.index - HEX_WINDOW), m.index)
+    const start = m.index
+    const end = start + m[0].length
+    let window = text.slice(Math.max(0, start - HEX_WINDOW), start)
     const cut = Math.max(window.lastIndexOf('\n'), window.lastIndexOf('\r'))
     if (cut !== -1) window = window.slice(cut + 1)
-    if (policy.hexKeyword.test(window)) out.push({ start: m.index, end: m.index + m[0].length, rule: 'hex-key' })
+    const escCut = Math.max(window.lastIndexOf('\\n'), window.lastIndexOf('\\r'))
+    if (escCut !== -1) window = window.slice(escCut + 2)
+    const keyed = policy.hexKeyword.test(window)
+    if (m[0].length !== 32) { if (keyed) out.push({ start, end, rule: 'hex-key' }); continue }
+    const colonBefore = text[start - 1] === ':' && !HEX_HASH_LABEL.test(window.slice(0, -1))
+    const after = text[end + 1]
+    const lv = level(start)
+    // A JSON string's opening quote starts a line too: `{"cracked":"<hash>:pw"}`,
+    // unless the string is the value of a file-hash label (`{"md5":"<hash>:/path"}`).
+    const jsonKey = lv >= 0 && text[start - 1] === '"' ? JSON_KEY_BEFORE.exec(window) : null
+    // A file-hash label makes `<hash>:<text>` a listing only when the text is
+    // a path; any other text is a cleartext and goes (when unsure, mask).
+    const listing = (label: string): boolean => HEX_HASH_LABEL.test(label) && isPathLike(pathCandidate(text, end + 1))
+    const quoteStart = lv >= 0 && text[start - 1] === '"' && !(jsonKey !== null && listing(jsonKey[1]))
+    const lineStart = potLineStart(text, start)
+    // After a tab, a file-hash label before it makes the line a listing:
+    // `md5<TAB><hash>:/etc/passwd`.
+    const tabStart = lineStart === 'tab' && !listing(window.replace(/(?:[ \t]|\\t)+$/, ''))
+    const pot = text[end] === ':' && after !== undefined && !/[\s]/.test(after)
+      && (colonBefore || window.endsWith('$NT$') || lineStart === 'line' || tabStart || quoteStart)
+    if (pot) {
+      const { end: plainEnd, stop } = valueRange(text, end + 1, lv >= 0 ? '"' : '', Math.max(lv, 0), lv)
+      out.push({ start, end: Math.max(end, plainEnd), rule: 'hex-key' })
+      // The cleartext is read once: the scan resumes after it, so a run of
+      // `<hash>:<hash>:…` is one span and not one read to the line end each.
+      re.lastIndex = Math.max(re.lastIndex, stop)
+    } else if (keyed || colonBefore) out.push({ start, end, rule: 'hex-key' })
+  }
+}
+
+/** Whether only blanks stand between `start` and the start of its line: the
+ *  text's start, a real line break, or a JSON-escaped one (`\n`, `\r`), or an
+ *  escaped or real tab (a column of a copied table). An escape is an odd
+ *  number of backslashes. The blanks before one run are walked once. */
+function potLineStart(text: string, start: number): 'line' | 'tab' | null {
+  let i = start
+  let tab = false
+  while (i > 0 && (text[i - 1] === ' ' || text[i - 1] === '\t')) { if (text[i - 1] === '\t') tab = true; i-- }
+  if (i === 0 || text[i - 1] === '\n' || text[i - 1] === '\r') return 'line'
+  // A real tab, like an escaped one, starts a column.
+  if (tab) return 'tab'
+  const c = text[i - 1]
+  if (c !== 'n' && c !== 'r' && c !== 't') return null
+  // An escape: an odd number of backslashes (`\\t` is a backslash and a letter).
+  let run = 0
+  for (let k = i - 2; k >= 0 && text[k] === '\\'; k--) run++
+  if (run % 2 === 0) return null
+  return c === 't' ? 'tab' : 'line'
+}
+
+/** A JWT that a line break cuts in two: `eyJ`, then base64url segments and
+ *  dots, where a line break (real or JSON-escaped, with the next line's
+ *  indent) is read through only while the token is still incomplete: before
+ *  its second dot, or before its third segment has 10 characters. A token
+ *  already whole before a break stops there, so the next line's first word is
+ *  never taken. The joined text must be a JWT (`jwt_three_segment`); a token
+ *  that needed no break to be one is left to the token rule. Each character is
+ *  read by one start: the scan resumes where a candidate stopped. */
+const B64URL_DOT = /[A-Za-z0-9_\-.]/
+function splitJwtSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  let from = 0
+  for (;;) {
+    const start = text.indexOf('eyJ', from)
+    if (start === -1) return
+    if (start > 0 && B64URL_DOT.test(text[start - 1])) { from = start + 3; continue }
+    let i = start
+    let joined = ''
+    const at: number[] = []
+    let dots = 0
+    let tail = 0
+    let broke = false
+    for (;;) {
+      const c = text[i]
+      if (c !== undefined && B64URL_DOT.test(c)) {
+        joined += c
+        at.push(i)
+        if (c === '.') { dots++; tail = 0 } else if (dots === 2) tail++
+        i++
+        continue
+      }
+      if (dots >= 2 && tail >= 10) break
+      const br = /^(?:\r?\n|(?:\\+r)?\\+n)[ \t]*(?:>[ \t]*)*/.exec(text.slice(i, i + 64))
+      if (br === null || !B64URL_DOT.test(text[i + br[0].length] ?? '')) break
+      broke = true
+      i += br[0].length
+    }
+    if (broke) {
+      const re = policy.jwtWhole
+      re.lastIndex = 0
+      const jm = re.exec(joined)
+      if (jm !== null && jm.index === 0) out.push({ start, end: at[jm[0].length - 1] + 1, rule: 'token' })
+    }
+    from = Math.max(i, start + 3)
+  }
+}
+
+/** A character a URL-encoded run is made of: unreserved, `+`, `%` and the
+ *  sub-delimiters a query value keeps. */
+const URL_RUN_CHAR = /[A-Za-z0-9._~+*!'()%-]/
+const PERCENT_HEX = /%[0-9A-Fa-f]{2}/
+
+/** One percent-decoding pass over `s`, whose units come from `from[k]` to
+ *  `to[k]` of the original text. `+` decodes to a space; a `%XX` run decodes
+ *  as UTF-8, one well-formed sequence at a time, with hex in either case; a
+ *  `%` that starts no well-formed sequence stays as it is. */
+function percentDecode(s: string, from: readonly number[], to: readonly number[]): { s: string; from: number[]; to: number[] } {
+  let out = ''
+  const f: number[] = []
+  const t: number[] = []
+  const byteAt = (i: number): number => (s[i] === '%' && i + 2 < s.length && /^[0-9A-Fa-f]{2}$/.test(s.slice(i + 1, i + 3)) ? parseInt(s.slice(i + 1, i + 3), 16) : -1)
+  for (let i = 0; i < s.length;) {
+    const b = byteAt(i)
+    if (b >= 0) {
+      const n = b < 0x80 ? 1 : b >= 0xc2 && b <= 0xdf ? 2 : b >= 0xe0 && b <= 0xef ? 3 : b >= 0xf0 && b <= 0xf4 ? 4 : 0
+      let cp = n === 1 ? b : n === 2 ? b & 0x1f : n === 3 ? b & 0x0f : b & 0x07
+      let ok = n > 0
+      for (let k = 1; ok && k < n; k++) {
+        const c = byteAt(i + 3 * k)
+        if (c < 0x80 || c > 0xbf) ok = false
+        else cp = (cp << 6) | (c & 0x3f)
+      }
+      if (ok && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        const ch = String.fromCodePoint(cp)
+        for (let u = 0; u < ch.length; u++) { f.push(from[i]); t.push(to[i + 3 * n - 1]) }
+        out += ch
+        i += 3 * n
+        continue
+      }
+    }
+    out += s[i] === '+' ? ' ' : s[i]
+    f.push(from[i]); t.push(to[i])
+    i++
+  }
+  return { s: out, from: f, to: t }
+}
+
+/** A mask word in a URL-encoded run, in whatever case its percent hex is
+ *  written and encoded up to twice (`%e6%A9…`, `%25E6…`): each maximal run of
+ *  URL characters that holds a `%XX` is decoded, and decoded again while it
+ *  still holds one, and every mask word found in a decoded text replaces the
+ *  original characters it came from. Each run is read once per pass. */
+function encodedWordSpans(text: string, policy: DeliveryRedactionPolicy, out: Span[]): void {
+  if (policy.maskWords.length === 0 || text.indexOf('%') === -1) return
+  for (let i = 0; i < text.length;) {
+    if (!URL_RUN_CHAR.test(text[i])) { i++; continue }
+    const runStart = i
+    while (i < text.length && URL_RUN_CHAR.test(text[i])) i++
+    let s = text.slice(runStart, i)
+    if (!PERCENT_HEX.test(s)) continue
+    let from = Array.from({ length: s.length }, (_, k) => runStart + k)
+    let to = from.map((x) => x + 1)
+    for (let pass = 0; pass < 2 && PERCENT_HEX.test(s); pass++) {
+      ;({ s, from, to } = percentDecode(s, from, to))
+      for (const word of policy.maskWords) {
+        for (let at = s.indexOf(word); at !== -1; at = s.indexOf(word, at + 1)) out.push({ start: from[at], end: to[at + word.length - 1], rule: 'denylist' })
+      }
+    }
+  }
+}
+
+/** The column names of `aws … --output table` whose cells are secret. */
+const AWS_TABLE_NAME = /SecretAccessKey|SessionToken|AccessKeyId/g
+const AWS_SECRET_COLUMN = /^(?:SecretAccessKey|SessionToken)$/
+/** Other columns of the AWS key and session tables: a two-cell row whose
+ *  second cell is one of these is a header, not a key and its value. */
+const AWS_OTHER_COLUMN = /^(?:AccessKeyId|SecretAccessKey|SessionToken|Status|UserName|CreateDate|Expiration)$/
+/** The keys of a key-and-value row whose value goes, whatever its length. */
+const AWS_VALUE_KEY = /^(?:SecretAccessKey|SessionToken|AccessKeyId)$/
+/** A table's column separators: ASCII and box drawing. */
+const isColumnBar = (c: string | undefined): boolean => c === '|' || c === '│' || c === '║' || c === '┃'
+/** A rule row: at least one line-drawing character, and only those and blanks.
+ *  U+2500–U+257F is the Box Drawing block (single, heavy and double lines). */
+const RULE_ROW = /^\s*[|+=\-─-╿][\s|+=\-─-╿]*$/
+
+/** Whether a backslash run of `run` before `r` or `n` is a line break: in a
+ *  JSON string at `level`, the break of that level; elsewhere an odd run (a
+ *  JSON-escaped `\n`; `\\n` is a backslash and a letter). */
+const escapedBreakRun = (run: number, level: number): boolean => (level >= 0 ? run % (2 * level + 2) === level + 1 : run % 2 === 1)
+/** Whether a backslash run of `run` before a quote closes the JSON string at
+ *  `level`. Outside a JSON string (`level === -1`) a quote is cell text. */
+const closingQuoteRun = (run: number, level: number): boolean => level >= 0 && run % (2 * level + 2) === level
+
+/** Where the row that holds `pos` starts: after a real line break, an escaped
+ *  one, or (in a JSON string at `level`) the string's opening quote. Each
+ *  backslash run is counted once. */
+function rowStart(text: string, pos: number, level: number): number {
+  let i = pos
+  while (i > 0) {
+    const c = text[i - 1]
+    if (c === '\n' || c === '\r') break
+    if (c === '"' || c === 'n' || c === 'r') {
+      let run = 0
+      for (let k = i - 2; k >= 0 && text[k] === '\\'; k--) run++
+      if (c === '"' ? level >= 0 && run % (2 * level + 2) === level : run > 0 && escapedBreakRun(run, level)) break
+      i -= 1 + run
+      continue
+    }
+    i--
+  }
+  return i
+}
+
+/** Where the row that starts at `from` ends: before a real line break, an
+ *  escaped one, or (in a JSON string at `level`) the string's closing quote
+ *  with its backslashes. Backslash runs are stepped over once. */
+function rowEnd(text: string, from: number, level: number): number {
+  let i = from
+  while (i < text.length) {
+    const c = text[i]
+    if (c === '\n' || c === '\r') return i
+    if (c === '"' && closingQuoteRun(0, level)) return i
+    if (c === '\\') {
+      let j = i
+      while (text[j] === '\\') j++
+      const run = j - i
+      if (text[j] === '"' && closingQuoteRun(run, level)) return i
+      if ((text[j] === 'n' || text[j] === 'r') && escapedBreakRun(run, level)) return i
+      // The character after the run is escaped (`\"` in a cell): it is cell
+      // text, not a quote with no backslash before it.
+      i = text[j] === '"' ? j + 1 : j
+      continue
+    }
+    i++
+  }
+  return i
+}
+
+/** The start of the next row after a row that ends at `end`: one line break,
+ *  real or escaped, with CRLF counted once. -1 when no row follows (the end of
+ *  the text, or the quote that ends a JSON string). */
+function nextRowStart(text: string, end: number, level: number): number {
+  let i = end
+  if (text[i] === '\r') { i++; if (text[i] === '\n') i++; return i }
+  if (text[i] === '\n') return i + 1
+  if (text[i] !== '\\') return -1
+  let j = i
+  while (text[j] === '\\') j++
+  if (!escapedBreakRun(j - i, level)) return -1
+  if (text[j] === 'r') {
+    i = j + 1
+    let k = i
+    while (text[k] === '\\') k++
+    if (k > i && text[k] === 'n' && escapedBreakRun(k - i, level)) i = k + 1
+    return i
+  }
+  return text[j] === 'n' ? j + 1 : -1
+}
+
+/** The cells of a table row: every stretch between column bars, the empty
+ *  ones included so that columns keep their position, trimmed. */
+function tableCells(text: string, start: number, end: number): Array<{ start: number; end: number }> {
+  const cells: Array<{ start: number; end: number }> = []
+  let from = start
+  for (let i = start; i <= end; i++) {
+    if (i < end && !isColumnBar(text[i])) continue
+    let a = from
+    let b = i
+    while (a < b && (text[a] === ' ' || text[a] === '\t')) a++
+    while (b > a && (text[b - 1] === ' ' || text[b - 1] === '\t')) b--
+    cells.push({ start: a, end: b })
+    from = i + 1
+  }
+  return cells
+}
+
+/** The secret cells of an AWS CLI table (`aws iam create-access-key --output
+ *  table`, `aws sts get-session-token --output table`), drawn with `|` or box
+ *  characters. In plain text a quote is cell text; in a JSON string (see
+ *  escapeLevels) the string's quotes end a row. A header row names the
+ *  columns, and the next row that is not a rule holds the values: the cell
+ *  under `SecretAccessKey` or `SessionToken` goes. Cells are matched by their
+ *  place among the bars, empty cells included; a value row with other borders
+ *  is matched by its filled cells and by column when it holds as many filled
+ *  cells as the header (both go), and
+ *  otherwise by column, every cell going when a named column has none. Blank and rule rows are stepped over; a row with no
+ *  bar ends the table. A row of two cells keyed `SecretAccessKey`,
+ *  `SessionToken` or `AccessKeyId` is a key and its value: the value goes,
+ *  whatever its length, unless it is a column name.
+ *  Rows end at real and escaped line breaks, CRLF counted once. Each row is
+ *  read as a header once, and as the value row of at most the four rows
+ *  before it. */
+function awsTableSpans(text: string, out: Span[]): void {
+  const re = AWS_TABLE_NAME
+  re.lastIndex = 0
+  const levelAt = escapeLevels(text)
+  let done = -1
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    if (m.index < done) continue
+    const level = levelAt(m.index)
+    const start = rowStart(text, m.index, level)
+    const end = rowEnd(text, m.index, level)
+    done = end
+    re.lastIndex = Math.max(re.lastIndex, end)
+    const cells = tableCells(text, start, end)
+    if (cells.length < 2) continue
+    // A cell's own quotes (`"AccessKeyId"`, `\"Note\"`), stripped by hand: a
+    // regex with an unanchored backslash run before `"$` reads a long run once
+    // per position.
+    const unquote = (c: { start: number; end: number }): string => {
+      let a = c.start
+      let b = c.end
+      let k = a
+      while (k < b && text[k] === '\\') k++
+      if (k < b && text[k] === '"') a = k + 1
+      if (b > a && text[b - 1] === '"') {
+        b--
+        while (b > a && text[b - 1] === '\\') b--
+      }
+      return text.slice(a, b)
+    }
+    const named = cells.map((c, k) => (AWS_SECRET_COLUMN.test(unquote(c)) ? k : -1)).filter((k) => k >= 0)
+    // A key and its value (`| SecretAccessKey | … |`): the value goes, whatever
+    // its length, unless it is another column's name (a two-column header).
+    // A secret key's row is still read as a header too: when unsure, mask.
+    const filled = cells.filter((c) => c.end > c.start)
+    if (filled.length === 2 && AWS_VALUE_KEY.test(unquote(filled[0])) && !AWS_OTHER_COLUMN.test(unquote(filled[1]))) {
+      out.push({ ...filled[1], rule: 'named' })
+    }
+    if (named.length === 0) continue
+    let rowEndAt = end
+    for (let tries = 0; tries < 4; tries++) {
+      const next = nextRowStart(text, rowEndAt, level)
+      if (next === -1) break
+      rowEndAt = rowEnd(text, next, level)
+      const body = text.slice(next, rowEndAt)
+      // A blank row or a rule is stepped over (within the four rows); a row
+      // with no bar ends the table.
+      if (body.trim() === '' || RULE_ROW.test(body)) continue
+      const values = tableCells(text, next, rowEndAt)
+      if (values.length < 2) break
+      // A cell that is a column name is a key (a doc table's next row), not a value.
+      const take = (v: { start: number; end: number } | undefined): void => {
+        if (v && v.end > v.start && !AWS_OTHER_COLUMN.test(unquote(v))) out.push({ ...v, rule: 'named' })
+      }
+      if (values.length === cells.length) {
+        for (const k of named) take(values[k])
+      } else {
+        // A row with other borders (`|| a | b ||` over `| v1 | v2 |`): when the
+        // header and the row hold as many filled cells, the value is the
+        // filled cell at the named cell's place among them, and the cell under
+        // the named cell's column goes too (an empty cell can shift the
+        // order): when unsure, mask both.
+        const headerFilled = cells.filter((c) => c.end > c.start)
+        const valueFilled = values.filter((c) => c.end > c.start)
+        if (headerFilled.length === valueFilled.length) {
+          let p = 0
+          let q = 0
+          for (const k of named) {
+            while (headerFilled[p] !== cells[k]) p++
+            take(valueFilled[p])
+            const column = cells[k].start - start
+            while (q < values.length && values[q].end - next + 1 <= column) q++
+            if (q < values.length && values[q].start - next <= column) take(values[q])
+          }
+        } else {
+          // Otherwise the value cell is the one under the header cell's first
+          // column. Both lists run left to right, so one pointer walks the
+          // value cells once for all the named columns. A named column with no
+          // cell under it: every cell of the row goes (when unsure, mask).
+          let p = 0
+          let missed = false
+          for (const k of named) {
+            const column = cells[k].start - start
+            while (p < values.length && values[p].end - next + 1 <= column) p++
+            if (p < values.length && values[p].start - next <= column && values[p].end > values[p].start) take(values[p])
+            else missed = true
+          }
+          if (missed) for (const v of values) take(v)
+        }
+      }
+      break
+    }
   }
 }
 
@@ -796,6 +1380,9 @@ function textSpans(text: string, policy: DeliveryRedactionPolicy): Span[] {
   privateKeySpans(text, policy, found)
   shapeSpans(text, policy.bearer, 1, 'bearer', found)
   hexKeySpans(text, policy, found)
+  splitJwtSpans(text, policy, found)
+  encodedWordSpans(text, policy, found)
+  awsTableSpans(text, found)
   piiSpans(text, policy, found)
   // A span that is already one marker is not a replacement: a second run would
   // otherwise relabel the first run's output (`Cookie: [REDACTED:denylist]`
@@ -902,7 +1489,10 @@ function builtInRulesDescription(): string {
     neverRewritten: NEVER_REWRITTEN.map((e) => e.where),
     kindSubtreeRootKeys: KIND_SUBTREE_ROOT_KEYS,
     maxWalkDepth: MAX_WALK_DEPTH,
-    detector: credentialRulesDescription()
+    detector: credentialRulesDescription(),
+    // Behaviour that lives in code rather than in a pattern above: each tag
+    // changes the policy version when it is added.
+    revisions: ['mask-word-forms-2', 'header-escaped-break-2', 'nt-hash-colon-2', 'jwt-line-break-2', 'hex-hash-label:' + HEX_HASH_LABEL.source, 'url-decoded-mask-words-1', 'aws-ini-blank-after-eq-1', 'aws-cli-table-1', 'hex-pot-json-string-1', 'hex-pot-escaped-tab-1', 'escape-level-stack-1', 'escape-level-pop-1', 'hex-pot-json-label-1', 'hex-pot-real-tab-1', 'escape-parity-1', 'aws-ini-quoted-2', 'aws-table-rows-7', 'hex-pot-listing-labels-3']
   })
 }
 
@@ -1021,6 +1611,9 @@ export function redactForDelivery(
   // Spec 073 FR-039: a key change's fields are left alone only on a row that
   // is exactly a key change; one with another field is masked as any row.
   const keyChange = tag === `system:${KEY_CHANGE_SUBTYPE}`
+  // #4: a content-free gap holds no evidence to mask, and a rewritten value
+  // would fail its shape in every verifier.
+  if (isContentFreeGap(row.agentType, row.data)) return { data: row.data, replacements: [], hits: [] }
   const roots = keyChange && keyChangeShapeProblem(row.data) !== null ? [] : KIND_SUBTREE_ROOT_KEYS[tag] ?? []
   const scope = rootScope(roots)
   const col: Collector = { replacements: [], hits: [] }

@@ -87,16 +87,11 @@ if curl -sf --connect-timeout 2 "http://127.0.0.1:${PORT}/api/health" >/dev/null
   ok "127.0.0.1:$PORT reachable (mirrored networking)"
   HOST="127.0.0.1"
 else
-  warn "127.0.0.1:$PORT not reachable"
-  GW=$(ip route show default 2>/dev/null | awk '{print $3; exit}')
-  if [[ -n "$GW" ]] && curl -sf --connect-timeout 2 "http://${GW}:${PORT}/api/health" >/dev/null 2>&1; then
-    ok "Gateway ${GW}:$PORT reachable (NAT mode)"
-    HOST="$GW"
-  else
-    fail "RedLog API not reachable from WSL"
-    echo "      → Check: is RedLog running? Is mirrored networking enabled?"
-    exit 1
-  fi
+  # RedLog's API binds 127.0.0.1 on Windows and refuses any other Host
+  # (#284), so the WSL2 gateway is never RedLog (#302). Not tried.
+  fail "RedLog API not reachable from WSL at 127.0.0.1:$PORT"
+  echo "      → Check: is RedLog running? Is mirrored networking enabled, or 127.0.0.1 forwarded to Windows?"
+  exit 1
 fi
 
 # 4. Event round-trip

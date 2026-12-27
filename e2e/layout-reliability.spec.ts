@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
 import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 
@@ -75,8 +75,7 @@ test('four workspaces remain usable across native size, zoom and language change
         await test.step(`${locale} ${name}: ${width}×${height} @${zoom * 100}%`, check)
         matrix.push({ locale, name, width, height, zoom, result: 'pass' })
         // Every size/zoom has an actual Electron screenshot for inspection.
-        const capture = await win.evaluate(async w => (await w.capturePage()).toPNG().toString('base64'))
-        writeFileSync(info.outputPath(`${locale}-${name}-${width}-${zoom}.png`), Buffer.from(capture, 'base64'))
+        await captureWindow(app, info.outputPath(`${locale}-${name}-${width}-${zoom}.png`))
       }
     }
     for (const [language, strings] of [['en', en], ['zh-TW', zh]] as const) {
@@ -167,8 +166,7 @@ test('four workspaces remain usable across native size, zoom and language change
       await fit(800, 600, 2)
       // The marker left the title bar (B5). Its ⌘⇧M is an OS-level shortcut a
       // page key press does not reach, so this opens it from the palette.
-      await page.locator('nav [aria-current="page"]').focus()
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+      await page.getByTestId('omnibar').click()
       await page.locator('[data-command-id="action:marker"]').click()
       // The mark action is one row in the page, not a dialog: its input and
       // the options control stay on screen, and Escape closes it.
@@ -181,7 +179,9 @@ test('four workspaces remain usable across native size, zoom and language change
       await expect(marker).toBeHidden()
 
       await fit(1280, 800, 1)
-      await page.getByTitle(strings['app.closeProject'], { exact: true }).click()
+      // UI v2 §10.3: the project name opens a menu; closing is its item.
+      await page.getByTestId('titlebar-leave-project').click()
+      await page.getByTestId('project-menu-close').click()
       await page.getByTestId('confirm-actions').getByRole('button').last().click()
       await page.locator('[data-project-actions]').first().click()
       await page.getByRole('menuitem', { name: strings['project.delete'], exact: true }).click()

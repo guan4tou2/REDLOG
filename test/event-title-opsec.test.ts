@@ -32,12 +32,12 @@ describe('an OPSEC change is titled from its delta', () => {
   it('is said in the reader\'s language whatever sentence was stored', () => {
     const stored = 'VPN down: wt0; hostname a → b'
     const changed = { vpn: { from: ['wt0'], to: [] }, hostname: { from: 'a', to: 'b' } }
-    expect(eventTitle(row({ changed, description: stored }), zh)).toBe('⇋ OPSEC：VPN 中斷：wt0 · 主機名稱 a → b')
-    expect(eventTitle(row({ changed, description: stored }))).toBe('⇋ OPSEC: VPN down: wt0 · hostname a → b')
+    expect(eventTitle(row({ changed, description: stored }), zh)).toBe('⇋ OPSEC：VPN 中斷：wt0, 主機名稱 a → b')
+    expect(eventTitle(row({ changed, description: stored }))).toBe('⇋ OPSEC: VPN down: wt0, hostname a → b')
   })
 
   it('names what came up and what went down, and an empty resolver list', () => {
-    expect(eventTitle(row({ changed: { vpn: { from: ['tun0'], to: ['wg0'] } } }), zh)).toBe('⇋ OPSEC：VPN 連上：wg0 · VPN 中斷：tun0')
+    expect(eventTitle(row({ changed: { vpn: { from: ['tun0'], to: ['wg0'] } } }), zh)).toBe('⇋ OPSEC：VPN 連上：wg0, VPN 中斷：tun0')
     expect(eventTitle(row({ changed: { dns: { from: [], to: ['1.1.1.1', '8.8.8.8'] } } }), zh)).toBe('⇋ OPSEC：DNS ∅ → 1.1.1.1,8.8.8.8')
   })
 

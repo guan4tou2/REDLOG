@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
 import type { EventFilter } from '../../../core/db/events'
 import type { EarlierMatches } from '../components/timeline/TimelineQueryStrip'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 type ParsedQuery = Parameters<Window['redlog']['events']['count']>[0]['parsed']
 
@@ -36,7 +37,7 @@ export function useEarlierMatches(
     setEarlier({ state: 'pending' })
     const ask = (): void => {
       const req = { parsed: parsedQuery, filter: eventFilterRef.current, cursor: pageCursor, excludeHousekeeping: true }
-      Promise.all([window.redlog.events.count(req), window.redlog.events.runQuery({ ...req, limit: 1 })])
+      Promise.all([window.redlog.events.count(req), window.redlog.events.runQuery({ ...req, limit: 1 }).then(unlessProjectChanged)])
         .then(([count, nearest]) => {
           if (!stale) setEarlier({ state: 'ok', count, nearestId: nearest.items[0]?.id ?? null })
         })

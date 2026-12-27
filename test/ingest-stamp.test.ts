@@ -335,7 +335,16 @@ sqlite.describe('the engagement of a new row is the open database\'s (FR-007, T0
     const callers = (fs.readdirSync(src, { recursive: true }) as string[])
       .filter((f) => /\.tsx?$/.test(f) && /(?<!function )\binitDB\(\w/.test(fs.readFileSync(path.join(src, f), 'utf8')))
       .map((f) => f.split(path.sep).join('/'))
-    expect(callers).toEqual(['main/index.ts'])
+      .sort()
+    // C3.2(a): the one other open builds a bundle view's database. It binds no
+    // engagement on purpose (the rows are another project's, written as they
+    // were verified), never writes through insertEvent, refuses to run while a
+    // project database is open, and closes what it opened.
+    expect(callers).toEqual(['core/bundle-import/build.ts', 'main/index.ts'])
+    const view = fs.readFileSync(path.join(src, 'core/bundle-import/build.ts'), 'utf8')
+    expect(view).not.toMatch(/insertEvent|bindDBEngagement/)
+    expect(view).toMatch(/if \(dbOpenedAt\(\) !== 0\) throw/)
+    expect(view).toMatch(/finally \{\s*closeDB\(\)/)
     const main = fs.readFileSync(path.join(src, 'main/index.ts'), 'utf8')
     expect(main.match(/(?<!function )\binitDB\(\w/g)).toHaveLength(1)
     const start = main.slice(main.indexOf('function startProject('), main.indexOf('function startProjectResources('))
@@ -343,7 +352,7 @@ sqlite.describe('the engagement of a new row is the open database\'s (FR-007, T0
     expect(start.indexOf('bindDBEngagement(config.engagement.id)')).toBeGreaterThan(start.indexOf('initDB(projectDir, options)'))
     const db = fs.readFileSync(path.join(__dirname, '../src/core/db/index.ts'), 'utf8')
     const ro = db.slice(db.indexOf('export function openReadonlyProjectDB('))
-    expect(ro.slice(0, ro.indexOf('\n}\n'))).toMatch(/boundEngagement = engagementId/)
+    expect(ro.slice(0, ro.indexOf('\n}\n'))).toMatch(/bound = \{ engagement: engagementId, viewFiles: options.viewFiles \?\? null \}/)
   })
 
   it('with nothing bound and no engagement named, nothing is written: it throws `no-project`', () => {

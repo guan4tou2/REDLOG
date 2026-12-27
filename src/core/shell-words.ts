@@ -224,7 +224,9 @@ export function firstSimpleCommand(line: string): string | null {
 }
 
 /** Literal words of a standalone command. Reject words that need expansion
- * or unescaping, and keep the quote state for a leading tilde. */
+ * or unescaping, and keep the quote state for a leading tilde. An unquoted
+ * comma is literal in POSIX shells (`-mc 200,301`, `-p 22,80`); it only
+ * splits inside brace expansion, and `{` stays outside the class. */
 export function literalCommandWords(line: string): Array<{ value: string; quoted: boolean }> | null {
   const words: Array<{ value: string; quoted: boolean }> = []
   for (const token of shellTokens(line)) {
@@ -232,7 +234,7 @@ export function literalCommandWords(line: string): Array<{ value: string; quoted
     const raw = token.text
     if (/^'[^']*'$/.test(raw) || /^"[^"$`\\]*"$/.test(raw)) {
       words.push({ value: raw.slice(1, -1), quoted: true })
-    } else if (/^[\p{L}\p{M}\p{N}_./:+~=-]+$/u.test(raw)) {
+    } else if (/^[\p{L}\p{M}\p{N}_./:+~=,-]+$/u.test(raw)) {
       words.push({ value: raw, quoted: false })
     } else return null
   }

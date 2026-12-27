@@ -3,11 +3,19 @@ import { sourceSessionKey } from './operation-pair-key'
 import { getReadonlyDB } from './db/index'
 import { executeEventQuery, queryEventsPage, queryHttpFlowPage, iterateCommandOutput, type EventFilter, type RedLogEvent } from './db/events'
 import { parseQuery } from './query/contract'
+import { iterateCleanupTodos } from './marker-category'
 import type { NormalizedExportRequest, ExportScopeSnapshot, ExportSnapshot } from './export-plan'
 
 /** Resolve membership from persisted predicates, never a renderer page. */
 export function* iterateExportSelection(request: NormalizedExportRequest, snapshot: ExportSnapshot, scope: ExportScopeSnapshot): IterableIterator<RedLogEvent> {
   const subset = request.subset
+  // A command end whose output was saved apart from it: a selection or a pick
+  // of the end row carries that output too. Here, not at module scope, so the
+  // kinds this reader compares stay in this function (test/kinds/golden #26).
+  const streamedCommandId = (event: RedLogEvent): string | null =>
+    event.agentType === 'shell' && event.data.subtype === 'command_end'
+      && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string'
+      ? event.data.command_id : null
   if (subset.kind === 'activity' || subset.kind === 'session') {
     // Validate the rendered dataset before resolving a source namespace. A
     // reused rowid after retention cannot substitute an unrelated source.
@@ -44,6 +52,27 @@ export function* iterateExportSelection(request: NormalizedExportRequest, snapsh
     }
     return
   }
+  if (subset.kind === 'picked') {
+    // The operator's explicit pick, read at the plan's own snapshot: a picked
+    // id stored after it, or removed by retention since, is not found and not
+    // exported. A command whose output was saved apart from its end row
+    // carries that output, as a selection does. Nothing is decided here:
+    // `deliver` judges every yielded row, so a pin cannot override a
+    // "do not deliver" mark, the scope or an unanswered row.
+    // Only rows of the picked project, as for an activity or a session: an id
+    // of a row another engagement wrote is not this pick's.
+    const ids = new Set(subset.eventIds)
+    const commands = new Set<string>()
+    for (const event of iterateSnapshotEvents(snapshot)) {
+      if (!ids.has(event.id) || event.engagementId !== subset.projectId) continue
+      const streamed = streamedCommandId(event)
+      if (streamed) commands.add(streamed)
+    }
+    for (const command of commands) for (const event of iterateCommandOutput(command, -1, snapshot)) ids.add(event.id)
+    for (const event of iterateSnapshotEvents(snapshot)) if (ids.has(event.id) && event.engagementId === subset.projectId) yield event
+    return
+  }
+  if (subset.kind === 'cleanup') { yield* iterateCleanupTodos(subset.projectId, snapshot, iterateSnapshotEvents); return }
   if (subset.kind !== 'selection') {
     yield* iterateSnapshotEvents(snapshot, {
       ...(subset.kind === 'time-range' ? { since: subset.since, before: subset.before, targetId: subset.targetId } : {}),
@@ -70,8 +99,8 @@ export function* iterateExportSelection(request: NormalizedExportRequest, snapsh
         : queryEventsPage({ ...filter, snapshot, cursor, limit: 1000, excludeHousekeeping: subset.excludeHousekeeping })
     for (const event of page.items) {
       ids.add(event.id)
-      if (event.agentType === 'shell' && event.data.subtype === 'command_end'
-        && (event.data.late_output === true || event.data.output_streamed === true) && typeof event.data.command_id === 'string') commands.add(event.data.command_id)
+      const streamed = streamedCommandId(event)
+      if (streamed) commands.add(streamed)
       if (event.agentType === 'scanner' && typeof event.data.flow_id === 'string') flows.add(event.data.flow_id)
     }
     cursor = page.hasMore ? page.nextCursor : null

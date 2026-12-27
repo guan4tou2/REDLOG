@@ -140,6 +140,8 @@
   "system:bookmarks_pruned#legacy": "chained",
   "system:browser_launched": "chained",
   "system:capture_gap": "chained",
+  "system:capture_source_down": "chained",
+  "system:capture_source_up": "chained",
   "system:cast_evicted": "chained",
   "system:cast_pruned": "chained",
   "system:chain_sample_broken": "chained",

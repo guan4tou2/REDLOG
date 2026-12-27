@@ -22,9 +22,10 @@ import { listOperators, getPrimaryOperator, getPrimaryOperatorTokenHash, operato
 import { manualReplacementsOf, countManuallyReplacedEvents } from './delivery/replacements'
 import type { ScopeForSanitize } from './scope-sanitize'
 import { BODY_REF_FOR } from './delivery/body-refs'
+import { isAutomaticShotFile } from './delivery/state'
 import { isAttachmentId, withheldAttachments, withheldCastCount, type ExportAttachment } from './export-attachments'
 import { iterateSnapshotEvents } from './export-selection'
-import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
+import { BUNDLE_VERSION, LEGACY_BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, type RawTranscriptApproval, countKeyOf, emptyTally, pointerSegment, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from './evidence-rules'
 import { fileDeliveryMask, fileDeliveryPolicy } from './delivery/file-mask'
 import { prepareRawTranscripts, rawTranscriptSessions } from './delivery/raw-transcripts'
 import { maskDeliveredRow, type DeliverableRow } from './delivery/deliver'
@@ -36,7 +37,7 @@ import { compareCodeUnits } from './code-unit-order'
 import { compareEventOrder } from './event-order'
 import { ROW_ADDITIONS_README } from './bundle-readme-rows'
 
-interface ManifestFile {
+export interface ManifestFile {
   path: string
   bytes: number
   sha256: string
@@ -176,6 +177,7 @@ function loadRawTranscriptApproval(id: string): { row: Record<string, unknown>; 
   const data = JSON.parse(row.data) as Record<string, unknown>
   if (data.subtype !== RAW_TRANSCRIPT_APPROVAL_SUBTYPE) throw new Error('raw-transcripts-approval-missing')
   if (fractionalNumberPaths(row.data).length) throw new Error('raw-transcripts-approval-malformed: a number is not an integer')
+  if (duplicateJsonKeys(row.data).length) throw new Error('raw-transcripts-approval-malformed: a key is written twice')
   const read = readRawTranscriptApproval(data)
   if (typeof read === 'string') throw new Error(`raw-transcripts-approval-malformed: ${read}`)
   if (sha256Hex(chainedRowCanonical(row as Parameters<typeof chainedRowCanonical>[0], data)) !== row.hash) throw new Error('raw-transcripts-approval-malformed: hash')
@@ -208,6 +210,49 @@ function sha256File(p: string): { bytes: number; sha256: string } {
     while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) { hash.update(buffer.subarray(0, read)); bytes += read }
   } finally { fs.closeSync(fd) }
   return { bytes, sha256: hash.digest('hex') }
+}
+
+/** The verifier, from this app (never a bundle's own copy), and its two OS
+ *  wrappers, written into `bundleDir`. Their manifest entries, in order. The
+ *  re-export of a bundle view writes them too (bundle-import/reexport.ts). */
+export function writeVerifierFiles(bundleDir: string, verifierPath: string): ManifestFile[] {
+  const out: ManifestFile[] = []
+  const verifierBytes = fs.readFileSync(verifierPath)
+  const verifierDest = path.join(bundleDir, 'redlog-verify.py')
+  fs.writeFileSync(verifierDest, verifierBytes)
+  const info = sha256File(verifierDest)
+  out.push({ path: 'redlog-verify.py', ...info })
+
+  const shWrapper = [
+    '#!/usr/bin/env bash',
+    '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
+    'set -euo pipefail',
+    'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
+    'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+    'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
+    ''
+  ].join('\n')
+  const shDest = path.join(bundleDir, 'verify.sh')
+  fs.writeFileSync(shDest, shWrapper, { mode: 0o755 })
+  out.push({ path: 'verify.sh', ...sha256File(shDest) })
+
+  // A tiny cmd.exe wrapper so Windows recipients can double-click / run
+  // `verify.cmd` — same UX as `bash verify.sh`.
+  const cmdWrapper = [
+    '@echo off',
+    'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
+    'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
+    'if errorlevel 1 (',
+    '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
+    '  exit /b 2',
+    ')',
+    'python "%~dp0redlog-verify.py" "%~dp0." %*',
+    ''
+  ].join('\r\n')
+  const cmdDest = path.join(bundleDir, 'verify.cmd')
+  fs.writeFileSync(cmdDest, cmdWrapper)
+  out.push({ path: 'verify.cmd', ...sha256File(cmdDest) })
+  return out
 }
 
 /** One line of a bundle's JSON Lines file: events.jsonl, events_logged.jsonl
@@ -352,7 +397,7 @@ export function v5Blockers(opts: ExportBundleOpts): string[] {
  *  of its reference), and every member of the stored row that is gone (a
  *  reference whose bytes were replaced). Pointers are RFC 6901 from `data`. A
  *  number or a boolean is not listed: nothing can check it against the chain. */
-function redactionEntries(event: string, stored: unknown, delivered: Record<string, unknown>): RedactionEntry[] {
+export function redactionEntries(event: string, stored: unknown, delivered: Record<string, unknown>): RedactionEntry[] {
   const out: RedactionEntry[] = []
   const isContainer = (v: unknown): v is Record<string, unknown> | unknown[] => v !== null && typeof v === 'object'
   const walk = (before: unknown, after: unknown, ptr: string): void => {
@@ -809,7 +854,8 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // status. Asked of every screenshot row, not only the delivered ones; the
   // rest of the snapshot is read only when the operator excluded something,
   // because only that holds a recording back.
-  const withheld = withheldAttachments((filter) => iterateSnapshotEvents(snap ?? takeExportSnapshot(), filter), {
+  const shotSnap = snap ?? takeExportSnapshot()
+  const withheld = withheldAttachments((filter) => iterateSnapshotEvents(shotSnap, filter), {
     scope: opts.scope, ...verdict
   })
   const srcShots = path.join(projectDir, 'screenshots')
@@ -820,11 +866,17 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (fs.existsSync(srcShots)) {
     const shotFilenameToTarget = new Map<string, string | null>()
     const shotRows = db.prepare(
-      `SELECT json_extract(data, '$.filename') AS filename, target_id
+      `SELECT json_extract(data, '$.filename') AS filename, target_id, rowid AS row_id
        FROM events WHERE agent_type = 'screenshot'`
-    ).all() as Array<{ filename: string | null; target_id: string | null }>
+    ).all() as Array<{ filename: string | null; target_id: string | null; row_id: number }>
+    // The screenshot files a row inside the snapshot names. An automatic file
+    // with none is not judged by any row, so it is not delivered (owner
+    // ruling 2026-12-25 §3); `isAutomaticShotFile` says why.
+    const shotsInSnapshot = new Set<string>()
     for (const r of shotRows) {
-      if (r.filename) shotFilenameToTarget.set(r.filename, r.target_id)
+      if (!r.filename) continue
+      shotFilenameToTarget.set(r.filename, r.target_id)
+      if (r.row_id <= shotSnap.chainedMaxRowId) shotsInSnapshot.add(r.filename)
     }
     let dirCreated = false
     for (const name of fs.readdirSync(srcShots).sort(compareCodeUnits)) {
@@ -837,6 +889,10 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
         // unanswered one for want of a target; neither is counted here.
         if (reason === 'out-of-scope' || reason === 'personal-domain') screenshotsExcluded++
         omitReason.set(`screenshots/${name}`, reason)
+        continue
+      }
+      if (isAutomaticShotFile(name) && !shotsInSnapshot.has(name)) {
+        omitReason.set(`screenshots/${name}`, 'operator-excluded')
         continue
       }
       if (leftOutByOperatorOrPlan(`screenshots/${name}`)) continue
@@ -975,7 +1031,9 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   if (approval) {
     // An approval needs a v5 bundle, which is masked: maskConfig is read.
     const policy = fileDeliveryPolicy(maskConfig!, snap!, false, opts.pluginLiterals)
-    if (policy.policyVersion !== approval.policyVersion) throw new Error('raw-transcripts-changed')
+    // The built-in masking rules changed since the approval: the operator
+    // approved other output, and approves again (not "a transcript changed").
+    if (policy.policyVersion !== approval.policyVersion) throw new Error('raw-transcripts-policy-changed')
     // A transcript may hold any withheld row's content (Spec 080 FR-004): what
     // this run left out, and what the plan's deliver() counted, both close it.
     const gate = { withheld: opts.delivery!.summary.withheld }
@@ -1002,41 +1060,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // See tools/redlog-verify.py and docs/audit-trail.md.
   // The verifier, its OS wrappers and the recipient README.
   {
-    const verifierBytes = fs.readFileSync(verifierResolved)
-    const verifierDest = path.join(bundleDir, 'redlog-verify.py')
-    fs.writeFileSync(verifierDest, verifierBytes)
-    const info = sha256File(verifierDest)
-    files.push({ path: 'redlog-verify.py', ...info })
-
-    const shWrapper = [
-      '#!/usr/bin/env bash',
-      '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'set -euo pipefail',
-      'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
-      'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
-      'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
-      ''
-    ].join('\n')
-    const shDest = path.join(bundleDir, 'verify.sh')
-    fs.writeFileSync(shDest, shWrapper, { mode: 0o755 })
-    files.push({ path: 'verify.sh', ...sha256File(shDest) })
-
-    // A tiny cmd.exe wrapper so Windows recipients can double-click / run
-    // `verify.cmd` — same UX as `bash verify.sh`.
-    const cmdWrapper = [
-      '@echo off',
-      'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
-      'if errorlevel 1 (',
-      '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
-      '  exit /b 2',
-      ')',
-      'python "%~dp0redlog-verify.py" "%~dp0." %*',
-      ''
-    ].join('\r\n')
-    const cmdDest = path.join(bundleDir, 'verify.cmd')
-    fs.writeFileSync(cmdDest, cmdWrapper)
-    files.push({ path: 'verify.cmd', ...sha256File(cmdDest) })
+    files.push(...writeVerifierFiles(bundleDir, verifierResolved))
 
     // Tiny README so the recipient knows what button to press.
     const readme = [

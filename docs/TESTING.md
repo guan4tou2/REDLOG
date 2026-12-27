@@ -54,6 +54,7 @@ and the installed package for that platform and architecture.
 | --- | --- | --- |
 | One behavior | `npx vitest run test/<file>.test.ts` | The selected domain, storage or rendered behavior. |
 | Local iteration | `npm run test:watch` | Vitest watch mode. |
+| Gates + offline track | `npm run verify:fast` | `verify`'s four gates in CI's order, then `test:unit` instead of `npm test`: no shell, PTY, port, build or e2e. Leaves out the native track, so it is not the CI bar. `test/typecheck-guard.test.ts` keeps it in step with `verify`. |
 | Offline unit track | `npm run test:unit` | Every file that starts no process, opens no socket and watches no file; runs inside a command sandbox. See "Two tracks". |
 | Native track | `npm run test:native` | The files in `test/native-tests.json`: real shells, PTYs, loopback servers, spawned helpers. |
 | Changed source unit tests | `npm run test:changed` | Prepares the unit-test artifacts, then uses Vitest's import graph against `origin/main`; no automatic pass when no tests are selected. |
@@ -94,6 +95,16 @@ The suite is one Vitest run in two parts:
   spawned helpers. Outside a sandbox only.
 - `npm test` and `npm run verify` run both, as before. CI runs `npm test`, so
   its shards, the duration plan and the per-OS skip baseline are unchanged.
+- `node scripts/test-tracks.mjs platform` runs the files whose result can
+  depend on the OS: the native files, the unit files that read the platform
+  (`process.platform`, `path.sep`, `homedir()`, `requires(...)`), and every
+  file `test/skip-baseline.json` lists for this OS. On a pull request CI runs
+  the whole suite on ubuntu and this track on windows (one leg) and macos (two
+  legs). A push to main, a manual CI run, and a pull request that changes the
+  test machinery (ci.yml, the Vitest config and setup, `test/helpers/`, the
+  `test/*.json` lists, the dependencies) run the whole suite on every OS. A
+  unit-track failure that shows only on windows or macos therefore surfaces on
+  main's run; run the CI workflow by hand on the branch to see it first.
 
 Which track a file is in is not a naming convention. `test/setup.ts` records,
 in every file of every run, each child process started, each socket that
@@ -289,6 +300,24 @@ another machine says nothing. The fixture is synthetic, so this does not stand
 in for the original Windows workload tracked in
 [#19](https://github.com/guan4tou2/REDLOG/issues/19) (#660 in the repository before 2026-12-09). The smaller, always-on
 guard against a main-thread scan is `test/export-main-thread-stall.test.ts`.
+
+### Shell hook cost per command
+
+`scripts/measure-hook-hot-path.mjs` (#25) times what the bash and zsh hooks add
+to one command, on a real pseudo-terminal: from the line written to the next
+prompt drawn, against a bare shell driven the same way. It runs each shell in
+six states (recording, a native-class command, no project open, RedLog down
+with and without a project identity, `redlog stop`) and prints p50 and p95.
+A second pass wraps every hook function and every program the hook starts in
+a timing shell function and prints where the time goes; bash 3.2 has no
+`EPOCHREALTIME`, so it gets call counts only. It is a measurement, not a gate.
+
+```sh
+node scripts/measure-hook-hot-path.mjs --n 200 --shells zsh,bash=/bin/bash,bash=/path/to/bash5 --json /tmp/hook.json
+```
+
+`--hooks <dir>` measures another copy of `hooks/`, such as the one before a
+change. A PTY cannot be opened inside an agent sandbox; run it outside one.
 
 ## Races a test cannot reproduce
 

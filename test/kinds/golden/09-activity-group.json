@@ -140,6 +140,8 @@
   "system:bookmarks_pruned#legacy": "event",
   "system:browser_launched": "event",
   "system:capture_gap": "event",
+  "system:capture_source_down": "event",
+  "system:capture_source_up": "event",
   "system:cast_evicted": "event",
   "system:cast_pruned": "event",
   "system:chain_sample_broken": "event",

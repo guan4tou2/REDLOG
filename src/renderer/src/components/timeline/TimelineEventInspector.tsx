@@ -1,3 +1,4 @@
+import { InexactMarker } from '../BundleViewBanner'
 import { Button } from '../Button'
 import { titleWithoutExit } from '../../lib/timelineCard'
 import { writeClipboard } from '../../lib/clipboard'
@@ -11,9 +12,10 @@ import { toast } from '../Toast'
 
 import { lazy, Suspense, useState, type Ref } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
+import { ArrowUpRight, CaretDown, CaretLeft, CaretRight, SidebarSimple, SquareSplitVertical, X } from '@phosphor-icons/react'
 import type { DetailLayout } from '../../lib/detailLayout'
 import { EventNoteField } from './EventNoteField'
+import { useProjectReadOnly } from '../../lib/shellStore'
 import { formatDateTime, formatTime } from '../../lib/time'
 import { LANE_COLORS, LANE_LABEL_KEYS, toLane, type EventBadge, type PluginEventType } from '../../lib/timelineDomain'
 import { exitSignalHint } from '../../lib/commandStatus'
@@ -46,6 +48,9 @@ export interface TimelineEventInspectorProps {
   tierChip: boolean
   doNotExport: boolean
   exportRuleLocked?: boolean
+  /** An automatic screenshot: excluded until the operator includes it (owner
+   *  ruling 2026-12-25 §3); turning the switch off is that pick. */
+  exportAutomatic?: boolean
   onToggleDoNotExport: () => void
   /** Narrow the shared time filter to a window around this event. */
   onAround: () => void
@@ -88,12 +93,14 @@ export interface TimelineEventInspectorProps {
 
 export function TimelineEventInspector({
   headerRef,
-  event, pluginTypes, tierChip, doNotExport: dneFlag, exportRuleLocked, onToggleDoNotExport, onAround,
+  event, pluginTypes, tierChip, doNotExport: dneFlag, exportRuleLocked, exportAutomatic, onToggleDoNotExport, onAround,
   operatorLabel, titleOf, badges, effects, fold, paired, unfinished = false, allLoaded, focusChainOn,
   showJson, lookup, onJump, onSelect, onResolve, scrollToTs, onAmend, t,
   reader,
   layout, onToggleLayout, onClose, onOpenInActivity
 }: TimelineEventInspectorProps): JSX.Element {
+  // An archived project sets no delivery flag (UI v2 §10.2).
+  const readOnly = useProjectReadOnly()
   // Local, and deliberately not persisted: it survives stepping and following
   // a node's selection (the pane stays mounted), and resets when the pane is
   // closed. A remembered-open graph would fire a causal-chain query on every
@@ -149,7 +156,7 @@ export function TimelineEventInspector({
           {onOpenInActivity && (
             <Button size="compact" level="secondary" type="button" data-testid="detail-open-activity" aria-keyshortcuts="a"
               onClick={() => onOpenInActivity(event.id, event.timestamp)}
-            >{t('timeline.openInActivity')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+            >{t('timeline.openInActivity')} <ArrowUpRight size={16} aria-hidden /></Button>
           )}
           {hasContentReader(event) && (
             <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body"
@@ -174,8 +181,9 @@ export function TimelineEventInspector({
             text={() => Promise.resolve(evidenceToMarkdown(timelineSnippet(event, t(LANE_LABEL_KEYS[lane]), titleOf(event)), t))} />
           <Button size="compact" level="quiet" aria-pressed={!!dneFlag}
             type="button"
-            disabled={exportRuleLocked}
-            title={exportRuleLocked ? undefined : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
+            data-testid="detail-do-not-export"
+            disabled={exportRuleLocked || readOnly}
+            title={readOnly ? t('shell.readOnlyBlocked') : exportRuleLocked ? undefined : exportAutomatic && dneFlag ? t('timeline.automaticExcludedHint') : dneFlag ? t('timeline.doNotExportHint') : t('timeline.doNotExport')}
             onClick={onToggleDoNotExport}
           >
             {t(exportRuleLocked ? 'timeline.doNotExportRuleLocked' : dneFlag ? 'timeline.doNotExportActive' : 'timeline.doNotExport')}
@@ -194,8 +202,8 @@ export function TimelineEventInspector({
               className="relative w-5 h-5 flex items-center justify-center rounded border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border transition-colors after:absolute after:-inset-1"
             >
               {layout === 'bottom'
-                ? <PanelBottom size={12} strokeWidth={1.75} aria-hidden />
-                : <PanelRight size={12} strokeWidth={1.75} aria-hidden />}
+                ? <SquareSplitVertical size={12} aria-hidden />
+                : <SidebarSimple mirrored size={12} aria-hidden />}
             </button>
           )}
           {onClose && (
@@ -206,7 +214,7 @@ export function TimelineEventInspector({
               title={t('httpHistory.closeDetail')}
               aria-label={t('httpHistory.closeDetail')}
               className="relative w-5 h-5 flex items-center justify-center rounded border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border transition-colors after:absolute after:-inset-1"
-            ><X size={12} strokeWidth={1.75} aria-hidden /></button>
+            ><X size={12} aria-hidden /></button>
           )}
         </div>
       </div>
@@ -221,6 +229,7 @@ export function TimelineEventInspector({
           exit code is a row of this pane's own list below. It was said three
           times within one screen. */}
       <p data-testid="timeline-detail-headline" className="mt-2 font-mono text-sm leading-relaxed text-redlog-text break-all">{titleWithoutExit(titleOf(event), event.data?.exit_code)}</p>
+      <InexactMarker eventId={event.id} />
       {/* The facts, as label/value rather than prose.
           `目標：10.0.4.12` reads as a sentence and scans as nothing: every
           line began with a different word at a different length, so finding
@@ -383,7 +392,7 @@ export function TimelineEventInspector({
                   style={{ color: cc, backgroundColor: `${cc}18`, border: `1px solid ${cc}40` }}
                   title={titleOf(cev)}
                 >
-                  <ChevronLeft size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <CaretLeft size={16} aria-hidden className="shrink-0" />
                   <span className="min-w-0 truncate" title={titleOf(cev)}>{titleOf(cev)}</span>
                 </button>
               )
@@ -454,7 +463,7 @@ export function TimelineEventInspector({
                   style={{ color: ec, backgroundColor: `${ec}18`, border: `1px solid ${ec}40` }}
                   title={titleOf(ev)}
                 >
-                  <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <CaretRight size={16} aria-hidden className="shrink-0" />
                   <span className="min-w-0 truncate" title={titleOf(ev)}>{titleOf(ev)}</span>
                 </button>
               )
@@ -481,8 +490,8 @@ export function TimelineEventInspector({
           className="flex min-h-7 items-center gap-1 text-xs text-redlog-text-dim hover:text-redlog-text transition-colors"
         >
           {graphOpen
-            ? <ChevronDown size={12} strokeWidth={2} aria-hidden />
-            : <ChevronRight size={12} strokeWidth={2} aria-hidden />}
+            ? <CaretDown size={12} aria-hidden />
+            : <CaretRight size={12} aria-hidden />}
           <span className="font-mono uppercase tracking-wider">{t('timeline.causalGraph.heading')}</span>
         </button>
         {graphOpen && (
@@ -544,6 +553,12 @@ export function TimelineEventInspector({
         <EvidenceFileDetail data={event.data as Record<string, unknown>} projectId={event.engagementId} eventId={event.id}
           onOpenEvent={(id) => { const related = lookup(id); if (related) onJump(related); else onResolve(id) }} />
       )}
+      {/* Owner ruling on #319: an automatic capture keeps RedLog's own window
+          visible, so a frame can show the Timeline, withheld rows included.
+          Once picked for export, its preview says so. */}
+      {kindReader === 'image' && exportAutomatic && !dneFlag && (
+        <p data-testid="automatic-shot-window-warning" role="status" className="text-xs text-redlog-warn">{t('timeline.automaticShotWindowWarning')}</p>
+      )}
       {kindReader === 'image' && (
         <ScreenshotDetail key={event.id} data={event.data as Record<string, unknown>} />
       )}
@@ -551,7 +566,7 @@ export function TimelineEventInspector({
         ? <EventContentReader key={event.id} projectId={event.engagementId} eventId={event.id} agentSource={isAgentEvent(event)}
             expanded={reader.mode === 'expanded'} onExpandedChange={expanded => reader.setMode(expanded ? 'expanded' : 'inline')} />
         : <GenericEventDetail data={event.data as Record<string, unknown>}
-            kind={[event.agentType, event.data?.subtype].filter(Boolean).join(' · ')} />)}
+            kind={[event.agentType, event.data?.subtype].filter(Boolean).join(', ')} />)}
       {event.agentType === 'marker' && (
         <MarkerDetail
           key={event.id}

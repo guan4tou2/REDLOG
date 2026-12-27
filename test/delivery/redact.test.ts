@@ -235,9 +235,10 @@ describe('redactForDelivery: the never-rewritten table', () => {
     for (const key of RESERVED_DATA_KEYS) expect(where).toContain(`/${key}`)
   })
 
-  it('(e3) every entry has a where and a reason of 30+ characters, and there are eight', () => {
+  it('(e3) every entry has a where and a reason of 30+ characters, and there are nine', () => {
     // Spec 073 FR-039 added the signing-key change's five fields: 7 -> 8.
-    expect(NEVER_REWRITTEN).toHaveLength(8)
+    // #4 added the content-free capture gap: 8 -> 9.
+    expect(NEVER_REWRITTEN).toHaveLength(9)
     for (const e of NEVER_REWRITTEN) {
       expect(e.where.length).toBeGreaterThan(0)
       expect(e.reason.length).toBeGreaterThanOrEqual(30)
@@ -614,8 +615,8 @@ describe('redactForDelivery: header lines inside text', () => {
     expectText(`{"headers":"\\"${AUTH}: ${BEARER} ${W}\\" tail"}`, `{"headers":"\\"${AUTH}: [REDACTED:header]\\" tail"}`, ['headerx1'])
   })
 
-  it('a two-character \\n inside JSON-escaped text is not a line end', () => {
-    expectText(`{"h":"${AUTH}: ${BEARER} ${W}\\nHost: a"}`, `{"h":"${AUTH}: [REDACTED:header]"}`, ['headerx1'])
+  it('a two-character \\n inside JSON-escaped text ends a header value: a header value holds no line break, and the next escaped line is the next header', () => {
+    expectText(`{"h":"${AUTH}: ${BEARER} ${W}\\nHost: a"}`, `{"h":"${AUTH}: [REDACTED:header]\\nHost: a"}`, ['headerx1'])
   })
 
   it('a name that follows a letter, a digit or a hyphen is not a header line', () => {
@@ -812,7 +813,35 @@ describe('redactForDelivery: policyVersion', () => {
     // A change to any built-in rule changes this value; update it deliberately,
     // in the same change.
     // Spec 073 FR-039 (the signing-key change left unrewritten): 9dd19d43fe36 -> d4e70d3d56b8.
-    expect(policyOf().policyVersion).toBe('d4e70d3d56b8')
+    // #4 (the content-free capture gap left unrewritten): d4e70d3d56b8 -> 33c7ba6dc12b.
+    // `name = value`, escaped line breaks in header values, colon-joined NT
+    // hashes, JWTs across a line break, mask-word forms: 33c7ba6dc12b -> 481abea0aca2.
+    // Escaped breaks only inside a JSON string, cracked-hash cleartext, the
+    // hash-label boundary, `> ` quoted JWT lines, mask words URL-encoded
+    // twice: 481abea0aca2 -> 8969ca5ae84d.
+    // Cracked-hash lines after a JSON string's quote or an escaped tab, AWS
+    // `name= value` and CLI tables, mask words in URL-encoded runs decoded
+    // (any hex case, up to twice), and an escaped quote in a JSON string read
+    // as its content: 8969ca5ae84d -> 33607fe70719.
+    // A quote that closes an outer string closes the inner ones, file-hash
+    // labels as JSON keys, real tabs and backslash parity before cracked-hash
+    // lines, AWS `name= "value"`, AWS table rows in JSON strings, with empty
+    // cells, CRLF and box drawing: 33607fe70719 -> 6e0a349f1c8d.
+    // Table quotes as row ends only in a JSON string, odd backslash runs for
+    // escaped breaks in rows, rule rows of the whole Box Drawing block, a
+    // blank or bar-less row ending a table, key-and-value rows only for a
+    // one-token value, hash-label keys limited to file hashes (or a path),
+    // labels before a tab, AWS `name= \"value\"`: 6e0a349f1c8d -> 2a8fe1e94d92.
+    // File-hash labels as listings only before a path of two or more segments
+    // (or a known root), key-and-value rows for any value of a known key, blank
+    // rows stepped over, column names not taken as values: 2a8fe1e94d92 -> d274e979a67e.
+    // An escaped quote in a JSON-string table cell is cell text, and value
+    // cells under named columns are walked once: d274e979a67e -> 7af122d0e3f5.
+    // A value row with other borders is matched by its filled cells, or masks
+    // every cell when a named column has none under it: 7af122d0e3f5 -> 7a1133ab7b1a.
+    // With as many filled cells, the cell by order and the cell under the
+    // column both go: 7a1133ab7b1a -> c37a998a1465.
+    expect(policyOf().policyVersion).toBe('c37a998a1465')
   })
 })
 
@@ -863,8 +892,25 @@ describe('redactForDelivery: header lines after a JSON-escaped line break (round
     expectUntouched(`${BS}${BS}${COOKIE.toLowerCase()}x${COOKIE}: v`)
   })
 
-  it('a two-character escape is still not a line end: the first value runs on to the real end', () => {
-    expectText(`${COOKIE}: a${NL}${H_API}: ${W}\nnext`, `${COOKIE}: [REDACTED:cookie]\nnext`, ['cookiex1'])
+  // Changed with the escape-level reading (see escapeLevels in redact.ts): a
+  // value ends at an escaped line break only inside a JSON string, where the
+  // break is that string's escape (an odd backslash count at level 0). Raw
+  // text such as a shell line holds `\n` as two characters of the value.
+  it('inside a JSON string, an escaped line break ends a header value, so the header on the next escaped line is its own value', () => {
+    expectText(`{"req":"${COOKIE}: a${NL}${H_API}: ${W}"}\nnext`, `{"req":"${COOKIE}: [REDACTED:cookie]${NL}${H_API}: [REDACTED:header]"}\nnext`, ['cookiex1', 'headerx1'])
+  })
+
+  it('inside a JSON string, an escaped backslash before n is not a line break: the value goes on', () => {
+    expectText(`{"req":"${COOKIE}: dom=CORP${BS}${NL}ancy; sid=${W}"}`, `{"req":"${COOKIE}: [REDACTED:cookie]"}`, ['cookiex1'])
+  })
+
+  it('one level deeper (n = 1), the break is two backslashes and n', () => {
+    expectText(`"{${BS}"req${BS}":${BS}"${COOKIE}: a${BS}${NL}${H_API}: ${W}${BS}"}"`, `"{${BS}"req${BS}":${BS}"${COOKIE}: [REDACTED:cookie]${BS}${NL}${H_API}: [REDACTED:header]${BS}"}"`, ['cookiex1', 'headerx1'])
+  })
+
+  it('in raw text a backslash and n are two characters of the value: the value goes to the line end', () => {
+    expectText(`${COOKIE}: dom=CORP${NL}ancy; sid=${W}\nnext`, `${COOKIE}: [REDACTED:cookie]\nnext`, ['cookiex1'])
+    expectText(`${PROG_CURL} -H "${COOKIE}: dom=CORP${NL}ancy; sid=${W}" x`, `${PROG_CURL} -H "${COOKIE}: [REDACTED:cookie]" x`, ['cookiex1'])
   })
 })
 
@@ -1173,8 +1219,10 @@ describe('redactForDelivery: name=value inside text (slice R1b-2 item C)', () =>
     expectText(eq(N_PWD, `"a${BS}"b ${W}"`), eq(N_PWD, `"${M_NAMED}"`), ['namedx1'])
   })
 
-  it('name = value with spaces is not this syntax; an empty value makes no span', () => {
-    expectUntouched(`${N_PWD} = ${W}`)
+  it('name = value with spaces is this syntax (an INI or credentials file, as `aws configure` writes one); == is not; an empty value makes no span', () => {
+    expectText(`${N_PWD} = ${W}`, `${N_PWD} = [REDACTED:named]`, ['namedx1'])
+    expectText(`${N_PWD}\t=\t${W} tail`, `${N_PWD}\t=\t[REDACTED:named] tail`, ['namedx1'])
+    expectUntouched(`${N_PWD} == ${W}`)
     expectUntouched(`${eq(N_PWD, '')} ${NONSTOP}`)
     expectUntouched(eq(N_PWD, ''))
   })
@@ -1543,7 +1591,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('d4e70d3d56b8')
+    expect(big.policyVersion).toBe('c37a998a1465')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 

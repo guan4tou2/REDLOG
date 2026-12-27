@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import App from '../src/renderer/src/App'
+import { isTargetsView } from '../src/renderer/src/lib/targetsRoute'
 import { currentTrail, trailToActivity, trailToTimeline } from '../src/renderer/src/lib/returnTrail'
 
 const h = vi.hoisted(() => {
@@ -51,8 +52,11 @@ vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({
     return <div data-testid="workspace-standin"><button data-testid="activity-to-timeline" onClick={() => onOpenInTimeline('ev-other', 9)}>timeline</button></div>
   }
 }))
-vi.mock('../src/renderer/src/components/Sidebar', () => ({
-  default: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
+// The top bar's view tabs stand in for every page move (UI v2: there is no
+// sidebar; the palette reaches the pages the tabs do not show).
+vi.mock('../src/renderer/src/components/shell/ViewNav', () => ({
+  ContextRow: () => null,
+  ViewTabs: ({ onNavigate }: { onNavigate: (v: string) => void }) => (
     <nav>{['dashboard', 'timeline', 'targets', 'scope', 'loot', 'screenshots', 'http_history', 'search'].map((v) =>
       <button key={v} data-testid={`nav-${v}`} onClick={() => onNavigate(v)}>{v}</button>)}</nav>
   )
@@ -66,11 +70,11 @@ vi.mock('../src/renderer/src/components/ProjectPicker', () => ({ default: () => 
 // The scope question reads the shared counts this harness does not provide.
 vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
 vi.mock('../src/renderer/src/components/StatusBar', () => ({ default: () => null }))
-vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayDrawer: () => null }))
+vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayPanel: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ExportMenu', () => ({ ExportMenu: () => null }))
-vi.mock('../src/renderer/src/components/TargetsScopeHeader', () => ({ TargetsScopeHeader: () => null }))
-vi.mock('../src/renderer/src/components/EvidenceHeader', () => ({ EvidenceHeader: () => null }))
+// UI v2 PR 3a: App mounts one Targets view; the stand-in shows the page each id names.
+vi.mock('../src/renderer/src/components/targets/TargetsView', async () => ({ TargetsView: (await import('./helpers/targetsViewStandIn')).TargetsViewStandIn }))
 vi.mock('../src/renderer/src/components/FilterBar', () => ({ FilterBar: () => null }))
 vi.mock('../src/renderer/src/components/DashboardView', () => ({ DashboardView: h.page('dashboard'), LaunchBrowserButton: () => null }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ default: () => null }))
@@ -98,7 +102,8 @@ async function mountApp(): Promise<void> {
   await screen.findByTestId('view-root')
 }
 const viewOf = (): string | null => screen.getByTestId('view-root').getAttribute('data-view')
-const slot = (id: string): HTMLElement | null => document.querySelector(`[data-origin="${id}"]`)
+// UI v2 PR 3a: the six old Targets pages are one origin, the Targets view's.
+const slot = (id: string): HTMLElement | null => document.querySelector(`[data-origin="${isTargetsView(id) ? 'targets' : id}"]`)
 const steps = (bar: string): string[] => [...screen.getByTestId(bar).querySelectorAll('[data-step]')].map((el) => el.getAttribute('data-step') ?? '')
 const step = (bar: string, view: string): HTMLElement => screen.getByTestId(bar).querySelector(`button[data-step="${view}"]`) as HTMLElement
 

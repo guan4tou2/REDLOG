@@ -56,9 +56,6 @@ spacing:
   gap: 12px
   section-gap: 24px
 motion:
-  pulse-slow:
-    duration: 3000ms
-    timingFunction: ease-in-out
   toast-in:
     duration: 250ms
     timingFunction: ease-out
@@ -101,7 +98,7 @@ components:
 
 ## Overview
 
-產品只做三件事：記錄操作、找到紀錄、驗證證據。不直接服務其中一件的功能，先考慮刪除（§26）。
+產品只做三件事：記錄操作、找到紀錄、驗證證據。不直接服務其中一件的功能，先考慮刪除（§26）。不服務「錄得完整」也不服務「不用手動記筆記」的功能不做；不新增頂層頁面或設定頁（§26 的 2026-12-25 註記）。
 
 - **首屏 3 秒看懂。** 第一次進來的人說得出：我在哪裡、能做什麼、下一步按哪裡。
 - **一頁一個主動作。** 次要入口收進選單或設定頁。
@@ -148,9 +145,11 @@ components:
 ## Layout
 
 - **每一頁全寬**，不設 `max-width`、不置中；內容從同一條左緣開始（§27）。頁面寬度只有 `lib/pageLayout.ts` 的 `PAGE_BODY` 與 `PROSE_WIDTH`（72ch，只給說明文字）。
-- **主工作區單欄**：列表 → 單欄詳情 → 返回，不左右分割（UX-001）。設定也是首頁加詳情（UX-003）。
+- **UI v2 外殼**（§28）：44px 主列（專案選單、`Feed`／`Targets`／`Timeline`、Omnibar ⌘K、對外 IP、錄製狀態、標記、匯出、設定 ⌘,）加 34px 語境列。沒有側欄。數字鍵保留原意（§28.1）。
+- **共用右側 Inspector**：預設不畫；視圖認領時出現在右側，Esc 關閉，視窗小於 960px 時覆蓋在視圖上。其餘頁面仍是列表 → 單欄詳情 → 返回（UX-001）。設定是首頁加詳情（UX-003）。
+- **終端機**是視圖下方的抽屜（⌃`），原件承接 `TerminalView`。
+- **清單**是 1px 細線分隔的全寬列，不用圓角浮動卡片；正常狀態用灰色等寬字，顏色只給例外。
 - **本機隱私**　儲存位置預設收合，路徑變更時重新收合。展開後才可複製，複製保留鍵盤焦點，失敗可原處重試。診斷只複製已預覽的結構化摘要，省略原始錯誤訊息、路徑與網址（§9）。
-- 側欄展開 240px、收合 48px（UX-008）。
 - **密度**有寬（預設）與緊密兩組，由 CSS 變數切換：`--row-h` 40／32px、`--control-h` 34／30px、`--pad` 16／10px、`--gap` 12／8px、`--section-gap` 24／14px。頁面級容器用 `p-pad`、`gap-gap`、`space-y-section`（§3）。
 - 介面縮放達 125% 自動切到緊密，手動密度優先，可從命令面板恢復自動。「重設版面」只影響本機縮放與密度。緊密模式的點擊區仍不低於 32px。 縮放選項直接列出百分比。
 - 量版面時 `getBoundingClientRect()` 是裝置像素，`offset*` 是 CSS 像素；兩者差一個縮放倍數，不要混用。
@@ -162,11 +161,11 @@ components:
 ## Shapes
 
 - 面板與輸入框 `{rounded.sm}`，卡片與按鈕 `{rounded.md}`，對話框 `{rounded.lg}`，狀態點是圓形（§3）。
-- 圖示用 Lucide，1.5px stroke，尺寸只用 16／20／24px。不用 Unicode 符號當圖示（§4）。
+- 圖示用 Phosphor（`@phosphor-icons/react`），一律 regular 粗細（筆畫等同原本的 1.5px），尺寸只用 16／20／24px。不用 Unicode 符號當圖示（§4）。不 import `lucide-react`，也不把它列為相依套件（`test/design-rules.test.ts`）。
 
 ## Motion
 
-- 動畫只有三種：脈動（錄製指示用慢的那一種，`{motion.pulse-slow.duration}`）、toast 進場、spinner。
+- 動畫只有兩種：toast 進場與 spinner。不用脈動：載入骨架是靜止的，高度與載入後相同；狀態圓點用顏色或外圈（ring）強調，錄製狀態用靜止圓點加文字。
 - 載入：300ms 內不顯示，2 秒內行內 spinner，超過 2 秒骨架屏加進度文字（§4）。
 - 尊重 `prefers-reduced-motion`。
 

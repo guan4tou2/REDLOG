@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RedLog UI v2 — Forensic Editorial 原型</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* === Exact DESIGN.md Tokens — Sharp Forensic Editorial (Zero AI SaaS Clutter) === */
+  :root {
+    --bg: #121214;
+    --surface: #1a1a1d;
+    --elevated: #212126;
+    --elevated-hover: #2a2a30;
+    --line: rgba(74, 74, 83, 0.38);
+    --line-strong: #4a4a53;
+    --border: #74747c;
+    --text: #ececf0;
+    --text-dim: #bebec8;
+    --text-faint: #a9a9b4;
+    --muted: #91919c;
+    --accent: #d75f63;
+    --accent-hover: #e07478;
+    --on-accent: #16090a;
+    --danger: #ff4d4f;
+    --safe: #5ecf9c;
+    --warn: #d4ac5a;
+    --cyan: #3fc7d6;
+    --r: 4px;
+    --r-md: 6px;
+    --font-sans: "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 13.5px; line-height: 1.45; -webkit-font-smoothing: antialiased; overflow: hidden; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  button { font-family: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+  input, select { font-family: inherit; color: inherit; }
+
+  /* Preview Switcher (Outside actual app) */
+  .proto-strip {
+    height: 26px; background: #0a0a0c; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 12px;
+    font-size: 11px; color: var(--muted); gap: 8px;
+  }
+  .proto-strip .g { display: flex; align-items: center; gap: 4px; overflow-x: auto; white-space: nowrap; }
+  .proto-btn { padding: 1px 7px; border-radius: var(--r); font-size: 11px; color: var(--text-faint); }
+  .proto-btn:hover { color: var(--text); background: var(--elevated); }
+  .proto-btn.active { color: var(--text); background: var(--elevated-hover); }
+
+  .app { display: flex; flex-direction: column; height: calc(100vh - 26px); position: relative; }
+
+  /* === 1. UNIFIED 44px TOP BAR (Project + Views + Omnibar + Status + Actions) === */
+  .topbar {
+    height: 44px; min-height: 44px; background: var(--surface); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; padding: 0 12px; gap: 10px; z-index: 30;
+  }
+  .brand-sq { width: 7px; height: 7px; border-radius: 1px; background: var(--accent); flex-shrink: 0; }
+  .proj-trigger {
+    display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 8px;
+    border-radius: var(--r); font-weight: 600; font-size: 13px; white-space: nowrap;
+  }
+  .proj-trigger:hover { background: var(--elevated); }
+  .v-sep { width: 1px; height: 16px; background: var(--line); flex-shrink: 0; }
+
+  .nav-tabs { display: inline-flex; align-items: center; gap: 2px; height: 100%; }
+  .nav-tab {
+    height: 100%; padding: 0 10px; font-size: 13px; color: var(--text-faint);
+    display: inline-flex; align-items: center; gap: 5px; position: relative; white-space: nowrap;
+  }
+  .nav-tab:hover { color: var(--text); }
+  .nav-tab.active { color: var(--text); font-weight: 600; }
+  .nav-tab.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--accent); }
+
+  .omnibar {
+    flex: 1; max-width: 380px; min-width: 140px; height: 28px; background: var(--bg);
+    border: 1px solid var(--line); border-radius: var(--r);
+    display: flex; align-items: center; padding: 0 8px; gap: 6px; margin-left: auto;
+  }
+  .omnibar:focus-within { border-color: var(--border); }
+  .omnibar input { flex: 1; min-width: 0; background: none; border: none; outline: none; font-size: 12px; }
+  .omnibar input::placeholder { color: var(--muted); }
+  .kbd { font-family: var(--font-mono); font-size: 10px; color: var(--muted); border: 1px solid var(--line); padding: 0 4px; border-radius: 3px; }
+
+  .rec-trigger {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px;
+    border-radius: var(--r); font-size: 12px; color: var(--text-dim); white-space: nowrap;
+  }
+  .rec-trigger:hover { background: var(--elevated); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--safe); }
+  .rec-trigger.paused .dot { background: var(--warn); }
+  .rec-trigger.paused { color: var(--warn); }
+  .rec-trigger.alert .dot { background: var(--danger); }
+  .rec-trigger.alert { color: var(--danger); }
+
+  .btn {
+    height: 28px; padding: 0 9px; border-radius: var(--r); font-size: 12px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    color: var(--text-dim); white-space: nowrap;
+  }
+  .btn:hover { background: var(--elevated); color: var(--text); }
+  .btn.solid { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn.solid:hover { background: var(--accent-hover); }
+  .btn.outline { border: 1px solid var(--line-strong); color: var(--text); }
+  .btn.outline:hover { background: var(--elevated); }
+  .btn.danger { color: var(--danger); border: 1px solid rgba(255,77,79,0.4); }
+  .btn.danger:hover { background: rgba(255,77,79,0.12); }
+
+  /* Exception Banner (Only on pause / scope / gap / archived) */
+  .banner { display: none; padding: 5px 14px; font-size: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+  .banner.show { display: flex; }
+  .banner.warn { background: rgba(212,172,90,0.09); color: var(--warn); }
+  .banner.danger { background: rgba(255,77,79,0.11); color: var(--danger); }
+
+  /* === 2. SINGLE 34px CONTEXT / FILTER STRIP === */
+  .subbar {
+    height: 34px; min-height: 34px; background: var(--bg); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 14px; gap: 10px; font-size: 12px;
+  }
+  .filter-tabs { display: flex; align-items: center; gap: 2px; }
+  .ftab { padding: 3px 8px; border-radius: var(--r); color: var(--text-faint); display: inline-flex; align-items: center; gap: 5px; }
+  .ftab:hover { color: var(--text); background: var(--surface); }
+  .ftab.active { color: var(--text); background: var(--elevated); font-weight: 500; }
+  .ftab .n { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+  .batch-bar { display: none; align-items: center; gap: 8px; color: var(--text); }
+  .batch-bar.show { display: flex; }
+
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .seg button { padding: 2px 8px; font-size: 11.5px; color: var(--muted); }
+  .seg button.active { background: var(--elevated); color: var(--text); }
+
+  /* === WORKSPACE + FULL-WIDTH HAIRLINE ROWS === */
+  .workspace { flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .scroll { flex: 1; overflow-y: auto; }
+
+  /* Flat Hairline Event Row (Zero Box-in-Box, Zero Badge Soup) */
+  .row {
+    display: grid; grid-template-columns: 20px 66px 52px 1fr auto; gap: 10px;
+    align-items: baseline; padding: 8px 14px; border-bottom: 1px solid var(--line);
+    border-left: 2px solid transparent; cursor: pointer; user-select: none;
+  }
+  .row:hover { background: var(--surface); }
+  .row.selected { background: #1d1a1c; border-left-color: var(--accent); }
+  .row.checked { background: rgba(215, 95, 99, 0.08); }
+  .row.oos { border-left-color: var(--danger); }
+
+  .row-ts { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+  .row-kind { font-size: 11px; color: var(--muted); font-weight: 500; }
+  .row-kind.ai { color: var(--cyan); }
+  .row-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .row-title { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-sub { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-right { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+
+  .t-safe { color: var(--safe); }
+  .t-warn { color: var(--warn); }
+  .t-danger { color: var(--danger); }
+  .t-cyan { color: var(--cyan); }
+
+  .row-ai-detail { margin-top: 3px; padding-left: 10px; border-left: 1px solid var(--line-strong); display: flex; flex-direction: column; gap: 3px; }
+  .think-toggle { font-size: 11.5px; color: var(--muted); text-align: left; width: fit-content; }
+  .think-toggle:hover { color: var(--text-dim); }
+  .think-body { display: none; font-size: 11.5px; color: var(--muted); padding: 4px 0; }
+  .think-body.open { display: block; }
+
+  .burst-line {
+    padding: 6px 14px 6px 96px; border-bottom: 1px solid var(--line); font-size: 11.5px;
+    color: var(--muted); cursor: pointer; display: flex; justify-content: space-between;
+  }
+  .burst-line:hover { background: var(--surface); color: var(--text-dim); }
+  .burst-expand { display: none; padding: 6px 14px 8px 96px; border-bottom: 1px solid var(--line); font-family: var(--font-mono); font-size: 11px; color: var(--text-faint); line-height: 1.65; background: #141417; }
+  .burst-expand.open { display: block; }
+
+  /* Tail Lock Indicator */
+  .tail-pill {
+    position: absolute; top: 42px; right: 16px; background: var(--elevated); border: 1px solid var(--line-strong);
+    border-radius: var(--r); padding: 4px 10px; font-size: 11.5px; color: var(--text); z-index: 20; display: none;
+  }
+  .tail-pill.show { display: inline-flex; align-items: center; gap: 6px; }
+
+  /* Day-0 Flat Grid */
+  .day0 { max-width: 900px; margin: 28px auto; padding: 0 18px; display: flex; flex-direction: column; gap: 16px; }
+  .day0-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .day0-col { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .code-sm { font-family: var(--font-mono); font-size: 11px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; color: var(--text-dim); line-height: 1.5; }
+
+  /* Targets Master-Detail */
+  .split { flex: 1; display: flex; min-height: 0; }
+  .left-col { width: 250px; border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; }
+  .t-row { padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 2px; border-left: 2px solid transparent; }
+  .t-row:hover { background: var(--elevated); }
+  .t-row.active { background: var(--elevated); border-left-color: var(--accent); }
+  .right-col { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .tbl th { text-align: left; font-size: 11px; color: var(--muted); padding: 6px 12px; border-bottom: 1px solid var(--line); font-weight: 500; }
+  .tbl td { padding: 7px 12px; border-bottom: 1px solid var(--line); color: var(--text-dim); }
+  .tbl tr:hover td { background: var(--surface); cursor: pointer; }
+
+  /* Timeline */
+  .tl-box { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .tl-band { flex: 1; display: flex; border-bottom: 1px solid var(--line); position: relative; min-height: 58px; }
+  .tl-lbl { width: 124px; min-width: 124px; border-right: 1px solid var(--line); padding: 8px 12px; font-size: 12px; color: var(--text-dim); display: flex; flex-direction: column; justify-content: center; }
+  .tl-track { flex: 1; position: relative; }
+  .tl-gap { position: absolute; top: 0; bottom: 0; left: 46%; width: 14%; background: repeating-linear-gradient(-45deg, rgba(212,172,90,0.07), rgba(212,172,90,0.07) 5px, transparent 5px, transparent 10px); border-left: 1px dashed rgba(212,172,90,0.4); border-right: 1px dashed rgba(212,172,90,0.4); font-family: var(--font-mono); font-size: 10px; color: var(--warn); text-align: center; padding-top: 3px; }
+  .tl-item { position: absolute; top: 50%; transform: translateY(-50%); height: 20px; padding: 0 7px; border-radius: 3px; font-family: var(--font-mono); font-size: 11px; background: var(--elevated); border: 1px solid var(--line-strong); color: var(--text); display: inline-flex; align-items: center; cursor: pointer; }
+  .tl-item:hover { border-color: var(--accent); }
+
+  /* Universal Right Inspector (Responsive: Overlay below 960px!) */
+  .inspector {
+    width: 0; overflow: hidden; background: var(--surface); border-left: 0 solid var(--line);
+    display: flex; flex-direction: column; transition: width 140ms ease; z-index: 35;
+  }
+  .inspector.open { width: 430px; border-left-width: 1px; }
+  /* 800-900 px: the top bar must not overflow (spec §8.5, §15 item 7). */
+  @media (max-width: 900px) {
+    .topbar { gap: 6px; padding: 0 8px; }
+    .omnibar { min-width: 28px; }
+    .omnibar .kbd { display: none; }
+    .nav-tab { padding: 0 7px; }
+  }
+  @media (max-width: 960px) {
+    .inspector.open { position: absolute; top: 0; right: 0; bottom: 0; width: min(420px, 92vw); box-shadow: -12px 0 36px rgba(0,0,0,0.65); }
+  }
+  .insp-head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .insp-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 14px; }
+  .sec-lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 5px; }
+  .reader { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .reader-bar { padding: 5px 9px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .reader pre { padding: 9px; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-dim); overflow-x: auto; line-height: 1.5; max-height: 220px; }
+  .insp-foot { padding: 8px 14px; border-top: 1px solid var(--line); display: flex; gap: 6px; flex-wrap: wrap; }
+
+  /* Right-Click Context Menu */
+  .ctx-menu {
+    position: fixed; min-width: 190px; background: var(--elevated); border: 1px solid var(--line-strong);
+    border-radius: var(--r-md); padding: 4px; box-shadow: 0 12px 30px rgba(0,0,0,0.6); z-index: 80; display: none;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-item { width: 100%; text-align: left; padding: 6px 10px; border-radius: var(--r); font-size: 12px; color: var(--text-dim); display: flex; justify-content: space-between; }
+  .ctx-item:hover { background: var(--elevated-hover); color: var(--text); }
+  .ctx-sep { height: 1px; background: var(--line); margin: 4px 0; }
+
+  /* Popover / Terminal Drawer / Modals */
+  .popover { position: fixed; top: 74px; right: 120px; width: 350px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: 0 14px 36px rgba(0,0,0,0.65); z-index: 50; display: none; padding: 12px; }
+  .popover.open { display: block; }
+  .pop-r { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .pop-r:last-child { border-bottom: none; }
+
+  .term-drawer { height: 0; overflow: hidden; background: #0d0d0f; border-top: 0 solid var(--line-strong); display: flex; flex-direction: column; transition: height 140ms ease; }
+  .term-drawer.open { height: 185px; border-top-width: 1px; }
+
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.64); z-index: 60; display: none; align-items: center; justify-content: center; }
+  .backdrop.open { display: flex; }
+  .modal { width: 760px; max-width: 94vw; height: 540px; max-height: 86vh; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); display: flex; flex-direction: column; overflow: hidden; }
+  .modal.sm { width: 520px; height: auto; max-height: 70vh; }
+  .m-head { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .m-split { flex: 1; display: flex; min-height: 0; }
+  .m-nav { width: 175px; border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 2px; background: #151518; }
+  .m-nav button { text-align: left; padding: 7px 9px; border-radius: var(--r); font-size: 12px; color: var(--text-faint); }
+  .m-nav button:hover { background: var(--elevated); color: var(--text); }
+  .m-nav button.active { background: var(--elevated-hover); color: var(--text); font-weight: 600; }
+  .m-body { flex: 1; padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+
+  .s-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .s-row:last-child { border-bottom: none; }
+  .inp { width: 100%; height: 30px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r); padding: 0 9px; font-size: 12.5px; }
+  .inp:focus { outline: none; border-color: var(--border); }
+  .tog { width: 32px; height: 18px; border-radius: 999px; background: var(--elevated); border: 1px solid var(--line-strong); position: relative; flex-shrink: 0; }
+  .tog.on { background: rgba(94,207,156,0.22); border-color: var(--safe); }
+  .tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: left 110ms; }
+  .tog.on::after { left: 16px; background: var(--safe); }
+
+  /* Full-Screen Project Picker */
+  .picker { position: absolute; inset: 0; background: var(--bg); z-index: 45; display: none; flex-direction: column; padding: 28px 20px; overflow-y: auto; }
+  .picker.open { display: flex; }
+
+  .toast { position: fixed; bottom: 16px; right: 16px; background: var(--elevated); border: 1px solid var(--line-strong); color: var(--text); padding: 7px 12px; border-radius: var(--r); font-size: 12px; display: none; z-index: 95; align-items: center; gap: 10px; }
+  .toast.show { display: inline-flex; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="proto-strip">
+  <div class="g">
+    <strong style="color:var(--text-dim)">UI v2（去 AI 感 · 細線取證版）</strong>
+    <button class="proto-btn active" onclick="setScenario('normal',this)">正常</button>
+    <button class="proto-btn" onclick="setScenario('day0',this)">Day-0</button>
+    <button class="proto-btn" onclick="setScenario('paused',this)">暫停</button>
+    <button class="proto-btn" onclick="setScenario('scope',this)">越界</button>
+    <button class="proto-btn" onclick="setScenario('archived',this)">唯讀封存</button>
+    <button class="proto-btn" onclick="setScenario('gap',this)">中斷缺口</button>
+    <span>·</span>
+    <button class="proto-btn" onclick="togglePicker(true)">專案選擇器</button>
+    <button class="proto-btn" onclick="openExport('bundle')">匯出</button>
+    <button class="proto-btn" onclick="openSettings('project')">設定(5區)</button>
+    <button class="proto-btn" onclick="simulatePaste()">模擬 ⌘V 貼圖</button>
+    <button class="proto-btn" onclick="document.getElementById('tailPill').classList.toggle('show')">模擬新事件鎖定</button>
+  </div>
+  <div class="g"><span>右鍵任意列看選單 · Shift+Click 多選 · <span class="kbd">m</span> 標記 · <span class="kbd">⌘K</span></span></div>
+</div>
+
+<div class="app">
+  <!-- 1. SINGLE 44px TOP BAR -->
+  <header class="topbar">
+    <button class="proj-trigger" onclick="togglePicker(true)"><span class="brand-sq"></span><span>acme-corp-2026-q4</span><span style="color:var(--muted);font-size:11px">▾</span></button>
+    <span class="v-sep"></span>
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-v="feed" onclick="switchView('feed')">Feed</button>
+      <button class="nav-tab" data-v="targets" onclick="switchView('targets')">Targets</button>
+      <button class="nav-tab" data-v="timeline" onclick="switchView('timeline')">Timeline</button>
+    </nav>
+    <div class="omnibar">
+      <span style="color:var(--muted);font-size:11px">⌕</span>
+      <input id="q" placeholder="搜尋指令、URL、目標或 .cast..." oninput="renderFeed()" />
+      <span class="kbd" onclick="openPalette()">⌘K</span>
+    </div>
+    <button id="recBtn" class="rec-trigger" onclick="togglePopover()"><span class="dot"></span><span id="recTxt">3 核心</span></button>
+    <button class="btn" title="暫停 / 恢復" onclick="togglePause()">⏸</button>
+    <button class="btn" onclick="openMarker()">標記</button>
+    <button class="btn" onclick="toggleTerm()">終端機</button>
+    <button class="btn solid" onclick="openExport('markdown')">匯出</button>
+    <button class="btn" title="設定 (⌘,)" onclick="openSettings('project')">⚙</button>
+  </header>
+
+  <div id="banner" class="banner"></div>
+
+  <div class="workspace">
+    <div class="main">
+      <!-- FEED -->
+      <section id="v-feed" style="display:flex;flex-direction:column;flex:1;min-height:0">
+        <div id="feedSubbar" class="subbar">
+          <div id="filterTabs" class="filter-tabs">
+            <button class="ftab active" data-f="all" onclick="setFilter('all')">全部 <span class="n">6</span></button>
+            <button class="ftab" data-f="shell" onclick="setFilter('shell')">指令 <span class="n">2</span></button>
+            <button class="ftab" data-f="browser" onclick="setFilter('browser')">瀏覽器 <span class="n">2</span></button>
+            <button class="ftab" data-f="ai" onclick="setFilter('ai')">AI <span class="n">2</span></button>
+            <button class="ftab" data-f="pinned" onclick="setFilter('pinned')">已釘選 <span id="pinN" class="n">2</span></button>
+            <button id="copyPinInline" class="btn outline" style="height:22px;font-size:11px;margin-left:6px" onclick="openExport('markdown')">複製已釘選 MD</button>
+          </div>
+          <!-- Multi-Select Batch Bar (replaces filter tabs when ≥1 checked) -->
+          <div id="batchBar" class="batch-bar">
+            <span>已選 <strong id="selCount" class="mono">0</strong> 筆</span>
+            <button class="btn outline" style="height:22px;font-size:11px" onclick="batchAction('pin')">批次釘選</button>
+            <button class="btn outline" style="height:22px;font-size:11px" onclick="batchAction('exclude')">標記不交付</button>
+            <button class="btn solid" style="height:22px;font-size:11px" onclick="batchAction('copy')">複製 Markdown</button>
+            <button class="btn" style="height:22px;font-size:11px" onclick="clearSelection()">取消</button>
+          </div>
+          <div class="seg">
+            <button class="active" onclick="setReadMode('standard',this)">標準</button>
+            <button onclick="setReadMode('commands',this)">僅指令輸出</button>
+            <button onclick="setReadMode('forensic',this)">完整取證</button>
+          </div>
+        </div>
+        <button id="tailPill" class="tail-pill" onclick="this.classList.remove('show');toast('已捲動至最新事件')">↑ 12 筆新事件（捲動已鎖定）</button>
+        <div id="feedScroll" class="scroll"></div>
+      </section>
+
+      <!-- TARGETS -->
+      <section id="v-targets" class="split hidden">
+        <aside class="left-col">
+          <div class="t-row active" onclick="selTarget('全部目標',this)"><strong>全部目標（全局檢視）</strong><span class="mono" style="font-size:11px;color:var(--muted)">HTTP 48 · 截圖 · Loot 1</span></div>
+          <div class="t-row" onclick="selTarget('10.10.10.5',this)"><div style="display:flex;justify-content:space-between"><strong class="mono">10.10.10.5</strong><span class="t-safe" style="font-size:11px">In Scope</span></div><span class="mono" style="font-size:11px;color:var(--muted)">80, 443, 8080 · 14 events</span></div>
+          <div class="t-row" onclick="selTarget('api.acme.local',this)"><div style="display:flex;justify-content:space-between"><strong class="mono">api.acme.local</strong><span class="t-safe" style="font-size:11px">In Scope</span></div><span class="mono" style="font-size:11px;color:var(--muted)">HTTPS · 48 flows</span></div>
+          <div class="t-row" onclick="selTarget('192.168.99.4',this)"><div style="display:flex;justify-content:space-between"><strong class="mono">192.168.99.4</strong><span class="t-danger" style="font-size:11px">Out of Scope</span></div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px"><span class="mono" style="font-size:11px;color:var(--muted)">1 event</span><button class="btn outline" style="height:20px;font-size:10.5px;padding:0 6px" onclick="event.stopPropagation();toast('已將 192.168.99.4 加入 Scope v3')">+ 加入 Scope</button></div></div>
+        </aside>
+        <div class="right-col">
+          <div class="subbar">
+            <div class="filter-tabs">
+              <button class="ftab active" onclick="setTSub('activity',this)">Activity</button>
+              <button class="ftab" onclick="setTSub('http',this)">HTTP (48)</button>
+              <button class="ftab" onclick="setTSub('facts',this)">Facts &amp; Loot</button>
+            </div>
+            <button class="btn outline" style="height:22px;font-size:11px" onclick="toast('已設為目前活躍目標 (targetContext)')">設為目前目標</button>
+          </div>
+          <div id="targetBody" class="scroll"></div>
+        </div>
+      </section>
+
+      <!-- TIMELINE -->
+      <section id="v-timeline" class="tl-box hidden">
+        <div class="subbar">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div class="seg">
+              <button class="active" onclick="toggleTlMode('swim',this)">泳道</button>
+              <button onclick="toggleTlMode('graph',this)">因果圖</button>
+            </div>
+            <div class="seg">
+              <button class="active">最近 1h</button><button>全部</button><button>自訂</button>
+            </div>
+          </div>
+          <div class="mono" style="font-size:11px;color:var(--muted)">縮放 100% · <span class="t-warn">累計暫停 12m</span></div>
+        </div>
+        <div id="tlSwim" style="flex:1;display:flex;flex-direction:column;overflow:hidden">
+          <div class="tl-band"><div class="tl-lbl">Commands &amp; AI</div><div class="tl-track"><div class="tl-gap">PAUSED 12m</div><div class="tl-item" style="left:6%" onclick="openInsp('ev1')">$ nmap -sV 10.10.10.5</div><div class="tl-item t-cyan" style="left:25%" onclick="openInsp('ev2')">AI · curl /export ✓</div></div></div>
+          <div class="tl-band"><div class="tl-lbl">Traffic</div><div class="tl-track"><div class="tl-gap"></div><div class="tl-item t-safe" style="left:27%" onclick="openInsp('ev3')">POST /v2/admin/export 200</div></div></div>
+          <div class="tl-band"><div class="tl-lbl">Artifacts</div><div class="tl-track"><div class="tl-gap"></div><div class="tl-item" style="left:35%" onclick="openInsp('ev4')">Screenshot · Admin Export</div></div></div>
+          <div class="tl-band"><div class="tl-lbl">Signals &amp; Gaps</div><div class="tl-track"><div class="tl-gap"></div><div class="tl-item t-warn" style="left:31%" onclick="openInsp('ev3')">Loot · Bearer JWT</div></div></div>
+        </div>
+        <div id="tlGraph" class="hidden" style="flex:1;display:flex;align-items:center;justify-content:center;gap:12px;padding:20px">
+          <button class="btn outline mono" onclick="openInsp('ev1')">$ nmap 10.10.10.5</button><span style="color:var(--muted)">→</span>
+          <button class="btn outline t-cyan" onclick="openInsp('ev2')">AI · curl /export ✓</button><span style="color:var(--muted)">→</span>
+          <button class="btn outline t-safe mono" onclick="openInsp('ev3')">POST /export 200</button><span style="color:var(--muted)">→</span>
+          <button class="btn outline" onclick="openInsp('ev4')">PNG 截圖</button>
+        </div>
+      </section>
+
+      <!-- Bottom Terminal Drawer (Full TerminalView) -->
+      <div id="termDrawer" class="term-drawer">
+        <div class="subbar" style="background:var(--surface)">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="mono" style="color:var(--text)">zsh (1)</span>
+            <button class="btn" style="height:22px;font-size:11px" onclick="toast('新增分頁 (⌘T)')">+ 新分頁</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <input class="inp" style="width:150px;height:22px;font-size:11px" placeholder="搜尋終端機..." />
+            <button class="btn" style="height:22px" onclick="toggleTerm()">×</button>
+          </div>
+        </div>
+        <div class="scroll mono" style="padding:8px 12px;font-size:11.5px;color:var(--text-dim)">
+          <div><span class="t-safe">op@kali</span>:~/acme$ nmap -sV -p 80,443,8080 10.10.10.5</div>
+          <div style="color:var(--muted)">8080/tcp open  http  Apache Tomcat 9.0.82</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Universal Right Inspector (Auto-Overlay <960px) -->
+    <aside id="insp" class="inspector">
+      <div class="insp-head">
+        <div style="min-width:0">
+          <div id="inspMeta" class="mono" style="font-size:11px;color:var(--muted)"></div>
+          <strong id="inspTitle" style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></strong>
+        </div>
+        <div style="display:flex;align-items:center;gap:2px;flex-shrink:0">
+          <span id="inspPos" class="mono" style="font-size:11px;color:var(--muted);margin-right:4px"></span>
+          <button class="btn" style="padding:0 6px" title="上一筆事件 (↑ / k)" onclick="stepInsp(-1)">‹</button>
+          <button class="btn" style="padding:0 6px" title="下一筆事件 (↓ / j)" onclick="stepInsp(1)">›</button>
+          <button class="btn" style="padding:0 6px" title="關閉 (Esc)" onclick="closeInsp()">×</button>
+        </div>
+      </div>
+      <div id="inspBody" class="insp-body"></div>
+      <div class="insp-foot">
+        <button class="btn outline" onclick="toast('已清除篩選並定位至該事件前後 2 分鐘脈絡')">查看前後脈絡</button>
+        <button class="btn solid" onclick="toast('已複製 Markdown')">複製 MD</button>
+        <button class="btn outline" onclick="toast('已複製 Raw HTTP (.req)')">.req</button>
+        <button class="btn outline" onclick="toast('已複製 cURL 指令')">cURL</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- PROJECT PICKER -->
+  <div id="picker" class="picker">
+    <div style="width:100%;max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div><strong style="font-size:16px">RedLog 專案</strong><div class="mono" style="font-size:11px;color:var(--muted)">~/RedLog/projects · 42.8 GiB 可用</div></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn outline" onclick="toast('已匯入外部紀錄包（雜湊鏈驗證通過），唯讀開啟');togglePicker(false);setScenario('archived')">匯入紀錄包檢視</button>
+          <button class="btn outline" onclick="toast('選擇備份檔還原至新位置')">從備份還原</button>
+          <button class="btn solid" onclick="togglePicker(false);setScenario('day0')">+ 新建專案</button>
+          <button class="btn" onclick="togglePicker(false)">返回</button>
+        </div>
+      </div>
+      <input class="inp" placeholder="搜尋專案..." />
+      <div style="border-top:1px solid var(--line)">
+        <div class="s-row"><div><strong>acme-corp-2026-q4</strong> <span class="t-safe" style="font-size:11px">進行中</span><div class="mono" style="font-size:11px;color:var(--muted)">1,248 events · 38 MB · 10.10.10.0/24, *.acme.local</div></div><button class="btn solid" onclick="togglePicker(false)">開啟</button></div>
+        <div class="s-row"><div><strong>partner-review-bundle</strong> <span class="t-safe" style="font-size:11px">匯入檢視 · 鏈驗證通過</span> <span style="color:var(--muted);font-size:11px">唯讀</span><div class="mono" style="font-size:11px;color:var(--muted)">Bundle v5 · 3,120 events · ed25519:9a4f...</div></div><button class="btn outline" onclick="togglePicker(false);setScenario('archived')">唯讀檢視</button></div>
+        <div class="s-row"><div><strong>bank-internal-2026-q3</strong> <span style="color:var(--muted);font-size:11px">已封存 · 唯讀</span><div class="mono" style="font-size:11px;color:var(--muted)">19,420 events · 412 MB</div></div><button class="btn outline" onclick="togglePicker(false);setScenario('archived')">唯讀檢視</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Right-Click Context Menu -->
+<div id="ctxMenu" class="ctx-menu">
+  <button class="ctx-item" onclick="ctxAct('複製 Markdown')"><span>複製 Markdown</span><span class="kbd">c</span></button>
+  <button class="ctx-item" onclick="ctxAct('複製指令 / .req / cURL')"><span>複製指令 / .req / cURL</span></button>
+  <button class="ctx-item" onclick="ctxAct('查看前後 2 分鐘脈絡')"><span>查看前後脈絡</span></button>
+  <div class="ctx-sep"></div>
+  <button class="ctx-item" onclick="ctxAct('切換釘選狀態')"><span>釘選 / 取消釘選</span><span class="kbd">s</span></button>
+  <button class="ctx-item" onclick="ctxAct('標記不納入交付')"><span>標記不納入交付</span></button>
+</div>
+
+<!-- Capture Popover -->
+<div id="pop" class="popover">
+  <div class="pop-r"><strong>指令（3 終端機）</strong><span class="t-safe mono">zsh · exegol · ssh</span></div>
+  <div class="pop-r"><strong>瀏覽器（HTTP）</strong><span class="t-safe mono">Burp :8080</span></div>
+  <div class="pop-r"><strong>AI Agent</strong><span class="t-safe mono">Claude Code</span></div>
+  <div style="display:flex;gap:6px;margin-top:10px">
+    <button class="btn outline" style="flex:1" onclick="togglePopover();toast('已擷取螢幕截圖')">立即截圖</button>
+    <button class="btn outline" style="flex:1" onclick="togglePopover();toast('已切換浮動 HUD 顯示')">切換 HUD</button>
+    <button class="btn outline" style="flex:1" onclick="togglePopover();openSettings('capture')">設定</button>
+  </div>
+</div>
+
+<div id="backdrop" class="backdrop" onclick="if(event.target===this)closeModal()"><div id="modalBox" class="modal"></div></div>
+<div id="toast" class="toast"></div>
+
+<script>
+const EVENTS = [
+  { id:'ev1', type:'shell', ts:'14:12:08', target:'10.10.10.5', pinned:true, title:'$ nmap -sV -p 80,443,8080 10.10.10.5', meta:'exit 0 · 2.4s · tmux:%2', sub:'80/tcp open nginx 1.24.0 · 8080/tcp open Apache Tomcat 9.0.82', full:'PORT     STATE SERVICE VERSION\n80/tcp   open  http    nginx 1.24.0\n8080/tcp open  http    Apache Tomcat 9.0.82' },
+  { id:'ev2', type:'ai', ts:'14:14:22', target:'api.acme.local', pinned:false, title:'檢查 /api/v2/admin/export 是否存在未授權存取', meta:'Claude Code · ✓ Verified', thinking:'確認管理端點回應與權限檢查...', tool:'$ curl -i -H "Authorization: Bearer [REDACTED]" https://api.acme.local/v2/admin/export', reply:'回傳 200 OK（312 筆使用者資料），已關聯 HTTP #ev3。', full:'Tool: Bash (REDLOG_CAUSE_ID=tu_9f2a1c)\nCorrelated HTTP: POST /v2/admin/export -> 200 OK' },
+  { id:'ev3', type:'browser', ts:'14:14:24', target:'api.acme.local', pinned:true, title:'POST https://api.acme.local/v2/admin/export', meta:'200 · 14.2 KB · Burp', sub:'Authorization: Bearer [REDACTED_JWT] · {"exported": 312}', full:'POST /v2/admin/export HTTP/2\nHost: api.acme.local\nAuthorization: Bearer [REDACTED_JWT]\n\nHTTP/2 200 OK\n{"exported":312}' },
+  { id:'ev4', type:'browser', isShot:true, ts:'14:15:02', target:'api.acme.local', pinned:false, title:'剪貼簿截圖 · Admin Export 回傳 312 筆', meta:'PNG · 1440×900', sub:'關聯事件：POST /v2/admin/export（38 秒前）', full:'screenshots/20261225-141502.png · sha256:e3b0c4...' },
+  { id:'ev5', type:'ai', ts:'14:36:10', target:'10.10.10.5', pinned:false, title:'派發 Subagent 整理 Tomcat 8080 端點清單', meta:'Claude Code · AI Reported Only', thinking:'讀取 ffuf-8080.json 篩選 200/302/403...', tool:'Subagent(Web Recon) · Read scans/ffuf-8080.json', reply:'整理出 3 個路徑：/manager/html (401)、/docs/ (200)、/host-manager/ (403)。', full:'Subagent sub_4b81 · 無獨立本機 Shell/HTTP 事件' },
+  { id:'ev6', type:'shell', ts:'14:41:05', target:'192.168.99.4', pinned:false, oos:true, title:'$ ping -c 1 192.168.99.4', meta:'Out of Scope · exit 0', sub:'超出授權範圍（10.10.10.0/24）', full:'Scope Verdict: OUT_OF_SCOPE (Scope v2)' }
+];
+
+let st = { sc:'normal', view:'feed', filter:'all', mode:'standard', selId:null, checked:new Set(), lastIdx:null, tSub:'activity', paused:false };
+
+function setScenario(sc, el) {
+  st.sc = sc; st.paused = sc === 'paused'; togglePicker(false);
+  document.querySelectorAll('.proto-btn').forEach(b => b.classList.remove('active')); if (el) el.classList.add('active');
+  const rb = document.getElementById('recBtn'), rt = document.getElementById('recTxt'), bn = document.getElementById('banner');
+  rb.className = 'rec-trigger'; bn.className = 'banner';
+  if (sc === 'paused') { rb.classList.add('paused'); rt.textContent = '已暫停'; bn.className = 'banner show warn'; bn.innerHTML = '<span>錄製已暫停（14:20 起）— 不寫入新事件，恢復後不回填</span><button class="btn outline" style="height:22px" onclick="setScenario(\'normal\')">恢復</button>'; }
+  else if (sc === 'scope') { rb.classList.add('alert'); rt.textContent = '1 越界'; bn.className = 'banner show danger'; bn.innerHTML = '<span>192.168.99.4 超出授權 Scope（10.10.10.0/24）</span><button class="btn outline" style="height:22px" onclick="openInsp(\'ev6\')">檢視</button>'; }
+  else if (sc === 'archived') { rb.classList.add('paused'); rt.textContent = '唯讀封存'; bn.className = 'banner show warn'; bn.innerHTML = '<span>唯讀封存專案 — 禁止寫入、改設定與清理</span><button class="btn outline" style="height:22px" onclick="setScenario(\'normal\')">切回進行中</button>'; }
+  else if (sc === 'gap') { rb.classList.add('alert'); rt.textContent = '來源缺口'; bn.className = 'banner show danger'; bn.innerHTML = '<span>Burp Upstream (:8080) 於 14:38 中斷，缺口已誠實記錄</span><button class="btn outline" style="height:22px" onclick="setScenario(\'normal\');toast(\'已恢復連線，歷史缺口保留\')">重連</button>'; }
+  else { rt.textContent = sc === 'day0' ? '未接入' : '3 核心'; }
+  renderFeed();
+}
+function togglePause() { setScenario(st.paused ? 'normal' : 'paused'); }
+function togglePicker(v) { document.getElementById('picker').classList.toggle('open', v); }
+function togglePopover() { document.getElementById('pop').classList.toggle('open'); }
+function toggleTerm() { document.getElementById('termDrawer').classList.toggle('open'); }
+function switchView(v) {
+  st.view = v;
+  document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.dataset.v === v));
+  ['feed','targets','timeline'].forEach(k => document.getElementById('v-' + k).classList.toggle('hidden', k !== v));
+  if (v === 'targets') renderTargetBody();
+}
+function setFilter(f) { st.filter = f; document.querySelectorAll('.ftab[data-f]').forEach(b => b.classList.toggle('active', b.dataset.f === f)); renderFeed(); }
+function setReadMode(m, el) { st.mode = m; el.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active')); el.classList.add('active'); renderFeed(); }
+
+// The rows the Feed shows right now. Shift-range, j/k and N/M all walk this
+// list, never the full EVENTS array (spec §3, §15 items 1 and 2).
+function visibleEvents() {
+  const q = (document.getElementById('q').value || '').toLowerCase();
+  return EVENTS.filter(e => {
+    if (st.filter === 'pinned' && !e.pinned) return false;
+    if (st.filter !== 'all' && st.filter !== 'pinned' && e.type !== st.filter) return false;
+    if (q && !(e.title.toLowerCase().includes(q) || e.target.toLowerCase().includes(q) || (e.sub||'').toLowerCase().includes(q))) return false;
+    return true;
+  });
+}
+
+function renderFeed() {
+  const box = document.getElementById('feedScroll'), sub = document.getElementById('feedSubbar');
+  if (st.sc === 'day0') {
+    sub.classList.add('hidden');
+    box.innerHTML = `<div class="day0"><div><strong style="font-size:15px">接入來源以開始錄製</strong><div style="font-size:12px;color:var(--muted)">收到第一筆事件後自動切換為即時 Feed</div></div><div class="day0-cols"><div class="day0-col"><strong>1. 指令（多終端機）</strong><div class="code-sm">偵測：zsh · tmux<br>+ source ~/.redlog/hook.zsh</div><button class="btn solid" onclick="setScenario('normal');toast('已套用並複製 Nonce 驗證指令')">接入並驗證</button></div><div class="day0-col"><strong>2. 瀏覽器（HTTP）</strong><div class="code-sm">偵測：Burp :8080<br>串接 Upstream 或隔離瀏覽器</div><button class="btn outline" onclick="setScenario('normal');toast('已匯入 Burp Scope 並串接')">匯入 Scope 串接</button></div><div class="day0-col"><strong>3. AI Agent（選配）</strong><div class="code-sm">偵測：Claude Code<br>白名單：~/engagements/acme</div><button class="btn outline" onclick="setScenario('normal');toast('已啟用白名單側錄')">為此專案啟用</button></div></div></div>`;
+    return;
+  }
+  sub.classList.remove('hidden');
+  const q = (document.getElementById('q').value || '').toLowerCase();
+  const list = visibleEvents();
+
+  let html = '';
+  list.forEach((e, i) => {
+    if (i === 3 && st.filter === 'all' && !q) {
+      html += `<div class="burst-line" onclick="this.nextElementSibling.classList.toggle('open')"><span>static.acme.local · 42 筆靜態資源已折疊</span><span>展開 ▾</span></div><div class="burst-expand">GET /assets/app.8f2a.js → 200 (184 KB)<br>GET /assets/vendor.1c9d.css → 200 (42 KB) · 其餘 40 筆</div>`;
+    }
+    const isSel = st.selId === e.id, isChk = st.checked.has(e.id);
+    const kLbl = e.type === 'shell' ? '指令' : e.type === 'ai' ? 'AI' : e.isShot ? '截圖' : '瀏覽器';
+    const metaCls = e.oos ? 't-danger' : e.meta.includes('Verified') ? 't-safe' : e.meta.includes('Reported') ? 't-warn' : '';
+    let subHtml = `<div class="row-sub">${e.sub || ''}</div>`;
+    if (e.type === 'ai') {
+      subHtml = `<div class="row-ai-detail">${st.mode !== 'commands' ? `<button class="think-toggle" onclick="event.stopPropagation();this.nextElementSibling.classList.toggle('open')">Thinking ▾</button><div class="think-body ${st.mode==='forensic'?'open':''}">${e.thinking}</div>` : ''}<div class="row-sub" style="color:var(--text-dim)">${e.tool}</div>${st.mode !== 'commands' ? `<div class="row-sub" style="font-family:var(--font-sans)">${e.reply}</div>` : ''}</div>`;
+    }
+    html += `<div class="row ${isSel?'selected':''} ${isChk?'checked':''} ${e.oos?'oos':''}" onclick="onRowClick(event,'${e.id}',${i})" oncontextmenu="openCtx(event,'${e.id}')">
+      <input type="checkbox" ${isChk?'checked':''} onclick="event.stopPropagation();toggleCheck('${e.id}',${i},event.shiftKey)" />
+      <span class="row-ts">${e.ts}</span>
+      <span class="row-kind ${e.type==='ai'?'ai':''}">${kLbl}</span>
+      <div class="row-main"><div class="row-title ${e.type!=='ai'?'mono':''}">${e.title}</div>${subHtml}</div>
+      <div class="row-right"><span class="${metaCls}">${e.meta}</span><button style="color:${e.pinned?'var(--warn)':'var(--muted)'}" onclick="event.stopPropagation();togglePin('${e.id}')">${e.pinned?'★':'☆'}</button></div>
+    </div>`;
+  });
+  box.innerHTML = html;
+  const pn = EVENTS.filter(e => e.pinned).length;
+  document.getElementById('pinN').textContent = pn;
+  document.getElementById('copyPinInline').classList.toggle('hidden', pn === 0);
+  syncBatchBar();
+}
+
+function onRowClick(ev, id, idx) {
+  if (ev.metaKey || ev.ctrlKey || ev.shiftKey) { toggleCheck(id, idx, ev.shiftKey); return; }
+  openInsp(id);
+}
+function toggleCheck(id, idx, shift) {
+  if (shift && st.lastIdx !== null) {
+    const [a, b] = [Math.min(st.lastIdx, idx), Math.max(st.lastIdx, idx)];
+    const vis = visibleEvents();
+    for (let i = a; i <= b; i++) if (vis[i]) st.checked.add(vis[i].id);
+  } else {
+    st.checked.has(id) ? st.checked.delete(id) : st.checked.add(id);
+  }
+  st.lastIdx = idx; renderFeed();
+}
+function clearSelection() { st.checked.clear(); renderFeed(); }
+function syncBatchBar() {
+  const n = st.checked.size;
+  document.getElementById('selCount').textContent = n;
+  document.getElementById('batchBar').classList.toggle('show', n > 0);
+  document.getElementById('filterTabs').classList.toggle('hidden', n > 0);
+}
+function batchAction(act) {
+  const n = st.checked.size;
+  if (act === 'pin') st.checked.forEach(id => { const e = EVENTS.find(x => x.id === id); if (e) e.pinned = true; });
+  toast(act === 'pin' ? `已批次釘選 ${n} 筆` : act === 'exclude' ? `已將 ${n} 筆標記不納入交付` : `已複製 ${n} 筆為 Markdown`);
+  clearSelection();
+}
+function togglePin(id) { const e = EVENTS.find(x => x.id === id); if (e) e.pinned = !e.pinned; renderFeed(); }
+
+function openInsp(id) {
+  const idx = EVENTS.findIndex(e => e.id === id);
+  const e = EVENTS[idx]; if (!e) return;
+  st.selId = id; document.getElementById('insp').classList.add('open');
+  const vis = visibleEvents(), vIdx = vis.findIndex(x => x.id === id);
+  document.getElementById('inspPos').textContent = vIdx >= 0 ? `${vIdx + 1}/${vis.length}` : `-/${vis.length}`;
+  document.getElementById('inspMeta').textContent = `${e.type.toUpperCase()} · ${e.ts} · ${e.target}`;
+  document.getElementById('inspTitle').textContent = e.title;
+  document.getElementById('inspBody').innerHTML = e.type === 'ai'
+    ? `<div><div class="sec-lbl">1. User Prompt</div><div class="code-sm">${e.title}</div></div><div><div class="sec-lbl">2. Thinking</div><div class="code-sm">${e.thinking}</div></div><div><div class="sec-lbl">3. Tool Call &amp; Output</div><div class="reader"><div class="reader-bar"><span>${e.meta}</span><span>EventContentReader</span></div><pre>${e.tool}\n\n${e.full}</pre></div></div><div><div class="sec-lbl">4. Assistant 回覆</div><div class="code-sm">${e.reply}</div></div><div class="s-row"><span>標記不納入交付</span><button class="tog" onclick="this.classList.toggle('on')"></button></div>`
+    : `<div><div class="sec-lbl">完整內容（EventContentReader）</div><div class="reader"><div class="reader-bar"><span>行號 · 搜尋 · ANSI</span><span class="mono">${e.full.length} B</span></div><pre>${e.full}</pre></div></div><div class="s-row"><span>標記不納入交付 (delivery_mark)</span><button class="tog" onclick="this.classList.toggle('on')"></button></div><div><div class="sec-lbl">私有註記</div><input class="inp" placeholder="不改寫原件..." /></div>`;
+  renderFeed();
+}
+function closeInsp() { st.selId = null; document.getElementById('insp').classList.remove('open'); renderFeed(); }
+function stepInsp(delta) {
+  const vis = visibleEvents();
+  const idx = vis.findIndex(e => e.id === st.selId);
+  if (idx < 0) { if (vis.length) openInsp(vis[0].id); return; }
+  const next = idx + delta;
+  if (next >= 0 && next < vis.length) openInsp(vis[next].id);
+}
+
+function openCtx(ev, id) {
+  ev.preventDefault();
+  const m = document.getElementById('ctxMenu');
+  m.style.left = Math.min(ev.clientX, window.innerWidth - 200) + 'px';
+  m.style.top = Math.min(ev.clientY, window.innerHeight - 180) + 'px';
+  m.classList.add('open');
+}
+function ctxAct(msg) { document.getElementById('ctxMenu').classList.remove('open'); toast(msg); }
+
+function selTarget(t, el) { document.querySelectorAll('.t-row').forEach(r => r.classList.remove('active')); el.classList.add('active'); renderTargetBody(); }
+function setTSub(s, el) { st.tSub = s; el.parentElement.querySelectorAll('.ftab').forEach(b => b.classList.remove('active')); el.classList.add('active'); renderTargetBody(); }
+function renderTargetBody() {
+  const b = document.getElementById('targetBody');
+  if (st.tSub === 'http') b.innerHTML = `<table class="tbl"><thead><tr><th>時間</th><th>Method</th><th>Path</th><th>Status</th><th>大小</th></tr></thead><tbody><tr onclick="openInsp('ev3')"><td class="mono">14:14:24</td><td class="mono">POST</td><td class="mono">/v2/admin/export</td><td class="t-safe mono">200</td><td class="mono">14.2 KB</td></tr></tbody></table>`;
+  else if (st.tSub === 'facts') b.innerHTML = `<table class="tbl"><thead><tr><th>Port / 項目</th><th>狀態</th><th>服務 / 詳情</th><th>來源</th></tr></thead><tbody><tr><td class="mono">8080/tcp</td><td>open</td><td>Apache Tomcat 9.0.82</td><td class="mono">nmap.xml</td></tr><tr><td>Loot</td><td class="t-warn">Redacted</td><td>Bearer JWT</td><td class="mono">ev3</td></tr><tr><td>Screenshot</td><td>Chained</td><td>Admin Export PNG</td><td class="mono">⌘V</td></tr></tbody></table>`;
+  else b.innerHTML = `<div class="row" onclick="openInsp('ev1')"><span></span><span class="row-ts">14:12:08</span><span class="row-kind">指令</span><div class="row-main"><div class="row-title mono">$ nmap -sV -p 80,443,8080 10.10.10.5</div></div><div class="row-right">exit 0</div></div>`;
+}
+function toggleTlMode(m, el) { el.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active')); el.classList.add('active'); document.getElementById('tlSwim').classList.toggle('hidden', m !== 'swim'); document.getElementById('tlGraph').classList.toggle('hidden', m !== 'graph'); }
+
+/* === 5 BALANCED SETTINGS SECTIONS === */
+function openSettings(sec = 'project') {
+  const box = document.getElementById('modalBox'); box.className = 'modal';
+  const bodies = {
+    project: `<div class="s-row"><strong>授權測試範圍（ScopePage）</strong><button class="btn outline" onclick="toast('匯入 Burp/Caido Scope JSON')">匯入 JSON</button></div><div class="code-sm">授權：10.10.10.0/24 · 10.10.20.10-50 · *.acme.local<br>排除：10.10.10.1 · 個人網域：mail.google.com · 外部檔：scope.txt (4)</div><input class="inp" placeholder="即時規則測試器（scopeTest）..." /><div class="s-row"><span>雜湊鏈即時驗證（EvidenceVerify）</span><button class="btn outline" onclick="toast('1,248 / 1,248 驗證通過')">立即驗證</button></div><div class="s-row"><span>自訂遮蔽詞與樣本測試（DeliveryRules）</span><button class="btn outline" onclick="toast('開啟遮蔽測試')">管理</button></div><div class="s-row"><span>保留上限（RetentionPage）：Bodies 500MB · Casts 500MB · logged 30d</span><button class="btn outline" onclick="toast('展開儲存明細')">明細</button></div><div class="s-row"><span>完整專案備份與唯讀封存</span><div style="display:flex;gap:6px"><button class="btn outline" onclick="toast('已備份')">備份</button><button class="btn outline" onclick="toast('需先關閉專案')">封存</button></div></div>`,
+    network: `<div class="s-row"><div><strong>OPSEC VPN 與 IP 監控（NetworkPage）</strong><div class="mono" style="font-size:11px;color:var(--muted)">tun0 (10.8.0.14) · 白名單 1 · 黑名單 1</div></div><button class="tog on" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><span>離線／氣隙模式（Airgap）</span><button class="tog" onclick="this.classList.toggle('on')"></button></div>`,
+    capture: `<div class="s-row"><div><strong>多終端機 Hook（HooksPanel / WslPanel）</strong><div class="mono" style="font-size:11px;color:var(--muted)">zsh · bash/WSL · fish · PS7 · Docker · SSH</div></div><select class="inp" style="width:120px;height:26px"><option>全部終端機</option><option>僅 iTerm2</option></select></div><div class="s-row"><span>未歸屬 Spool 佇列（0 筆）</span><button class="btn outline" onclick="toast('已清空')">清空</button></div><div class="s-row"><span>瀏覽器 / Burp Upstream / CDP 9222（BrowserPage）</span><button class="btn outline" onclick="toast('CDP 連線正常')">測 CDP</button></div><div class="s-row"><div><strong>定期截圖（預設關閉 · 不納入標準匯出）</strong><div class="mono" style="font-size:11px;color:var(--muted)">間隔 60s · 差異門檻 5% · 僅供本機回顧，不隨標準報告匯出</div></div><button class="tog" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><span>進階來源（檔案 / 程序 / 連線 / JPEG 85 / PCAP）</span><button class="tog" onclick="this.classList.toggle('on')"></button></div>`,
+    plugins: `<div class="s-row"><strong>宣告式規則與官方插件（PluginsPanel）</strong><button class="btn solid" onclick="toast('匯入本機 .json')">+ 安裝 .json</button></div><div class="s-row"><span>🟢 builtin-tools · AD Loot · 掃描檔純事實解析</span><button class="tog on" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><div><strong>🔴 Claude Code（已安裝）</strong><div class="mono" style="font-size:11px;color:var(--muted)">cwd: ~/engagements/acme · emitThinking · CauseID</div></div><div style="display:flex;gap:6px"><button class="btn outline">設定</button><button class="btn danger" onclick="toast('已移除，原證據保留')">移除</button></div></div><div class="s-row"><span>🔴 Codex CLI（未安裝）</span><button class="btn outline" onclick="toast('已安裝 Codex CLI')">安裝</button></div>`,
+    machine: `<div class="s-row"><span>外觀、語言（繁中）、時區（UTC+8）、Profile</span><button class="btn outline" onclick="toast('匯出 Profile')">匯出</button></div><div class="s-row"><div><strong>浮動 HUD（HudPage 原 7 項 · 獨立於測試 Scope）</strong><div style="font-size:11px;color:var(--muted)">外洩閃爍 · 醒目 IP · 標記鈕 · 滑鼠穿透 · 縮放 · Dock</div></div><button class="tog on" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><span>本機變更總表（Host Changes · 3 項）</span><button class="btn danger" onclick="toast('已一鍵還原')">全部還原</button></div><div class="s-row"><span>操作員公鑰（ed25519:7c2a...）· 本機 API :6660</span><button class="btn outline" onclick="toast('已複製指紋')">複製指紋</button></div><div class="s-row"><span>關於 v0.20.0-rc.4（AboutPage）</span><div style="display:flex;gap:6px"><button class="btn outline" onclick="toast('複製 redlog-cli')">CLI</button><button class="btn outline" onclick="toast('開啟日誌目錄')">日誌</button></div></div>`
+  };
+  box.innerHTML = `<div class="m-head"><strong>設定</strong><input class="inp" style="width:240px;height:26px" placeholder="搜尋設定（雙語 / 容錯）..." /><button class="btn" onclick="closeModal()">×</button></div><div class="m-split"><div class="m-nav">${[['project','1. 專案與範圍'],['network','2. 網路'],['capture','3. 擷取與終端機'],['plugins','4. 插件與 AI'],['machine','5. 本機、HUD 與關於']].map(([k,l])=>`<button class="${sec===k?'active':''}" onclick="openSettings('${k}')">${l}</button>`).join('')}</div><div class="m-body">${bodies[sec]}</div></div>`;
+  document.getElementById('backdrop').classList.add('open');
+}
+
+function openExport(tab = 'markdown') {
+  const box = document.getElementById('modalBox'); box.className = 'modal';
+  const body = tab === 'markdown'
+    ? `<div class="reader"><div class="reader-bar"><span>已釘選證據 Markdown 預覽（去敏）</span><span>Markdown</span></div><pre>### 14:12:08 — 10.10.10.5\n$ nmap -sV -p 80,443,8080 10.10.10.5\n\n### 14:14:24 — api.acme.local\nPOST /v2/admin/export -> 200 OK</pre></div><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn solid" onclick="toast('已複製 Markdown');closeModal()">複製</button></div>`
+    : `<div class="s-row"><span>僅匯出事件當下 In-Scope（排除 1 筆）</span><button class="tog on" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><span>排除私人指令與私人流量（排除 18 筆）</span><button class="tog on" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><span>排除定期截圖（trigger: periodic · 預設不納入標準匯出）</span><span class="mono" style="font-size:11px;color:var(--muted)">預設排除</span></div><div class="s-row"><span>清洗操作員 PII（scrubOperator）</span><button class="tog on" onclick="this.classList.toggle('on')"></button></div><div class="s-row"><span>未分類項目（export.questions · ai:9f2a1c）</span><div style="display:flex;gap:4px"><button class="btn outline" style="height:22px">交付</button><button class="btn outline" style="height:22px">扣下</button><button class="btn outline" style="height:22px">拆分</button></div></div><div class="s-row"><span>原始 AI 側錄（#14 兩段式 Opt-in · 預設排除）</span><button class="tog" onclick="this.classList.toggle('on')"></button></div><div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px"><button class="btn outline" onclick="toast('已匯出 HAR');closeModal()">匯出 HAR</button><button class="btn solid" onclick="toast('已產出簽署 Bundle v5');closeModal()">匯出 Bundle v5</button></div>`;
+  box.innerHTML = `<div class="m-head"><strong>匯出與交付</strong><button class="btn" onclick="closeModal()">×</button></div><div class="m-split"><div class="m-nav"><button class="${tab==='markdown'?'active':''}" onclick="openExport('markdown')">1. 寫報告 Markdown</button><button class="${tab==='bundle'?'active':''}" onclick="openExport('bundle')">2. 完整紀錄包 / HAR</button></div><div class="m-body">${body}</div></div>`;
+  document.getElementById('backdrop').classList.add('open');
+}
+
+function openPalette() {
+  const box = document.getElementById('modalBox'); box.className = 'modal sm';
+  box.innerHTML = `<div class="m-head"><input class="inp" style="border:none" placeholder="輸入指令、目標或設定..." autofocus /></div><div style="padding:6px"><button class="ctx-item" onclick="closeModal();switchView('feed')"><span>Feed</span><span class="kbd">⌘1</span></button><button class="ctx-item" onclick="closeModal();switchView('targets')"><span>Targets</span><span class="kbd">⌘2</span></button><button class="ctx-item" onclick="closeModal();switchView('timeline')"><span>Timeline</span><span class="kbd">⌘3</span></button><button class="ctx-item" onclick="closeModal();openExport('bundle')"><span>匯出完整紀錄包</span></button></div>`;
+  document.getElementById('backdrop').classList.add('open');
+}
+function openMarker() {
+  const box = document.getElementById('modalBox'); box.className = 'modal sm';
+  box.innerHTML = `<div class="m-head"><strong>快速標記 / 清理待辦 (m)</strong><button class="btn" onclick="closeModal()">×</button></div><div style="padding:12px 14px;display:flex;flex-direction:column;gap:10px"><input class="inp" placeholder="輸入標記內容或結案清理待辦..." autofocus /><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn solid" onclick="closeModal();toast('已寫入鏈上標記')">寫入</button></div></div>`;
+  document.getElementById('backdrop').classList.add('open');
+}
+function closeModal() { document.getElementById('backdrop').classList.remove('open'); }
+function simulatePaste() { toast('已貼上剪貼簿截圖（clipboard-2158.png）', true); }
+
+let tmr;
+function toast(msg, withUndo = false) {
+  const el = document.getElementById('toast');
+  el.innerHTML = `<span>${msg}</span>${withUndo ? '<button class="btn outline" style="height:22px;font-size:11px" onclick="document.getElementById(\'toast\').classList.remove(\'show\')">Undo</button>' : ''}`;
+  el.classList.add('show'); clearTimeout(tmr); tmr = setTimeout(() => el.classList.remove('show'), 4000);
+}
+
+document.addEventListener('click', () => document.getElementById('ctxMenu').classList.remove('open'));
+document.addEventListener('keydown', e => {
+  if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k') { e.preventDefault(); openPalette(); }
+  if ((e.metaKey||e.ctrlKey) && e.key===',') { e.preventDefault(); openSettings('project'); }
+  if (e.key==='Escape') { closeInsp(); closeModal(); document.getElementById('ctxMenu').classList.remove('open'); document.getElementById('pop').classList.remove('open'); }
+  if (e.key==='m' && document.activeElement.tagName!=='INPUT') { e.preventDefault(); openMarker(); }
+  if (st.selId && document.activeElement.tagName!=='INPUT' && (e.key==='ArrowDown' || e.key==='j')) { e.preventDefault(); stepInsp(1); }
+  if (st.selId && document.activeElement.tagName!=='INPUT' && (e.key==='ArrowUp' || e.key==='k')) { e.preventDefault(); stepInsp(-1); }
+});
+renderFeed();
+</script>
+</body>
+</html>

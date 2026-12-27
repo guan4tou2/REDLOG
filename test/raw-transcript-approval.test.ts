@@ -235,8 +235,9 @@ describe('the bundle carries what the preview showed, masked, by the approval', 
         expect(prepareRawTranscripts(x.dir, sessions, policy)).toEqual([])
         const masked = maskTranscript(fs.readFileSync(path.join(x.dir, rel(SESSION_A))), policy).content.toString('utf8')
         expect(masked).toContain(PRIVATE_HEADER)
+        // Re-review of #271: the refusal said `changed`, which sends the operator to reload.
         expect(() => writeRawTranscriptApproval({ projectDir: x.dir, plan: x.plan, policy, approved: [{ path: rel(SESSION_A), sha256: sha(masked) }], who: { engagementId: 'default', operatorId: 'plain-op' } }))
-          .toThrow('raw-transcripts-changed')
+          .toThrow('raw-transcripts-withheld')
       } finally { closeDB(); closeHttpBodyIndex(); initDB(U.dir); bindDBEngagement('default') }
     })
   }
@@ -290,6 +291,14 @@ describe('the writer refuses what the approval does not cover', () => {
     getDB().prepare('UPDATE events SET data = ? WHERE id = ?').run(JSON.stringify(data), fresh.eventId)
     const options = { ...U.options, exportPlan: { ...U.options.exportPlan!, id: other.id, fingerprint: other.fingerprint } }
     expect(() => exportBundle('default', { ...options, bundleVersion: 5, rawTranscripts: { approvalEventId: fresh.eventId } })).toThrow(/raw-transcripts-approval-malformed: hash/)
+  })
+  it('an approval made under another masking policy (the built-in rules changed since): re-approval, said as such', () => {
+    const other = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
+    const fresh = writeRawTranscriptApproval({ projectDir: U.dir, plan: other, policy: { ...policyOf(U), policyVersion: '000000000000' }, approved: U.approval.approval.files.map((f) => ({ path: f.path, sha256: f.sha256 })), who: { engagementId: 'default', operatorId: 'plain-op' } })
+    const options = { ...U.options, snapshot: other.snapshot, includeEventIds: new Set(other.selectedEventIds),
+      exportPlan: { id: other.id, fingerprint: other.fingerprint, counts: other.counts, request: other.request },
+      delivery: { summary: other.delivery, chainHead: other.chainHead, scopeVersion: other.scopeVersion } }
+    expect(() => exportBundle('default', { ...options, bundleVersion: 5, rawTranscripts: { approvalEventId: fresh.eventId } })).toThrow(/^raw-transcripts-policy-changed$/)
   })
   it('a transcript that gives other bytes than the approved ones', () => {
     const other = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
@@ -362,6 +371,9 @@ describe('masking reads every line as the parsed value, keys included', () => {
       snapshot_path: file, cumulative_bytes: bytes.length, cumulative_sha256: sha(bytes), line_count: 1 }, { operatorId: 'plain-op' })
     const plan = buildExportPlan(U.project as never, { format: 'bundle' }, { pluginLiterals: [] })
     expect(rawTranscriptSessions(U.dir, plan.snapshot, planGate(plan)).find((s) => s.path === rel(session))!.status).toBe('not-text')
+    const planPolicy = fileDeliveryPolicy(loadConfig(U.dir), plan.snapshot, false, [])
+    expect(() => writeRawTranscriptApproval({ projectDir: U.dir, plan, policy: planPolicy, approved: [{ path: rel(session), sha256: sha(bytes) }], who: { engagementId: 'default', operatorId: 'plain-op' } }))
+      .toThrow('raw-transcripts-not-text')
   })
   // Review of #271 L4: the export read a sidecar through a link.
   it('offers a transcript that is a symbolic link as missing', () => {
@@ -482,6 +494,23 @@ const vectors: Vector[] = [
     build: () => editApprovalText(U.bundle, (t) => t.replace(/"bytes":(\d+)/, '"bytes":$1.0')) },
   { name: 'approved byte count written with an exponent (unsigned, re-hashed)', expect: 'failed', problem: /not an integer/,
     build: () => editApprovalText(U.bundle, (t) => t.replace(/"sourceBytes":(\d+)/, '"sourceBytes":$1e0')) },
+  // Re-review of #271: JSON.parse and Python's json both keep the last of two
+  // equal keys, but the TS check read the text and the Python check the
+  // parsed value. Both now refuse a key written twice.
+  // Since every row is held to it (#315 B1), the row-level rule names it first.
+  { name: 'approval version written twice (unsigned, re-hashed)', expect: 'failed', problem: /malformed events\.jsonl at line \d+: a key is written twice: approvalVersion/,
+    build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":2,"approvalVersion":1,')) },
+  { name: 'approval version written 1.0, then 1 (unsigned, re-hashed)', expect: 'failed', problem: /a key is written twice: approvalVersion|RAW TRANSCRIPT APPROVAL MALFORMED/,
+    build: () => editApprovalText(U.bundle, (t) => t.replace('"approvalVersion":1,', '"approvalVersion":1.0,"approvalVersion":1,')) },
+  { name: 'manifest with a second rawAgentTranscripts block', expect: 'failed', problem: /manifest has a key written twice: rawAgentTranscripts/, build: () => {
+    const d = copy(S.bundle)
+    const text = fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')
+    const edited = text.replace(/^\{/, '{\n  "rawAgentTranscripts": {"approvalId": "x", "files": []},')
+    expect(edited).not.toBe(text)
+    fs.writeFileSync(path.join(d, 'manifest.json'), edited)
+    fs.writeFileSync(path.join(d, 'manifest.sha256'), sha(edited) + '\n')
+    return d
+  } },
   { name: 'manifest byte count written N.0', expect: 'failed', problem: /manifest\.rawAgentTranscripts has a number that is not an integer/, build: () => {
     const d = copy(S.bundle)
     const text = fs.readFileSync(path.join(d, 'manifest.json'), 'utf8')

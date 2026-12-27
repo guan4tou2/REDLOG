@@ -1,7 +1,7 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { closeSettings, openView, openSettingsPage, resizeMainWindow } from './helpers'
 import { findShellTarget, runZsh } from '../test/helpers/zsh-pty'
 
 /** Actual source connection before delivering evidence, in the same app. */
@@ -49,4 +49,7 @@ export async function checkSourceRecovery(app: ElectronApplication, page: Page, 
     await openSettingsPage(page, setting)
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
   }
+  // Settings is a sheet over the view (UI v2 §3.3f): leave the view usable
+  // for whatever the caller does next.
+  await closeSettings(page)
 }

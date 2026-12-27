@@ -5,7 +5,7 @@ import { Button, FIELD_FOCUS_RING } from '../Button'
 // behaviour — the panel still owns every value they show.
 
 import type { RefObject } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import type { FullVerifyResult } from '../../lib/verifyResultCache'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -22,7 +22,7 @@ export function StripAlert({ testId, message, onRetry, tone = 'danger', t }: {
 }): JSX.Element {
   return (
     <div role="alert" data-testid={testId} className={`flex items-center gap-1.5 ${tone === 'danger' ? 'text-redlog-danger' : 'text-redlog-warn'}`}>
-      <TriangleAlert size={14} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
+      <Warning size={14} aria-hidden="true" className="shrink-0" />
       <span>{message}</span>
       <Button size="compact" level="quiet" type="button" onClick={onRetry}>{t('common.retry')}</Button>
     </div>
@@ -84,9 +84,9 @@ export function FocusChainBadge({ size, active, meta, onExit, t }: {
           : meta.failed
             ? t('timeline.focusChain.failed')
             : t('timeline.focusChain.badge', { count: size })}
-        {settled && meta.unavailable > 0 ? ` · ${t('timeline.focusChain.unavailable', { count: meta.unavailable })}` : ''}
-        {settled && meta.truncated ? ` · ${t('timeline.focusChain.truncated')}` : ''}
-        {settled && (meta.excluded ?? 0) > 0 ? ` · ${t('timeline.focusChain.outsideFilter', { count: meta.excluded ?? 0 })}` : ''}
+        {settled && meta.unavailable > 0 ? `, ${t('timeline.focusChain.unavailable', { count: meta.unavailable })}` : ''}
+        {settled && meta.truncated ? `, ${t('timeline.focusChain.truncated')}` : ''}
+        {settled && (meta.excluded ?? 0) > 0 ? `, ${t('timeline.focusChain.outsideFilter', { count: meta.excluded ?? 0 })}` : ''}
       </span>
       <button
         onClick={onExit}
@@ -119,12 +119,9 @@ export function HighlightInput({ value, onChange, inputRef, onFocus, onBlur, t }
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocus}
         onBlur={onBlur}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            if (value) { onChange(''); e.preventDefault() }
-            else inputRef.current?.blur()
-          }
-        }}
+        // Escape clears it, then takes focus out of it (the Escape stack's
+        // step 4, lib/escapeStack.ts).
+        data-escape-clears=""
         placeholder={t('timeline.search.placeholder')}
         title={t('timeline.search.hint')}
         aria-label={t('timeline.search.label')}

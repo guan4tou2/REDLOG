@@ -95,7 +95,7 @@ beforeEach(() => {
     hooks: { detect: async () => [], install: async () => ({ success: true, message: '' }) },
     plugins: { list: async () => [], eventTypes: async () => [] },
     operators: { list: async () => [] },
-    browser: { detect: async () => null, status: async () => ({ running: false }) }
+    browser: { detect: async () => null, list: async () => [], status: async () => ({ running: false }) }
   }
   ;(window as unknown as { redlog: unknown }).redlog = new Proxy(known, {
     get: (target, prop: string) => (prop in target ? target[prop] : fallback())

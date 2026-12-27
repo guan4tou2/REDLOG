@@ -3,6 +3,7 @@ import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { attachContextMenu } from './context-menu'
 import { showWhenReady } from './window-show'
+import { NORMAL_WINDOWS, windowCreateOptions, type WindowPolicy } from './e2e-window-policy'
 import { allowNavigation } from './navigation-policy'
 import { HUD_INITIAL_H, defaultOverlayBounds, hudWindowWidth } from '../core/overlay-layout'
 
@@ -22,7 +23,8 @@ function hardenNavigation(win: BrowserWindow): void {
   })
 }
 
-export function createMainWindow(savedBounds?: Electron.Rectangle): BrowserWindow {
+export function createMainWindow(savedBounds?: Electron.Rectangle, policy: WindowPolicy = NORMAL_WINDOWS): BrowserWindow {
+  const created = windowCreateOptions(policy)
   const win = new BrowserWindow({
     // Default sized to the dashboard's "寬屏 1400px 居中" layout (§22) so the
     // one-screen-one-question view shows at full width on first launch, with
@@ -55,7 +57,8 @@ export function createMainWindow(savedBounds?: Electron.Rectangle): BrowserWindo
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      ...created.webPreferences
     }
   })
 
@@ -74,7 +77,7 @@ export function createMainWindow(savedBounds?: Electron.Rectangle): BrowserWindo
   // down never reached the size they were asking for.
   //
   // One zoom now, and it is the one on the screen.
-  showWhenReady(win)
+  showWhenReady(win, policy)
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     win.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -87,8 +90,12 @@ export function createMainWindow(savedBounds?: Electron.Rectangle): BrowserWindo
 
 export function createOverlayWindow(
   saved?: { x: number; y: number } | null,
-  opts: { show?: boolean } = {}
+  opts: { show?: boolean; policy?: WindowPolicy } = {}
 ): BrowserWindow {
+  const policy = opts.policy ?? NORMAL_WINDOWS
+  // A HUD created visible is shown with activation; under a quiet policy it is
+  // created hidden and shown inactive below instead (#275).
+  const visible = opts.show !== false && !policy.hidden
   const workArea = screen.getPrimaryDisplay().workArea
   // Scale 1; the renderer resizes it to the operator's scale on first measure.
   const width = hudWindowWidth(1, false)
@@ -99,7 +106,7 @@ export function createOverlayWindow(
     height: HUD_INITIAL_H,
     // Created either way so the toggle, the tray and the IPC handlers always
     // have a window; `autoShow: false` only keeps it from appearing.
-    show: opts.show !== false,
+    show: visible && !policy.quiet,
     x: placed.x,
     y: placed.y,
     frame: false,
@@ -126,6 +133,7 @@ export function createOverlayWindow(
   win.setAlwaysOnTop(true, 'screen-saver')
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   hardenNavigation(win)
+  if (visible && policy.quiet) win.showInactive()
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     win.loadURL(process.env['ELECTRON_RENDERER_URL'] + '/overlay.html')

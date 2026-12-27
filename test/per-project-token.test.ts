@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
@@ -107,5 +107,103 @@ describeDB('per-project token isolation', () => {
     api.setPrimaryOperator('op-2', 'Op Two')
     expect(api.getApiToken()).toBe(token)
     expect(ops.resolveOperatorByToken(token)).toMatchObject({ id: 'op-2', name: 'Op Two', isPrimary: true })
+  })
+  // A restored project's first open (review of #311). The restore leaves token
+  // files out by name; a backup that spells the name another way (`API-TOKEN`
+  // on APFS or NTFS) would still put a file where this reads `api-token`. The
+  // first open after a restore replaces whatever is there, read-only or not,
+  // and later opens keep the token it issued.
+  it('the first open of a restored project replaces a token file the backup brought', () => {
+    const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tokC-'))
+    try {
+      const planted = `rlo1.${'c4'.repeat(24)}`
+      const note = path.join(dirC, 'restored-from.json')
+      fs.writeFileSync(note, JSON.stringify({ restoredAt: 1, apiToken: 'pending' }))
+      fs.writeFileSync(path.join(dirC, 'api-token'), planted, { mode: 0o400 })
+      initDB(dirC); api.onApiProjectOpen()
+      const token = api.getApiToken()
+      expect(token).not.toBe(planted)
+      expect(fs.readFileSync(path.join(dirC, 'api-token'), 'utf8')).toBe(token)
+      expect(readIf(TOKEN_PATH)).toBe(token)
+      expect(ops.resolveOperatorByToken(planted)).toBeNull()
+      expect(JSON.parse(fs.readFileSync(note, 'utf8'))).toEqual({ restoredAt: 1, apiToken: 'issued' })
+
+      initDB(dirC); api.onApiProjectOpen()
+      expect(api.getApiToken()).toBe(token)
+    } finally {
+      try { closeDB() } catch { /* */ }
+      fs.rmSync(dirC, { recursive: true, force: true })
+    }
+  })
+
+  it('a project restored before the note said so, or never restored, keeps its token file', () => {
+    const dirD = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tokD-'))
+    try {
+      fs.writeFileSync(path.join(dirD, 'restored-from.json'), JSON.stringify({ restoredAt: 1 }))
+      initDB(dirD); api.onApiProjectOpen()
+      const token = api.getApiToken()
+      initDB(dirD); api.onApiProjectOpen()
+      expect(api.getApiToken()).toBe(token)
+      expect(JSON.parse(fs.readFileSync(path.join(dirD, 'restored-from.json'), 'utf8'))).toEqual({ restoredAt: 1 })
+    } finally {
+      try { closeDB() } catch { /* */ }
+      fs.rmSync(dirD, { recursive: true, force: true })
+    }
+  })
+  // When the project's token cannot be read or written, the token in memory
+  // was the previous project's. Registered for this one, it opened both.
+  const opensWithoutItsFile = (setup: (dir: string) => () => void): void => {
+    initDB(dirA); api.onApiProjectOpen()
+    const tokenA = api.getApiToken()
+    const dirE = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-tokE-'))
+    const undo = setup(dirE)
+    try {
+      initDB(dirE); api.onApiProjectOpen()
+      const token = api.getApiToken()
+      expect(token).not.toBe(tokenA)
+      expect(token.startsWith('rlo1.')).toBe(true)
+      expect(ops.resolveOperatorByToken(tokenA)).toBeNull()
+      expect(ops.resolveOperatorByToken(token)).toMatchObject({ isPrimary: true })
+      expect(readIf(TOKEN_PATH)).toBe(token)
+    } finally {
+      undo()
+      try { closeDB() } catch { /* */ }
+      fs.rmSync(dirE, { recursive: true, force: true })
+    }
+    initDB(dirA); api.onApiProjectOpen()
+    expect(api.getApiToken()).toBe(tokenA)
+  }
+
+  it('a project whose api-token is a directory gets a new token, not the previous project\'s', () => {
+    opensWithoutItsFile((dir) => { fs.mkdirSync(path.join(dir, 'api-token')); return () => {} })
+  })
+
+  // A read-only project folder: the write of a new project's token fails. The
+  // failure is injected so the case runs on Windows and as root too.
+  it('a project whose token cannot be written gets a new token, not the previous project\'s', () => {
+    opensWithoutItsFile((dir) => {
+      const target = path.resolve(dir, 'api-token')
+      const write = fs.writeFileSync
+      const spy = vi.spyOn(fs, 'writeFileSync').mockImplementation((file, ...rest) => {
+        if (typeof file === 'string' && path.resolve(file) === target) throw Object.assign(new Error('injected: read-only folder'), { code: 'EACCES' })
+        return (write as (...a: unknown[]) => void)(file, ...rest)
+      })
+      return () => spy.mockRestore()
+    })
+  })
+
+  // The mode of an in-place write applied only when the file was created.
+  it('a machine token file left 0644 is replaced, owner-only', () => {
+    fs.mkdirSync(RC, { recursive: true })
+    fs.writeFileSync(TOKEN_PATH, 'stale', { mode: 0o644 })
+    fs.chmodSync(TOKEN_PATH, 0o644)
+    const before = fs.statSync(TOKEN_PATH).ino
+    initDB(dirA); api.onApiProjectOpen()
+    expect(readIf(TOKEN_PATH)).toBe(api.getApiToken())
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(TOKEN_PATH).mode & 0o777).toBe(0o600)
+      expect(fs.statSync(TOKEN_PATH).ino).not.toBe(before) // replaced, not rewritten in place
+    }
+    expect(fs.readdirSync(RC).filter((n) => n.endsWith('.tmp'))).toEqual([])
   })
 })

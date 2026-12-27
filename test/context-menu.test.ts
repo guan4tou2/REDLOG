@@ -76,6 +76,20 @@ describe('sanitizeRendererMenu', () => {
     expect(out.map((i) => i.type ?? i.id)).toEqual(['a', 'separator', 'b'])
   })
 
+  // UI v2 §3: the Feed's "Do not deliver" group is one level of submenu.
+  it('keeps one level of submenu, drops a nested or empty one, and still bounds each level', () => {
+    const out = sanitizeRendererMenu([
+      { id: 'copy', label: 'Copy' },
+      { label: 'Group', submenu: [{ id: 'a', label: 'A' }, { label: 'Deeper', submenu: [{ id: 'b', label: 'B' }] }, { id: 'c', label: 'C', enabled: false }] },
+      { label: 'Empty', submenu: [{ label: 'no id' }] },
+      { label: 'Wide', submenu: Array.from({ length: 40 }, (_, i) => ({ id: `w${i}`, label: `W ${i}` })) }
+    ])
+    expect(out[0]).toEqual({ id: 'copy', label: 'Copy', enabled: true })
+    expect(out[1]).toEqual({ label: 'Group', enabled: true, submenu: [{ id: 'a', label: 'A', enabled: true }, { id: 'c', label: 'C', enabled: false }] })
+    expect(out.map((i) => i.label)).toEqual(['Copy', 'Group', 'Wide'])
+    expect(out[2].submenu).toHaveLength(16)
+  })
+
   it('caps the item count and rejects non-array payloads', () => {
     const many = Array.from({ length: 40 }, (_, i) => ({ id: `i${i}`, label: `Item ${i}` }))
     expect(sanitizeRendererMenu(many)).toHaveLength(16)

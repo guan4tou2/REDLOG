@@ -62,6 +62,10 @@ scope:
   scopeFile: null
 screenshot:
   quality: 85
+  periodic:
+    enabled: false
+    intervalSec: 60
+    diffThreshold: 5
 terminal:
   maxCastBytes: 52428800
 browser:

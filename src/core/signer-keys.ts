@@ -20,6 +20,7 @@
 // bundle from before this, has one period with both bounds null and no change
 // row: every row is checked against that key, as before.
 
+import type { TargetVia } from './ingest/stamp'
 import crypto from 'crypto'
 import { kindTagOf } from './kinds/tag'
 
@@ -67,19 +68,21 @@ function isBase64Of(value: unknown, bytes: number): boolean {
 
 const STAMP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** The stamp ingestEvent writes for an in-process row with no target
- *  (ingest/stamp.ts IN_PROCESS), key for key. */
-function isInProcessStamp(value: unknown): boolean {
+ *  (ingest/stamp.ts IN_PROCESS), key for key. `targets` widens the one key a
+ *  row with a target sets differently: a marker takes the operator's
+ *  selection or the cited step's (Spec 081 isCleanupTodo). */
+export function isInProcessStamp(value: unknown, targets: readonly TargetVia[] = ['none']): boolean {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const s = value as Record<string, unknown>
   return Object.keys(s).sort().join(',') === 'auth,credential,door,event_id,producer,target_via,v'
     && s.v === 1 && s.door === 'in-process' && s.producer === 'in-process' && s.auth === 'in-process'
-    && s.credential === null && s.target_via === 'none' && typeof s.event_id === 'string' && STAMP_ID_RE.test(s.event_id)
+    && s.credential === null && (targets as readonly unknown[]).includes(s.target_via) && typeof s.event_id === 'string' && STAMP_ID_RE.test(s.event_id)
 }
 
 const CLOCK_ANOMALY_RE = /^(ntp_offset -?\d+ms exceeds \d+ms threshold|monotonic_ns regressed within same session \(prev [0-9-]+ > cur [0-9-]+\)|wall_clock regressed by \d+ms since previous event)$/
 /** The note insertEvent adds on a clock anomaly (db/event-write.ts
  *  detectClockAnomaly): `{ reason }`, one of its three sentences. */
-function isClockAnomaly(value: unknown): boolean {
+export function isClockAnomaly(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
   const a = value as Record<string, unknown>
   return Object.keys(a).length === 1 && typeof a.reason === 'string' && CLOCK_ANOMALY_RE.test(a.reason)

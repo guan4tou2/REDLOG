@@ -109,16 +109,19 @@ function pairKey(key: IntervalDef['key'], data: Input['data'], terminal: string 
       return parts.every(Boolean) ? tuple(...parts) : null
     }
     case 'data-range': return null
+    case 'source': return identityText(data.source)
   }
 }
 
+/** A source's own state, like the project's, outlives an app session. */
 function recordScope(event: Input, key: IntervalDef['key']): string {
-  return key === 'global' ? tuple(event.engagementId) : tuple(event.engagementId, event.sessionId)
+  return key === 'global' || key === 'source' ? tuple(event.engagementId) : tuple(event.engagementId, event.sessionId)
 }
 
 function groupKey(def: IntervalDef, event: Input, terminal: string | null): string | null {
   if (def.key === 'global') return 'global'
   if (def.key === 'tool-pair') return agentSession(event.data)
+  if (def.key === 'source') return identityText(event.data.source)
   return terminal
 }
 
@@ -178,7 +181,8 @@ function apply(db: Database, rows: Iterable<Input>, definitions = INTERVALS, sta
 
       for (const { def, edge } of intervalChanges ?? []) {
         const scope = recordScope(event, def.key)
-        const ownKey = def.key === 'global' ? 'global' : key
+        const ownKey = def.key === 'global' ? 'global'
+          : def.key === 'source' ? `source:${identityText(data.source) ?? ''}` : key
         const filter = edge === 'start' ? def.startWhen : edge === 'end' ? def.endWhen : undefined
         if (filter && data[filter.field] !== filter.equals) continue
         if (def.key === 'data-range') {

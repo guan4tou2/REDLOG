@@ -66,4 +66,6 @@ export type ReadFailure = 'project-changed' | 'service-restarting' | 'service-un
 
 export type ReadResult<T> =
   | { ok: true; value: T; asOf: AsOf; completeness: ListCompleteness }
-  | { ok: false; error: ReadFailure }
+  /** `message`: a refusal the reader is meant to see ("refresh the query"),
+   *  passed through only from an allowlist; never a path or SQL. */
+  | { ok: false; error: ReadFailure; message?: string }

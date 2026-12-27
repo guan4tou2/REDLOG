@@ -6,7 +6,7 @@ import { LoadingSpinner } from './Feedback'
 import { useContainerWidth } from '../hooks/useContainerWidth'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { X, PanelBottom, PanelRight, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, CaretLeft, CaretRight, SidebarSimple, SquareSplitVertical, X } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { formatWhen, formatDateTime, formatSize, formatElapsedMs } from '../lib/time'
 import { useListKeyboard } from '../lib/useListKeyboard'
@@ -16,7 +16,8 @@ import { useKeepScroll } from '../lib/useKeepScroll'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
 import { HttpDetail } from './HttpDetail'
 import { useContributeExport } from '../lib/exportScope'
-import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
+import { toEventFilter, useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
+import { sourceHoldsAgentType } from '../../../core/event-source'
 import { UnappliedFilterNotice, EmptyByConstructionNotice } from './FilterNotice'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
@@ -138,15 +139,19 @@ function eventsToFlows(events: RedLogEvent[]): HttpFlow[] {
 // this panel only presents the HTTP record.
 // ---------------------------------------------------------------------------
 
-export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = true }: {
+export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = true, targetId = null }: {
   onOpenInTimeline?: (eventId: string, ts: number) => void
+  /** A target's own HTTP (UI v2 PR 3b): the place names the target, in place
+   *  of the shared filter's, and changes no filter anyone else reads. */
+  targetId?: string | null
   onOpenSettings?: () => void
   /** False while kept mounted but hidden (as SearchPanel): no export scope,
    *  no list keys, and the scroll offset is kept for the return. */
   active?: boolean
 }): JSX.Element {
   const { t } = useI18n()
-  const { filter: sharedFilter, scopePolicyKey, personalDomains } = useSharedFilter()
+  const { filter: shared, scopePolicyKey, personalDomains } = useSharedFilter()
+  const sharedFilter = useMemo(() => (targetId ? { ...shared, targetId } : shared), [shared, targetId])
   const scopeRead = useReadState(() => window.redlog.scope.policy())
   useRevalidateOnFocus(scopeRead.retry)
   useEffect(() => window.redlog.events.onNewBatch(events => {
@@ -230,10 +235,13 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // A type chip this view cannot serve empties it rather than answering with
   // the wrong source type. UnappliedFilterNotice says so on screen; without it
   // the empty list read as "no HTTP traffic was recorded".
+  // UI v2 §9.1: the source chip applies here too. Browser holds the proxy's
+  // flows; every other chip holds none, and the notice below says why.
+  const sourceEmptiesHttp = !!sharedFilter.source && !sourceHoldsAgentType(sharedFilter.source, HTTP_FLOW_AGENT_TYPE)
   const httpQuery = { ...(methodFilter ? { method: methodFilter } : {}), ...(statusFilter ? { statusPrefix: statusFilter } : {}), ...(hostFilter ? { host: hostFilter } : {}), text: filterTextDebounced }
   const flowRead = useLivePagedQuery<HttpFlow>({
-    key: JSON.stringify([sharedFilter.agentType, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, httpQuery, scopePolicyKey]),
-    enabled: !sharedFilter.agentType || sharedFilter.agentType === HTTP_FLOW_AGENT_TYPE,
+    key: JSON.stringify([sharedFilter.agentType, sharedFilter.source, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, httpQuery, scopePolicyKey]),
+    enabled: (!sharedFilter.agentType || sharedFilter.agentType === HTTP_FLOW_AGENT_TYPE) && !sourceEmptiesHttp,
     fetch: async (cursor) => {
       const page = await window.redlog.events.queryHttpFlowPage({
         ...toEventFilter(sharedFilter),
@@ -365,12 +373,12 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // 033 FR-012). "No HTTP traffic captured yet" beside it would claim what
   // this view cannot know under that condition, so it is not shown.
   const emptyExplained = (!!sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE)
-    || sharedFilter.tier === 'chained'
+    || sourceEmptiesHttp || sharedFilter.tier === 'chained'
   // Every filter here is applied in the query, so a filter that matches
   // nothing returns zero flows too. Which line is true depends on whether
   // anything is narrowing the list, not on how many flows came back.
   const narrowedByChoice = !!(filterText || methodFilter || statusFilter || hostFilter
-    || sharedFilter.targetId || sharedFilter.timeRange || sharedFilter.inScopeOnly)
+    || (!targetId && sharedFilter.targetId) || sharedFilter.timeRange || sharedFilter.inScopeOnly)
   // The non-work filter is on in every project until someone turns it off, so
   // "it is on" does not say it is hiding anything: a new project's empty list
   // is empty because nothing was captured. Asked only when the list came back
@@ -499,6 +507,12 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
       {sharedFilter.agentType && sharedFilter.agentType !== HTTP_FLOW_AGENT_TYPE && (
         <UnappliedFilterNotice
           title={t('filter.unappliedTitle', { condition: `${t('filter.type')}: ${sharedFilter.agentType}` })}
+          reason={t('filter.unappliedHttpType')}
+        />
+      )}
+      {sourceEmptiesHttp && sharedFilter.source && (
+        <UnappliedFilterNotice
+          title={t('filter.unappliedTitle', { condition: `${t('activity.sourceLabel')}: ${t(SOURCE_LABEL[sharedFilter.source])}` })}
           reason={t('filter.unappliedHttpType')}
         />
       )}
@@ -667,7 +681,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     title={t('timeline.stepPrev')}
                     aria-label={t('timeline.stepPrev')}
                     className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
-                  ><ChevronLeft size={14} aria-hidden /></button>
+                  ><CaretLeft size={14} aria-hidden /></button>
                   <button
                     data-testid="http-detail-step-next"
                     onClick={() => stepDetail(1)}
@@ -675,7 +689,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     title={t('timeline.stepNext')}
                     aria-label={t('timeline.stepNext')}
                     className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text disabled:opacity-30 disabled:hover:text-redlog-text-dim p-0.5 rounded hover:bg-redlog-elevated/40"
-                  ><ChevronRight size={14} aria-hidden /></button>
+                  ><CaretRight size={14} aria-hidden /></button>
                 </div>
 
                 {detailEvent && onOpenInTimeline && (
@@ -683,7 +697,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                     onClick={() => { const d = detailEvent.data; onOpenInTimeline(detailEvent.id, typeof d.timestamp === 'number' ? d.timestamp : Date.now()) }}
                     title={t('common.openAtMoment')}
                     className="text-xs text-redlog-text-dim hover:text-redlog-text font-mono px-1.5 py-0.5 rounded border border-redlog-border-subtle hover:bg-redlog-elevated/40"
-                  ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /> {t('httpHistory.openInTimeline')}</button>
+                  ><ArrowUpRight size={16} aria-hidden className="inline-block align-middle" /> {t('httpHistory.openInTimeline')}</button>
                 )}
                 <div className="flex-1" />
 
@@ -698,8 +712,8 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                   className="relative after:absolute after:-inset-1.5 after:min-w-[27px] after:min-h-[27px] text-redlog-text-dim hover:text-redlog-text p-0.5 rounded hover:bg-redlog-elevated/40 disabled:opacity-40"
                 >
                   {layout === 'bottom'
-                    ? <PanelBottom size={14} aria-hidden />
-                    : <PanelRight size={14} aria-hidden />}
+                    ? <SquareSplitVertical size={14} aria-hidden />
+                    : <SidebarSimple mirrored size={14} aria-hidden />}
                 </button>
                 <IconButton
                   label={t('httpHistory.closeDetail')}

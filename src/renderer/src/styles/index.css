@@ -224,7 +224,6 @@
   --shadow-card-hover: 0 4px 12px 0 rgba(0, 0, 0, 0.5);
 
   /* ── Animations ─────────────────────────────────────────────────────── */
-  --animate-pulse-slow: pulse 3s ease-in-out infinite;
   --animate-toast-in: toastIn 0.25s ease-out;
   --animate-spin-slow: spin 2s linear infinite;
 }
@@ -266,6 +265,7 @@ html {
 @utility py-pad { padding-block: var(--pad); }
 @utility pl-pad { padding-left: var(--pad); }
 @utility pr-pad { padding-right: var(--pad); }
+@utility pb-pad { padding-bottom: var(--pad); }
 @utility gap-gap { gap: var(--gap); }
 /* Room for the OS window buttons (lib/captionInsets). The properties are
    published on the root, already divided by the body zoom, and are 0px where the
@@ -344,6 +344,27 @@ select {
 }
 .rl-thin-scroll:hover::-webkit-scrollbar-thumb {
   background: var(--color-redlog-border);
+}
+
+/* A one-line row that scrolls sideways in a short window (#360). Its bar is
+   always drawn (overflow-x: scroll) so the row's height never moves, and it
+   is 6px: a cue that the row scrolls, under 36px of room for the controls
+   and their focus rings. */
+.rl-row-scroll {
+  height: 42px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  scroll-padding-inline: 0.75rem;
+}
+.rl-row-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.rl-row-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-redlog-muted);
+  border-radius: 3px;
+}
+.rl-row-scroll:hover::-webkit-scrollbar-thumb {
+  background: var(--color-redlog-text-dim);
 }
 
 .drag-over {

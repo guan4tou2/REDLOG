@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { chmodSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, resizeMainWindow, type IpcOverride } from './helpers'
 
 // These cases change ordinary project settings only. Fresh projects plus a
 // reset viewport/preferences keep them independent without restarting Electron.
@@ -9,7 +9,8 @@ test.describe('settings interaction journey', () => {
   let app: ElectronApplication
   let page: Page
   test.beforeAll(async () => {
-    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+    // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's clicks: Playwright waits for a stable element that never paints (CI run 51894019574). e2e/README.md lists the specs that do this.
+    const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP, { show: '1' })
     app = launched.app; page = launched.page
   })
   test.beforeEach(async () => {
@@ -26,7 +27,8 @@ test.describe('settings interaction journey', () => {
     await page.evaluate(async () => {
       await window.redlog.httpCapture.stop()
       const cfg = await window.redlog.config.get()
-      cfg.operator.name = 'Operator'.repeat(40)
+      // The longest name a save takes (OPERATOR_NAME_MAX, 128 characters).
+      cfg.operator.name = 'Operator'.repeat(16)
       await window.redlog.config.save(cfg)
       await window.redlog.marker.create({ title: 'Layout acceptance' })
     })
@@ -78,7 +80,7 @@ test.describe('settings interaction journey', () => {
         // rounding in scrollWidth, with nothing actually pushed off screen.
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
         await openView(page, 'dashboard')
-        const name = page.getByText('Operator'.repeat(40), { exact: true })
+        const name = page.getByText('Operator'.repeat(16), { exact: true })
         await expect(name).toBeAttached()
         expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
         await openView(page, 'settings')
@@ -87,8 +89,10 @@ test.describe('settings interaction journey', () => {
         const pane = page.getByTestId('settings-content')
         await pane.evaluate(el => { el.scrollTop = el.scrollHeight })
         await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+        // A move lands on the group: its heading is scrolled into view
+        // (UI v2 §3.3f), not left wherever the last group's scroll was.
         await openSettingsPage(page, 'plugins')
-        await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBe(0)
+        await expect(page.locator('[data-settings-group="plugins"] [data-group-heading]')).toBeInViewport()
         await openSettingsPage(page, 'hooks')
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
       }
@@ -246,18 +250,15 @@ test('external-source running and failed IPC reads remain distinct in settings',
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await page.reload()
     // Synthetic read responses exercise real IPC and UI, not a live tcpdump.
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('hooks:detect')
-      ipcMain.handle('hooks:detect', () => [{ id: 'pcap-capture.fixture', name: 'Fixture capture', available: true, disabled: true, description: 'tcpdump' }])
-      ipcMain.removeHandler('capture:health')
-      ipcMain.handle('capture:health', () => ({ sources: [{ id: 'pcap-capture.fixture', state: 'ready', running: true }] }))
+    await app.evaluate(() => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('hooks:detect', () => [{ id: 'pcap-capture.fixture', name: 'Fixture capture', available: true, disabled: true, description: 'tcpdump' }])
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('capture:health', () => ({ sources: [{ id: 'pcap-capture.fixture', state: 'ready', running: true }] }))
     })
     await openView(page, 'settings')
     await openSettingsPage(page, 'captureControl')
     await expect(page.getByText('Switched off — and still receiving', { exact: true })).toBeVisible()
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('capture:health')
-      ipcMain.handle('capture:health', () => { throw new Error('fixture health read rejected') })
+    await app.evaluate(() => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('capture:health', () => { throw new Error('fixture health read rejected') })
     })
     await openSettingsPage(page, 'general')
     await openSettingsPage(page, 'captureControl')
@@ -265,9 +266,8 @@ test('external-source running and failed IPC reads remain distinct in settings',
     await expect(error).toBeVisible()
     await expect(page.getByText('Current state unknown', { exact: true })).toBeVisible()
     await expect(page.getByText('Not running', { exact: true })).toHaveCount(0)
-    await app.evaluate(({ ipcMain }) => {
-      ipcMain.removeHandler('capture:health')
-      ipcMain.handle('capture:health', () => ({ sources: [{ id: 'pcap-capture.fixture', state: 'off', running: false }] }))
+    await app.evaluate(() => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('capture:health', () => ({ sources: [{ id: 'pcap-capture.fixture', state: 'off', running: false }] }))
     })
     await error.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(page.getByText('Switched off in Plugins', { exact: true })).toBeVisible()
@@ -297,10 +297,7 @@ test('optional AI recovers in its source entry and requires explicit project aut
       await window.redlog.plugins.reload()
     })
     await page.reload()
-    await openView(page, 'settings')
-    const other = page.locator('[data-settings-page="agents"]')
-    await expect(other).toBeVisible()
-    await other.click()
+    await openSettingsPage(page, 'agents')
     const before = await page.evaluate(() => window.redlog.config.get())
     const row = page.getByTestId('agent-source-codex')
     // #138 S2: a disabled integration is restored on its own row, without
@@ -311,9 +308,8 @@ test('optional AI recovers in its source entry and requires explicit project aut
     await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'agents')
     await expect(row.getByTestId('agent-restore-codex')).toHaveCount(0)
     expect(await page.evaluate(() => window.redlog.config.get())).toEqual(before)
-    const setPicker = async (path: string) => app.evaluate(({ ipcMain }, next) => {
-      ipcMain.removeHandler('hookConfig:pickPath')
-      ipcMain.handle('hookConfig:pickPath', () => next)
+    const setPicker = async (path: string) => app.evaluate((_electron, next) => {
+      ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('hookConfig:pickPath', () => next)
     }, path)
     await setPicker(first)
     await row.getByTestId('agent-add-path-codex').click()

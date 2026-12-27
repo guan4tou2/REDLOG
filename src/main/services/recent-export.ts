@@ -32,7 +32,7 @@ export class RecentExportStore {
     if (receipt.projectId !== projectId || receipt.projectDir !== path.resolve(projectDir)
       || !Number.isSafeInteger(receipt.completedAt) || receipt.completedAt <= 0
       || typeof receipt.artifactPath !== 'string' || !path.isAbsolute(receipt.artifactPath)
-      || !['json', 'ndjson', 'bundle', 'har', 'timeline'].includes(receipt.format)) {
+      || !['json', 'ndjson', 'bundle', 'har', 'timeline', 'markdown'].includes(receipt.format)) {
       throw new Error('recent-export-invalid')
     }
     const { counts } = receipt

@@ -4,6 +4,7 @@
 // component code.
 
 import { SCOPE_VIOLATION_SUBTYPE } from '../../../core/scope-vocabulary'
+import { kindTagOf } from '../../../core/kinds/tag'
 import en from '../i18n/en.json'
 import { AMENDMENT_READ_FIELDS, markerHeadline } from './markerFold'
 import { firstStringArg } from './timelineDomain'
@@ -93,7 +94,7 @@ function opsecChange(d: Record<string, unknown>, t: Translate): string {
   else if (c.primaryMac) parts.push(`MAC ${change(c.primaryMac)}`)
   if (c.dns) parts.push(`DNS ${list(c.dns.from).join(',') || '∅'} → ${list(c.dns.to).join(',') || '∅'}`)
   if (c.hostname) parts.push(t('eventTitle.opsecHostname', { change: change(c.hostname) }))
-  return parts.join(' · ') || String(d.description || t('eventTitle.opsecChangedDefault'))
+  return parts.join(', ') || String(d.description || t('eventTitle.opsecChangedDefault'))
 }
 
 export function eventTitle(event: RedLogEvent, t: Translate = englishTitle): string {
@@ -249,7 +250,7 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
           size: formatBytes(typeof d.size === 'number' ? d.size : 0),
           hash: typeof d.sha256 === 'string' ? d.sha256.slice(0, 8) : '?'
         })
-        const again = d.duplicate ? `${title} ${t('eventTitle.artifactAgain')}` : title
+        const again = d.duplicate ? `${title}${t('eventTitle.artifactAgain')}` : title
         return d.source === 'terminal' ? `${again} ${t('eventTitle.artifactFromTerminal')}` : again
       }
       const label = String(d.subtype || d.direction || 'transfer')
@@ -274,7 +275,7 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       return t('eventTitle.cleanup', { tool: String(d.tool ?? ''), rest: `${d.subtype || ''}${d.target ? ` → ${d.target}` : ''}` }).trim()
     case 'marker': {
       if (d.subtype === 'amended') {
-        return AMENDMENT_READ_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(' · ')
+        return AMENDMENT_READ_FIELDS.map((f) => d[f]).filter((v) => typeof v === 'string' && v).join(', ')
       }
       return markerHeadline(d.severity, d.title)
     }
@@ -343,8 +344,10 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       if (d.subtype === 'secret_revealed') return t('eventTitle.secretRevealed', { fields: (d.fields as string[])?.join(', ') || t('eventTitle.secretRevealedUnknown') })
       if (d.subtype === 'connection_capture_started') return t('eventTitle.connectionCaptureOn')
       if (d.subtype === 'capture_gap' && d.reason === 'gap-unsaved') return t('eventTitle.gapUnsaved', { count: String(d.skipped_units ?? '?') })
-      // An AI transcript's pause gap (tailer-host.ts reportGap): no reason, an agent.
+      // An AI transcript's gap (tailer-host.ts): an agent, and no reason when it was Pause.
       if (d.subtype === 'capture_gap' && typeof d.agent === 'string') {
+        if (d.reason === 'source-unreadable') return t('eventTitle.gapAiUnreadable', { agent: d.agent, count: String(d.skipped_bytes ?? '?') })
+        if (d.reason === 'source-unverified') return t('eventTitle.gapAiUnverified', { agent: d.agent })
         if (typeof d.skipped_units === 'number' && d.skipped_units > 0) {
           return t('eventTitle.gapAiPaused', { agent: d.agent, count: d.skipped_units })
         }
@@ -373,6 +376,12 @@ function rawEventTitle(event: RedLogEvent, t: Translate): string {
       // covers: the selector is the operator's search, and a mark is always
       // delivered.
       if (d.subtype === 'delivery_rule') return t(d.op === 'remove' ? 'eventTitle.deliveryRuleRemoved' : 'eventTitle.deliveryRuleAdded')
+      if (kindTagOf('system', d) === 'system:capture_source_down') {
+        return t(d.reason === 'unavailable' ? 'eventTitle.sourceDownUnavailable' : 'eventTitle.sourceDownFailed', { source: String(d.source ?? '') })
+      }
+      if (kindTagOf('system', d) === 'system:capture_source_up') {
+        return t(d.why === 'stopped' ? 'eventTitle.sourceUpStopped' : 'eventTitle.sourceUpRecovered', { source: String(d.source ?? '') })
+      }
       if (d.subtype === 'delivery_mark') {
         if (d.decision === 'withhold') return t('eventTitle.deliveryMarkWithhold')
         if (d.decision === 'deliver') return t('eventTitle.deliveryMarkDeliver')

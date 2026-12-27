@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { operatorIdProblem } from './operator-identity'
 import fs from 'fs'
 import path from 'path'
 import { homedir } from 'os'
@@ -52,14 +53,7 @@ function ensureKeysDir(): string {
 // so Unicode letters and inner spaces stay valid; only what is unsafe as ONE
 // path segment is refused.
 export function isSafeOperatorId(id: string): boolean {
-  if (typeof id !== 'string' || id.length === 0 || id.length > 128) return false
-  if (id === '.' || id === '..') return false
-  // eslint-disable-next-line no-control-regex
-  if (/[\/\\\u0000-\u001f\u007f]/.test(id)) return false
-  // Invalid in a Windows file name; refused everywhere so a project opened on
-  // another OS keeps the same key file.
-  if (/[<>:"|?*]/.test(id) || /[. ]$/.test(id)) return false
-  return true
+  return operatorIdProblem(id) === null
 }
 
 function keyFile(operatorId: string, ext: 'key' | 'pub'): string {
@@ -207,6 +201,24 @@ export function resetSigningCache(operatorId?: string): void {
 export function readOperatorPublicKey(operatorId: string): string | null {
   if (!isSafeOperatorId(operatorId)) return null
   try { return fs.readFileSync(publicKeyPath(operatorId), 'utf8').trim() || null } catch { return null }
+}
+
+/** The operators this machine can sign as: each id with a private key file
+ *  and a readable public key under the keys folder, sorted. Reads only; never
+ *  creates the folder or a key, and never reads a private key's contents. */
+export function listSigningOperators(): Array<{ operatorId: string; publicKey: string }> {
+  let names: string[]
+  try { names = fs.readdirSync(keysDir()) } catch { return [] }
+  const out: Array<{ operatorId: string; publicKey: string }> = []
+  for (const name of names) {
+    if (!name.endsWith('.key')) continue
+    const operatorId = name.slice(0, -'.key'.length)
+    if (!isSafeOperatorId(operatorId)) continue
+    try { if (!fs.lstatSync(privateKeyPath(operatorId)).isFile()) continue } catch { continue }
+    const publicKey = readOperatorPublicKey(operatorId)
+    if (publicKey) out.push({ operatorId, publicKey })
+  }
+  return out.sort((a, b) => (a.operatorId < b.operatorId ? -1 : a.operatorId > b.operatorId ? 1 : 0))
 }
 
 export function signEvent(canonicalJson: string, operatorId: string): string | null {

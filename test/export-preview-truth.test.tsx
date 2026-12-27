@@ -70,7 +70,7 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.queryByRole('list', { name: 'Masked fields' })).toBeNull()
     fireEvent.click(summary)
     expect(summary.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('list', { name: 'Masked fields' }).textContent).toContain('Previous command · named, header')
+    expect(screen.getByRole('list', { name: 'Masked fields' }).textContent).toContain('Previous command, named, header')
     expect(screen.getByText('100 more masked fields')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('checkbox', { name: /also mask operator information/i }))
@@ -240,6 +240,18 @@ describe('the export preview shows only what the plan measured', () => {
     expect(screen.getByTestId('export-inclusion').textContent).not.toMatch(/Deliver/)
   })
 
+  // Owner ruling 2026-12-25 §3: periodic screenshots are left out unless
+  // picked. The preview says how many, as part of Excluded, and only when
+  // there are some.
+  it('shows how many periodic screenshots were left out, only when there are some', async () => {
+    await draw(plan({ counts: { ...plan().counts, operatorExcluded: 7, automaticScreenshots: 5 } }))
+    expect(screen.getByTestId('export-inclusion-automatic').textContent).toBe('5')
+    expect(screen.getByTestId('export-inclusion').textContent).toMatch(/Automatic screenshots left out\s*5/)
+    cleanup()
+    await draw(plan())
+    expect(screen.queryByTestId('export-inclusion-automatic')).toBeNull()
+  })
+
   it('shows how many in-scope rows are local addresses only when there are some (D39)', async () => {
     await draw(plan({ counts: { ...plan().counts, localInScope: 3 } }))
     expect(screen.getByTestId('export-inclusion-localInScope').textContent).toBe('3')
@@ -290,7 +302,7 @@ describe('the export preview shows only what the plan measured', () => {
       request: { format: 'json', subset: { kind: 'all' }, includeOutOfScope: false, scopeOnly: true, scrubPii: true, excludeAttachments: [], includeAttachments: [] }
     }))
     const policy = screen.getByTestId('export-preview-policy').textContent ?? ''
-    expect(policy).toBe('in-scope only · PII scrubbed')
+    expect(policy).toBe('in-scope only, PII scrubbed')
   })
 
   it('has no Policy row when nothing was asked of the export', async () => {
@@ -346,8 +358,8 @@ describe('the export preview names capture gaps', () => {
       { reason: 'queue-full', gaps: 3, skippedUnits: 17, unknownAmount: 1 }
     ] } }))
     const panel = screen.getByRole('dialog').textContent ?? ''
-    expect(panel).toMatch(/Capture gaps \(proxy queue full\)\s*3 gap\(s\) · 17 skipped · amount unknown for 1/)
-    expect(panel).toMatch(/Capture gaps \(HTTP delivery not confirmed\)\s*1 gap\(s\) · amount unknown for 1/)
+    expect(panel).toMatch(/Capture gaps \(proxy queue full\)\s*3 gap\(s\), 17 skipped, amount unknown for 1/)
+    expect(panel).toMatch(/Capture gaps \(HTTP delivery not confirmed\)\s*1 gap\(s\), amount unknown for 1/)
     expect(panel).not.toMatch(/not confirmed\)[^C]*0 skipped/)
   })
 
@@ -363,12 +375,12 @@ describe('the export preview names capture gaps', () => {
       { reason: 'unspecified', gaps: 1, skippedUnits: 9, unknownAmount: 0 }
     ] } }))
     const panel = screen.getByRole('dialog').textContent ?? ''
-    expect(panel).toMatch(/Capture gaps \(gap could not be saved\)\s*1 gap\(s\) · 4 skipped/)
-    expect(panel).toMatch(/Capture gaps \(another project was opened\)\s*1 gap\(s\) · 2 skipped/)
-    expect(panel).toMatch(/Capture gaps \(proxy stopped before sending\)\s*1 gap\(s\) · 3 skipped/)
-    expect(panel).toMatch(/Capture gaps \(proxy stopped while sending\)\s*1 gap\(s\) · amount unknown for 1/)
-    expect(panel).toMatch(/Capture gaps \(some-new-reason\)\s*1 gap\(s\) · amount unknown for 1/)
-    expect(panel).toMatch(/Capture gaps \(AI transcript lines skipped while paused\)\s*1 gap\(s\) · 9 skipped/)
+    expect(panel).toMatch(/Capture gaps \(gap could not be saved\)\s*1 gap\(s\), 4 skipped/)
+    expect(panel).toMatch(/Capture gaps \(another project was opened\)\s*1 gap\(s\), 2 skipped/)
+    expect(panel).toMatch(/Capture gaps \(proxy stopped before sending\)\s*1 gap\(s\), 3 skipped/)
+    expect(panel).toMatch(/Capture gaps \(proxy stopped while sending\)\s*1 gap\(s\), amount unknown for 1/)
+    expect(panel).toMatch(/Capture gaps \(some-new-reason\)\s*1 gap\(s\), amount unknown for 1/)
+    expect(panel).toMatch(/Capture gaps \(AI transcript lines skipped while paused\)\s*1 gap\(s\), 9 skipped/)
   })
 
   it('shows nothing when the selection holds no gap', async () => {

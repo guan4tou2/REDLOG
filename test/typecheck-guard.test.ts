@@ -29,6 +29,14 @@ describe('the typecheck guard', () => {
     expect(cfg).toContain('"noEmit": true')
   })
 
+  it('runs first in verify:fast, which is verify with the offline track for npm test', () => {
+    // verify:fast must not drift from verify: the same gates in the same order,
+    // and only the last step narrowed to the offline unit track.
+    const pkg = JSON.parse(read('package.json')) as { scripts: Record<string, string> }
+    expect(pkg.scripts.verify.endsWith(' && npm test')).toBe(true)
+    expect(pkg.scripts['verify:fast']).toBe(pkg.scripts.verify.replace(/ && npm test$/, ' && npm run test:unit'))
+  })
+
   it('runs in CI before the tests', () => {
     const ci = read('.github/workflows/ci.yml')
     expect(ci).toContain('npm run typecheck')

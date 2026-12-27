@@ -62,7 +62,9 @@ test('picker: search box at six projects, scope badges by project, Enter opens t
 
     await search.fill('scoped')
     await search.press('Enter')
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    // An empty project opens on the Feed with its Day-0 cards (UI v2 §11).
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
+    await expect(page.getByTestId('day0-feed')).toBeVisible()
     const active = await page.evaluate(() => window.redlog.project.active())
     expect(active?.id).toBe(projects.find(p => p.name === 'Scoped Lab')!.id)
   } finally {

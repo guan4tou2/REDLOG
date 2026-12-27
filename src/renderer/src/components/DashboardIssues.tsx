@@ -44,7 +44,7 @@ async function runFix(fix: IssueFix, t: T): Promise<void> {
   await verifyChainWithFeedback(t)
 }
 
-function IssueRow({ issue, onNavigate }: { issue: Issue; onNavigate: (v: string) => void }): JSX.Element {
+function IssueRow({ issue, onNavigate, stacked }: { issue: Issue; onNavigate: (v: string) => void; stacked: boolean }): JSX.Element {
   const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const attention = issue.tier === 'attention'
@@ -53,7 +53,7 @@ function IssueRow({ issue, onNavigate }: { issue: Issue; onNavigate: (v: string)
     <div
       data-testid={`dashboard-issue-${issue.id}`}
       data-tier={issue.tier}
-      className="relative flex items-start gap-gap p-pad border-t border-redlog-border first:border-t-0"
+      className={`relative flex ${stacked ? 'flex-col items-stretch gap-2' : 'items-start gap-gap'} p-pad border-t border-redlog-border first:border-t-0`}
     >
       {/* §4: state rides a left colour block; the row's ground stays surface.
           Only attention fills — a pending condition is worth printing and not
@@ -63,8 +63,8 @@ function IssueRow({ issue, onNavigate }: { issue: Issue; onNavigate: (v: string)
         className={`absolute left-0 top-2 bottom-2 w-[3px] rounded-full ${attention ? 'bg-redlog-danger' : 'bg-redlog-text-faint'}`}
       />
       <div className="flex-1 min-w-0">
-        <p className={`text-sm font-medium ${attention ? 'text-redlog-danger' : 'text-redlog-text'}`}>{issue.title}</p>
-        {issue.detail && <p className="text-xs text-redlog-text-dim mt-0.5 leading-relaxed">{issue.detail}</p>}
+        <p className={`text-sm font-medium [overflow-wrap:anywhere] ${attention ? 'text-redlog-danger' : 'text-redlog-text'}`}>{issue.title}</p>
+        {issue.detail && <p className="text-xs text-redlog-text-dim mt-0.5 leading-relaxed [overflow-wrap:anywhere]">{issue.detail}</p>}
         {/* How long it has been true. The store keeps `since` across re-raises
             for this, and nothing read it — a chain that has been drifting for
             nine hours and one that broke a minute ago were the same line. */}
@@ -72,7 +72,7 @@ function IssueRow({ issue, onNavigate }: { issue: Issue; onNavigate: (v: string)
           {t('issues.lasting', { duration: formatDuration(Date.now() - issue.since, t) })}
         </p>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
+      <div className={`flex items-center gap-2 shrink-0 ${stacked ? 'flex-wrap' : ''}`}>
         {issue.fix && (
           <Button
             level="secondary"
@@ -106,7 +106,7 @@ function IssueRow({ issue, onNavigate }: { issue: Issue; onNavigate: (v: string)
  *  into two names or two numbers for one list (ruling 63, 2026-12-10: the
  *  panel was headed "Needs action 2" over what the bar called "Needs
  *  attention 1 · Pending 1"). */
-function IssueTierList({ tier, issues, onNavigate }: { tier: Issue['tier']; issues: Issue[]; onNavigate: (v: string) => void }): JSX.Element | null {
+function IssueTierList({ tier, issues, onNavigate, stacked }: { tier: Issue['tier']; issues: Issue[]; onNavigate: (v: string) => void; stacked: boolean }): JSX.Element | null {
   const { t } = useI18n()
   if (issues.length === 0) return null
   return (
@@ -117,7 +117,7 @@ function IssueTierList({ tier, issues, onNavigate }: { tier: Issue['tier']; issu
       <div className="rounded-lg bg-redlog-surface border border-redlog-border shadow-card overflow-hidden">
         {/* Already oldest-first within the tier: snapshotIssues sorts, and
             doing it again here would be a second opinion about priority. */}
-        {issues.map((i) => <IssueRow key={i.id} issue={i} onNavigate={onNavigate} />)}
+        {issues.map((i) => <IssueRow key={i.id} issue={i} onNavigate={onNavigate} stacked={stacked} />)}
       </div>
     </div>
   )
@@ -126,7 +126,11 @@ function IssueTierList({ tier, issues, onNavigate }: { tier: Issue['tier']; issu
 /** The conditions currently true, or nothing at all. An empty "all clear"
  *  panel is a box that is right 95% of the time and therefore stops being
  *  read on the day it is not. */
-export function DashboardIssues({ onNavigate }: { onNavigate: (v: string) => void }): JSX.Element | null {
+export function DashboardIssues({ onNavigate, stacked = false }: {
+  onNavigate: (v: string) => void
+  /** A narrow container (the recording popover): the actions go below the text. */
+  stacked?: boolean
+}): JSX.Element | null {
   const issues = useIssues()
   // `since` is printed as an age, so it has to be re-rendered to stay true.
   // Half a minute, because the coarsest thing it prints is minutes.
@@ -135,8 +139,8 @@ export function DashboardIssues({ onNavigate }: { onNavigate: (v: string) => voi
 
   return (
     <section data-testid="dashboard-issues" className="space-y-section">
-      <IssueTierList tier="attention" issues={issues.filter((i) => i.tier === 'attention')} onNavigate={onNavigate} />
-      <IssueTierList tier="pending" issues={issues.filter((i) => i.tier === 'pending')} onNavigate={onNavigate} />
+      <IssueTierList tier="attention" issues={issues.filter((i) => i.tier === 'attention')} onNavigate={onNavigate} stacked={stacked} />
+      <IssueTierList tier="pending" issues={issues.filter((i) => i.tier === 'pending')} onNavigate={onNavigate} stacked={stacked} />
     </section>
   )
 }

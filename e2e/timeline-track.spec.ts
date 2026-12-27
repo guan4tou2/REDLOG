@@ -35,8 +35,10 @@ test.beforeAll(async () => {
     join(tmpHome, '.redlog', 'hook-config.json'),
     JSON.stringify({ excludedPaths: [EXCLUDED], watchPaths: [] }, null, 2)
   )
+  // Shown (REDLOG_E2E_SHOW=1): on a Mac in quiet mode a never-shown window stalls this spec's drags on the track (CI run 51894019574). e2e/README.md lists the specs that do this.
   const launched = await launchWithTempHome(undefined, {
     home: tmpHome,
+    show: '1',
     onLaunch: (launching) => {
       const proc = launching.process()
       proc.stderr?.on('data', (b: Buffer) => { stderr += b.toString() })

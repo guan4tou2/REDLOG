@@ -1,11 +1,13 @@
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Kbd } from './Kbd'
 import { flushSync } from 'react-dom'
-import { Search } from 'lucide-react'
+import { MagnifyingGlass } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import type { HostAggregate } from '../../../core/db/events'
 import { useFocusTrap } from '../lib/useFocusTrap'
-import { DEFAULT_ORDER, primaryLabelKey, NUMBERED_SLOTS } from '../lib/sidebarOrder'
+import { DEFAULT_ORDER, SECONDARY_VIEWS, primaryLabelKey, NUMBERED_SLOTS } from '../lib/sidebarOrder'
+import { launchCaptureBrowser } from './DashboardView'
+import { OPEN_RECORDING_STATUS } from '../lib/shellStore'
 import { saveDensity, storedDensity } from '../lib/density'
 import { storedUiScale } from '../lib/uiScale'
 import { formatWhen, formatFreshness } from '../lib/time'
@@ -22,9 +24,11 @@ import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
+import { useEscapeLayer } from '../lib/escapeStack'
 import type { TimelineFilterRequest } from './Timeline'
 import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
 import type { RedLogEvent } from '../../../core/db/events'
+import { unlessProjectChanged } from '../../../core/ipc-outcome'
 
 // ⌘K — the jumper.
 //
@@ -115,6 +119,10 @@ export interface CommandPaletteProps {
   onOpenEvent: (id: string, ts: number) => void
   recording: boolean | null
   onProjectClosed?: () => void
+  /** An archived project: no terminal and no capture browser (UI v2 P0-5). */
+  readOnly?: boolean
+  /** UI v2 §11: bring the Day-0 cards back to the Feed. */
+  onShowSetup?: () => void
 }
 
 
@@ -126,7 +134,7 @@ export interface CommandPaletteProps {
 // the same `stopProject()` — the panes go with it — so a switch that is one
 // keystroke away in a fuzzy list is the entry point that most needed asking,
 // not the one that could skip it.
-async function switchProject(
+export async function switchProject(
   target: { id: string; name: string },
   t: (k: string, v?: Record<string, string | number>) => string,
   onProjectClosed?: () => void
@@ -157,7 +165,7 @@ async function switchProject(
 const NO_EVENTS: RedLogEvent[] = []
 
 export function CommandPalette({
-  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed
+  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed, readOnly = false, onShowSetup
 }: CommandPaletteProps): JSX.Element | null {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -218,7 +226,7 @@ export function CommandPalette({
       // never becomes a store query; a failed query is not an empty result.
       const outcome = parseQuery(q)
       if (!outcome.ok) { setEvents([]); setSearchState('unparsable'); setAnsweredFor(q); return }
-      window.redlog.events.runQuery({ parsed: outcome.parsed, limit: EVENT_LIMIT })
+      window.redlog.events.runQuery({ parsed: outcome.parsed, limit: EVENT_LIMIT }).then(unlessProjectChanged)
         .then((page) => {
           if (latestQuery.current !== q) return
           setEvents(page.items); setEventsHasMore(page.hasMore); setSearchState('answered'); setAnsweredFor(q)
@@ -253,31 +261,37 @@ export function CommandPalette({
     const add = (item: Omit<Item, 'mark'> & { mark?: boolean }): void => { out.push({ mark: true, ...item }) }
 
     for (const [i, view] of DEFAULT_ORDER.entries()) {
+      if (readOnly && view === 'terminal') continue
       add({
         id: `nav:${view}`, kind: 'nav', label: t(primaryLabelKey(view)),
-        // Only primary workspaces are numbered. ⌘9 belongs to Settings, which is
-        // pinned outside the reorderable run — the ninth sidebar row has no
-        // chord, and claiming one here would advertise a key that does
-        // something else.
-        hint: i < NUMBERED_SLOTS ? `${MOD}${i + 1}` : undefined,
+        // ⌘1 opens the recording status rather than the overview (UI v2
+        // §12.2), so the overview row does not advertise it.
+        hint: i < NUMBERED_SLOTS && view !== 'dashboard' ? `${MOD}${i + 1}` : undefined,
         run: () => onNavigate(view)
       })
     }
-    for (const view of ['transcript', 'scope', 'screenshots', 'loot']) add({ id: `nav:${view}`, kind: 'nav', label: t(view === 'screenshots' ? 'sidebar.screens' : `sidebar.${view}`), run: () => onNavigate(view) })
-    add({ id: 'nav:settings', kind: 'nav', label: t('sidebar.settings'), hint: `${MOD}9`, run: () => onNavigate('settings') })
+    for (const view of SECONDARY_VIEWS) add({ id: `nav:${view}`, kind: 'nav', label: t(primaryLabelKey(view)), run: () => onNavigate(view) })
+    add({ id: 'nav:settings', kind: 'nav', label: t('sidebar.settings'), hint: `${MOD},`, run: () => onNavigate('settings') })
 
-    add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
-    add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
+    // Read-only writes nothing (spec §10.2): no screenshot, evidence file,
+    // marker or recording switch is offered.
+    if (!readOnly) add({ id: 'action:screenshot', kind: 'action', label: t('screenshots.captureNow'), run: () => { void captureScreenshotWithFeedback(t) } })
+    // The capture browser had a button on the title bar; it is in the
+    // recording status popover now, and here (UI v2 P1-8).
+    if (!readOnly) add({ id: 'action:launchBrowser', kind: 'action', label: t('browser.launch'), run: () => { void launchCaptureBrowser(t, onNavigate) } })
+    if (!readOnly) add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
     // The marker left the title bar (B5); its shortcut stays, and so does a way
     // to it that does not need one.
-    add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
-    if (recording !== null) add({
+    if (!readOnly && onShowSetup) add({ id: 'action:showSetup', kind: 'action', label: t('day0.reopen'), run: onShowSetup })
+    if (!readOnly) add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
+    if (!readOnly && recording !== null) add({
       id: 'action:recording', kind: 'action',
       label: recording ? t('palette.pauseRecording') : t('palette.resumeRecording'),
       hint: `${MOD}.`,
       run: () => { void toggleRecordingWithFeedback(t) }
     })
 
+    add({ id: 'action:captureStatus', kind: 'action', label: t('shell.captureStatus'), hint: `${MOD}1`, run: () => { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)) } })
     add({ id: 'action:quit', kind: 'action', label: t('palette.quit'), hint: isMac ? '⌘Q' : 'Ctrl+Shift+Q', run: () => { window.redlog.app.quit() } })
 
     // At large scales the automatic density is already tight. Toggle what
@@ -365,7 +379,7 @@ export function CommandPalette({
       .filter((x) => x.s > 0)
       .sort((a, b) => rank(a.i.kind) - rank(b.i.kind) || b.s - a.s)
       .map((x) => x.i)
-  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, t, onNavigate, onFilterTimeline, onJump, onOpenEvent, onProjectClosed])
+  }, [query, shownEvents, settingsHits, projects, activeProjectId, operators, hosts, recording, readOnly, t, onNavigate, onFilterTimeline, onJump, onOpenEvent, onProjectClosed])
 
   useEffect(() => { setCursor(0) }, [query])
   // Keep the keyboard selection on screen: ↓ past the fold used to move an
@@ -391,13 +405,13 @@ export function CommandPalette({
     onClose()
     item.run()
   }, [onClose])
+  useEscapeLayer(2, open, onClose)
 
   if (!open) return null
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // An input method owns Enter, Escape and the arrows while it composes.
     if (isComposing(e)) return
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(items.length - 1, c + 1)); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); return }
     if (e.key === 'Enter') { e.preventDefault(); activate(items[cursor]) }
@@ -418,7 +432,7 @@ export function CommandPalette({
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2 px-3 border-b border-redlog-border">
-          <Search size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />
+          <MagnifyingGlass size={16} aria-hidden className="text-redlog-text-faint shrink-0" />
           <input
             ref={field}
             value={query}

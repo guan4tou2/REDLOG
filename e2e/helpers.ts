@@ -1,8 +1,10 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { workerPorts } from './ports'
+import { TRACE_ACTIVE_ENV, traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
 // renderer source (src/renderer/src/env.d.ts) but that isn't imported here.
@@ -53,7 +55,103 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
   if (process.platform === 'win32') {
     mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true })
   }
+  // The worker's own API port (e2e/ports.ts), not the shared 6660. The app
+  // still falls back to a free port when this one is taken, and writes the
+  // port it bound to `~/.redlog/api-port`, which is what specs read.
+  mkdirSync(join(home, '.redlog'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(home, '.redlog', 'api-prefs.json'), JSON.stringify({ port: workerPorts().api }), { mode: 0o600 })
   return home
+}
+
+interface ProxyConfigBridge {
+  config: {
+    get: () => Promise<{ httpCapture: { port: number }; browser: { proxy: string } } & Record<string, unknown>>
+    save: (config: unknown) => Promise<unknown>
+  }
+  httpCapture: { start: () => Promise<unknown> }
+}
+
+/**
+ * Move the open project's managed HTTP proxy to this worker's port
+ * (e2e/ports.ts), so two workers never start mitmdump on the same one. The
+ * capture browser's proxy follows when it pointed at the old port, as Settings
+ * does. Call it before the proxy starts, or before the capture browser
+ * launches; returns the port.
+ */
+export async function useWorkerProxyPort(page: Page): Promise<number> {
+  const port = workerPorts().proxy
+  await page.evaluate(async (port) => {
+    const r = (window as unknown as { redlog: ProxyConfigBridge }).redlog
+    const config = await r.config.get()
+    const old = `http://127.0.0.1:${config.httpCapture.port}`
+    const proxy = config.browser.proxy === old ? `http://127.0.0.1:${port}` : config.browser.proxy
+    await r.config.save({ ...config, httpCapture: { ...config.httpCapture, port }, browser: { ...config.browser, proxy } })
+  }, port)
+  return port
+}
+
+/** Start the open project's managed HTTP proxy on this worker's port. */
+export async function startManagedProxy(page: Page): Promise<unknown> {
+  await useWorkerProxyPort(page)
+  return page.evaluate(() => (window as unknown as { redlog: ProxyConfigBridge }).redlog.httpCapture.start())
+}
+
+let traceCount = 0
+
+/**
+ * Record a Playwright trace (DOM snapshots and screenshots) of one Electron
+ * launch, written when the app is closed, plus a screenshot of every window
+ * it still has open. e2e/trace-reporter.ts deletes them when the spec file
+ * passed. `REDLOG_E2E_TRACE=0` turns it off, and so does a run whose
+ * `--reporter` replaces the configured ones (the install smokes).
+ *
+ * Here and not in playwright.config.ts: `use.trace` and `use.screenshot`
+ * reach only the contexts Playwright's own fixtures open (see e2e/trace-paths.ts).
+ * A spec that never closes its app leaves no trace.
+ */
+export async function traceElectronApp(app: ElectronApplication): Promise<void> {
+  // Only with the trace reporter, which deletes the traces of passing files.
+  if (process.env.REDLOG_E2E_TRACE === '0' || process.env[TRACE_ACTIVE_ENV] !== '1') return
+  let dir: string
+  let title: string
+  let worker: number
+  try {
+    const info = test.info()
+    dir = traceDirFor(info.file)
+    title = info.titlePath.slice(1).join(' > ') || basename(info.file)
+    worker = info.workerIndex
+  } catch {
+    return // launched outside a test or hook: nothing to name it after
+  }
+  // The worker in the name: a retry runs on a new worker whose count starts
+  // again at 1, and must not overwrite the failed attempt's trace.
+  const n = `w${worker}-${++traceCount}`
+  const tracing = app.context().tracing
+  await tracing.start({ screenshots: true, snapshots: true, title })
+  const close = app.close.bind(app)
+  let stopped = false
+  app.close = async () => {
+    if (!stopped) {
+      stopped = true
+      mkdirSync(dir, { recursive: true })
+      // capturePage in the main process, not page.screenshot: under a zoom
+      // factor page.screenshot returns only the top-left part of the window.
+      const pngs = await Promise.race([
+        app.evaluate(async ({ BrowserWindow }) => Promise.all(BrowserWindow.getAllWindows()
+          .filter((w) => !w.isDestroyed())
+          .map(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64')))).catch(() => [] as string[]),
+        new Promise<string[]>((r) => setTimeout(() => r([]), 5_000)),
+      ])
+      pngs.forEach((png, i) => writeFileSync(join(dir, `${n}-window-${i + 1}.png`), Buffer.from(png, 'base64')))
+      // Bounded: an app left broken by a failed assertion must not spend the
+      // teardown budget on its trace (CLAUDE.md, "A bare Test timeout").
+      await Promise.race([
+        tracing.stop({ path: join(dir, `${n}-trace.zip`) }).catch(() => undefined),
+        new Promise((r) => setTimeout(r, 10_000)),
+      ])
+    }
+    return close()
+  }
 }
 
 /**
@@ -61,8 +159,11 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
  * test never touches the operator's real `~/.redlog/`. Also asserts the build
  * artifact exists so the failure message is actionable.
  */
-export async function launchWithTempHome(executablePath?: string, { showHud = false, home, onLaunch }: {
+export async function launchWithTempHome(executablePath?: string, { showHud = false, show, home, onLaunch }: {
   showHud?: boolean
+  /** REDLOG_E2E_SHOW for this launch: '1' shows and focuses windows as for an
+   *  operator, 'inactive' shows them without focus. Default: no window shown. */
+  show?: '1' | 'inactive'
   home?: string
   /** Called right after the process exists, before the first window — the place to attach stdout/stderr listeners that must see startup output. */
   onLaunch?: (app: ElectronApplication) => void
@@ -92,10 +193,15 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
       // Enables dev-only IPC endpoints used by E2E specs. The main process
       // refuses those endpoints when this flag is unset.
       REDLOG_E2E: '1',
-      REDLOG_E2E_HIDE_HUD: showHud ? '0' : '1'
+      REDLOG_E2E_HIDE_HUD: showHud ? '0' : '1',
+      // #275: windows stay off the screen under the harness unless asked for.
+      // A spec that shows the HUD is about what is on the screen; `show`
+      // (or REDLOG_E2E_SHOW in the environment) is for one that needs focus.
+      ...(show ? { REDLOG_E2E_SHOW: show } : showHud ? { REDLOG_E2E_SHOW: '1' } : {})
     }
   })
   onLaunch?.(app)
+  await traceElectronApp(app)
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   return { app, page, tmpHome }
@@ -110,19 +216,25 @@ export async function openTestProject(
   name = 'e2e-test',
   /** Config the project is created with, e.g. a scope. A project has none by
    *  default, and with no scope nothing is judged against one. */
-  initial?: Record<string, unknown>
+  initial?: Record<string, unknown>,
+  /** UI v2 §11: an empty project's Feed shows the Day-0 cards, and the
+   *  project opens on the Feed. Most specs are about something else, so the
+   *  cards start put off (as an operator pressing 稍後處理 on all three) and
+   *  the project opens on the dashboard as before. `day0: true` keeps them. */
+  { day0 = false }: { day0?: boolean } = {}
 ): Promise<{ id: string; name: string }> {
-  const project = await page.evaluate(async ([n, cfg]) => {
+  const project = await page.evaluate(async ([n, cfg, keepDay0]) => {
     const created = await (window as unknown as { redlog: RedLogBridge }).redlog.project.create(n, cfg)
+    if (!keepDay0) localStorage.setItem(`redlog-day0:${created.id}`, 'commands,browser,ai|1|0')
     await (window as unknown as { redlog: RedLogBridge }).redlog.project.open(created.id)
     return { id: created.id, name: created.name }
-  }, [name, initial] as const)
+  }, [name, initial, day0] as const)
   // App.tsx only reads project.active() once on mount; a reload lets that
   // effect see the now-active project and swap ProjectPicker out for the
   // main shell without needing to click through the picker UI.
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', {
+  await page.waitForSelector(`[data-testid="view-root"][data-view="${day0 ? 'search' : 'dashboard'}"]`, {
     timeout: 10_000
   })
   return project
@@ -142,19 +254,31 @@ export async function openTestProject(
  * So: click the stable hook, and assert the view arrived rather than hoping.
  */
 export async function openView(page: Page, view: string): Promise<void> {
-  const direct=page.locator(`[data-view-btn="${view}"]`).first()
-  if(await direct.count())await direct.click()
-  else if(['scope','screenshots','loot'].includes(view)){
-    // The sidebar row is the page that holds them (Targets, Evidence); the
-    // view itself is a tab on that page's header.
-    await page.locator(`nav [data-view-btn="${view==='scope'?'targets':'evidence'}"]`).first().click()
-    await page.locator(`[data-view-btn="${view}"][role="tab"]`).click()
-  }else{
-    // The global palette deliberately yields to text editing. Move focus to
-    // the current navigation control rather than changing that product rule.
-    await page.locator('nav [aria-current="page"]').focus()
-    await page.keyboard.press(process.platform==='darwin'?'Meta+k':'Control+k')
+  // UI v2 (docs/UIUX-STANDARD.md §28): the three views and Settings are on the
+  // top bar, Targets' pages on its context row; everything else (the overview,
+  // the terminal drawer, the tabs inside a page) is a ⌘K palette entry, opened
+  // from the omnibar so a focused text field cannot swallow the chord.
+  // Settings is a sheet over the view (UI v2 spec §3.3f). It covers the top
+  // bar, so it is closed before any other view is opened.
+  const sheet = page.getByTestId('settings-sheet')
+  if (view === 'settings') {
+    if (await sheet.isVisible()) return
+  } else if (await sheet.isVisible()) {
+    await closeSettings(page)
+  }
+  const direct = page.locator(`[data-view-btn="${view}"]:visible`).first()
+  if (view !== 'terminal' && await direct.count()) await direct.click()
+  else {
+    await page.getByTestId('omnibar').click()
     await page.locator(`[data-command-id="nav:${view}"]`).click()
+  }
+  if (view === 'terminal') {
+    await page.getByTestId('terminal-drawer').waitFor({ state: 'visible', timeout: 10_000 })
+    return
+  }
+  if (view === 'settings') {
+    await page.getByTestId('settings-content').waitFor({ state: 'visible', timeout: 10_000 })
+    return
   }
   await page.waitForSelector(`[data-testid="view-root"][data-view="${view === 'transcript' ? 'search' : view}"]`, { timeout: 10_000 })
 }
@@ -232,13 +356,28 @@ export async function openCaptureProof(page: Page): Promise<void> {
  * place: it split into retention, chain, sharing and appearance. Reach the
  * category by its stable id instead, the same way `openView` reaches a view.
  */
+/** Closes the Settings sheet with its close control, and waits for it to go. */
+export async function closeSettings(page: Page): Promise<void> {
+  const sheet = page.getByTestId('settings-sheet')
+  if (!(await sheet.isVisible())) return
+  await page.getByTestId('settings-close').click()
+  await expect(sheet).toBeHidden()
+}
+
+/** Opens one Settings group (UI v2 spec §3.3f): the rail's link at 960 layout
+ *  pixels and wider, the section picker below that. Opens the sheet first if
+ *  it is closed, and leaves a plugin's detail for the list. */
 export async function openSettingsPage(page: Page, id: string): Promise<void> {
-  // One column (#590): the list of pages, or a page with a way back to it.
+  if (!(await page.getByTestId('settings-sheet').isVisible())) await openView(page, 'settings')
   const content = page.getByTestId('settings-content')
   await expect(content).toBeVisible()
-  // A plugin detail sits one level below its page, so back may take two steps.
-  for (let i = 0; i < 3 && (await content.getAttribute('data-page')) !== 'home'; i++) await page.getByTestId('settings-back').click()
-  await page.locator(`[data-settings-page="${id}"]`).click()
+  const search = page.getByTestId('settings-search')
+  if (await search.inputValue()) await search.fill('')
+  const back = page.getByTestId('settings-back')
+  if (await back.isVisible()) await back.click()
+  const link = page.locator(`[data-testid="settings-rail"] [data-settings-page="${id}"]`)
+  if (await link.isVisible()) await link.click()
+  else await page.getByTestId('settings-section-select').selectOption(id)
   await expect(content).toHaveAttribute('data-page', id)
 }
 
@@ -305,7 +444,24 @@ export async function expectAppBuild(app: ElectronApplication, page: Page, expec
   const version = await app.evaluate(({app}) => app.getVersion())
   await openView(page,'settings')
   await openSettingsPage(page,'about')
-  await expect(page.getByText(`RedLog v${version} · ${expected}`,{exact:true})).toBeVisible()
+  await expect(page.getByText(`RedLog v${version} (${expected})`,{exact:true})).toBeVisible()
+}
+
+/**
+ * Write a PNG of the main window as it is drawn, taken by the main process with
+ * `webContents.capturePage()`. Use it for every shot taken under a zoom factor
+ * or in a short window. `page.screenshot` keeps the viewport Playwright measured
+ * before `setZoomFactor`: at 200 % in an 800×500 window it returns the top-left
+ * 400×250. capturePage takes the whole surface at any zoom and size.
+ */
+export async function captureWindow(app: ElectronApplication, path: string): Promise<void> {
+  const png = await app.evaluate(async ({ BrowserWindow }) => {
+    const main = BrowserWindow.getAllWindows()
+      .find((w) => !w.isDestroyed() && !w.webContents.getURL().includes('overlay'))
+    if (!main) throw new Error('main window not found (only the overlay was open)')
+    return (await main.webContents.capturePage()).toPNG().toString('base64')
+  })
+  writeFileSync(path, Buffer.from(png, 'base64'))
 }
 
 /** The main window's size right after launch, for `resetSharedApp` to return to. */
@@ -422,4 +578,13 @@ export async function answerPendingViaBridge(
     }
     throw new Error('answerPendingViaBridge: still pending after 5 rounds')
   }, { req: request, withhold: options.withhold ?? [] })
+}
+
+/** What an e2e spec reaches inside `app.evaluate` to replace an invoke
+ *  handler with a fixture. It goes through the IPC gate (src/main/index.ts
+ *  installs it only under REDLOG_E2E); a removeHandler + handle on ipcMain
+ *  itself is a gate bypass, and the audit stops the app. Use it as
+ *  `(globalThis as unknown as IpcOverride).redlogOverrideIpc(channel, fn)`. */
+export interface IpcOverride {
+  redlogOverrideIpc(channel: string, listener: (...args: unknown[]) => unknown): void
 }

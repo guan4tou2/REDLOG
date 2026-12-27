@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import RecordingWorkspace from '../src/renderer/src/components/RecordingWorkspace'
+import { setFeedSlot } from '../src/renderer/src/lib/shellStore'
+import { loadPins, resetPins } from '../src/renderer/src/lib/pinBasket'
+import { OPEN_EXPORT_EVENT } from '../src/renderer/src/lib/exportScope'
 
 // The stand-in portals a count into the slot the workspace hands it, as
 // ActivityResults does, so the row it lands in can be checked here.
 vi.mock('../src/renderer/src/components/SearchPanel', async () => {
   const { createPortal } = await import('react-dom')
-  return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd }: any) => <div data-testid="workspace-search" data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId}>{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
+  return { SearchPanel: ({ controlledQuery, viewMode, active, browse, statsSlot, locateEventId, onLocateEnd, pinnedOnly, onClearPinned, onBatch, batchSlot }: any) => <div data-testid="workspace-search" data-batch-slot={batchSlot ? 'yes' : 'no'} data-active={active} data-mode={viewMode} data-browse={browse} data-locate={locateEventId} data-pinned={String(!!pinnedOnly)}><button data-testid="stand-in-clear-pinned" aria-label="clear pinned" onClick={onClearPinned} /><button data-testid="stand-in-batch" aria-label="select two" onClick={() => onBatch?.(2)} /><button data-testid="stand-in-unbatch" aria-label="select none" onClick={() => onBatch?.(0)} />{controlledQuery}<button data-testid="stand-in-close-located" aria-label="close located" onClick={onLocateEnd} />{statsSlot && active ? createPortal(<span data-testid="activity-stats">3 activities</span>, statsSlot) : null}</div> }
 })
 vi.mock('../src/renderer/src/components/TranscriptView', () => ({ default: ({ reading, externalQuery, active }: any) => <div data-testid={`workspace-${reading}`} data-active={active}><input aria-label={`position-${reading}`} defaultValue="" />{externalQuery}</div> }))
 // The stand-in keeps the props it was last given: the source menu is built from what the picker reports.
@@ -17,16 +20,16 @@ vi.mock('../src/renderer/src/components/SourceSessionPicker', () => ({default: (
 // The title row reads capture health for a failing source; null unless a test sets one.
 const capture = vi.hoisted(() => ({ health: null as unknown }))
 vi.mock('../src/renderer/src/lib/useCaptureHealth', () => ({ useCaptureHealthState: () => ({ health: capture.health, status: 'ok', lastOkAt: null, refresh: () => {} }) }))
-// The page's source choice is the filter context's one agent type.
-const source = vi.hoisted(() => ({ agentType: null as string | null, set: (_: string | null) => {} }))
-vi.mock('../src/renderer/src/lib/FilterContext', () => ({ useSharedFilter: () => ({ filter: { agentType: source.agentType }, setAgentType: (v: string | null) => source.set(v), knownAgentTypes: ['shell', 'agent', 'dns'] }) }))
+// The page's source choice is the filter context's source chip (UI v2).
+const source = vi.hoisted(() => ({ value: null as string | null, set: (_: string | null) => {}, agentType: null as string | null, setType: (_: string | null) => {} }))
+vi.mock('../src/renderer/src/lib/FilterContext', async (real) => ({ ...(await real<object>()), useSharedFilter: () => ({ filter: { agentType: source.agentType, source: source.value }, setAgentType: (v: string | null) => source.setType(v), setSource: (v: string | null) => source.set(v), knownAgentTypes: ['shell', 'agent', 'dns'] }) }))
 beforeEach(() => { (window as any).redlog = { recording: { get: async () => true, onChange: () => () => {} } } })
-afterEach(() => { cleanup(); capture.health = null; source.agentType = null; source.set = () => {}; picker.props = null })
+afterEach(() => { cleanup(); resetPins(); capture.health = null; source.value = null; source.set = () => {}; source.agentType = null; source.setType = () => {}; picker.props = null })
 
 describe('recording workspace', () => {
   it('opens a requested reader without losing its query or mounted reading position', async () => {
     const { rerender } = render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} requestedReading={{ mode: 'io', at: 1 }} /></I18nProvider>)
-    expect((await screen.findByRole('tab', { name: 'Input / output' })).getAttribute('aria-selected')).toBe('true')
+    expect((await screen.findByRole('button', { name: 'Presentation: Input / output' })).getAttribute('aria-pressed')).toBe('true')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'saved query' } })
     fireEvent.change(await screen.findByLabelText('position-io'), { target: { value: 'saved position' } })
     rerender(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} requestedReading={{ mode: 'ai', at: 2 }} /></I18nProvider>)
@@ -54,14 +57,18 @@ describe('recording workspace', () => {
     expect(screen.getByTestId('workspace-search').dataset.browse).toBe('true')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'sqlmap' } })
     expect(screen.getByTestId('workspace-search').textContent).toBe('sqlmap')
-    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation: Input / output' }))
     const position = await screen.findByLabelText('position-io')
     fireEvent.change(position, { target: { value: 'saved position' } })
-    fireEvent.click(screen.getByRole('tab', { name: 'AI conversations' }))
+    fireEvent.click(screen.getByRole('button', { name: 'AI' }))
     expect((await screen.findByTestId('workspace-ai')).textContent).toContain('sqlmap')
-    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    // UI v2 §9.2: the AI chip takes the reading controls; pressing it again
+    // gives them back.
+    expect(screen.queryByRole('button', { name: 'Presentation: Input / output' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'AI' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation: Input / output' }))
     expect(screen.getByLabelText('position-io')).toHaveProperty('value', 'saved position')
-    fireEvent.click(screen.getByRole('tab', { name: 'Raw events' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Full forensic' }))
     expect(screen.getByTestId('workspace-search').dataset.mode).toBe('events')
     expect(screen.getByTestId('workspace-io').dataset.active).toBe('false')
   })
@@ -90,82 +97,103 @@ describe('recording workspace title row (2026-11-14)', () => {
   })
 })
 
-// 2026-11-18: the source <select> became one button per kind the page can map
-// to a single agent type. HTTP has none: proxy traffic is `scanner`, which
-// also holds connection and C2 rows, and browser navigation is its own type.
-describe('recording workspace source kinds (2026-11-18)', () => {
+// UI v2: the source chips name groups of agent types (core/event-source.ts).
+// Browser is everything the proxy and the browser record, `scanner` with its
+// connection rows included; Other is what no chip names.
+describe('recording workspace source chips (UI v2)', () => {
   const kinds = (): HTMLElement[] => Array.from(screen.getByTestId('activity-source').querySelectorAll('button'))
-  it('offers commands, AI, files and marks as single-select buttons, none pressed when nothing is chosen', () => {
+  it('offers All and the five sources as single-select buttons, All pressed when nothing is chosen', () => {
     render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
     expect(screen.getByTestId('activity-source').getAttribute('role')).toBe('group')
-    expect(screen.queryByRole('combobox', { name: 'Source' })).toBeNull()
-    expect(kinds().map((b) => b.textContent)).toEqual(['Commands', 'AI', 'Files', 'Markers'])
-    expect(kinds().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false'])
+    expect(kinds().map((b) => b.textContent)).toEqual(['All', 'Commands', 'Browser', 'AI', 'Markers', 'Other'])
+    expect(kinds().map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false', 'false', 'false'])
   })
 
-  it('sets the one source the filter holds, and pressing the active one clears it', () => {
+  it('sets the one source the filter holds; pressing the active one or All clears it', () => {
     const set = vi.fn()
     source.set = set
     const { unmount } = render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Commands' }))
-    expect(set).toHaveBeenLastCalledWith('shell')
-    fireEvent.click(screen.getByRole('button', { name: 'Files' }))
-    expect(set).toHaveBeenLastCalledWith('file_transfer')
+    expect(set).toHaveBeenLastCalledWith('command')
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }))
+    expect(set).toHaveBeenLastCalledWith('other')
     unmount()
-    source.agentType = 'agent'
+    source.value = 'marker'
     render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
-    expect(screen.getByRole('button', { name: 'AI' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'AI' }))
+    expect(screen.getByRole('button', { name: 'Markers' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: 'Markers' }))
     expect(set).toHaveBeenLastCalledWith(null)
-  })
-
-  it('presses none of them for a source that is not one of the four', () => {
-    source.agentType = 'dns'
-    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
-    expect(kinds().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false'])
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(set).toHaveBeenLastCalledWith(null)
   })
 })
 
 // The Evidence page's counts ask for a source: Activity opens on it, the old
 // search text would hide the very rows asked for, so it is emptied.
+describe('recording workspace reading controls in the context row (UI v2 §9.2)', () => {
+  it('portals Standard, Full forensic and the presentation into the shell\'s slot, and the AI chip swaps them for the AI controls', async () => {
+    const { setFeedSlot, _resetShellState } = await import('../src/renderer/src/lib/shellStore')
+    const slot = document.createElement('div')
+    document.body.appendChild(slot)
+    setFeedSlot(slot)
+    try {
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      const inSlot = (name: string, role = 'tab') => within(slot).queryByRole(role, { name })
+      expect(inSlot('Standard')).not.toBeNull()
+      expect(inSlot('Full forensic')).not.toBeNull()
+      expect(inSlot('Presentation: Input / output', 'button')).not.toBeNull()
+      expect(screen.getByTestId('activity-tab-row').querySelector('[role="tablist"]')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'AI' }))
+      expect(inSlot('Standard')).toBeNull()
+      expect(within(slot).getByRole('combobox', { name: 'AI source' })).toBeTruthy()
+      // Any other chip leaves the AI reading, back to the list reading.
+      fireEvent.click(screen.getByRole('button', { name: 'All' }))
+      expect(inSlot('Standard')?.getAttribute('aria-selected')).toBe('true')
+    } finally { setFeedSlot(null); slot.remove(); _resetShellState() }
+  })
+})
+
 describe('recording workspace requested source', () => {
   const box = (): HTMLInputElement => screen.getByRole('searchbox') as HTMLInputElement
   const mount = () => {
     // The mocked filter holds no state: let it keep what was set, as the real one does.
-    source.set = (v) => { source.agentType = v }
+    source.set = (v) => { source.value = v }
+    source.setType = (v) => { source.agentType = v }
     const ui = (extra: Record<string, unknown>) => <I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} {...extra} /></I18nProvider>
     const view = render(ui({}))
     return { show: (extra: Record<string, unknown>) => view.rerender(ui(extra)) }
   }
-  const pressed = (name: string): string | null => screen.getByRole('button', { name }).getAttribute('aria-pressed')
 
-  it('chooses that source, in the activities reading, with an empty query', () => {
-    const set = vi.fn((v: string | null) => { source.agentType = v })
+  it('chooses that type, clears the source chip, in the activities reading, with an empty query', () => {
     const { show } = mount()
-    source.set = set
-    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    source.value = 'command'
+    const setType = vi.fn((v: string | null) => { source.agentType = v })
+    const setSource = vi.fn((v: string | null) => { source.value = v })
+    source.setType = setType
+    source.set = setSource
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation: Input / output' }))
     fireEvent.change(box(), { target: { value: 'sqlmap' } })
     show({ requestedKind: { agentType: 'file_transfer', at: 1 } })
-    expect(set).toHaveBeenCalledWith('file_transfer')
-    expect(screen.getByRole('tab', { name: 'Input / output' }).getAttribute('aria-selected')).toBe('false')
+    expect(setType).toHaveBeenCalledWith('file_transfer')
+    // A chip left on would intersect with the type asked for and hide it.
+    expect(setSource).toHaveBeenCalledWith(null)
+    expect(screen.getByRole('button', { name: 'Presentation: Input / output' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByTestId('workspace-search').dataset.mode).toBe('activities')
     expect(box().value).toBe('')
-    expect(pressed('Files')).toBe('true')
-    expect(pressed('Markers')).toBe('false')
   })
 
   it('moves the choice for a new request and does nothing more for the same one', () => {
     const { show } = mount()
     show({ requestedKind: { agentType: 'file_transfer', at: 1 } })
-    expect(pressed('Files')).toBe('true')
+    expect(source.agentType).toBe('file_transfer')
     show({ requestedKind: { agentType: 'marker', at: 2 } })
-    expect(pressed('Markers')).toBe('true')
-    expect(pressed('Files')).toBe('false')
+    expect(source.agentType).toBe('marker')
     // Same `at`: a typed query and a chosen reading are the operator's again.
     fireEvent.change(box(), { target: { value: 'later' } })
-    fireEvent.click(screen.getByRole('tab', { name: 'Raw events' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Full forensic' }))
     const set = vi.fn()
-    source.set = set
+    source.setType = set
     show({ requestedKind: { agentType: 'marker', at: 2 } })
     expect(set).not.toHaveBeenCalled()
     expect(box().value).toBe('later')
@@ -192,7 +220,7 @@ describe('recording workspace density (2026-11-14)', () => {
     const open = screen.getByTestId('workspace-open-timeline')
     expect(stats.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // Only while the activity reading is the one shown.
-    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation: Input / output' }))
     expect(screen.queryByTestId('activity-stats')).toBeNull()
   })
 })
@@ -271,7 +299,7 @@ describe('recording workspace AI source menu (2026-12-10)', () => {
   const options = (): string[] => Array.from(screen.getByRole('combobox', { name: 'AI source' }).querySelectorAll('option')).map((o) => `${o.value}=${o.textContent}`)
   const openAi = (): void => {
     render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
-    fireEvent.click(screen.getByRole('tab', { name: 'AI conversations' }))
+    fireEvent.click(screen.getByRole('button', { name: 'AI' }))
   }
 
   it('offers the sources the catalogue reports, a third one by its id, and none of its own', () => {
@@ -295,8 +323,131 @@ describe('recording workspace AI source menu (2026-12-10)', () => {
 
   it('takes no sources from the command reading: its picker lists shells', () => {
     render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
-    fireEvent.click(screen.getByRole('tab', { name: 'Input / output' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Presentation: Input / output' }))
     expect(picker.props!.kind).toBe('shell')
     expect(picker.props!.onSources).toBeUndefined()
+  })
+})
+
+// #360: in a short window the Feed's header is one line. The title goes to
+// assistive technology only (the Feed tab names the page); everything else
+// shares one row that scrolls sideways, so the list keeps the height.
+describe('the Feed header in a short window (#360)', () => {
+  const sizeTo = (width: number, height: number): void => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height })
+    act(() => { window.dispatchEvent(new Event('resize')) })
+  }
+  const wrapping = (root: Element): string[] => [...root.querySelectorAll<HTMLElement>('*')]
+    .filter((el) => /(^|\s)flex-wrap(\s|$)/.test(el.className?.toString() ?? ''))
+    .map((el) => el.getAttribute('data-testid') ?? el.getAttribute('role') ?? el.tagName)
+  afterEach(() => sizeTo(1024, 768))
+
+  it('is one line at 800 x 500 and 200%', () => {
+    sizeTo(400, 250)
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} onOpenTimeline={vi.fn()} /></I18nProvider>)
+    const title = screen.getByTestId('activity-title-row')
+    expect(title.getAttribute('data-one-line')).toBe('true')
+    expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(true)
+    // One row for the whole header: the chips, the reading controls, the count
+    // and the way to the Timeline share one sideways scroll box.
+    const scroll = screen.getByTestId('activity-header-scroll')
+    expect(scroll.classList.contains('rl-row-scroll')).toBe(true)
+    for (const id of ['activity-source', 'feed-reading', 'activity-stats-slot', 'workspace-open-timeline']) expect(scroll.contains(screen.getByTestId(id)), id).toBe(true)
+    expect(screen.queryByTestId('activity-tab-row')).toBeNull()
+    expect(wrapping(title)).toEqual([])
+    expect(title.classList.contains('flex-wrap')).toBe(false)
+    // Still named, still reachable.
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(screen.getByTestId('search-input')).toBeTruthy()
+  })
+
+  it('joins the context row when the shell has one, so the list keeps the height', () => {
+    sizeTo(400, 250)
+    const slot = document.createElement('div')
+    document.body.appendChild(slot)
+    act(() => { setFeedSlot(slot) })
+    try {
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} onOpenTimeline={vi.fn()} /></I18nProvider>)
+      for (const id of ['search-input', 'activity-source', 'feed-reading', 'activity-stats-slot', 'workspace-open-timeline']) expect(slot.contains(screen.getByTestId(id)), id).toBe(true)
+      // No header row of its own: only the title, for assistive technology.
+      expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
+      expect(screen.queryByTestId('activity-tab-row')).toBeNull()
+      expect(screen.getByRole('heading', { level: 1 }).classList.contains('sr-only')).toBe(true)
+      // The reading tabs are compact, so the row's 36px above its scrollbar holds them whole.
+      expect(screen.getByRole('tablist', { name: /./ }).className).toContain('[&>button]:py-1')
+    } finally {
+      act(() => { setFeedSlot(null) })
+      slot.remove()
+    }
+  })
+
+  it('wraps and shows the title as before at 1440 x 900', () => {
+    sizeTo(1440, 900)
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTestId('activity-title-row').getAttribute('data-one-line')).toBeNull()
+    expect(screen.getByTestId('activity-title').classList.contains('sr-only')).toBe(false)
+    expect(screen.getByTestId('activity-tab-row').classList.contains('flex-wrap')).toBe(true)
+    expect(screen.queryByTestId('activity-header-scroll')).toBeNull()
+  })
+
+  // UI v2 §9.3: the evidence basket sits in the Feed's own controls, beside
+  // the readings, and its count is the Feed's own filter.
+  describe('the evidence basket', () => {
+    const withPins = async (ids: string[]): Promise<void> => {
+      ;(window as any).redlog.events = { pins: async () => ({ ok: true, ids, readOnly: false }) }
+      await act(async () => { await loadPins('p') })
+    }
+
+    it('shows "Pinned N", filters the list to the basket and back, and export opens the dialog on the pins', async () => {
+      await withPins(['a', 'b', 'c'])
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      const count = within(screen.getByTestId('pin-basket')).getByTestId('pinned-count')
+      expect(count.textContent).toBe('Pinned 3')
+      expect(count.getAttribute('aria-pressed')).toBe('false')
+      expect(screen.getByTestId('workspace-search').dataset.pinned).toBe('false')
+      fireEvent.click(count)
+      expect(count.getAttribute('aria-pressed')).toBe('true')
+      expect(screen.getByTestId('workspace-search').dataset.pinned).toBe('true')
+      // "Clear all" on an empty filtered list turns it off too.
+      fireEvent.click(screen.getByTestId('stand-in-clear-pinned'))
+      expect(screen.getByTestId('workspace-search').dataset.pinned).toBe('false')
+      const opened = vi.fn()
+      window.addEventListener(OPEN_EXPORT_EVENT, opened)
+      fireEvent.click(screen.getByTestId('export-pinned'))
+      window.removeEventListener(OPEN_EXPORT_EVENT, opened)
+      expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ source: 'pinned' })
+    })
+
+    it('with nothing pinned, the count and the export are there and disabled', async () => {
+      await withPins([])
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      expect((screen.getByTestId('pinned-count') as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByTestId('export-pinned') as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('is not offered in the AI reading, which does not read the basket', async () => {
+      await withPins(['a'])
+      render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+      expect(screen.getByTestId('pin-basket')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'AI' }))
+      expect(screen.queryByTestId('pin-basket')).toBeNull()
+    })
+  })
+
+  // UI v2 §3.3a: with two or more rows selected the context row is the batch
+  // bar; the readings and the basket give it the row and come back after.
+  it('gives the context row to the batch bar while rows are selected, and takes it back', () => {
+    render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
+    expect(screen.getByTestId('workspace-search').dataset.batchSlot).toBe('yes')
+    expect(screen.getByRole('tab', { name: 'Full forensic' })).toBeTruthy()
+    expect(screen.getByTestId('pin-basket')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('stand-in-batch'))
+    expect(screen.queryByRole('tab', { name: 'Full forensic' })).toBeNull()
+    expect(screen.queryByTestId('pin-basket')).toBeNull()
+    expect(screen.getByTestId('feed-batch-slot')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('stand-in-unbatch'))
+    expect(screen.getByRole('tab', { name: 'Full forensic' })).toBeTruthy()
+    expect(screen.getByTestId('pin-basket')).toBeTruthy()
   })
 })

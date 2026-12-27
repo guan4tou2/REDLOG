@@ -104,20 +104,11 @@ TOKEN_FILE="$_REDLOG_DIR/api-token"
 PORT=$(<"$PORT_FILE")
 TOKEN=$(<"$TOKEN_FILE")
 
-# --- Resolve reachable host ---
-if [[ -z "${_REDLOG_HOST:-}" ]]; then
-  _REDLOG_HOST="127.0.0.1"
-  if ! curl --noproxy '*' -sf --connect-timeout 1 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
-    # WSL2 NAT mode: try the Windows host gateway
-    if [[ -n "${WSL_DISTRO_NAME:-}" ]]; then
-      gw=$(ip route show default 2>/dev/null | awk '{print $3; exit}')
-      if [[ -n "$gw" ]] && curl --noproxy '*' -sf --connect-timeout 1 "http://${gw}:${PORT}/api/health" >/dev/null 2>&1; then
-        _REDLOG_HOST="$gw"
-      fi
-    fi
-  fi
-  export _REDLOG_HOST
-fi
+# RedLog's API binds 127.0.0.1 and refuses any other Host (#284), so that is
+# where the token goes, whatever an inherited _REDLOG_HOST says. The WSL2
+# gateway is never RedLog (#302); see shell-common.sh.
+_REDLOG_HOST=127.0.0.1
+export _REDLOG_HOST
 
 # A standalone bash script cannot infer its caller from its own runtime or
 # the login $SHELL; use the adapter's declared identity, or unknown (#325).

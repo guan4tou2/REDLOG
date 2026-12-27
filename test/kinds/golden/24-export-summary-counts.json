@@ -1421,6 +1421,33 @@
    "pauses": 0,
    "truncated": 0
   },
+  "system:capture_source_down": {
+   "gaps": [
+    {
+     "gaps": 1,
+     "reason": "source-failed",
+     "skippedUnits": 0,
+     "unknownAmount": 1
+    }
+   ],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
+  "system:capture_source_up": {
+   "gaps": [],
+   "interrupted": {
+    "commands": 0,
+    "recordings": 0
+   },
+   "partialHttp": 0,
+   "pauses": 0,
+   "truncated": 0
+  },
   "system:cast_evicted": {
    "gaps": [],
    "interrupted": {

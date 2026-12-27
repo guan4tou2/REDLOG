@@ -12,7 +12,8 @@ import { useInfiniteScroll } from '../lib/useInfiniteScroll'
 import { ListFooter } from './ListFooter'
 import { useReadState } from '../lib/readState'
 import { targetInScope } from '../lib/scope'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
+import { useProjectReadOnly } from '../lib/shellStore'
 
 const SCOPE_SUBTYPES = new Set([SCOPE_VIOLATION_SUBTYPE, 'scope_cleared', 'scope_recomputed'])
 
@@ -135,6 +136,8 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
   // taken from them alone could contradict it (TESTING.md G-S3).
 
   const { t } = useI18n()
+  // UI v2 §10.2: an archived project's scope is not edited from here.
+  const readOnly = useProjectReadOnly()
 
   // The row is a verdict written after the fact; the thing the operator wants
   // on the Timeline is the event that caused it, at the time it happened.
@@ -270,8 +273,8 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
                   data-testid={v.judged === 'retroactive' ? 'scope-judged-retroactive' : 'scope-judged-live'}
                 >
                   {open
-                    ? <ChevronDown size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />
-                    : <ChevronRight size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />}
+                    ? <CaretDown size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />
+                    : <CaretRight size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />}
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className={`text-sm font-mono break-all ${v.cleared ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{v.target}</span>
@@ -321,7 +324,7 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
               {detail.state.phase === 'loaded' && detail.state.value?.id === v.id && <pre className="font-mono whitespace-pre-wrap break-all max-h-64 overflow-y-auto">{detail.state.value.command ?? v.command}</pre>}
               <div className="flex flex-wrap gap-2">
                 {onOpenInTimeline && <Button size="compact" onClick={() => void openCause(v)}>{t('scope.openInTimeline')}</Button>}
-                {onOpenSettings && <Button size="compact" onClick={() => onOpenSettings(v.target)}>{t('scope.editRule')}</Button>}
+                {onOpenSettings && <Button size="compact" data-testid="scope-edit-rule" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined} onClick={() => onOpenSettings(v.target)}>{t('scope.editRule')}</Button>}
               </div>
             </div>}
             </div>

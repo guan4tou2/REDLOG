@@ -13,10 +13,12 @@ class FakeWindow extends EventEmitter {
   visible = false
   destroyed = false
   shows = 0
+  inactiveShows = 0
   webContents = new EventEmitter()
   isVisible(): boolean { return this.visible }
   isDestroyed(): boolean { return this.destroyed }
   show(): void { this.shows++; this.visible = true }
+  showInactive(): void { this.inactiveShows++; this.visible = true }
 }
 
 describe('the main window shows once it has loaded', () => {
@@ -56,5 +58,31 @@ describe('the main window shows once it has loaded', () => {
     win.destroyed = true
     vi.advanceTimersByTime(SHOW_FALLBACK_MS)
     expect(win.shows).toBe(0)
+  })
+})
+
+// #275: under the e2e harness the window must not take the keyboard from the
+// person whose Mac runs the suite, and by default it must not appear at all.
+describe('the main window under the e2e window policy', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('comes up without activating the app when quiet', () => {
+    const win = new FakeWindow()
+    showWhenReady(win, { quiet: true, hidden: false })
+    win.emit('ready-to-show')
+    win.webContents.emit('did-finish-load')
+    vi.advanceTimersByTime(SHOW_FALLBACK_MS * 2)
+    expect(win.shows).toBe(0)
+    expect(win.inactiveShows).toBe(1)
+  })
+
+  it('never comes up when hidden, by either route', () => {
+    const win = new FakeWindow()
+    showWhenReady(win, { quiet: true, hidden: true })
+    win.emit('ready-to-show')
+    win.webContents.emit('did-finish-load')
+    vi.advanceTimersByTime(SHOW_FALLBACK_MS * 2)
+    expect(win.shows + win.inactiveShows).toBe(0)
   })
 })

@@ -412,39 +412,42 @@ test('read-only, disabled and selected controls survive forced colors', async ({
   await expect(field).toBeFocused()
   await expect(field).toHaveCSS('outline-style', 'solid')
   await expect(button(page, 'Undo')).toBeDisabled()
-  await expect(page).toHaveScreenshot('contrast.png')
+  // Forced colors paints with OS system colours; macOS has no such mode and its palette follows the machine.
+  if (process.platform !== 'darwin') await expect(page).toHaveScreenshot('contrast.png')
 })
 
-test('settings · search, disclosure, back and keyboard return across densities', async ({ page }) => {
+// The Settings sheet's body (UI v2 spec §3.3f): its search, a disclosure a
+// result opens, and a move to another section by keyboard. Escape belongs to
+// the sheet's dialog (§12.3), which this preview does not draw, so the field
+// is cleared by hand.
+test('settings · search, disclosure and a section move by keyboard across densities', async ({ page }) => {
   for (const [width, density] of [[390, 'tight'], [900, 'comfortable']] as const) {
     await page.setViewportSize({ width, height: 500 })
     await open(page, `view=settings&lang=en&scale=1.4&density=${density}`)
-    const home = page.getByTestId('settings-home')
-    const search = home.getByRole('textbox')
+    const root = page.getByTestId('settings-root')
+    const search = root.getByRole('searchbox')
     await search.fill('absent'.repeat(60))
     await fits(page)
-    await search.press('Escape')
     await search.fill('At startup')
     const result = page.getByTestId('settings-search-results').getByText('At startup', { exact: true })
     await result.click()
-    const summary = page.locator('summary')
+    const summary = page.locator('summary').filter({ hasText: 'At startup' })
     await expect(summary).toBeFocused()
-    await expect(page.locator('details')).toHaveAttribute('open', '')
+    const details = summary.locator('..')
+    await expect(details).toHaveAttribute('open', '')
     await summary.press('Escape')
-    await expect(page.locator('details')).not.toHaveAttribute('open', '')
-    await summary.press('Escape')
-    await expect(result.locator('..')).toBeFocused()
-    await page.keyboard.press('Escape')
-    await expect(search).toBeFocused()
-    const general = home.locator('[data-settings-page=general]')
-    await general.focus()
-    await page.keyboard.press('Enter')
-    await expect(page.getByRole('heading', { level: 2 })).toBeFocused()
-    await page.keyboard.press('Tab')
-    await expect(button(page, 'English')).toBeFocused()
-    await page.keyboard.press('Meta+[')
-    await expect(general).toBeFocused()
-    await expect(general).toBeInViewport({ ratio: 1 })
+    await expect(details).not.toHaveAttribute('open', '')
+    await expect(summary).toBeFocused()
+    // Narrow, the rail is one picker; wide, a list of links.
+    const picker = page.getByTestId('settings-section-select')
+    if (await picker.isVisible()) {
+      await picker.focus()
+      await picker.selectOption('about')
+    } else {
+      await root.locator('[data-testid="settings-rail"] [data-settings-page=about]').focus()
+      await page.keyboard.press('Enter')
+    }
+    await expect(page.locator('[data-settings-group=about] [data-group-heading]')).toBeFocused()
     await fits(page)
   }
 })
@@ -453,7 +456,7 @@ test('idle · no continuous animations on loaded picker and settings pages', asy
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   for (const view of ['picker', 'settings', 'general']) {
     await open(page, 'view=' + view)
-    if (view === 'settings') await expect(page.getByTestId('settings-home')).toBeVisible()
+    if (view === 'settings') await expect(page.getByTestId('settings-rail').or(page.getByTestId('settings-section-select'))).toBeVisible()
     if (view === 'picker') await expect(page.getByRole('option')).toHaveCount(3)
     const running = await page.evaluate(() => document.getAnimations().filter(a =>
       a.playState === 'running' && a.effect?.getTiming().iterations === Infinity
@@ -617,9 +620,9 @@ test.describe('touch emulation', () => {
 })
 
 for (const [width, height, scale] of [[800, 720, 1], [390, 310, 1.4]]) {
-  test('Tab focus contrast · sidebar ' + width, async ({ page }, info) => {
+  test('Tab focus contrast · view tabs ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height })
-    await open(page, 'view=sidebar&lang=en&scale=' + scale)
+    await open(page, 'view=tabs&lang=en&scale=' + scale)
     const count = await page.getByRole('navigation').getByRole('button').count()
     expect(count).toBeGreaterThan(1)
     expect(await measureFocus(page, info)).toHaveLength(count)

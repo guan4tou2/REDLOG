@@ -23,6 +23,6 @@ describe('main-process IPC lives in src/main/ipc', () => {
     const registers = fs.readdirSync(dir).filter((f) => f.endsWith('.ts'))
       .flatMap((f) => [...fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/export function (register\w+Ipc)\(/g)].map((m) => m[1]))
     expect(registers.length).toBeGreaterThan(10)
-    for (const name of registers) expect(index, `${name} is never registered`).toMatch(new RegExp(`\\b${name}\\(ipcMain\\b`))
+    for (const name of registers) expect(index, `${name} is never registered`).toMatch(new RegExp(`\\b${name}\\(ipc\\b`))
   })
 })

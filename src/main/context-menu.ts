@@ -1,4 +1,5 @@
-import { BrowserWindow, Menu, type IpcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { BrowserWindow, Menu, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import type { GatedIpc } from './ipc/gate'
 
 // Native right-click menus. A desktop app without them reads as "a web page in
 // a window" — you can select an IP in the Timeline and then have nowhere to
@@ -64,6 +65,9 @@ export interface RendererMenuItem {
   label?: string
   enabled?: boolean
   type?: 'separator'
+  /** One level of items under this one (the Feed's "Do not deliver" group).
+   *  A submenu entry needs a label but no id: it is never picked itself. */
+  submenu?: RendererMenuItem[]
 }
 
 const MAX_ITEMS = 16
@@ -77,7 +81,7 @@ const MAX_ID = 32
  * are trimmed at the ends and never doubled up, so a caller that conditionally
  * omits an item can't leave a stray rule floating at the top of the menu.
  */
-export function sanitizeRendererMenu(items: unknown): RendererMenuItem[] {
+export function sanitizeRendererMenu(items: unknown, depth = 0): RendererMenuItem[] {
   if (!Array.isArray(items)) return []
   const out: RendererMenuItem[] = []
   for (const raw of items.slice(0, MAX_ITEMS)) {
@@ -89,27 +93,40 @@ export function sanitizeRendererMenu(items: unknown): RendererMenuItem[] {
       continue
     }
     const { id, label } = item
-    if (typeof id !== 'string' || !id || id.length > MAX_ID) continue
     if (typeof label !== 'string' || !label.trim() || label.length > MAX_LABEL) continue
+    // One level only: a submenu inside a submenu is dropped, and so is an
+    // empty one, which would open onto nothing.
+    if (item.submenu !== undefined) {
+      if (depth > 0) continue
+      const submenu = sanitizeRendererMenu(item.submenu, depth + 1)
+      if (submenu.length) out.push({ label, enabled: item.enabled !== false, submenu })
+      continue
+    }
+    if (typeof id !== 'string' || !id || id.length > MAX_ID) continue
     out.push({ id, label, enabled: item.enabled !== false })
   }
   while (out.length && out[out.length - 1].type === 'separator') out.pop()
   return out
 }
 
-export function registerContextMenuIpc(ipcMain: IpcMain): void {
-  ipcMain.handle('ui:contextMenu', (e, items: unknown) => {
+/** Electron's template for a sanitised menu; a click records the item's id. */
+function menuTemplate(items: RendererMenuItem[], pick: (id: string | null) => void): MenuItemConstructorOptions[] {
+  return items.map((i) =>
+    i.type === 'separator'
+      ? { type: 'separator' as const }
+      : i.submenu
+        ? { label: i.label, enabled: i.enabled, submenu: menuTemplate(i.submenu, pick) }
+        : { label: i.label, enabled: i.enabled, click: () => pick(i.id ?? null) }
+  )
+}
+
+export function registerContextMenuIpc(ipc: GatedIpc): void {
+  ipc.handle('ui:contextMenu', (e, items: unknown) => {
     const clean = sanitizeRendererMenu(items)
     if (!clean.length) return Promise.resolve(null)
     return new Promise<string | null>((resolve) => {
       let picked: string | null = null
-      const menu = Menu.buildFromTemplate(
-        clean.map((i) =>
-          i.type === 'separator'
-            ? { type: 'separator' as const }
-            : { label: i.label, enabled: i.enabled, click: () => { picked = i.id ?? null } }
-        )
-      )
+      const menu = Menu.buildFromTemplate(menuTemplate(clean, (id) => { picked = id }))
       const win = BrowserWindow.fromWebContents(e.sender)
       // `callback` fires after the menu closes — including a dismissal, which
       // resolves null so the renderer's await always settles.

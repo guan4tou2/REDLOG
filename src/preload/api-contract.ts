@@ -31,6 +31,10 @@ export interface TerminalCastState {
 
 /** core/hooks-manager LocalFootprint (#175). */
 export type LocalFootprint = import('../core/hooks-manager').LocalFootprint
+export type CaInstallEntry = import('../main/services/system-ca-installer').CaInstallEntry
+export type CaInstallResult = import('../main/services/system-ca-installer').CaInstallResult
+/** The footprint with the system CA installs RedLog recorded (path B). */
+export type HostFootprint = LocalFootprint & { systemCa: CaInstallEntry[]; systemCaStore: import('../main/services/system-ca-installer').CaStore | null }
 
 export type ProjectScopeSummary = { state: 'set'; count: number } | { state: 'unset' } | { state: 'unknown' }
 
@@ -51,7 +55,7 @@ export interface ExportSnapshot {
   takenAt: number
 }
 
-export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline'
+export type ExportFormat = 'json' | 'ndjson' | 'bundle' | 'har' | 'timeline' | 'markdown'
 export interface ManualStep {
   /** RedLog's own steps: translated as `settings.hookStep.<id>`. */
   id?: string
@@ -124,6 +128,7 @@ export interface ResolvedExportPlan extends ExportPlanScopeFile {
     includedOutOfScope: number
     deliveredByDecision: number
     localInScope?: number
+    automaticScreenshots?: number
     unanswered: number
     operatorExcluded: number
     cleared: number
@@ -148,6 +153,29 @@ export interface ResolvedExportPlan extends ExportPlanScopeFile {
   questions: Array<{ key: string; count: number; sessions: number; hint: string | null; rulePattern?: string; conflict?: { ruleLabel: string; scopeEntries: string[] } }>
 }
 export type ExportPlanResponse = { ok: true; plan: ResolvedExportPlan } | { ok: false; error: string }
+/** Spec 080: one AI transcript session in an export's preview. `content` is
+ *  the masked prefix, exactly the bytes the bundle would carry. */
+export interface RawTranscriptPreviewSession {
+  path: string
+  sessionId: string | null
+  agentKind: string | null
+  status: 'available' | 'withheld-rows' | 'changed' | 'missing' | 'not-text'
+  withheldRows: number
+  sourceBytes: number
+  bytes?: number
+  sha256?: string
+  lines?: number
+  changedLines?: number
+  replacements?: Record<string, number>
+  content?: string
+}
+export type RawTranscriptPreview =
+  | { ok: true; policyVersion: string; sessions: RawTranscriptPreviewSession[] }
+  | { ok: false; error: string }
+export type RawTranscriptApprovalResult =
+  | { ok: true; approvalId: string; exportId: string; files: Array<{ path: string; sha256: string }> }
+  | { ok: false; error: string }
+
 export type ExportPlanResult = { ok: true; planId: string; fingerprint: string; artifactPath: string; counts: ResolvedExportPlan['counts']; warnings: string[]; delivery: import('../core/export-delivery').ExportDelivery } | { ok: false; error: string; check?: string; planId?: string; fingerprint?: string }
 
 
@@ -231,9 +259,15 @@ export interface RedLogAPI {
     set: (on: boolean) => Promise<{ enabled: boolean; path: string }>
     reveal: () => Promise<void>
   }
+  /** C3.2: the local API's port (Settings → About, "Local API and CLI"). */
+  localApi: {
+    status: () => Promise<import('../core/api-prefs').LocalApiStatus>
+    setPort: (port: number) => Promise<import('../core/api-prefs').LocalApiMove>
+    rotateToken: () => Promise<import('../core/api-server').TokenRotation>
+  }
   ui: {
     contextMenu: (
-      items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>
+      items: import('../main/context-menu').RendererMenuItem[]
     ) => Promise<string | null>
   }
   clipboard: {
@@ -289,9 +323,24 @@ export interface RedLogAPI {
     exportProfile: () => Promise<string | null>
     importProfile: (opts?: { scopeOnly?: boolean }) => Promise<import('../core/profile-import').ProfileImportResult>
   }
+  operator: {
+    /** This machine's signing key for the open project's operator id: its
+     *  SHA-256 fingerprint, or null when the machine holds no key for it.
+     *  `operatorId` is null when no project is open. Never creates a key. */
+    signingKey: () => Promise<{ operatorId: string | null; fingerprint: string | null }>
+  }
+  /** The operator's mask words (`redaction.denylist`). */
+  redaction: {
+    /** A dry run of `words` on `text`: how the capture view and an export
+     *  would mask it. Nothing is stored. */
+    testWords: (text: string, words: string[]) => Promise<import('../core/mask-words').MaskWordsTestResult>
+    /** The operator's own patterns live capture stopped this session for
+     *  running out of time; they no longer mask in the capture view. */
+    stopped: () => Promise<{ denylist: string[]; allowlist: string[] }>
+  }
   targetContext: {
     get: () => Promise<string | null>
-    set: (target: string | null) => Promise<{ ok: boolean; target: string | null }>
+    set: (target: string | null) => Promise<{ ok: boolean; target: string | null; error?: 'project-archived' }>
     onChange: (cb: (target: string | null) => void) => () => void
   }
   /** #221: copy operator-picked local files into the project as evidence. */
@@ -311,6 +360,11 @@ export interface RedLogAPI {
     causeBridge: () => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
     /** Add or remove them; machine-wide, not per project. */
     setCauseBridge: (on: boolean) => Promise<import('../core/agent-cause-bridge').CauseBridgeStatus>
+  }
+  /** C2.1: what this machine has that RedLog can record. Read-only; runs only
+   *  when asked. A result says "detected" or "set up", never "verified". */
+  environment: {
+    scan: () => Promise<import('../core/environment-scan').EnvironmentScan>
   }
   hookConfig: {
     get: () => Promise<{ excludedPaths: string[] }>
@@ -345,7 +399,7 @@ export interface RedLogAPI {
     getCount: (tier: import('../core/db/events').EventTierFilter) => Promise<number>
     runQuery: (
       req: import('../core/db/events').EventQueryRequest
-    ) => Promise<import('../core/db/events').EventQueryResult>
+    ) => Promise<import('../core/db/events').EventQueryResult | import('../core/ipc-outcome').ProjectChanged>
     sourceSessions: (req: import('../core/source-sessions').SourceSessionRequest) => Promise<import('../core/source-sessions').SourceSessionPage | import('../core/ipc-outcome').ProjectChanged>
     activityPage: (req: import('../core/activity-contract').ActivityRequest) => Promise<import('../core/activity-contract').ActivityPage | import('../core/ipc-outcome').ProjectChanged>
     excludeActivityMatches: (req: import('../core/activity-contract').ActivityRequest, matchKey: string) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
@@ -362,12 +416,14 @@ export interface RedLogAPI {
     toolCauseEvidence: (
       keys: import('../core/db/events').ToolCauseKey[]
     ) => Promise<import('../core/db/events').ToolCauseEvidence[]>
+    /** #15: the host each of up to 2000 AI tool-call rows aims at. */
+    toolTargets: (eventIds: string[]) => Promise<Array<{ eventId: string; target: string }>>
     distinctAgentTypes: () => Promise<string[]>
     /** §9/§14-4c: per-target counts + first/last-seen, aggregated in SQL over
      *  the whole timeline (both tiers) — replaces a capped client-side rollup. */
     aggregateTargets: () => Promise<import('../core/db/events').TargetAggregate[]>
     queryBackgroundHosts: () => Promise<import('../core/http-browser-own').BackgroundHostsReply>
-    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) => Promise<{
+    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null; targetId?: string | null }) => Promise<{
       items: RedLogEvent[]
       hasMore: boolean
       deletedIds?: string[]
@@ -390,11 +446,17 @@ export interface RedLogAPI {
     commandOutput: (commandId: string) => Promise<import('../core/db/events').CommandOutputPage>
     commandEnds: (commandIds: string[]) => Promise<RedLogEvent[]>
     getById: (ids: string[]) => Promise<RedLogEvent[]>
+    /** Which of these rows are cleanup to-dos (UI v2 §13.7), at most 500. The main process decides from the stored rows. */
+    cleanupTodoIds: (ids: string[]) => Promise<string[]>
     causalChain: (anchorId: string, opts?: { maxDepth?: number; eventLimit?: number }) => Promise<import('../core/db/events').EventCausalChain>
     onNewBatch: (cb: (events: RedLogEvent[]) => void) => () => void
     setNote: (eventId: string, note: string) => Promise<EventNote | null>
     getNote: (eventId: string) => Promise<EventNote | null>
     annotatedIds: () => Promise<string[]>
+    /** The evidence basket: pinned ids, local and off the chain (UI v2 spec section 13.1). */
+    pins: () => Promise<PinsState>
+    /** Refused with `project-read-only` in an archived project or a bundle's view. */
+    setPinned: (ids: string[], pinned: boolean) => Promise<PinChange>
     attributionStats: () => Promise<{ attempted: number; resolved: number }>
   }
   delivery: {
@@ -409,14 +471,14 @@ export interface RedLogAPI {
     listRules: () => Promise<Array<{ id: string; action: 'deliver' | 'withhold'; scope: 'project' | 'machine'; match: { kind: 'host' | 'command' | 'path'; pattern: string } }> | null>
     removeRule: (id: string, scope: 'project' | 'machine') => Promise<boolean>
     setExcluded: (eventId: string, excluded: boolean) => Promise<boolean | null>
-    exclusionStatus: (eventId: string) => Promise<{ excluded: boolean; ruleLocked: boolean }>
+    exclusionStatus: (eventId: string) => Promise<{ excluded: boolean; ruleLocked: boolean; automatic?: boolean }>
   }
   httpBody: {
     read: (ref: { sha256: string; size: number; file: string; encoding: 'text' | 'base64' }) => Promise<string | null>
   }
   marker: {
     /** A new mark is a title and notes, with the time, address, cited step or evidence fragment it points at. It carries no severity and no category. */
-    create: (data: { title: string; notes?: string; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => Promise<RedLogEvent>
+    create: (data: { title: string; notes?: string; category?: 'cleanup'; atTimestamp?: number; url?: string; causes?: string[]; contentAnchor?: import('../core/content-contract').ContentAnchor }) => Promise<RedLogEvent>
     /** Append a correction. Never mutates the marker — see core/marker-amend.ts. */
     amend: (markerId: string, changes: { title?: string; notes?: string }) =>
       Promise<{ ok: true; event: RedLogEvent } | { ok: false; error: string; detail?: string }>
@@ -433,6 +495,7 @@ export interface RedLogAPI {
     onShortcutResult: (cb: (r: { ok: boolean }) => void) => () => void
     deleteFile: (eventId: string, filePath: string) => Promise<{ ok: boolean; error?: string }>
     paste: () => Promise<import('../main/services/screenshot-agent').PasteResult>
+    discardPaste: (token: string) => Promise<import('../main/services/screenshot-agent').DiscardPasteResult>
   }
   scope: {
     policy: () => Promise<{ targets: string[]; excludeTargets: string[] } | null>
@@ -448,7 +511,7 @@ export interface RedLogAPI {
     isConfigured: () => Promise<boolean>
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged | { ok: false; error: 'project-archived' }>
     fileInForce: () => Promise<{ path: string } & import('../core/config').ScopeFileRead | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */
@@ -477,6 +540,8 @@ export interface RedLogAPI {
   }
   browser: {
     detect: () => Promise<string | null>
+    /** Every catalogued browser installed here (core/browser-catalog.ts). */
+    list: () => Promise<import('../core/browser-catalog').DetectedBrowser[]>
     status: () => Promise<{ running: boolean }>
     launch: () => Promise<BrowserLaunchResult>
     stop: () => Promise<{ stopped: boolean }>
@@ -498,6 +563,15 @@ export interface RedLogAPI {
     resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => Promise<ExportPlanResponse>
     /** `destDir`: a folder returned by `pickExportDir`; omitted means the project's exports folder. */
     executeExportPlan: (input: { planId: string; destDir?: string }) => Promise<ExportPlanResult>
+    /** Spec 080: the AI transcript sessions a whole-project bundle plan could
+     *  carry, each masked as the export would write it. */
+    rawTranscriptPreview: (planId: string) => Promise<RawTranscriptPreview>
+    /** Spec 080: ask main to confirm these sessions in its own dialog. The
+     *  approval is written only if the operator presses the include button
+     *  there; `canceled` when they do not. */
+    approveRawTranscripts: (input: { planId: string; files: Array<{ path: string; sha256: string }>; locale: 'en' | 'zh-TW' }) => Promise<RawTranscriptApprovalResult>
+    /** Forget the approval held for a plan; the export then carries none. */
+    withdrawRawTranscripts: (planId: string) => Promise<boolean>
     /** The project's default exports folder, or null with no project open. */
     recentExport: () => Promise<{ ok: true; delivery: import('../core/export-delivery').ExportDelivery | null } | { ok: false; error: string }>
     exportDestination: () => Promise<string | null>
@@ -505,6 +579,37 @@ export interface RedLogAPI {
     pickExportDir: () => Promise<string | null>
     /** Show a finished export in the file manager (inside the project, or a folder picked above). */
     revealExport: (target: string) => Promise<boolean>
+  }
+  /** C3.2(a): import someone else's bundle folder as a read-only view. */
+  bundleView: {
+    /** A folder dialog, then the import. `refused` names the rule that held;
+     *  `import-failed` carries no detail. */
+    pickAndImport: () => Promise<import('../main/ipc/bundle-view').BundleImportResult>
+    /** Stop the running import; resolves once its folder is gone. */
+    cancel: () => Promise<{ ok: boolean }>
+    /** Open a finished import read-only: the live project closes first and
+     *  records the gap. A refusal's problems are sanitized bundle text. */
+    open: (id: string) => Promise<import('../main/services/bundle-view-session').ViewOpenResult>
+    /** Close the open view; the live project does not reopen by itself. */
+    close: () => Promise<import('../main/services/bundle-view-session').ViewCloseResult>
+    /** The open view's banner facts, or null outside a view. */
+    info: () => Promise<import('../main/ipc/bundle-view').BundleViewInfo | null>
+    /** The open view's stubs, where the exporter withheld a row. */
+    withheld: () => Promise<{ stubs: import('../core/bundle-import/view-marks').WithheldStub[]; total: number }>
+    /** Which of these rows hold a value accepted on purpose (B1). */
+    inexact: (ids: string[]) => Promise<Record<string, Array<'integer-beyond-2^53' | 'lone-surrogate'>>>
+    /** B2e: the finished views, newest import first. */
+    list: () => Promise<import('../core/bundle-import/views').ListedView[]>
+    /** B2e: delete a finished view's folder; refused in a view. Codes only. */
+    delete: (id: string) => Promise<import('../main/services/bundle-view-session').ViewDeleteResult>
+    /** B2d-2: what the re-export dialog offers for a view. */
+    reexportSigners: (id: string) => Promise<import('../main/ipc/bundle-view').ReexportChoices>
+    /** B2d-2: re-check the choice, pick the output folder, re-export. Codes only. */
+    reexport: (id: string, choice: import('../main/ipc/bundle-view').ReexportChoice) => Promise<import('../main/ipc/bundle-view').ReexportResult>
+    /** B2d-2: stop the running re-export. */
+    reexportCancel: () => Promise<{ ok: boolean }>
+    /** The stage the running import has started. */
+    onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => () => void
   }
   visibility: {
     /** §22 disclosure signals, or null with no project open. */
@@ -527,7 +632,7 @@ export interface RedLogAPI {
   terminal: {
     spawn: (id: string, cols: number, rows: number, shellId?: string) =>
       Promise<{ pid: number; shell: string; shellLabel: string; hookSourced: boolean } & TerminalCastState>
-    shells: () => Promise<Array<{ id: string; label: string; flavour: 'powershell' | 'posix' | 'none' }>>
+    shells: () => Promise<Array<{ id: string; label: string; flavour: 'powershell' | 'posix' | 'none'; /** The executable, from the catalog: tells two shells with one name apart. */ command?: string }>>
     write: (id: string, data: string) => void
     resize: (id: string, cols: number, rows: number) => void
     /** Characters of this pane's output xterm has parsed (flow control). */
@@ -591,9 +696,15 @@ export interface RedLogAPI {
     installPreview: (hookId: string) => Promise<import('../core/hook-install-preview').HookInstallPreview | null>
     uninstall: (hookId: string) => Promise<{ success: boolean; error?: string; message?: string }>
     /** #175: what RedLog changed on this machine (core/hooks-manager LocalFootprint). */
-    footprint: () => Promise<LocalFootprint>
+    footprint: () => Promise<HostFootprint>
     /** #175: takes every hook line out; the CA step is left to the operator. */
-    restoreFootprint: () => Promise<{ removed: string[]; footprint: LocalFootprint }>
+    restoreFootprint: () => Promise<{ removed: string[]; footprint: HostFootprint }>
+    /** Path B: put the capture CA with this SHA-1 in the system store, behind the OS's administrator prompt. */
+    installSystemCa: (sha1: string) => Promise<CaInstallResult>
+    /** Path B: take out the system CA install RedLog recorded under this SHA-1. */
+    removeSystemCa: (sha1: string) => Promise<CaInstallResult>
+    /** Save the capture CA as a .pem where the operator chooses. */
+    exportCa: () => Promise<{ ok: true; path: string } | { ok: false; reason: 'no-ca' | 'cancelled' | 'failed'; error?: string }>
     /** Spec 052: what the SHELL will do — the machine's mode and the effective
      *  class lists, defaults with the operator's `redlog class` edits on top.
      *  `entries` say where each named command's mode came from; `problems` are
@@ -707,8 +818,18 @@ export interface CaptureSourceInfo {
    *  write failure. There is no `idle`: how long ago it last recorded is
    *  `lastEventAt`, which is data, not a verdict. */
   state: 'ready' | 'unset' | 'off' | 'error'
-  /** Why the capture failed, while the failure is still live. */
-  lastError?: { at: number; message: string }
+  /** Why the capture failed, while the failure is still live. `kind:
+   *  'paste'`: a pasted screenshot was not saved after its Undo window. */
+  lastError?: { at: number; message: string; kind?: 'paste'; ref?: string; cause?: 'read-only' | 'disk-full' }
+  /** `screenshot` only: periodic capture's state (C3.4). See
+   *  PeriodicScreenshotStatus in core/capture-health. */
+  periodic?: {
+    state: 'off' | 'running' | 'paused' | 'suspended' | 'unavailable' | 'error'
+    reason?: 'no-project' | 'read-only' | 'no-permission' | 'locked' | 'asleep'
+    lastFrameAt?: number
+    skippedUnchanged: number
+    lastError?: { at: number; message: string }
+  }
   /** `terminal` only (spec 052): terminals that have enrolled and how many of
    *  them are recording. Absent when none have. */
   enrolled?: { total: number; recording: number }
@@ -739,6 +860,14 @@ export interface CaptureSourceInfo {
   /** #688: core/capture-health.ts CapturePrerequisite. */
   prerequisites?: Array<import('../core/capture-health').CapturePrerequisite>
 }
+
+export type PinsState =
+  | { ok: true; ids: string[]; readOnly: boolean }
+  | { ok: false; error: 'no-project' }
+
+export type PinChange =
+  | { ok: true; ids: string[] }
+  | { ok: false; error: 'no-project' | 'project-read-only' | 'invalid-request' | 'pin-limit' }
 
 export interface EventNote {
   note: string
@@ -779,6 +908,15 @@ export interface BrowserLaunchResult {
   product?: string
   /** Started, but RedLog cannot read it and is not recording it. */
   unrecorded?: boolean
+  /** Why nothing is read over a pipe; 'not_chromium' for a Firefox. */
+  reason?: 'no_answer' | 'disabled' | 'not_chromium'
+  family?: 'chromium' | 'firefox'
+  /** Firefox: whether the capture CA was imported into its profile. */
+  caTrust?: 'imported' | 'no-certutil' | 'failed' | 'no-ca'
+  /** Why it did not start; the UI says it in the operator's language. */
+  code?: import('../main/services/browser-launcher').LaunchErrorCode
+  /** The browser `code` is about. */
+  name?: string
 }
 
 export interface ManagedProxyStatus {

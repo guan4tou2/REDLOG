@@ -560,6 +560,14 @@
    "hasContentReader": true,
    "reader": "generic"
   },
+  "system:capture_source_down": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
+  "system:capture_source_up": {
+   "hasContentReader": true,
+   "reader": "generic"
+  },
   "system:cast_evicted": {
    "hasContentReader": true,
    "reader": "generic"

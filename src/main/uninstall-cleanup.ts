@@ -11,10 +11,15 @@ import path from 'node:path'
  *  RedLog that is running with a project open, and waits on it for every
  *  command. The per-process scratch files a hook left empty go too.
  *
+ *  The Claude Code cause bridge's scripts in agent-cause/ go as well, once
+ *  removeInstalledHooks has taken its entries out of Claude Code's settings
+ *  (security review of #354), unless `keepCauseBridge` says a settings file
+ *  may still hold its hooks.
+ *
  *  Kept: the token (a reinstall picks it up), the spool, the shell copies and
  *  everything an operator wrote. Not run on an upgrade: installer.nsh skips
  *  `--remove-hooks` then. Returns the names removed. */
-export function removeRuntimeStateOnUninstall(redlogDir: string): string[] {
+export function removeRuntimeStateOnUninstall(redlogDir: string, opts: { keepCauseBridge?: boolean } = {}): string[] {
   const removed: string[] = []
   let names: string[]
   try { names = fs.readdirSync(redlogDir) } catch { return removed }
@@ -36,6 +41,16 @@ export function removeRuntimeStateOnUninstall(redlogDir: string): string[] {
     if (fs.lstatSync(path.join(redlogDir, mirror)).isFile()) {
       fs.unlinkSync(path.join(redlogDir, mirror))
       removed.push(mirror)
+    }
+  } catch { /* not there */ }
+  // Kept while the bridge's hooks may still be in a settings file RedLog could
+  // not change: they go on running the script, which must stay there.
+  if (opts.keepCauseBridge) return removed
+  const cause = path.join(redlogDir, 'agent-cause')
+  try {
+    if (fs.lstatSync(cause).isDirectory()) {
+      fs.rmSync(cause, { recursive: true, force: true })
+      removed.push('agent-cause')
     }
   } catch { /* not there */ }
   return removed

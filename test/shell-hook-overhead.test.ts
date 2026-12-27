@@ -74,7 +74,60 @@ const SESSION = [
   'echo after-switch'
 ]
 
-function script(shell: Shell, lines: string[], counting: boolean, relayIdentity?: RelayIdentity): string {
+// Stands in for RedLog when the outbox sender (#25) does the sending: what the
+// fake curl below does, as a listener. Each POST body is kept as the fake curl
+// keeps it, and the status in $RCF decides the answer: 0 is a 201 (with
+// "$RCF.reply" as the body when there is one), 22 a 503, anything else no
+// answer at all, the connection dropped, which is what a refused curl (7) is
+// to the sender.
+const FAKE_SERVER = `import http.server, os, socket, socketserver, sys
+cap, rcf, portfile = sys.argv[1:4]
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def log_message(self, *a):
+        pass
+    def reply(self, code, body):
+        self.send_response(code)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        self.reply(200, b'{"ok":true,"projectOpen":true}')
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        try:
+            n = int(open(cap + '.n').read().strip())
+        except (OSError, ValueError):
+            n = 1000
+        open(cap + '.n', 'w').write(str(n + 1))
+        open(os.path.join(cap, '%d.json' % n), 'wb').write(body)
+        rc = open(rcf).read().strip()
+        if rc == '0':
+            try:
+                answer = open(rcf + '.reply', 'rb').read()
+            except OSError:
+                answer = b'{"ok":true}'
+            self.reply(201, answer)
+        elif rc == '22':
+            self.reply(503, b'{}')
+        else:
+            self.close_connection = True
+            self.connection.shutdown(socket.SHUT_RDWR)
+class Server(http.server.ThreadingHTTPServer):
+    # HTTPServer.server_bind asks DNS for the host's full name, which took
+    # tens of seconds on CI's macOS runners.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = '127.0.0.1', self.server_address[1]
+server = Server(('127.0.0.1', 0), H)
+open(portfile + '.part', 'w').write(str(server.server_address[1]))
+os.replace(portfile + '.part', portfile)
+server.serve_forever()
+`
+
+type Transport = 'curl' | 'outbox'
+
+function script(shell: Shell, lines: string[], counting: boolean, relayIdentity?: RelayIdentity, transport: Transport = 'curl'): string {
   const shellRun = shell === 'zsh'
     ? `zsh -d -i < "$work/cmds" > "$work/out" 2>&1`
     : `bash --rcfile "$work/bashrc" -i < "$work/cmds" > "$work/out" 2>&1`
@@ -143,8 +196,22 @@ cat > "$CAP/$n.json"
 exit "$(cat "$RCF")"
 FAKE
 chmod +x "$work/bin/curl"
+${transport === 'outbox' ? `cat > "$work/server.py" <<'SERVER'
+${FAKE_SERVER}SERVER
+"$(command -v python3)" "$work/server.py" "$CAP" "$RCF" "$work/port" &
+srv=$!
+trap 'kill $srv 2>/dev/null; rm -rf "$work"' EXIT
+i=0; while [ ! -s "$work/port" ] && [ $i -lt 500 ]; do sleep 0.02; i=$((i + 1)); done
+cat "$work/port" > "$HOME/.redlog/api-port"` : ''}
 export PATH="$work/bin:$PATH"
 unset _REDLOG_DIR _REDLOG_HOST WSL_DISTRO_NAME REDLOG_EXTERNAL_SESSION REDLOG_TERMINAL REDLOG_TERMINAL_ID REDLOG_PAYLOAD_BUILDER
+${transport === 'outbox'
+    // Each event answered before the command goes on, so the session's
+    // `printf 7 > "$RCF"` lands between the same two events as with curl.
+    ? 'export REDLOG_OUTBOX_SYNC=1\nunset REDLOG_SENDER'
+    // The prompt-time sender (curl) is what the fake curl stands in for; the
+    // outbox sender that replaces it on the prompt is the other transport.
+    : 'export REDLOG_SENDER=off'}
 printf '%s\\n' 'unsetopt BG_NICE 2>/dev/null' 'PS1=' 'source "${hookDir()}/shell-zsh-hook.zsh"' > "$ZDOTDIR/.zshrc"
 printf '%s\\n' 'PS1=' 'source "${hookDir()}/shell-bash-hook.sh"' > "$work/bashrc"
 cat > "$work/cmds" <<'CMDS'
@@ -191,8 +258,8 @@ function normalise(text: string, work: string, ids: Map<string, string>): unknow
   return JSON.parse(JSON.stringify(value).split(work).join('$WORK'))
 }
 
-async function runSession(shell: Shell, lines: string[], counting = false, relayIdentity?: RelayIdentity): Promise<Session> {
-  const r = await runInShell(target!, script(shell, lines, counting, relayIdentity), { timeoutMs: 120_000 })
+async function runSession(shell: Shell, lines: string[], counting = false, relayIdentity?: RelayIdentity, transport: Transport = 'curl'): Promise<Session> {
+  const r = await runInShell(target!, script(shell, lines, counting, relayIdentity, transport), { timeoutMs: 120_000 })
   const out = r.stdout
   const work = /^@@WORK (.*)$/m.exec(out)?.[1]
   expect(work, `harness did not finish: ${r.stderr.slice(0, 400)}`).toBeTruthy()
@@ -340,6 +407,52 @@ describeShell('the shell hooks per command', () => {
         expect(count('find'), 'find').toBeLessThanOrEqual(1)
 
         await checkRelayStarts(shell)
+      }, 120_000)
+    })
+  }
+})
+
+// #25: the hot path writes each event to the shell's outbox and a sender, one
+// per shell, delivers it. The same session, through the sender, must send the
+// same events, spool the same files and say the same things as the prompt-time
+// sender did — the golden file above. REDLOG_OUTBOX_SYNC makes each event wait
+// for the sender, so the session's changes to what "RedLog" answers land
+// between the same two events; without it the order of effects is the same
+// and only when they happen differs.
+describeShell('the outbox sender, event for event', () => {
+  const sessions: Partial<Record<Shell, Session>> = {}
+
+  beforeAll(async () => {
+    for (const shell of ['zsh', 'bash'] as const) {
+      sessions[shell] = await runSession(shell, SESSION, false, undefined, 'outbox')
+    }
+  }, 300_000)
+
+  for (const shell of ['zsh', 'bash'] as const) {
+    describe(shell, () => {
+      it('sends the events the prompt-time sender sent, in the same order', () => {
+        const s = sessions[shell]!
+        expect(s.posts.length, s.raw.slice(-1500)).toBeGreaterThan(10)
+        expect(s.posts).toEqual(golden[shell].posts)
+      })
+
+      it('spools the same files, owner-only, and says the same things', () => {
+        const s = sessions[shell]!
+        expect(s.spool).toEqual(golden[shell].spool)
+        expect(s.modes).toEqual(golden[shell].modes)
+        expect(s.notices).toEqual(golden[shell].notices)
+      })
+
+      it('starts nothing per command: no python3, no curl, no date', async () => {
+        const warm = ['true', 'true']
+        const steady = Array.from({ length: 12 }, () => 'true')
+        const s = await runSession(shell, [...warm, 'echo mark >> "$EXECLOG"', ...steady], true, undefined, 'outbox')
+        const after = s.exec.slice(s.exec.findIndex((l) => l.startsWith('mark')) + 1)
+        const count = (name: string): number => after.filter((l) => l === name).length
+        // The marker line is new to the class cache: one classify at most.
+        expect(count('python3'), after.join(' ')).toBeLessThanOrEqual(1)
+        for (const name of ['curl', 'date', 'grep', 'wc', 'mktemp']) expect(count(name), name).toBe(0)
+        expect(count('find'), 'find').toBeLessThanOrEqual(1)
       }, 120_000)
     })
   }

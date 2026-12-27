@@ -279,3 +279,74 @@ describe('a browser that ends on its own', () => {
     expect(m.isBrowserRunning()).toBe(false)
   })
 })
+
+// #275: with no usable OS secret store (a HOME without a login keychain, a
+// managed Mac, an SSH session, Linux with no keyring), Chrome's first
+// navigation waits on it, and macOS can put up a "keychain not found" dialog.
+// RedLog's own profile never asks the store.
+describe('the capture browser does not ask the OS secret store (#275)', () => {
+  const cfg = (over: Partial<BrowserConfig> = {}): BrowserConfig => ({
+    binary: '/chrome', proxy: '', cdpPort: 0, isolateProfile: true,
+    ignoreCertErrors: false, startUrl: '', extraArgs: [], ...over
+  })
+
+  it('passes a mock keychain on macOS for RedLog\'s own profile', () => {
+    const args = buildArgs(cfg(), PROFILE, { platform: 'darwin' })
+    expect(args).toContain('--use-mock-keychain')
+    expect(args).not.toContain('--password-store=basic')
+  })
+
+  it('passes the basic password store on Linux for RedLog\'s own profile', () => {
+    const args = buildArgs(cfg(), PROFILE, { platform: 'linux' })
+    expect(args).toContain('--password-store=basic')
+    expect(args).not.toContain('--use-mock-keychain')
+  })
+
+  it('passes neither on Windows, which keys the store from DPAPI', () => {
+    const args = buildArgs(cfg(), PROFILE, { platform: 'win32' })
+    expect(args.some((a) => a === '--use-mock-keychain' || a.startsWith('--password-store'))).toBe(false)
+  })
+
+  it('leaves the operator\'s own profile and its keychain alone', () => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      expect(buildArgs(cfg({ isolateProfile: false }), PROFILE, { platform })).toEqual([])
+    }
+  })
+
+  it('passes it under the e2e harness even without isolation, whose fake HOME has no keychain', () => {
+    const args = buildArgs(cfg({ isolateProfile: false }), PROFILE, { platform: 'darwin', e2e: true })
+    expect(args).toEqual(['--use-mock-keychain'])
+  })
+
+  it('keeps the operator\'s extraArgs after it, so they can still override', () => {
+    const args = buildArgs(cfg({ extraArgs: ['--password-store=gnome-libsecret'] }), PROFILE, { platform: 'linux' })
+    expect(args.indexOf('--password-store=gnome-libsecret')).toBeGreaterThan(args.indexOf('--password-store=basic'))
+  })
+})
+
+describe('the capture browser with REDLOG_E2E unset (#275)', () => {
+  const cfg = (over: Partial<BrowserConfig> = {}): BrowserConfig => ({
+    binary: '/chrome', proxy: '', cdpPort: 0, isolateProfile: true,
+    ignoreCertErrors: false, startUrl: '', extraArgs: [], ...over
+  })
+
+  // The #275 fix itself: an operator's isolated capture browser on macOS.
+  it('still passes a mock keychain to the isolated profile, the case the issue reports', () => {
+    expect(buildArgs(cfg(), PROFILE, { platform: 'darwin', e2e: false })).toContain('--use-mock-keychain')
+  })
+
+  it('passes nothing to the operator\'s own profile', () => {
+    expect(buildArgs(cfg({ isolateProfile: false }), PROFILE, { platform: 'darwin', e2e: false })).toEqual([])
+  })
+})
+
+describe('launch refusals carry a code for the UI (browser choice)', () => {
+  it('names a missing chosen browser by its catalogue name', async () => {
+    const { launchBrowser } = await import('../src/main/services/browser-launcher')
+    const r = launchBrowser({ binary: '', choice: 'vivaldi-not-a-real-id', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [] }, '/nonexistent-project')
+    expect(r.ok).toBe(false)
+    expect(r.code).toBe('chosen-missing')
+    const missing = launchBrowser({ binary: '/nonexistent/bin/chrome', proxy: '', cdpPort: 9222, isolateProfile: true, ignoreCertErrors: false, startUrl: '', extraArgs: [] }, '/nonexistent-project')
+    expect(missing).toMatchObject({ ok: false, code: 'binary-missing', name: '/nonexistent/bin/chrome' })
+  })
+})

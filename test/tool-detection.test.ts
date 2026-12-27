@@ -650,7 +650,7 @@ describe('a miss never changes what a command is', () => {
   it('keeps hooks:terminalPolicy free of detection', () => {
     // The handler lives in ipc/hooks.ts (#179).
     const main = fs.readFileSync(path.join(__dirname, '..', 'src/main/ipc/hooks.ts'), 'utf8')
-    const start = main.indexOf("ipcMain.handle('hooks:terminalPolicy'")
+    const start = main.indexOf("ipc.handle('hooks:terminalPolicy'")
     expect(start).toBeGreaterThan(-1)
     // To the handler's own closing line, whether it returns an object literal or a block.
     const handler = main.slice(start, main.indexOf('\n  })', start) + 5)

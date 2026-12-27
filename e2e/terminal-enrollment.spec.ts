@@ -88,7 +88,7 @@ test.describe.serial('enrolling this machine’s terminals', () => {
     page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
-    await openTestProject(page, 'terminal-enrollment')
+    await openTestProject(page, 'terminal-enrollment', undefined, { day0: true })
     if (process.env.REDLOG_PACKAGED_APP) expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
     await openCaptureProof(page)
     await page.waitForTimeout(2000)
@@ -197,7 +197,7 @@ test.describe.serial('enrolling this machine’s terminals', () => {
     await expect.poll(async () => {
       await openAllSources()
       return (await terminalRow().textContent()) ?? ''
-    }, { timeout: 20_000 }).toMatch(/Zsh · last command .* · last output/i)
+    }, { timeout: 20_000 }).toMatch(/Zsh, last command .*, last output/i)
 
     // And it says what it now records, which is more than it used to: the
     // banner that said "commands only" stopped being true when the relay

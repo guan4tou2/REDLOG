@@ -269,7 +269,7 @@ describe('removal takes the retired line with the current one', () => {
 
   it('the uninstaller pass sees a shell whose only line is the retired one', () => {
     write('.bashrc', OWN + retiredBlock())
-    expect(hooks.removeInstalledHooks()).toEqual(['shell-bash'])
+    expect(hooks.removeInstalledHooks().removed).toEqual(['shell-bash'])
     expect(read('.bashrc')).toBe(OWN)
   })
 })

@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page, type Locator } from '@playwright/test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { captureWindow, launchWithTempHome, openView, openSettingsPage, resizeMainWindow, type IpcOverride } from './helpers'
 
 // Visual reference set (spec 069 audit): the main pages, one data set, one
 // locale, at three presentations — written to test-results/visual/<variant>/
@@ -43,15 +43,7 @@ let app: ElectronApplication
 let page: Page
 let tmpHome: string
 
-async function capture(path: string): Promise<void> {
-  const png = await app.evaluate(async ({ BrowserWindow }) => {
-    const main = BrowserWindow.getAllWindows()
-      .find((w) => !w.isDestroyed() && !w.webContents.getURL().includes('overlay'))
-    if (!main) throw new Error('main window not found (only the overlay was open)')
-    return (await main.webContents.capturePage()).toPNG().toString('base64')
-  })
-  writeFileSync(path, Buffer.from(png, 'base64'))
-}
+const capture = (path: string): Promise<void> => captureWindow(app, path)
 
 async function expectHairline(locator: Locator): Promise<void> {
   // Chromium snaps borders to device pixels at body zoom 0.9. A declared 1px
@@ -81,15 +73,14 @@ test.beforeAll(async () => {
   page = launched.page
   tmpHome = launched.tmpHome
   // UI references must not capture the operator's live network addresses.
-  await app.evaluate(({ ipcMain, BrowserWindow }) => {
+  await app.evaluate(({ BrowserWindow }) => {
     for (const win of BrowserWindow.getAllWindows()) {
       const send = win.webContents.send.bind(win.webContents)
       win.webContents.send = (channel, ...args) => {
         if (channel !== 'ip:status') send(channel, ...args)
       }
     }
-    ipcMain.removeHandler('ip:getStatus')
-    ipcMain.handle('ip:getStatus', () => ({ ipSafety: 'safe', externalIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0, error: null }))
+    ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('ip:getStatus', () => ({ ipSafety: 'safe', externalIP: '192.0.2.10', internalIP: '192.0.2.20', lastCheck: 0, error: null }))
   })
   await page.evaluate(() => localStorage.setItem('redlog-locale', 'zh-TW'))
 
@@ -189,14 +180,16 @@ test.describe.serial('visual-reference', () => {
       try {
         for (const [i, view] of PAGES.entries()) {
           await openView(page, view)
-          await expect(page.locator(`[data-testid="view-root"][data-view="${view}"]`)).toBeVisible()
+          // UI v2: the terminal is a drawer under the view, not a page.
+          // Settings is a sheet over the view (UI v2 spec §3.3f).
+          if (view === 'terminal') await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+          else if (view === 'settings') await expect(page.getByTestId('settings-sheet')).toBeVisible()
+          else await expect(page.locator(`[data-testid="view-root"][data-view="${view}"]`)).toBeVisible()
           if (view === 'dashboard') {
             await expect(page.getByTestId('first-run-strip')).toHaveCount(0)
           }
-          // A plugin detail is one level below its page: back until home.
-          while (view === 'settings' && await page.getByTestId('settings-content').getAttribute('data-page') !== 'home') {
-            await page.getByTestId('settings-back').click()
-          }
+          // The sheet opens on section 1 each time; a plugin detail left open
+          // the last time is closed with it.
           // Lazy panes show a quiet loading line first; let them settle.
           await page.waitForTimeout(900)
           await capture(join(dir, `${String(i + 1).padStart(2, '0')}-${view}.png`))
@@ -206,17 +199,24 @@ test.describe.serial('visual-reference', () => {
             const firstPlugin = page.locator('[data-testid^="plugin-details-"]').first()
             await expect(firstPlugin).toBeVisible()
             await expect(firstPlugin).toHaveCSS('border-radius', '8px')
+            // The pointer is still where it clicked the Plugins row, and at
+            // min-window the first card opens under it: `hover:bg-redlog-elevated`
+            // then shows rgb(33, 33, 38), as soon as Chromium re-reads :hover.
+            // The resting surface is read, and captured, with the pointer away.
+            await page.mouse.move(1, 1)
             await expect(firstPlugin).toHaveCSS('background-color', 'rgb(26, 26, 29)')
             await capture(join(dir, '13-plugins-list.png'))
+            await firstPlugin.hover()
+            await expect(firstPlugin).toHaveCSS('background-color', 'rgb(33, 33, 38)')
             await firstPlugin.click()
             await expect(page.locator('section[data-testid^="plugin-detail-"]')).toBeVisible()
             const captureCard = page.locator('[data-testid^="plugin-card-capture-"]')
             await expect(captureCard).toHaveCSS('border-radius', '8px')
             await expect(captureCard).toHaveCSS('background-color', 'rgb(26, 26, 29)')
             await capture(join(dir, '14-plugin-detail.png'))
-            // The one back control: to the plugin list, then to Settings.
+            // The one back control returns to the plugin list.
             await page.getByTestId('settings-back').click()
-            await page.getByTestId('settings-back').click()
+            await expect(page.locator('section[data-testid^="plugin-detail-"]')).toHaveCount(0)
           }
           if (view === 'terminal') {
             // No page header and no capture dialog: the tab strip is the first row.

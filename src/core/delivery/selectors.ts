@@ -38,6 +38,7 @@
 import { activityClassification, operationKey } from '../activity-projection'
 import type { JudgingData } from './judging-row'
 import { KEY_CHANGE_SUBTYPE, keyChangeShapeProblem } from '../signer-keys'
+import { isContentFreeGap } from '../gap-contract'
 
 // plan.md 「資料形狀」. Closed union.
 export type Selector =
@@ -50,7 +51,11 @@ export type Selector =
   | { t: 'host'; hostSaltedSha256: string; from?: number; to?: number }
 
 export type MarkDecision = 'withhold' | 'deliver' | 'clear'
-export type MarkReason = 'operator-excluded' | 'answer'
+/** `pick`: the operator picked one automatic screenshot for export
+ *  (`delivery:setExcluded`, owner ruling 2026-12-25 §3). A build from before
+ *  #319 does not know it, reads the mark as not understood, and asks about the
+ *  row: it holds the frame back rather than sending it. */
+export type MarkReason = 'operator-excluded' | 'answer' | 'pick'
 
 /** A mark, as the state function will take it. `order` is the mark's position
  *  among the marks (larger is later); where it comes from is the caller's
@@ -253,6 +258,14 @@ export function isSigningKeyChange(row: SelectorRow): boolean {
     && keyChangeShapeProblem(row.data as Record<string, unknown>) === null
 }
 
+/** #4, owner decision 2026-12-25: a capture gap is always exported, never
+ *  scope-classified and never withheld by a mark. Only a row of exactly the
+ *  gap contract's content-free shape (`gap-contract.ts`); any other gap row is
+ *  judged like any other row. */
+export function isContentFreeGapRow(row: SelectorRow): boolean {
+  return isContentFreeGap(row.agentType, row.data)
+}
+
 /** Rule-change audit rows and marks accompany the evidence they describe. */
 export function isDeliveryAudit(row: SelectorRow): boolean {
   return isDeliveryMark(row) || (isSystemRow(row) && row.data.subtype === 'delivery_rule')
@@ -265,7 +278,7 @@ function isDecision(value: unknown): value is MarkDecision {
 }
 
 function isReason(value: unknown): value is MarkReason {
-  return value === 'operator-excluded' || value === 'answer'
+  return value === 'operator-excluded' || value === 'answer' || value === 'pick'
 }
 
 /** The key `operationKey` gives every row of the command `commandId` names,

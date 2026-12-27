@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useReducer, useState } from 'react'
 import { Button } from './Button'
 import { IconButton } from './IconButton'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { CaretDown, CaretUp } from '@phosphor-icons/react'
 import { toast } from './Toast'
 import { useI18n } from '../i18n'
 import { formatDateTime, formatWhen, useDisplayZone } from '../lib/time'
@@ -215,7 +215,7 @@ function AnchorCard({ a, offline, t }: { a: ChainAnchorInfo; offline: boolean; t
         return <span key={i}
           title={r.ok ? `${r.calendar} — ${r.upgradedBytes ?? r.receiptB64?.length ?? 0} B ${r.upgraded ? '(UPGRADED)' : upgradeOff ? `(${label})` : '(pending)'}` : `${r.calendar} — ${r.error}`}
           className={`rounded px-1.5 py-0.5 font-mono text-xs ${upgradeOff ? 'bg-redlog-elevated text-redlog-text-dim' : r.upgraded ? 'bg-redlog-cyan/15 text-redlog-cyan' : r.ok ? 'bg-redlog-safe/12 text-redlog-safe' : 'bg-redlog-danger/12 text-redlog-danger'}`}>
-          {calendarHost(r.calendar)} · {label}
+          {calendarHost(r.calendar)}, {label}
         </span>
       })}
     </div>}
@@ -410,7 +410,7 @@ export function EvidenceVerify({ heading, standing = false }: { heading: JSX.Ele
         <IconButton label={t('evidence.details')} aria-expanded={open} aria-controls={detailsId}
           className="h-7 w-7 shrink-0 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
           onClick={() => setOpenFor({ at: resultAt, open: !open })}>
-          {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          {open ? <CaretUp size={14} aria-hidden /> : <CaretDown size={14} aria-hidden />}
         </IconButton>
       </div>
     </div>

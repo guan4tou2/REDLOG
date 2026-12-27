@@ -167,8 +167,8 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
   // names the recording it was typed into belongs to that one, not to whichever
   // session row was read last.
   const twoRecordings = (): unknown[] => [
-    ev('s1', 'shell', '10.0.0.1', { subtype: 'session_end', terminalId: 't1', recordingId: 'rec-1', castPath: '/p/casts/a.cast' }),
-    ev('s2', 'shell', '10.0.0.1', { subtype: 'session_end', terminalId: 't1', recordingId: 'rec-2', castPath: '/p/casts/b.cast' })
+    ev('s1', 'shell', '10.0.0.1', { subtype: 'session_end', source: 'builtin-terminal', terminalId: 't1', recordingId: 'rec-1', castPath: '/p/casts/a.cast' }),
+    ev('s2', 'shell', '10.0.0.1', { subtype: 'session_end', source: 'builtin-terminal', terminalId: 't1', recordingId: 'rec-2', castPath: '/p/casts/b.cast' })
   ]
   const markedStart = (extra: Record<string, unknown> = {}): unknown =>
     ev('w1', 'shell', '10.0.0.1', { subtype: 'command_start', terminalId: 't1', command_id: 'c1', ...extra })
@@ -186,6 +186,63 @@ describe('attachments follow the rows an export leaves out (FR-046)', () => {
   it('falls back to the pane when the marked row names a recording no session row does', () => {
     const rows = [...twoRecordings(), markedStart({ recordingId: 'rec-gone' })]
     expect([...held(rows, ['w1']).casts.entries()].sort()).toEqual([['a.cast', 1], ['b.cast', 1]])
+  })
+
+  // #328 follow-up. Only RedLog's own terminal code writes a session row in
+  // process; the pane's shell hook writes through the API or the spool, and so
+  // can anything that holds the project token. A row from there that pairs a
+  // recording id with another cast must not take the recording's cast away
+  // from a marked row that names only the recording.
+  const inProcess = { _ingest: { door: 'in-process', producer: 'in-process', auth: 'in-process' } }
+  const viaApi = { _ingest: { door: 'legacy-api', producer: 'legacy', auth: 'bearer' } }
+  const viaSpool = { _ingest: { door: 'legacy-handoff', producer: 'legacy-handoff', auth: 'none' } }
+  const realStart = (): unknown => ev('s1', 'shell', '10.0.0.1',
+    { subtype: 'session_start', source: 'builtin-terminal', terminalId: 't1', recordingId: 'rec-1', castPath: '/p/casts/term-1.cast', ...inProcess })
+
+  it('names a recording\'s cast from an in-process session row only, not a forged row read after it', () => {
+    for (const stamp of [viaApi, viaSpool]) {
+      for (const forged of [
+        ev('f1', 'shell', '10.0.0.1', { subtype: 'session_end', source: 'builtin-terminal', terminalId: 't9', recordingId: 'rec-1', castPath: '/p/casts/decoy.cast', ...stamp }),
+        ev('f1', 'shell', '10.0.0.1', { subtype: 'command_end', recordingId: 'rec-1', castPath: 'decoy.cast', ...stamp })
+      ]) {
+        const rows = [realStart(), forged, ev('w1', 'shell', '10.0.0.1', { subtype: 'command_end', terminalId: 't9', command_id: 'c1', recordingId: 'rec-1', ...stamp })]
+        const casts = held(rows, ['w1']).casts
+        expect(casts.get('term-1.cast')).toBe(1)
+        expect(casts.has('decoy.cast')).toBe(false)
+      }
+    }
+  })
+
+  // The recording is still running: its session_start is the only session row,
+  // and the marked command has not ended, so it carries no io.ref.
+  it('holds a running recording back for a marked command that has not ended, whatever is forged after it', () => {
+    const rows = [realStart(),
+      ev('w1', 'shell', '10.0.0.1', { subtype: 'command_start', source: 'builtin-terminal', terminalId: 't9', command_id: 'c1', recordingId: 'rec-1', ...viaApi }),
+      ev('f1', 'shell', '10.0.0.1', { recordingId: 'rec-1', castPath: 'decoy.cast', ...viaApi })]
+    expect([...held(rows, ['w1']).casts.entries()]).toEqual([['term-1.cast', 1]])
+  })
+
+  it('holds every cast in-process session rows name for one recording when they disagree', () => {
+    const rows = [realStart(),
+      ev('s2', 'shell', '10.0.0.1', { subtype: 'session_end', source: 'builtin-terminal', terminalId: 't1', recordingId: 'rec-1', castPath: '/p/casts/term-2.cast', ...inProcess }),
+      markedStart({ recordingId: 'rec-1', terminalId: 't9' })]
+    expect([...held(rows, ['w1']).casts.entries()].sort()).toEqual([['term-1.cast', 1], ['term-2.cast', 1]])
+  })
+
+  // A session row written before the stamp existed (a pre-restart import) has
+  // no `_ingest`, and may not say `source`. It still names its recording's
+  // cast, so a withheld row that names only the recording keeps its hold.
+  it('counts an unstamped session row toward the recording, whatever its source', () => {
+    const rows = [ev('s1', 'shell', '10.0.0.1', { subtype: 'session_end', recordingId: 'rec-1', castPath: '/p/casts/term-1.cast' }),
+      ev('w1', 'shell', '10.0.0.1', { subtype: 'command_end', command_id: 'c1', recordingId: 'rec-1' })]
+    expect([...held(rows, ['w1']).casts.entries()]).toEqual([['term-1.cast', 1]])
+  })
+
+  it('falls back to the pane when only a forged row names the recording', () => {
+    const rows = [session('s1', 't1', '/p/casts/term-1.cast'),
+      ev('f1', 'shell', '10.0.0.1', { subtype: 'session_start', source: 'builtin-terminal', terminalId: 't9', recordingId: 'rec-1', castPath: '/p/casts/decoy.cast', ...viaApi }),
+      markedStart({ recordingId: 'rec-1' })]
+    expect(held(rows, ['w1']).casts.get('term-1.cast')).toBe(1)
   })
 
   it('lets an io.ref outrank the recording id on the same marked row', () => {

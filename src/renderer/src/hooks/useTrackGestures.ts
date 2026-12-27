@@ -12,6 +12,9 @@ export interface TrackGestureContext {
   pendingZoomAnchor: MutableRefObject<{ frac: number; cursorX: number } | null>
   setZoom: Dispatch<SetStateAction<number>>
   onDropMarker?: (ts: number) => void
+  /** An archived project (UI v2 §10.2): the item stays, disabled, and the
+   *  menu says why. */
+  readOnly?: boolean
   t: T
 }
 
@@ -65,9 +68,10 @@ export function useTrackGestures(scrollRef: RefObject<HTMLDivElement | null>, co
       const trackX = (e.clientX - rect.left) + el.scrollLeft
       const ts = Math.round(c.fromX(trackX))
       void window.redlog.ui.contextMenu([
-        { id: 'drop-marker', label: c.t('timeline.dropMarkerHere', { time: formatTime(ts, { seconds: true }) }) }
+        { id: 'drop-marker', label: c.t('timeline.dropMarkerHere', { time: formatTime(ts, { seconds: true }) }), enabled: !c.readOnly },
+        ...(c.readOnly ? [{ label: c.t('shell.readOnlyBlocked'), enabled: false }] : [])
       ]).then((picked) => {
-        if (picked === 'drop-marker') onDropMarker(ts)
+        if (picked === 'drop-marker' && !ctx.current.readOnly) onDropMarker(ts)
       })
     }
   }), [scrollRef])

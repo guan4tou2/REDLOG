@@ -106,10 +106,9 @@ export function useVisibility(
     if (visibility.firstRun) setFirstRunActive(true)
   }, [visSignals, visibility.firstRun])
 
-  // Navigating anywhere else is the operator saying they are done with it.
-  useEffect(() => {
-    if (view !== 'dashboard' && firstRunActive && !visibility.firstRun) setFirstRunActive(false)
-  }, [view, firstRunActive, visibility.firstRun])
+  // UI v2 §11: the latch holds for the project. The Day-0 cards leave the
+  // Feed when every card is verified or put off (lib/day0Store), not when the
+  // operator looks at another view.
 
 
   return { visibility, firstRunActive, visSignals, setVisSignals }

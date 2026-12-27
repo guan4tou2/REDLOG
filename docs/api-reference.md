@@ -38,7 +38,7 @@ Two kinds of token are accepted:
 ### Capabilities
 
 Every route needs exactly one capability (Spec 071 FR-070): `append`, `read`,
-`control`, `export`, `sanitize`, `admin` or `seed`; the Endpoint Summary lists
+`control`, `export`, `admin` or `seed`; the Endpoint Summary lists
 which. `seed` belongs to the e2e fixture route, which exists only in a build
 with test hooks on and is not listed here. A token without it gets `403` with `{ "error": "...", "capability": "<name>" }`
 before the route reads its body. An `append` route takes a source credential
@@ -95,7 +95,8 @@ operator or the engagement. `status` is `unknown` until Spec 075 lands:
 ### What the API hands out
 
 Every route that returns recorded content — `GET /api/events`,
-`GET /api/events/search`, `GET /api/http-body/<sha>`,
+`GET /api/events/search`, `GET /api/http/flows`,
+`GET /api/http-body/<sha>`,
 `POST /api/terminal/replay`, `GET /api/export/har` and
 `POST /api/export/bundle` — returns only what the project's delivery lets
 leave, the same judgement the app's Export menu shows. A row is withheld when
@@ -164,12 +165,20 @@ A `system` producer heartbeat is a narrow exception: `data` must contain only `s
 
 #### `GET /api/events`
 
-**Query params:** `agent_type`, `limit` (default 100, max 1000), `since`, `before`, `target_id`
+**Query params:** `agent_type`, `limit` (default 100, max 1000), `since`, `before`, `target_id`, `cursor` (the `nextCursor` of the previous page)
 
-**Response:** `{ count: number, events: Event[], excluded: number, delivery }`
+**Response:** `{ count: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
 
-`limit` bounds the rows read. Withheld rows are left out, so `count` can be
+Newest first. `limit` bounds the rows read. Withheld rows are left out, so `count` can be
 lower than `limit` while older rows exist; `excluded` says how many were left out.
+Paging is over the rows read: follow `nextCursor` until `hasMore: false`. A
+cursor the store cannot read is `400`, never the first page again.
+
+The cursors of `GET /api/events`, `GET /api/events/search` and
+`GET /api/http/flows` are opaque and sealed: the last row a page read can be
+one the delivery withheld, so a cursor says nothing about it. A cursor is valid
+only until RedLog restarts; one that was changed, or that was issued before a
+restart, is `400` with an error that says to run the query again without it.
 
 #### `GET /api/events/search`
 
@@ -226,6 +235,16 @@ API consumers receive raw rows, so a marker read over the API carries
 what it said when it was written. To show what it says now, fetch the marker's
 amendments (`agent_type: "marker"`, `data.subtype: "amended"`,
 `data.markerId` = the marker id) and apply them in insertion order.
+
+#### Cleanup to-dos
+
+A marker with `data.category: "cleanup"` is a cleanup to-do: something to undo
+before the test ends, listed for the client in the cleanup Markdown export
+(Spec 081). Only the app writes one. `POST /api/events` answers `400` with
+`"field": "category"` for a `marker` row whose `data` has a `category` key, and
+`POST /api/marker` refuses `category` as an unknown field. A row read over the
+API with `category: "cleanup"` is a to-do only when its `_ingest.producer` is
+`in-process`.
 
 #### Marks that were bookmarks
 
@@ -437,6 +456,28 @@ adds one row to the chain. If that row cannot be written the answer is
 while the HAR was being written, `409`. Unknown query parameters return `400`
 and the error names them.
 
+#### `GET /api/http/flows`
+
+Captured HTTP exchanges (`http_request_start` and `http_response` rows),
+newest first, with their flow filters.
+
+**Query params:** `target_id`, `since`, `before`, `method`, `status` (a status
+or its first digits: `4`, `40`, `404`), `host`, `q` (text in the URL, host or
+content type), `limit` (HTTP rows read; default 50, max 500), `cursor`
+
+**Response:** `{ count: number, flowCount: number, scanned: number, events: Event[], excluded: number, delivery, hasMore: boolean, nextCursor: string | null }`
+
+Paging is over the scanner rows read (`scanned`); follow `nextCursor` until
+`hasMore: false`. The rows go through the delivery like every read above: a
+withheld row is left out and counted in `excluded`, and a masked value leaves
+masked. The filters apply to the delivered rows, flow by flow, so a value the
+mask replaced cannot be found by filtering on it, and a page can hold fewer
+flows than its rows while `hasMore` is `true`. A flow whose rows fall on two
+pages shows its request on one and its response on the other. A body stored
+outside the row comes back inline, masked; its `*_ref` stays only while the
+masking changed nothing, and `GET /api/http-body/<sha>` serves it. An unknown
+field, a bad `status`, `limit`, time or cursor is `400`.
+
 #### `GET /api/http-body/<sha>`
 
 `<sha>` is a 64-character lowercase hexadecimal body hash.
@@ -493,4 +534,5 @@ report. While paused it returns `200 { ok: true, skipped: "recording paused" }`.
 | POST | `/api/export/bundle` | export | Export |
 | GET | `/api/export/har` | export | Export |
 | GET | `/api/http-body/<sha>` | read | Events |
+| GET | `/api/http/flows` | read | Events |
 | POST | `/api/http-verify` | append | Capture |

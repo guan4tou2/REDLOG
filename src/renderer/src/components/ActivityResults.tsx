@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { ActivityDeliveryAction, ActivityKind, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
@@ -13,15 +13,26 @@ import { foldSystemRuns } from '../lib/activityFolds'
 import { ACTIVITY_DELIVERY_SHORTCUT } from '../lib/shortcuts'
 import { useListKeyboard } from '../lib/useListKeyboard'
 import { formatDate, formatTime } from '../lib/time'
+import { useEscapeLayer } from '../lib/escapeStack'
 import { fromLocalInputValue, toLocalInputValue } from '../lib/timeRangeInput'
 import { Button } from './Button'
 import { ActivityReader } from './ActivityReader'
 import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
+import { reopenDay0 } from '../lib/day0Store'
+import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
+import { isMarkerOriginal } from '../lib/markerFold'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
-import { ActivityRowCells, KIND_GLYPH, ROW_GRID } from './ActivityRow'
+import { ActivityRowCells, KindIcon, ROW_GRID } from './ActivityRow'
 import { ActivityPreview } from './ActivityPreview'
 import { ActivityAround } from './ActivityAround'
 import { narrowsEvents } from '../lib/filterNarrowing'
+import { getPinBasket, setPins, usePinBasket } from '../lib/pinBasket'
+import { isProjectReadOnly, useShell } from '../lib/shellStore'
+import { activityCommand, activityMarkdown, activityRequestCopy } from '../lib/activityCopy'
+import { writeClipboard } from '../lib/clipboard'
+import { toast } from './Toast'
+import { FeedBatchBar } from './FeedBatchBar'
+import { isMac } from '../lib/platform'
 
 const PAGE_SIZE = 50
 
@@ -33,12 +44,12 @@ export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCove
     const states=describe(source)
     if(!states.length)return []
     const label=source.kind==='ai-raw'?t('content.field.ai_raw'):source.kind==='artifact'?t('content.field.artifact'):t('activity.coverage.body')
-    return [`${label}: ${states.join(' · ')}`]
+    return [`${label}: ${states.join(', ')}`]
   })??(coverage ? describe(coverage) : [])
   if (!behind && !issues.length) return null
   return <>
     {behind && <p role="status" className="mb-2 text-xs text-redlog-warn">{t('activity.coverage.behind', { done: Math.max(0, behind.total - behind.rows), total: behind.total })}</p>}
-    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(' · ')}</p>}
+    {issues.length > 0 && <p role="status" className="mb-2 text-xs text-redlog-warn">{issues.join(', ')}</p>}
   </>
 }
 
@@ -54,6 +65,11 @@ interface ActivityListHooks {
   onClearConditions?: () => void
   /** The row the cursor is on, or null when there is none or the list is not the one shown. */
   onSelectEvent?: (anchor: MarkEventAnchor | null) => void
+  /** UI v2 §3.3a: where the batch bar goes (the context row), and how many
+   *  rows it acts on: 0 while there is no bar, so the host can give the row
+   *  back to its own controls. */
+  batchSlot?: HTMLElement | null
+  onBatch?: (count: number) => void
 }
 
 function ActivityReadError({ error, retry }: { error: string; retry: () => void }): JSX.Element {
@@ -65,7 +81,16 @@ function ActivityReadError({ error, retry }: { error: string; retry: () => void 
   </div>
 }
 
-export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
+const selectPinSet = (s: { set: ReadonlySet<string> }): ReadonlySet<string> => s.set
+const selectPinsReadOnly = (s: { readOnly: boolean }): boolean => s.readOnly
+/** UI v2 §3.3a: the add-a-row modifier is the platform's own. Cmd on macOS,
+ *  where Ctrl-click is the context menu; Ctrl on Windows and Linux. */
+const addsToSelection = (e: { metaKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+
+export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, refreshKey = '', ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void
+  /** Reads the list again when it changes, for what the request cannot carry:
+   *  the evidence basket's rows while the list is filtered to it. */
+  refreshKey?: string } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
   const project = useReadState(async () => {
     const config = await window.redlog.config.get() as { engagement?: unknown }
@@ -75,10 +100,14 @@ export function ActivityResults({ request, onOpen, onClearQuery, active = true, 
   })
   if (project.state.phase === 'failed') return <ActivityReadError error={project.state.error} retry={project.retry} />
   if (!project.state.value) return <span role="status">{t('search.loading')}</span>
-  return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
+  return <ActivityList key={`${project.state.value}:${JSON.stringify(request)}:${refreshKey}`} active={active} request={{ ...request, projectId: project.state.value }} onOpen={onOpen} onClearQuery={onClearQuery} statsSlot={statsSlot} {...hooks} />
 }
-function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions, onSelectEvent }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
+function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locateEventId, onLocateEnd, onClearConditions, onSelectEvent, batchSlot, onBatch }: { active: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: ActivityRequest; onOpen?: (id: string, ts: number) => void } & ActivityListHooks): JSX.Element {
   const { t } = useI18n()
+  // An archived project has no setup to show again (§10.2).
+  const readOnly = useShell((s) => s.readOnly)
+  const pinned = usePinBasket(selectPinSet)
+  const pinsReadOnly = usePinBasket(selectPinsReadOnly)
   const readPage = (cursor?: string): Promise<ActivityPage> =>
     window.redlog.events.activityPage({ ...request, ...(cursor ? { cursor } : {}), limit: PAGE_SIZE }).then(unlessProjectChanged)
   // A catch-up read replaces the cursor chain and invalidates any pending load-more.
@@ -105,6 +134,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     }
   })
   const [expanded, setExpanded] = useState<string | null>(null)
+  // The row whose neighbours the menu's "events around this one" opened.
+  const [aroundOpen, setAroundOpen] = useState<string | null>(null)
   // System-event folds the operator opened, by the first row's id.
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => new Set())
   // The operation being read in the Reader, by id so a refresh does not move it.
@@ -234,15 +265,42 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
   })
   const anchors = useMemo(() => page?.items.map(item => item.anchor.id) ?? [], [page?.items])
   const excludedIds = useDeliveryExclusions(active ? request.projectId : undefined, anchors, deliveryRevision)
+  const markerAnchors = useMemo(() => page?.items.filter(item => isMarkerOriginal(item.anchor)).map(item => item.anchor.id) ?? [], [page?.items])
+  const cleanupIds = useCleanupTodoIds(active ? request.projectId : undefined, markerAnchors)
   const [deliveryRange, setDeliveryRange] = useState<{ ids: string[]; from: number; minimum: number; end: string } | null>(null)
   const [selectionStart, setSelectionStart] = useState<string | null>(null)
+  // UI v2 §3.3a: rows added one at a time with Cmd/Ctrl-click, beside the
+  // Shift range. Both are by the visible list's order, so a row the filter
+  // hides is never in either.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
+  const selecting = selectionStart !== null || picked.size > 0
+  const clearSelection = (): void => { setSelectionStart(null); setPicked(new Set()) }
+  useEscapeLayer(5, selecting && !reading, clearSelection)
   const [deliveryNotice, setDeliveryNotice] = useState<string | null>(null)
   const startAt = selectionStart === null ? undefined : stopAt.get(selectionStart)
   const inRange = (at: number): boolean => startAt !== undefined
     && at >= Math.min(startAt, listNav.index) && at <= Math.max(startAt, listNav.index)
+  const isSelected = (at: number): boolean => inRange(at) || (!!stops[at]?.item && picked.has(stops[at].id))
+  const selectedItems = stops.filter((stop, i) => stop.item && isSelected(i)).flatMap(stop => stop.item ? [stop.item] : [])
   const selectionAt = (at: number): string[] => {
-    const chosen = inRange(at) ? stops.filter((stop, i) => stop.item && inRange(i)) : [stops[at]]
+    const chosen = isSelected(at) ? stops.filter((stop, i) => stop.item && isSelected(i)) : [stops[at]]
     return chosen.flatMap(stop => stop?.item ? [stop.item.anchor.id] : [])
+  }
+  /** Cmd/Ctrl-click: the row joins or leaves the selection, and a Shift range
+   *  held so far becomes rows picked one by one, so the next click keeps it. */
+  const togglePicked = (at: number): void => {
+    const stop = stops[at]
+    if (!stop?.item) return
+    const next = new Set(picked)
+    stops.forEach((s, i) => { if (s.item && inRange(i)) next.add(s.id) })
+    // With nothing selected yet, the row under the cursor is the selection.
+    const cursor = stops[listNav.index]
+    if (!selecting && cursor?.item && listNav.index !== at) next.add(cursor.id)
+    if (isSelected(at)) next.delete(stop.id)
+    else next.add(stop.id)
+    setSelectionStart(null)
+    setPicked(next)
+    listNav.setIndex(at)
   }
   const recordDeliveryChange = async (change: () => Promise<boolean>): Promise<void> => {
     setDeliveryNotice(null)
@@ -259,13 +317,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     recordDeliveryChange(() => endAt === undefined
       ? window.redlog.delivery.changeActivitySelection(request.projectId, ids, action)
       : window.redlog.delivery.changeActivitySelection(request.projectId, ids, action, endAt))
-  const showDeliveryMenu = async (e: MouseEvent<HTMLButtonElement>, at: number): Promise<void> => {
-    if (!window.redlog.delivery || !window.redlog.ui || !stops[at]?.item) return
-    e.preventDefault()
-    const ids = selectionAt(at)
-    const status = await window.redlog.delivery.activitySelection(request.projectId, ids).catch(() => null)
-    if (!status || !alive.current) return
-    const selected = await window.redlog.ui.contextMenu([
+  type DeliveryStatus = Awaited<ReturnType<typeof window.redlog.delivery.activitySelection>>
+  const deliveryItems = (status: DeliveryStatus | null): Array<{ id: string; label: string; enabled?: boolean }> => status ? [
       { id: 'toggle', label: t(status.ruleLocked ? 'timeline.doNotExportRuleLocked' : status.excluded ? 'activity.delivery.clear' : 'activity.delivery.exclude'), enabled: !status.ruleLocked },
       ...(status.command ? [{ id: 'command', label: t('activity.delivery.command') }] : []),
       ...(status.aiSession ? [{ id: 'aiSession', label: t('activity.delivery.aiSession') }] : []),
@@ -276,8 +329,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         { id: 'project', label: t('activity.delivery.projectPath') },
         { id: 'machine', label: t('activity.delivery.machinePath') }
       ] : [])
-    ]).catch(() => null)
-    if (!alive.current) return
+    ] : []
+  const applyDelivery = async (selected: string, ids: string[], status: NonNullable<DeliveryStatus>): Promise<void> => {
     if (selected === 'toggle') await changeDelivery(ids, status.excluded ? 'clear' : 'withhold')
     if (selected === 'command' || selected === 'aiSession' || selected === 'project' || selected === 'machine') await changeDelivery(ids, selected)
     if (selected === 'terminalRange' && status.terminalRange) {
@@ -290,6 +343,95 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       await recordDeliveryChange(async () => await window.redlog.events.excludeActivityMatches({ ...request, snapshot: page.snapshot }, page.matchKey) === true)
     }
   }
+  // UI v2 §3: the row's context menu. The copies and "events around this
+  // one" act on the row right-clicked; Pin and the delivery group act on the
+  // selection when the row is in it. The delivery group keeps every choice the
+  // old menu had (P1-3), under one "Do not deliver" entry.
+  const showRowMenu = async (e: MouseEvent<HTMLButtonElement>, at: number): Promise<void> => {
+    const item = stops[at]?.item
+    if (!window.redlog.ui || !item) return
+    e.preventDefault()
+    const ids = selectionAt(at)
+    const single = ids.length === 1
+    const status = window.redlog.delivery ? await window.redlog.delivery.activitySelection(request.projectId, ids).catch(() => null) : null
+    if (!alive.current) return
+    const basket = getPinBasket()
+    const allPinned = ids.every(id => basket.set.has(id))
+    const command = single ? activityCommand(item) : null
+    const http = single && item.kind === 'http'
+    const delivery = deliveryItems(status)
+    const selected = await window.redlog.ui.contextMenu([
+      ...(single ? [{ id: 'markdown', label: t('snippet.copy') }] : []),
+      ...(command ? [{ id: 'copyCommand', label: t('activity.menu.copyCommand') }] : []),
+      ...(http ? [{ id: 'req', label: t('http.copyRaw.label') }, { id: 'curl', label: t('http.copyCurl.label') }] : []),
+      ...(single ? [{ id: 'around', label: t('filter.around') }] : []),
+      { type: 'separator' as const },
+      { id: 'pin', label: t(allPinned ? 'pins.unpin' : 'pins.pin'), enabled: !basket.readOnly && !isProjectReadOnly() },
+      { type: 'separator' as const },
+      ...(delivery.length ? [{ label: t('activity.menu.delivery'), submenu: delivery }] : [])
+    ]).catch(() => null)
+    if (!alive.current || !selected) return
+    if (selected === 'markdown' || selected === 'copyCommand' || selected === 'req' || selected === 'curl') {
+      await copyFromRow(item, selected)
+      return
+    }
+    if (selected === 'around') { listNav.setIndex(at); setExpanded(item.id); setAroundOpen(item.id); return }
+    if (selected === 'pin') { await setPins(ids, !allPinned); return }
+    if (status) await applyDelivery(selected, ids, status)
+  }
+  const copyFromRow = async (item: ActivitySummary, what: 'markdown' | 'copyCommand' | 'req' | 'curl'): Promise<void> => {
+    let text: string | null = null
+    if (what === 'markdown') text = await activityMarkdown(item, t).catch(() => null)
+    else if (what === 'copyCommand') text = activityCommand(item)
+    else {
+      const result = await activityRequestCopy(item, request.projectId, what === 'req' ? 'raw' : 'curl').catch(() => ({ error: 'readFailed' as const }))
+      if ('error' in result) {
+        toast(t(what === 'req' ? 'http.copyRaw.failed' : 'http.copyCurl.failed'), { type: 'error', why: t(`http.copyCurl.${result.error}`) })
+        return
+      }
+      text = result.text
+    }
+    const ok = text !== null && await writeClipboard(text)
+    toast(t(ok ? 'common.copied' : 'common.copyFailed'), ok ? 'success' : 'error')
+  }
+  // UI v2 §3.3a: the batch bar, for two or more selected rows. Pin and the
+  // delivery group are the menu's, acting on the whole selection; the copy is
+  // each row's Markdown snippet in the list's order. One copy that cannot be
+  // read fails the whole copy: a paste missing a row reads as complete.
+  const batchIds = selectedItems.map(item => item.anchor.id)
+  const batchPinned = batchIds.length > 0 && batchIds.every(id => pinned.has(id))
+  const [batchBusy, setBatchBusy] = useState(false)
+  const batchWrite = async (write: () => Promise<unknown>): Promise<void> => {
+    setBatchBusy(true)
+    try { await write() } finally { if (alive.current) setBatchBusy(false) }
+  }
+  const pinBatch = (): void => { void batchWrite(() => setPins(batchIds, !batchPinned)) }
+  const deliverBatch = (): void => {
+    if (!window.redlog.ui || !window.redlog.delivery) return
+    const ids = batchIds
+    void batchWrite(async () => {
+      const status = await window.redlog.delivery.activitySelection(request.projectId, ids).catch(() => null)
+      if (!alive.current) return
+      if (!status) { setDeliveryNotice(t('timeline.doNotExportFailed')); return }
+      const selected = await window.redlog.ui.contextMenu(deliveryItems(status)).catch(() => null)
+      if (alive.current && selected) await applyDelivery(selected, ids, status)
+    })
+  }
+  const copyBatch = async (): Promise<void> => {
+    const texts = await Promise.all(selectedItems.map(item => activityMarkdown(item, t).catch(() => null)))
+    const ok = texts.every((text): text is string => text !== null) && await writeClipboard(texts.join('\n'))
+    toast(t(ok ? 'activity.batch.copied' : 'common.copyFailed', { count: texts.length }), ok ? 'success' : 'error')
+  }
+  const batchCount = selectedItems.length
+  const batching = batchCount >= 2
+  useEffect(() => {
+    onBatch?.(batching && active ? batchCount : 0)
+  }, [onBatch, batching, batchCount, active])
+  useEffect(() => () => onBatch?.(0), [onBatch])
+  const batchBar = batching
+    ? <FeedBatchBar count={batchCount} allPinned={batchPinned} readOnly={readOnly || pinsReadOnly} busy={batchBusy}
+        onPin={pinBatch} onDeliver={deliverBatch} onCopy={() => void copyBatch()} onClear={clearSelection} />
+    : null
   // Back from the Reader: the list shows again, is put back where it was
   // scrolled, and the row last read is the selected one and holds the focus.
   // The list is already shown here (`hidden` goes in the same commit), so the
@@ -356,6 +498,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
       <Button size="compact" level="quiet" type="button" onClick={() => setDeliveryRange(null)}>{t('common.cancel')}</Button>
     </form>}
     {deliveryNotice && <p role="status" className="mb-2 text-xs text-redlog-text-dim">{deliveryNotice}</p>}
+    {batchBar && active && (batchSlot ? createPortal(batchBar, batchSlot) : <div className="mb-2">{batchBar}</div>)}
     {read.state.phase === 'loading' && !restoring && <span role="status">{t('search.loading')}</span>}
     {/* Retry reads the list again from the top, for a failed next page too: the
         cursor it failed on may be the reason (the index moved under it), and
@@ -384,6 +527,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         return <p data-testid="activity-empty" className="text-sm text-redlog-text-faint">
           {t(narrowed ? 'activity.noMatchesFiltered' : filtering ? 'activity.noMatches' : 'activity.empty')}
           {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
+          {/* UI v2 §11: the setup the operator put off is one step away. */}
+          {!narrowed && !filtering && request.projectId && !readOnly && <Button size="compact" level="quiet" data-testid="day0-reopen" className="ml-2" onClick={() => reopenDay0(request.projectId)}>{t('day0.reopen')}</Button>}
         </p>
       })()}
       <div hidden={reading}>
@@ -391,12 +536,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         aria-label={t('activity.count', { groups: page.totalGroups })} aria-multiselectable="true"
         onKeyDown={(e) => {
           if (e.defaultPrevented || reading) return
-          if (e.key === 'Escape' && selectionStart !== null) {
-            e.preventDefault()
-            setSelectionStart(null)
-            return
-          }
-          if (e.key === 'Escape' && expanded !== null) {
+          if (e.key === 'Escape' && expanded !== null && !selecting) {
             e.preventDefault()
             const at = stopAt.get(expanded) ?? -1
             setExpanded(null)
@@ -417,8 +557,8 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             return
           }
           if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
-            if (e.shiftKey && stops[listNav.index]?.item) setSelectionStart(selectionStart ?? stops[listNav.index].id)
-            else setSelectionStart(null)
+            if (e.shiftKey && stops[listNav.index]?.item) { setPicked(new Set()); setSelectionStart(selectionStart ?? stops[listNav.index].id) }
+            else clearSelection()
           }
           listNav.containerProps.onKeyDown(e)
         }}>
@@ -432,29 +572,35 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
             const index = stopAt.get(item.id) ?? -1
             return <div key={item.id} className="min-w-0">
           {withDay && day(at)}
-          <div className={`${listRow.background} ${expanded === item.id || inRange(index) ? 'bg-redlog-elevated' : listRow.hover}`}>
+          <div className={`${listRow.background} ${expanded === item.id || isSelected(index) ? 'bg-redlog-elevated' : listRow.hover}`}>
           <div className={listRow.rule}>
           <button type="button" data-testid="activity-row" data-activity-id={item.id} {...(index >= 0 ? listNav.itemProps(index) : {})}
-            aria-selected={index === listNav.index || inRange(index)} aria-keyshortcuts={ACTIVITY_DELIVERY_SHORTCUT}
+            aria-selected={index === listNav.index || isSelected(index)} data-selected={isSelected(index) ? 'true' : undefined} aria-keyshortcuts={ACTIVITY_DELIVERY_SHORTCUT}
             aria-expanded={expanded === item.id} className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}
-            onContextMenu={e => void showDeliveryMenu(e, index)}
+            onContextMenu={e => void showRowMenu(e, index)}
             onClick={e => {
+              // macOS: Ctrl-click is the context menu there, so it neither
+              // toggles nor acts as a plain click; the menu opens on its own.
+              if (isMac && e.ctrlKey) return
+              if (addsToSelection(e) && index >= 0) { togglePicked(index); return }
               if (e.shiftKey && stops[listNav.index]?.item) {
+                setPicked(new Set())
                 setSelectionStart(selectionStart ?? stops[listNav.index].id)
                 listNav.setIndex(index)
                 return
               }
-              setSelectionStart(null)
+              clearSelection()
+              setAroundOpen(null)
               if (index >= 0) listNav.setIndex(index)
               setExpanded(expanded === item.id ? null : item.id)
             }}>
-            <ActivityRowCells item={item} filtering={filtering} place="list" excluded={excludedIds.has(item.anchor.id)} />
+            <ActivityRowCells item={item} filtering={filtering} place="list" excluded={excludedIds.has(item.anchor.id)} cleanupTodo={cleanupIds.has(item.anchor.id)} pinned={pinned.has(item.anchor.id)} />
           </button>
           {expanded === item.id && <div data-testid="activity-summary" className="pb-3 space-y-2">
             <ActivityPreview item={item} request={request} snapshot={page.snapshot} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => openReader(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+                <Button level="primary" size="compact" data-testid="activity-read" onClick={() => openReader(item.id)}>{t('activity.reader.open')} <ArrowUpRight size={16} aria-hidden /></Button>
                 {onOpen && <Button size="compact" data-testid="activity-locate" onClick={() => onOpen(item.anchor.id, item.anchor.timestamp)}>{t('activity.reader.locate')}</Button>}
               </div>
               {/* Hit counts are on the row while a query is active, and the
@@ -462,7 +608,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
                   query the row has no count, so the source count is said here. */}
               {!filtering && <p data-testid="activity-summary-meta" className="text-xs text-redlog-text-faint">{t('activity.summary.sources', { count: item.sourceCount })}</p>}
             </div>
-            <ActivityAround item={item} projectId={request.projectId} scope={{ inScopeOnly: request.filter?.inScopeOnly, hidePersonal: request.filter?.hidePersonal }} />
+            <ActivityAround key={aroundOpen === item.id ? 'around-open' : 'around'} defaultOpen={aroundOpen === item.id} item={item} projectId={request.projectId} scope={{ inScopeOnly: request.filter?.inScopeOnly, hidePersonal: request.filter?.hidePersonal }} />
           </div>}
           </div>
           </div>
@@ -480,7 +626,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
                   <button type="button" data-testid="activity-system-fold" {...(foldAt !== undefined ? listNav.itemProps(foldAt) : {})} aria-expanded={open} onClick={toggle}
                     className={`${ROW_GRID} ${listRow.box} ${listRow.meta} ${listRow.focus}`}>
                     <time className="font-mono tabular-nums text-redlog-text-faint">{formatTime(seg.items[0].firstAt, { seconds: true })}</time>
-                    <span aria-hidden="true" className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH.event}</span>
+                    <span aria-hidden="true" className="flex items-center justify-center text-redlog-text-faint"><KindIcon kind="event" /></span>
                     <span className="col-[3/-1] min-w-0 text-redlog-text-dim">{t('activity.systemFold', { count: seg.items.length })} <span aria-hidden="true" className={`inline-block transition-transform ${open ? 'rotate-90' : ''}`}>›</span></span>
                   </button>
                 </div>

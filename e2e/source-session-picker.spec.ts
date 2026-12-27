@@ -1,7 +1,8 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { openTestProject, openView, resizeMainWindow } from './helpers'
 
 // #561: the AI reading mode's Session picker with a catalogue too long to scan.
 // Thirty conversations are stored through the real HTTP API; the reader must
@@ -11,14 +12,15 @@ let app: ElectronApplication
 let page: Page
 let tmpHome: string
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ sharedApp }) => {
   test.setTimeout(60_000)
-  const launched = await launchWithTempHome(process.env.REDLOG_PACKAGED_APP)
+  await resetShared(sharedApp)
+  const launched = sharedApp
   app = launched.app
   page = launched.page
   tmpHome = launched.tmpHome
 })
-test.afterAll(async () => { if (app) await app.close() })
+test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
 test('finds one of thirty AI conversations by typing, with the keyboard only', async () => {
   test.setTimeout(180_000)
@@ -49,8 +51,8 @@ test('finds one of thirty AI conversations by typing, with the keyboard only', a
     await page.keyboard.press('Enter')
     await expect(page.getByRole('listbox')).toHaveCount(0)
     await expect(trigger).toBeFocused()
-    await expect(page.locator('#reading-panel-ai')).toContainText('words from conversation 17')
-    await expect(page.locator('#reading-panel-ai')).not.toContainText('words from conversation 16')
+    await expect(page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')).toContainText('words from conversation 17')
+    await expect(page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')).not.toContainText('words from conversation 16')
 
     await page.keyboard.press('ArrowDown')
     await page.keyboard.type('no-such-conversation')
@@ -58,7 +60,7 @@ test('finds one of thirty AI conversations by typing, with the keyboard only', a
     await page.keyboard.press('Escape')
     await expect(page.getByRole('listbox')).toHaveCount(0)
     await expect(trigger).toBeFocused()
-    await expect(page.locator('#reading-panel-ai')).toContainText('words from conversation 17')
+    await expect(page.locator('#reading-panel-ai [data-testid="ai-session-panel"]:not([hidden])')).toContainText('words from conversation 17')
   } catch (e) {
     console.log(`[DBG] ${(e as Error).message.split('\n').slice(0, 5).join(' | ')}`)
     throw e

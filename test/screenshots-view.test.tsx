@@ -4,10 +4,11 @@
 // filter and a search over what is loaded. A deleted file keeps its row and
 // says the event record is kept.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { ScreenshotsView } from '../src/renderer/src/components/ScreenshotsView'
+import { _resetShellState, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
 
 const shot = (id: string, trigger: string, extra: Record<string, unknown> = {}) => ({
   id, timestamp: 1_000_000 + Number(id.replace(/\D/g, '')), agentType: 'screenshot', targetId: null,
@@ -98,9 +99,9 @@ it('keeps a deleted file as a row that says the event record is kept, and offers
   }) as never
   mount()
   await screen.findByTestId('screenshot-list')
-  await waitFor(() => expect(screen.getAllByText('File deleted · event record kept').length).toBeGreaterThan(0))
+  await waitFor(() => expect(screen.getAllByText('File deleted, event record kept').length).toBeGreaterThan(0))
   const preview = openRow(/s1\.png/)
-  expect(within(preview).getByText('File deleted · event record kept')).toBeTruthy()
+  expect(within(preview).getByText('File deleted, event record kept')).toBeTruthy()
   expect(within(preview).getByTestId('screenshot-copy-hash')).toBeTruthy()
   expect(within(preview).queryByTestId('screenshot-delete')).toBeNull()
   expect(within(preview).queryByTestId('screenshot-reveal')).toBeNull()
@@ -172,7 +173,7 @@ it('replaces an image that fails to load with a placeholder, in list and grid, a
     expect(within(preview).queryByTestId('screenshot-reveal')).toBeNull()
     expect(within(preview).getByTestId('screenshot-copy-hash')).toBeTruthy()
     expect(within(preview).getByTestId('screenshot-delete')).toBeTruthy()
-    expect(screen.queryByText('File deleted · event record kept')).toBeNull()
+    expect(screen.queryByText('File deleted, event record kept')).toBeNull()
     // Reset for the next view: a fresh mount forgets the failure.
     cleanup(); install(); mount()
     await screen.findByTestId(view === 'list' ? 'screenshot-list' : 'screenshot-grid')
@@ -211,6 +212,14 @@ describe('a screenshot row', () => {
   })
 
   it('leads with the time, and the date when it is not today', async () => {
+    // A fixed clock: with the real one, a run in the first minute after
+    // midnight put `today` on yesterday, and the row led with a date (CI saw
+    // '2026-12-25 23:59:38'). 12:07:30 UTC has no day boundary within the
+    // minute before it in UTC or in any zone (offsets are whole quarter hours).
+    // Only Date is faked; the waits below still use real timers.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.UTC(2026, 5, 15, 12, 7, 30))
+    onTestFinished(() => { vi.useRealTimers() })
     const today = Date.now() - 60_000
     const shots = [shot('s1', 'manual'), { ...shot('s2', 'manual'), timestamp: today }]
     ;(window as unknown as { redlog: unknown }).redlog = {
@@ -302,7 +311,7 @@ describe('round 2', () => {
     }) as never
     mount()
     await screen.findByTestId('screenshot-list')
-    await waitFor(() => expect(rowOf(/s1\.png/).getAttribute('aria-label')).toContain('File deleted · event record kept'))
+    await waitFor(() => expect(rowOf(/s1\.png/).getAttribute('aria-label')).toContain('File deleted, event record kept'))
     fireEvent.error(rowOf(/s2\.png/).querySelector('img') as HTMLImageElement)
     expect(rowOf(/s2\.png/).getAttribute('aria-label')).toContain('Image unavailable')
     expect(rowOf(/s3\.png/).getAttribute('aria-label')).toMatch(/^Screenshot at [^·]*$/)
@@ -336,6 +345,39 @@ it('shows a recorded deletion on a fresh mount, before trying to load the image'
   query.mockImplementation(async () => ({ items: all, deletedIds: ['s1'], hasMore: false, nextCursor: null }))
   mount()
   await screen.findByText('s1.png')
-  expect(within(rowOf(/s1\.png/)).getByText('File deleted · event record kept')).toBeTruthy()
+  expect(within(rowOf(/s1\.png/)).getByText('File deleted, event record kept')).toBeTruthy()
   expect(rowOf(/s1\.png/).querySelector('img')).toBeNull()
+})
+
+// UI v2 §10.2: an archived project keeps delete and "capture now" in place,
+// disabled, with the reason; main refuses both as well.
+describe('in an archived project', () => {
+  afterEach(() => { _resetShellState() })
+
+  it('disables delete in the preview, with the reason, and sends nothing', async () => {
+    install()
+    setProjectReadOnly(true)
+    mount()
+    await screen.findByTestId('screenshot-list')
+    const preview = openRow(/s2\.png/)
+    const button = within(preview).getByTestId('screenshot-delete') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toBe('A read-only project cannot be changed')
+    fireEvent.click(button)
+    const bridge = (window as unknown as { redlog: { screenshot: { deleteFile: ReturnType<typeof vi.fn> } } }).redlog
+    expect(bridge.screenshot.deleteFile).not.toHaveBeenCalled()
+  })
+
+  it('disables "capture now" on the empty page, with the reason', async () => {
+    ;(window as unknown as { redlog: unknown }).redlog = {
+      events: { queryScreenshotPage: vi.fn(async () => ({ items: [], hasMore: false, nextCursor: null })), onNewBatch: () => () => {} },
+      screenshot: { deleteFile: vi.fn(), capture: vi.fn() },
+      artifacts: { reveal: vi.fn() }
+    }
+    setProjectReadOnly(true)
+    mount()
+    const capture = await screen.findByRole('button', { name: /Capture Now/ }) as HTMLButtonElement
+    expect(capture.disabled).toBe(true)
+    expect(capture.title).toBe('A read-only project cannot be changed')
+  })
 })

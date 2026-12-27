@@ -51,7 +51,7 @@ describe('UI copy: no redundant descriptions', () => {
   // one configures a producer, the other reads what was captured. When both
   // read the same, the settings section looks like a reading mode that was
   // dropped into the wrong page — which is exactly how `AI 對話` read before
-  // it was renamed to `AI 代理擷取`. Neither string was wrong on its own, so
+  // it was renamed to `AI 代理擷取` (now `AI Agent 擷取`). Neither string was wrong on its own, so
   // no existing rule could see it; only the pair was.
   // Chinese text takes full-width punctuation (the Microsoft zh-TW style guide,
   // and the rest of this file's 2,400 strings). Eleven strings had a half-width
@@ -141,8 +141,8 @@ describe('UI copy: no redundant descriptions', () => {
           // Exact equality after trailing punctuation, not a prefix match.
           //
           // A prefix rule was tried first and flagged
-          // `firstRun.core.laterWhy` ("Core capture that is not verified stays
-          // flagged…") because it opens with the heading's words. That sentence
+          // `firstRun.core.laterWhy` (then "Core capture that is not verified
+          // stays flagged…") because it opened with the heading's words. That sentence
           // says something the heading cannot, and a gate that fails on it is a
           // gate someone turns off. Only a hint that carries no information
           // beyond its label is caught here; judging whether prose is *worth*
@@ -244,6 +244,27 @@ describe('UI copy: no redundant descriptions', () => {
     for (const locale of LOCALES) {
       for (const [key, value] of Object.entries(load(locale))) {
         for (const [re, name] of TERMS) if (re.test(value)) offenders.push(`${locale} ${key} (${name}): ${value.slice(0, 80)}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  // #294: a hint that sends the operator to another control names it in
+  // curly quotes, and the name must be that control's label as it reads now.
+  // "Replay stdout" outlived the button it named. English only: the zh-TW
+  // corner brackets also quote paths, OS settings and plain words.
+  it('names another control in curly quotes only by a label it has', () => {
+    const en = load('en')
+    const labels = new Set<string>()
+    for (const value of Object.values(en)) {
+      const bare = value.replace(/^[^\p{L}\p{N}]+/u, '').trim()
+      labels.add(bare)
+      labels.add(bare.replace(/\s*\([^)]*\)$/, ''))
+    }
+    const offenders: string[] = []
+    for (const [key, value] of Object.entries(en)) {
+      for (const [, name] of value.matchAll(/“([^”]+)”/g)) {
+        if (!name.includes('{{') && !labels.has(name)) offenders.push(`${key}: “${name}”`)
       }
     }
     expect(offenders).toEqual([])

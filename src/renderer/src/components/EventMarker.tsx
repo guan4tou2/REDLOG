@@ -1,10 +1,10 @@
 import type { ContentAnchor } from '../../../core/content-contract'
 import { useState, useEffect, useRef } from 'react'
-import { ChevronDown, ChevronUp, Flag } from 'lucide-react'
+import { CaretDown, CaretUp, Flag } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { formatTime, formatWhen } from '../lib/time'
 import type { MarkEventAnchor } from '../lib/markAnchor'
-import { FIELD_FOCUS_RING } from './Button'
+import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
 import { toast } from './Toast'
 import { isComposing } from '../lib/ime'
@@ -67,6 +67,10 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
   const [notes, setNotes] = useState(draft?.notes ?? '')
   const [url, setUrl] = useState('')
   const [withScreenshot, setWithScreenshot] = useState(false)
+  // UI v2 §13.6/§13.7: a mark or a cleanup to-do (Spec 081 `category`).
+  // Every opening starts on a plain mark.
+  const [kind, setKind] = useState<'mark' | 'cleanup'>('mark')
+  const kindRadios = useRef<Partial<Record<'mark' | 'cleanup', HTMLButtonElement | null>>>({})
   // Kept notes are shown, not held out of sight: what a save writes is on screen.
   const [moreOpen, setMoreOpen] = useState(() => (draft?.notes ?? '').trim() !== '')
   const [saving, setSaving] = useState(false)
@@ -133,6 +137,7 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
       markerEvent = await window.redlog.marker.create({
         title: text,
         notes,
+        ...(kind === 'cleanup' ? { category: 'cleanup' as const } : {}),
         ...(contentAnchor ? { contentAnchor } : {}),
         // Only an address that is on screen: the offered one is not the
         // operator's until they have seen it.
@@ -191,7 +196,25 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
       }}
     >
       <div className="flex items-center gap-2">
-        <Flag size={14} strokeWidth={1.75} aria-hidden className="shrink-0 text-redlog-accent" />
+        <Flag size={14} aria-hidden className="shrink-0 text-redlog-accent" />
+        <div role="radiogroup" aria-label={t('marker.kind')} data-testid="mark-kind" className="flex shrink-0 items-center gap-1">
+          {(['mark', 'cleanup'] as const).map((k) => (
+            // WAI-ARIA radio group: an arrow checks the other radio and moves
+            // the focus to it, so focus never stays on an unchecked one.
+            <Button key={k} type="button" size="compact" level="quiet" role="radio" aria-checked={kind === k} disabled={saving}
+              ref={(el) => { kindRadios.current[k] = el }}
+              onClick={() => setKind(k)}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                e.preventDefault()
+                const next = kind === 'mark' ? 'cleanup' : 'mark'
+                setKind(next)
+                kindRadios.current[next]?.focus()
+              }}
+              tabIndex={kind === k ? 0 : -1}
+            >{t(k === 'mark' ? 'marker.kind.mark' : 'marker.kind.cleanup')}</Button>
+          ))}
+        </div>
         <MarkAnchorLabel anchor={anchor} atTimestamp={atTimestamp} content={!!contentAnchor} />
         {cites === null && target && (
           <span data-testid="mark-target" title={t('marker.targetWhy')} className="max-w-[30%] shrink-0 truncate font-mono text-redlog-text-dim">{t('marker.target', { target })}</span>
@@ -214,7 +237,7 @@ export default function EventMarker({ onClose, anchor, atTimestamp, heldFrame, c
           onClick={() => setMoreOpen((open) => !open)}
           className="shrink-0 text-redlog-text-dim hover:text-redlog-text"
         >
-          {moreOpen ? <ChevronUp size={16} strokeWidth={1.75} aria-hidden /> : <ChevronDown size={16} strokeWidth={1.75} aria-hidden />}
+          {moreOpen ? <CaretUp size={16} aria-hidden /> : <CaretDown size={16} aria-hidden />}
         </IconButton>
         <kbd aria-hidden className="shrink-0 font-mono text-redlog-text-faint">⏎</kbd>
         <kbd aria-hidden className="shrink-0 font-mono text-redlog-text-faint">Esc</kbd>

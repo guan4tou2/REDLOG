@@ -560,6 +560,14 @@
    "band": "signals",
    "lane": "system"
   },
+  "system:capture_source_down": {
+   "band": "signals",
+   "lane": "system"
+  },
+  "system:capture_source_up": {
+   "band": "signals",
+   "lane": "system"
+  },
   "system:cast_evicted": {
    "band": "signals",
    "lane": "system"

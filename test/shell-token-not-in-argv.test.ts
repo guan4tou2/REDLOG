@@ -60,6 +60,9 @@ ${FAKE_CURL}FAKE_CURL
 chmod +x "$work/bin/curl"
 export PATH="$work/bin:$PATH" REC="$work/rec"
 unset _REDLOG_DIR _REDLOG_HOST WSL_DISTRO_NAME REDLOG_EXTERNAL_SESSION REDLOG_PAYLOAD_BUILDER
+# The prompt-time sender (curl) is what the fake curl stands in for; the outbox
+# sender that replaces it on the prompt has its own test (#25).
+export REDLOG_SENDER=off
 touch "$REC/argv" "$REC/config" "$REC/body" "$REC/done"
 ${body}
 # Backgrounded senders (redlog-send.sh) may still be running.

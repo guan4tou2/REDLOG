@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react'
 import { Button } from './Button'
 import { useI18n } from '../i18n'
+import { useSharedFilter } from '../lib/FilterContext'
 import { formatDateTime, useDisplayZone } from '../lib/time'
 import { useReadState, type ReadState } from '../lib/readState'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../lib/exportScope'
 import { addArtifactsWithFeedback } from '../lib/addArtifacts'
 import { usePasteScreenshot } from '../lib/pasteScreenshot'
+import { useProjectReadOnly } from '../lib/shellStore'
 import type { ExportDelivery } from '../../../core/export-delivery'
 
 // The Evidence page's body, under the header that holds verification: what the
@@ -45,21 +47,35 @@ function LastExport({ read, t }: { read: ReadState<ExportDelivery | null>; t: Tr
   </span>
 }
 
-export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
+export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent, targetId = null }: {
   onNavigate: (view: string) => void
+  /** One target's evidence (UI v2 PR 3b): the counts read target_id by the
+   *  one target predicate, so they agree with the Targets list. Recordings
+   *  belong to no target and are counted only for the whole project. */
+  targetId?: string | null
   /** Open the Activity page with this source chosen. */
   onOpenActivityKind: (agentType: 'file_transfer' | 'marker') => void
   onOpenEvent: (id: string, ts: number) => void
 }): JSX.Element {
   const { t } = useI18n()
+  // Read-only keeps the button in place, disabled, with the reason (§10.2).
+  const readOnly = useProjectReadOnly()
   useDisplayZone()
   // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
   const pasteRoot = useRef<HTMLDivElement>(null)
   usePasteScreenshot(pasteRoot, t)
-  const files = useReadState(() => window.redlog.events.count({ filter: { agentType: 'file_transfer' } }))
-  const shots = useReadState(() => window.redlog.events.count({ filter: { agentType: 'screenshot' } }))
-  const marks = useReadState(() => window.redlog.events.count({ filter: { agentType: 'marker' } }))
-  const casts = useReadState(async () => (await window.redlog.events.castIndexStatus()).total)
+  // Activity reads the shared target: a target's count opens it on that
+  // target, as the target's own "Open in Activity" does.
+  const { setTargetId } = useSharedFilter()
+  const openKind = (agentType: 'file_transfer' | 'marker'): void => {
+    if (targetId) setTargetId(targetId)
+    onOpenActivityKind(agentType)
+  }
+  const of = (agentType: string): { agentType: string; targetId?: string } => ({ agentType, ...(targetId ? { targetId } : {}) })
+  const files = useReadState(() => window.redlog.events.count({ filter: of('file_transfer') }), true, [targetId])
+  const shots = useReadState(() => window.redlog.events.count({ filter: of('screenshot') }), true, [targetId])
+  const marks = useReadState(() => window.redlog.events.count({ filter: of('marker') }), true, [targetId])
+  const casts = useReadState(async () => (await window.redlog.events.castIndexStatus()).total, !targetId)
   const recent = useReadState<ExportDelivery | null>(async () => {
     const r = await window.redlog.data.recentExport()
     if (!r.ok) throw new Error(r.error)
@@ -85,30 +101,25 @@ export function EvidencePage({ onNavigate, onOpenActivityKind, onOpenEvent }: {
     <div className="space-y-4 text-sm text-redlog-text-dim">
       <section data-testid="evidence-count-line" aria-label={t('sidebar.evidence')} className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Button level="quiet" data-testid="evidence-count-files" onClick={() => onOpenActivityKind('file_transfer')}
+          <Button level="quiet" data-testid="evidence-count-files" onClick={() => openKind('file_transfer')}
             className="gap-2 text-redlog-text-dim">
             <Count label={t('timeline.files')} read={files.state} t={t} />
-            <span aria-hidden>›</span>
           </Button>
-          <span aria-hidden>·</span>
-          <Button level="quiet" data-testid="evidence-count-marks" onClick={() => onOpenActivityKind('marker')}
+          <Button level="quiet" data-testid="evidence-count-marks" onClick={() => openKind('marker')}
             className="gap-2 text-redlog-text-dim">
             <Count label={t('timeline.markers')} read={marks.state} t={t} />
-            <span aria-hidden>›</span>
           </Button>
-          <span aria-hidden>·</span>
           <Button level="quiet" data-testid="evidence-count-screens" onClick={() => onNavigate('screenshots')}
             className="gap-2 text-redlog-text-dim">
             <Count label={t('sidebar.screens')} read={shots.state} t={t} />
-            <span aria-hidden>›</span>
           </Button>
-          <span aria-hidden>·</span>
-          <span data-testid="evidence-count-casts">
+          {!targetId && <span data-testid="evidence-count-casts">
             <Count label={t('export.attachments.kind.cast')} read={casts.state} t={t} />
-          </span>
+          </span>}
         </div>
-        <Button level="quiet" data-testid="evidence-add-file" onClick={() => { void addArtifactsWithFeedback(t, onOpenEvent) }}>{t('artifacts.add')}</Button>
+        <Button level="quiet" data-testid="evidence-add-file" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined} onClick={() => { void addArtifactsWithFeedback(t, onOpenEvent) }}>{t('artifacts.add')}</Button>
       </section>
+      {targetId && <p data-testid="evidence-target-note" className="text-xs text-redlog-text-faint">{t('targetsView.untargetedNote')}</p>}
       <section data-testid="evidence-export" aria-label={t('export.title')} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 border-t border-redlog-border pt-3">
         <dl className="m-0 grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4">
           <dt className="text-redlog-text-faint">{t('export.recent')}</dt>

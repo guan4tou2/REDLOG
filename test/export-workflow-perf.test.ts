@@ -21,6 +21,7 @@ import { RecentExportStore } from '../src/main/services/recent-export'
 //   REDLOG_PERF_MAX_STALL_MS  fail if the longest main-thread stall in any
 //                             format exceeds this many ms  (default: no check)
 //   REDLOG_PERF_TIMEOUT_MS    test timeout                  (default 120000)
+//   REDLOG_PERF_FORMATS       formats, in order       (default json,ndjson,bundle,har)
 const perfNumber = (name: string, fallback: number): number => {
   const raw = process.env[name]
   if (raw === undefined || raw === '') return fallback
@@ -34,13 +35,19 @@ it.skipIf(process.env.REDLOG_PERF !== '1')('measures complete approved export wo
   const report: Record<string, unknown>[] = []
   try {
     initDB(dir)
+    // A scope that covers the rows' target, so `deliver` answers them; with
+    // none every row is unanswered and the export holds only the scope row.
+    fs.writeFileSync(path.join(dir, 'config.yaml'), ['engagement:', '  id: eng-1', 'scope:', '  targets:', '    - example.test'].join('\n'))
     const shellCount = perfNumber('REDLOG_PERF_SHELL', 2500), flows = perfNumber('REDLOG_PERF_FLOWS', 500)
     const output = 'full stdout line\n'.repeat(perfNumber('REDLOG_PERF_OUTPUT_LINES', 512))
+    // Named targets, as an ingest that was given the target stamps them; an
+    // inferred target is not answered by scope alone.
+    const explicit = { target_via: 'explicit' }
     getDB().transaction(() => {
-      for (let n = 0; n < shellCount; n++) addExportEvent('events', `shell-${n}`, n, { data: { command: `fixture-${n}`, stdout: output } })
+      for (let n = 0; n < shellCount; n++) addExportEvent('events', `shell-${n}`, n, { data: { _ingest: explicit, command: `fixture-${n}`, stdout: output } })
       for (let n = 0; n < flows; n++) {
-        addExportEvent('events_logged', `req-${n}`, shellCount + n * 2, { agentType: 'scanner', subtype: 'http_request_start', data: { flow_id: `f-${n}`, method: 'GET', url: `http://example.test/${n}` } })
-        addExportEvent('events_logged', `res-${n}`, shellCount + n * 2 + 1, { agentType: 'scanner', subtype: 'http_response', data: { flow_id: `f-${n}`, status: 200, response_body: { data: `response-${n}`, encoding: 'text' } } })
+        addExportEvent('events_logged', `req-${n}`, shellCount + n * 2, { agentType: 'scanner', subtype: 'http_request_start', data: { _ingest: explicit, flow_id: `f-${n}`, method: 'GET', url: `http://example.test/${n}` } })
+        addExportEvent('events_logged', `res-${n}`, shellCount + n * 2 + 1, { agentType: 'scanner', subtype: 'http_response', data: { _ingest: explicit, flow_id: `f-${n}`, status: 200, response_body: { data: `response-${n}`, encoding: 'text' } } })
       }
     })()
     const project = { id: 'eng-1', name: 'macOS export workload', path: dir, createdAt: 1, lastOpened: 1 }
@@ -48,7 +55,8 @@ it.skipIf(process.env.REDLOG_PERF !== '1')('measures complete approved export wo
     registerDataExportIpc({ handle: (name: string, fn: any) => handlers.set(name, fn) } as any,
       { getActiveProject: () => project, getCurrentEngagementId: () => project.id, getMainWindow: () => null } as IpcContext,
       { recentExports: new RecentExportStore(path.join(dir, 'machine-data')) })
-    for (const format of ['json', 'ndjson', 'bundle', 'har'] as const) {
+    const formats = (process.env.REDLOG_PERF_FORMATS ?? 'json,ndjson,bundle,har').split(',') as Array<'json' | 'ndjson' | 'bundle' | 'har'>
+    for (const format of formats) {
       const baseline = process.memoryUsage().rss
       let peak = baseline, pulses = 0, previous = performance.now(), worstDelayMs = 0
       const sample = setInterval(() => {
@@ -76,7 +84,9 @@ it.skipIf(process.env.REDLOG_PERF !== '1')('measures complete approved export wo
         const shell = rows.filter((row: any) => (row.agentType ?? row.agent_type) === 'shell')
         expect(shell).toHaveLength(shellCount)
         for (const row of shell) expect((typeof row.data === 'string' ? JSON.parse(row.data) : row.data).stdout).toBe(output)
-        if (format !== 'bundle') expect(rows).toHaveLength(shellCount + flows * 2)
+        // Besides them: the scope version the open put on the chain (Spec 077
+        // FR-115), NDJSON's seal and its delivery summary line.
+        if (format !== 'bundle') expect(rows.filter((row: any) => ['shell', 'scanner'].includes(row.agentType ?? row.agent_type))).toHaveLength(shellCount + flows * 2)
         else expect(fs.readFileSync(path.join(executed.artifactPath, 'events_logged.jsonl'), 'utf8').trim().split('\n')).toHaveLength(flows * 2)
       }
       report.push({ format, elapsedMs: Math.round(elapsedMs), baselineRssMiB: Math.round(baseline / 1048576), peakRssMiB: Math.round(peak / 1048576), worstMainDelayMs: Math.round(worstDelayMs), pulses, artifactBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), included: resolved.plan.counts.included })

@@ -7,6 +7,7 @@ import { memo } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
 import type { PluginEventType } from '../../lib/timelineDomain'
 import { TimelineEventRail } from './TimelineEventRail'
+import type { WithheldStub } from '../../../../core/bundle-import/view-marks'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -17,7 +18,7 @@ export const TimelineEventLog = memo(function TimelineEventLog({
   events, selectedId, detailOpen, pluginTypes, showOperator, operatorLabel,
   titleOf, amendSuffix, amendCountOf, onSelect, onOpen, t, heightPx, rootRef, total,
   hiddenByQuery = 0, showingAll = false, onToggleHidden, annotatedIds, deliveryExcludedIds,
-  stripsOnly = false
+  stripsOnly = false, withheldAfter
 }: {
   /** The rail's cards, oldest first. */
   events: readonly RedLogEvent[]
@@ -51,6 +52,8 @@ export const TimelineEventLog = memo(function TimelineEventLog({
    *  say stays: the hidden-by-query toggle. (The attribution warning lives in
    *  the toolbar, in both modes.) */
   stripsOnly?: boolean
+  /** C3.2(a): a bundle view's stubs, by the row each follows. */
+  withheldAfter?: ReadonlyMap<string, readonly WithheldStub[]>
 }): JSX.Element | null {
   // vh until the operator drags, so the DEFAULT scales with window height —
   // ~5 rows at 900px tall, ~8 at 1200 — rather than freezing a pixel count
@@ -106,7 +109,7 @@ export const TimelineEventLog = memo(function TimelineEventLog({
           </p>
         )}
         <TimelineEventRail
-          events={events} annotatedIds={annotatedIds} deliveryExcludedIds={deliveryExcludedIds} selectedId={selectedId} pluginTypes={pluginTypes}
+          events={events} annotatedIds={annotatedIds} withheldAfter={withheldAfter} deliveryExcludedIds={deliveryExcludedIds} selectedId={selectedId} pluginTypes={pluginTypes}
           showOperator={showOperator} operatorLabel={operatorLabel} titleOf={titleOf} amendSuffix={amendSuffix}
           amendCountOf={amendCountOf} onSelect={onSelect} onOpen={onOpen} t={t}
         />

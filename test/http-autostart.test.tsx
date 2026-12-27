@@ -68,9 +68,10 @@ describe('the HTTP card after the start button', () => {
 
   it('offers Retry after installing the dependency if proxy status is still unavailable', async () => {
     const { start } = mount(proxy({ state: 'unavailable', error: 'mitmdump was missing at project open' }))
-    const retry = await screen.findByTestId('first-run-http-restart')
-    expect(retry.textContent).toBe('重試')
-    retry.click()
+    // The card renders with a stopped status (Start) until its first check
+    // returns, so wait for the status it was given before reading the label.
+    await waitFor(() => expect(screen.getByTestId('first-run-http-restart').textContent).toBe('重試'))
+    screen.getByTestId('first-run-http-restart').click()
     await waitFor(() => expect(start).toHaveBeenCalledOnce())
     expect(screen.queryByTestId('first-run-http-prepare')).toBeNull()
   })

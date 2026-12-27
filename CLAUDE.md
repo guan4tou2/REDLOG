@@ -14,6 +14,12 @@ move the primary checkout, so its files, this one included, can be far behind.
 What is true now is in `docs/CURRENT-STATUS.md`, what comes next is in
 `docs/WORK-PLAN.md`, and every other document is found from `docs/README.md`.
 
+Before changing a module listed in `docs/postmortems/README.md`, read its
+postmortem: each one names the guard that now catches that regression.
+Do not add a top-level page or a settings page, or anything that serves neither
+"records completely" nor "no manual notes"; the cut list is
+`docs/records/2026-12-24/MASTER-BACKLOG.md` §三 (see `AGENTS.md`).
+
 ## Before you push
 
 To prove a change works in the real app before you claim it is done, follow the
@@ -27,12 +33,18 @@ The full suite runs on GitHub CI, not on this machine (owner decision,
 ```bash
 git fetch origin main
 npm run typecheck
+npm run test:unit                  # the offline track; also passes inside a command sandbox
 npm run test:changed               # or one file: npx vitest run test/<file>.test.ts
 npm run build && npx playwright test e2e/<spec>.spec.ts --reporter=line   # only the affected e2e specs
 ```
 
 1. Run only typecheck and the tests the change reaches: `test:changed` or the
-   single files, and the affected e2e specs.
+   single files, and the affected e2e specs. `npm run test:unit` is the default
+   wider local run: every file that starts no process, opens no socket and
+   watches no file, so it needs no shell, PTY or port. The rest is
+   `npm run test:native`; run the native files the change reaches outside the
+   sandbox. [Testing](docs/TESTING.md) §"Two tracks" says how a file gets a
+   track.
 2. Push early and open a **draft** PR. GitHub CI runs the full gates
    (`npm run verify`: typecheck, verify:specs, verify:architecture,
    verify:i18n, npm test) and e2e on every platform.

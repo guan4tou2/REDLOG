@@ -1,0 +1,87 @@
+name: Main-process delay at 200k rows
+
+# C3.1 (#19, #23) item 3: the real app on a ~200k-row project, on CI only
+# (no local Electron runs on the owner's Mac). Opt-in and not a required
+# check: run it from the Actions tab, or it runs once on a PR that changes
+# this file or its spec. It records the main-process worst delay per phase
+# (open with the body index catch-up, first text search, first Activity
+# page) as an artefact and asserts nothing about the numbers.
+on:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: Rows to write through the API
+        default: '200000'
+      keep_index:
+        description: Keep the body index written during the seed (1), or delete it so the open walks every row (0)
+        default: '0'
+  pull_request:
+    paths:
+      - '.github/workflows/perf-200k.yml'
+      - 'e2e/main-thread-200k.spec.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-200k-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  electron:
+    name: perf 200k (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Install Electron runtime deps (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          bash scripts/ci-apt-install.sh \
+            libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libxkbcommon0 \
+            libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
+            libgtk-3-0 libasound2t64 xvfb fontconfig
+
+      - name: Build the app
+        run: npm run build
+
+      - name: Run (Linux, under xvfb)
+        if: runner.os == 'Linux'
+        env:
+          REDLOG_PERF_ELECTRON: '1'
+          REDLOG_PERF_ROWS: ${{ inputs.rows || '200000' }}
+          REDLOG_PERF_KEEP_INDEX: ${{ inputs.keep_index || '0' }}
+        run: xvfb-run --auto-servernum npx playwright test e2e/main-thread-200k.spec.ts --reporter=line --retries=0
+
+      - name: Run (Windows)
+        if: runner.os == 'Windows'
+        env:
+          REDLOG_PERF_ELECTRON: '1'
+          REDLOG_PERF_ROWS: ${{ inputs.rows || '200000' }}
+          REDLOG_PERF_KEEP_INDEX: ${{ inputs.keep_index || '0' }}
+        run: npx playwright test e2e/main-thread-200k.spec.ts --reporter=line --retries=0
+
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled()
+        with:
+          name: perf-200k-${{ matrix.os }}
+          path: |
+            test-results/perf-200k/
+            test-results/e2e-traces/
+          retention-days: 30

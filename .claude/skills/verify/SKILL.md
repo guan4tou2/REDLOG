@@ -13,6 +13,11 @@ Show the behaviour an operator would see. A green suite is not that. Start from
 
 - One behaviour: `npx vitest run test/<file>.test.ts`
 - Everything the change reaches: `heavy npm run test:changed`
+- The offline track: `heavy npm run test:unit`. It holds every file that starts
+  no process, opens no socket and watches no file, so it is the one wider run a
+  command sandbox can do. The shell, PTY and loopback files are
+  `npm run test:native`: run the ones the change reaches outside the sandbox
+  (`docs/TESTING.md` §"Two tracks").
 - `npm run typecheck` before trusting any test result.
 
 Do not run the whole suite locally. CI runs it on every PR, on more platforms
@@ -49,6 +54,7 @@ The full suite runs on GitHub CI, not here.
 ```sh
 git fetch origin main
 npm run typecheck
+heavy npm run test:unit          # the offline track; passes inside a command sandbox
 heavy npm run test:changed       # or the single affected files
 ```
 

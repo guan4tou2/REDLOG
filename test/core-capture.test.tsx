@@ -244,7 +244,7 @@ describe('the two terminals are one row', () => {
       [{ ...terminal, hookId: 'shell-powershell', installed: true, ownShellLastEventAt: Date.now(), ownShellOutputAt: null, ownShellName: 'powershell' }],
       { state: 'stopped', url: null })
     fireEvent.click(within(commandOnly).getByText(/Other capture sources/))
-    expect(commandOnly.textContent).toMatch(/PowerShell · last command/)
+    expect(commandOnly.textContent).toMatch(/PowerShell, last command/)
     expect(commandOnly.textContent).toMatch(/no command output recorded yet/)
     expect(commandOnly.textContent).not.toMatch(/last output/)
     expect(commandOnly.querySelector('[data-testid="own-shell-last"]')).toBeTruthy()
@@ -255,7 +255,7 @@ describe('the two terminals are one row', () => {
       { state: 'stopped', url: null })
     fireEvent.click(within(proven).getByText(/Other capture sources/))
     // Facts with times, not a promise about what happens next.
-    expect(proven.textContent).toMatch(/PowerShell · last command .* · last output/)
+    expect(proven.textContent).toMatch(/PowerShell, last command .*, last output/)
     expect(proven.textContent).not.toMatch(/will be recorded|are recorded/)
   })
 

@@ -10,6 +10,8 @@
 // kept, inside a fence longer than any backtick run it contains, so the
 // Markdown cannot swallow or reflow it.
 
+import { fenceFor } from '../../../core/transcript-reading'
+
 export interface SnippetEvent {
   id: string
   timestamp: number
@@ -45,12 +47,8 @@ export function localTimeWithOffset(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${sign}${pad(off / 60)}:${pad(off % 60)}`
 }
 
-/** A code fence no line of `text` can close early. */
-export function fenceFor(text: string): string {
-  let longest = 0
-  for (const m of text.matchAll(/`+/g)) longest = Math.max(longest, m[0].length)
-  return '`'.repeat(Math.max(3, longest + 1))
-}
+/** A code fence no line of `text` can close early; the session Markdown export uses the same one. */
+export { fenceFor }
 
 function fenced(text: string): string[] {
   const f = fenceFor(text)

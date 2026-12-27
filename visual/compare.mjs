@@ -1,12 +1,15 @@
-// Same browser, fixtures, dependency tree and fonts on both sides. The reviewed
-// screenshots in baselines/ are independent and are never written by this tool.
+// Same browser, fixtures and fonts on both sides, and the same dependency tree
+// unless the base's lockfile differs: then the base gets its own install, so a
+// package this branch removed (or added) still resolves for the side that
+// imports it. The reviewed screenshots in baselines/ are independent and are
+// never written by this tool.
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { build, preview } from 'vite'
 import config from './vite.config.mjs'
-import { checkPicker, measurePicker } from './picker-performance.mjs'
+import { checkPicker, judgePicker, measureInterleaved } from './picker-performance.mjs'
 
 const base = execFileSync('git', ['rev-parse', '--verify', '--end-of-options',
   (process.argv[2] || 'origin/main') + '^{commit}'], { encoding: 'utf8' }).trim()
@@ -22,42 +25,63 @@ const scenes = [
   ['about', 'view=about&lang=en', 800]
 ]
 
-async function render(browser, dir, side) {
+/** Build one side's renderer and serve it; the caller closes the server.
+ *  React stays one copy, the preview's, when the base has its own install. */
+async function serve(dir, side) {
   const options = {
     ...config, configFile: false, logLevel: 'error',
-    resolve: { alias: { '@ui': resolve(dir, 'src/renderer/src') } },
+    resolve: { alias: { '@ui': resolve(dir, 'src/renderer/src') }, dedupe: ['react', 'react-dom'] },
     build: { ...config.build, outDir: resolve(temp, side) },
     preview: { host: '127.0.0.1', port: 0 }
   }
   await build(options)
-  const server = await preview(options)
-  try {
-    const measurements = []
-    for (const [width, scale] of [[800, 1], [800, 1.4], [390, 1.4]]) {
-      const result = await measurePicker(browser, server.resolvedUrls.local[0], width, scale)
-      console.log(side, width, scale, 'rows', result.rows, 'p95 ms', result.p95Ms, 'heap bytes', result.heapBytes)
-      measurements.push(result)
+  return preview(options)
+}
+
+/** The picker measured on both sides in turns, per size. A tail measures a
+ *  fresh set of pairs and judges that; the first set stays under `attempts`. */
+async function measure(browser, origins) {
+  const before = []
+  const after = []
+  const log = (side, r) => console.log(side, r.width, r.scale, 'rows', r.rows, 'median ms', r.medianMs, 'p90 ms', r.p90Ms,
+    'p95 ms', r.p95Ms, 'heap bytes', r.heapBytes, r.judgement ? r.judgement.verdict : '')
+  for (const [width, scale] of [[800, 1], [800, 1.4], [390, 1.4]]) {
+    let pair = await measureInterleaved(browser, origins, width, scale)
+    pair.current.judgement = judgePicker(pair.base, pair.current)
+    if (pair.current.judgement.verdict === 'tail') {
+      log('before', pair.base)
+      log('after', pair.current)
+      const first = pair
+      pair = await measureInterleaved(browser, origins, width, scale)
+      pair.current.judgement = judgePicker(pair.base, pair.current)
+      pair.current.attempts = [{ base: first.base, current: first.current }]
     }
-    for (const [name, query, width] of scenes) {
-      const page = await browser.newPage({ viewport: { width, height: 500 }, reducedMotion: 'reduce' })
-      const origin = server.resolvedUrls.local[0]
-      await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
-      await page.goto(origin + '?' + query)
-      await page.locator('main').waitFor({ timeout: 5000 })
-      if (name === 'settings') await page.getByTestId('settings-home').waitFor({ timeout: 5000 })
-      if (name === 'picker') await page.getByRole('option').first().waitFor({ timeout: 5000 })
-      if (name === 'focus' || name === 'picker') {
-        await page.keyboard.press('Tab')
-        await page.keyboard.press('Tab')
-      }
-      if (name === 'about') await page.locator('input[type=checkbox]').waitFor({ timeout: 5000 })
-      await page.evaluate(() => document.fonts.ready.then(() => undefined))
-      await page.screenshot({ path: resolve(output, name + '-' + side + '.png'), animations: 'disabled', caret: 'hide' })
-      await page.close()
+    log('before', pair.base)
+    log('after', pair.current)
+    before.push(pair.base)
+    after.push(pair.current)
+  }
+  return { before, after }
+}
+
+async function screenshots(browser, origin, side) {
+  for (const [name, query, width] of scenes) {
+    const page = await browser.newPage({ viewport: { width, height: 500 }, reducedMotion: 'reduce' })
+    await page.route('**/*', route => route.request().url().startsWith(origin) ? route.continue() : route.abort())
+    await page.goto(origin + '?' + query)
+    await page.locator('main').waitFor({ timeout: 5000 })
+    // `settings-content` is in both the list-and-page Settings and the sheet
+    // (C3.4), so a base from before the sheet is captured too.
+    if (name === 'settings') await page.getByTestId('settings-content').waitFor({ timeout: 5000 })
+    if (name === 'picker') await page.getByRole('option').first().waitFor({ timeout: 5000 })
+    if (name === 'focus' || name === 'picker') {
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Tab')
     }
-    return measurements
-  } finally {
-    await server.close()
+    if (name === 'about') await page.locator('input[type=checkbox]').waitFor({ timeout: 5000 })
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await page.screenshot({ path: resolve(output, name + '-' + side + '.png'), animations: 'disabled', caret: 'hide' })
+    await page.close()
   }
 }
 
@@ -67,8 +91,30 @@ try {
   // Let Node set the directory. Git Bash tar cannot parse a native Windows
   // drive path passed to -C.
   execFileSync('tar', ['-xf', '-'], { input: archive, cwd: temp })
-  const before = await render(browser, temp, 'before')
-  const after = await render(browser, '.', 'after')
+  // The base's sources resolve packages from the nearest node_modules, so an
+  // install inside `temp` is the one they use; the preview entry keeps this tree's.
+  const lockChanged = (() => {
+    try { execFileSync('git', ['diff', '--quiet', base, 'HEAD', '--', 'package.json', 'package-lock.json']); return false } catch { return true }
+  })()
+  if (lockChanged) {
+    const manifest = execFileSync('git', ['archive', base, 'package.json', 'package-lock.json'], { maxBuffer: 32 * 1024 * 1024 })
+    execFileSync('tar', ['-xf', '-'], { input: manifest, cwd: temp })
+    console.log('base lockfile differs: installing its dependencies for the base side')
+    execFileSync('npm', ['ci', '--ignore-scripts', '--no-fund', '--no-audit'], { cwd: temp, stdio: 'inherit', shell: process.platform === 'win32' })
+  }
+  // Both sides served at once, so measure() can take them in turns.
+  const servers = {}
+  let before, after
+  try {
+    servers.base = await serve(temp, 'before')
+    servers.current = await serve('.', 'after')
+    const origins = { base: servers.base.resolvedUrls.local[0], current: servers.current.resolvedUrls.local[0] }
+    ;({ before, after } = await measure(browser, origins))
+    await screenshots(browser, origins.base, 'before')
+    await screenshots(browser, origins.current, 'after')
+  } finally {
+    for (const server of Object.values(servers)) await server.close()
+  }
   writeFileSync(resolve(output, 'picker-performance.json'), JSON.stringify({ base, before, after }, null, 2))
   const page = await browser.newPage()
   const sections = []

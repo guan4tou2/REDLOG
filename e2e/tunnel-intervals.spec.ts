@@ -1,27 +1,26 @@
 // #176: tunnels read from recorded command lines, drawn under the command on
 // its terminal row and listed in the Inspector. Every row is seeded through
 // /api/events/seed with made-up command lines; no ssh, chisel or socat runs.
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, resetShared } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow, setTimelineMode, timelineMode } from './helpers'
+import { openTestProject, openView, resizeMainWindow, setTimelineMode, timelineMode } from './helpers'
 
 test.describe('tunnel intervals', () => {
   let app: ElectronApplication
   let page: Page
   let tmpHome: string
 
-  test.beforeAll(async () => {
-    const launched = await launchWithTempHome()
-    app = launched.app
-    page = launched.page
-    tmpHome = launched.tmpHome
+  test.beforeAll(async ({ sharedApp }) => {
+    await resetShared(sharedApp)
+    app = sharedApp.app
+    page = sharedApp.page
+    tmpHome = sharedApp.tmpHome
     await openTestProject(page, 'tunnel-intervals')
   })
 
-  test.afterAll(async () => {
-    if (app) await app.close()
-  })
+  test.afterAll(async ({ sharedApp }) => { await resetShared(sharedApp) })
 
   test('a foreground tunnel ends with its command, a backgrounded one has no recorded end', async ({}, testInfo) => {
     test.setTimeout(120_000)

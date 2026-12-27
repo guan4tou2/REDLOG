@@ -140,6 +140,8 @@
   "system:bookmarks_pruned#legacy": "system",
   "system:browser_launched": "system",
   "system:capture_gap": "system",
+  "system:capture_source_down": "system",
+  "system:capture_source_up": "system",
   "system:cast_evicted": "system",
   "system:cast_pruned": "system",
   "system:chain_sample_broken": "system",

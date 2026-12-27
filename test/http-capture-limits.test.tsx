@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 describe('settings: what HTTP capture does not see', () => {
   it('lists the four cases under one line that starts closed', async () => {
     Object.assign(window, { redlog: {
-      browser: { detect: async () => null },
+      browser: { detect: async () => null, list: async () => [] },
       httpCapture: { status: async () => ({ state: 'stopped', url: null }) }
     } })
     render(<I18nProvider><BrowserPanel t={key} config={{} as never} setConfig={() => {}} /></I18nProvider>)

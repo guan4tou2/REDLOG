@@ -1,4 +1,4 @@
-import { ChevronDown, RotateCw, TriangleAlert } from 'lucide-react'
+import { ArrowClockwise, CaretDown, Warning } from '@phosphor-icons/react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -19,6 +19,7 @@ import { isMac, isWindows } from '../lib/platform'
 import { isComposing } from '../lib/ime'
 import { isFailedExit } from '../lib/commandStatus'
 import type { TerminalCastState } from '../../../preload/api-contract'
+import { useEscapeLayer } from '../lib/escapeStack'
 
 interface Tab {
   id: string
@@ -135,9 +136,16 @@ interface ShellOption {
   id: string
   label: string
   flavour: 'powershell' | 'posix' | 'none'
+  /** The executable; shown when two shells share a name. */
+  command?: string
 }
 
-export default function TerminalView({ allowNew = true }: { allowNew?: boolean }): JSX.Element {
+export default function TerminalView({ allowNew = true, keyScope }: {
+  allowNew?: boolean
+  /** UI v2 drawer: the tab, find and font chords act only while focus is
+   *  inside this element, so ⌘W on the Timeline does not close a shell. */
+  keyScope?: { readonly current: HTMLElement | null }
+}): JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>([])
   const [activeTab, setActiveTab] = useState<string | null>(null)
   // Persist font-size across sessions; ⌘+ / ⌘− step it and ⌘0 resets it.
@@ -382,6 +390,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     const onKeyDown = (e: KeyboardEvent): void => {
       const cmd = e.ctrlKey || e.metaKey
       if (!cmd || e.defaultPrevented || isComposing(e)) return
+      if (keyScope && !(e.target instanceof Node && keyScope.current?.contains(e.target))) return
       // xterm's textarea owns terminal shortcuts; ordinary fields retain their
       // editing/browser commands (including the terminal search input).
       const target = e.target instanceof Element ? e.target : null
@@ -419,10 +428,12 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeTab, addTab, closeTab])
+  }, [activeTab, addTab, closeTab, keyScope])
 
   return (
-    <div className="flex flex-col h-full bg-redlog-bg">
+    // data-terminal-scope: inside it ⌘F is this buffer's search, and the app's
+    // shortcut table leaves the key alone (useAppShortcuts, app:findInPage).
+    <div data-terminal-scope className="flex flex-col h-full bg-redlog-bg">
       {/* Tab bar */}
       <div data-testid="terminal-tabs" className="flex items-center h-9 bg-redlog-bg border-b border-redlog-border px-pad shrink-0 gap-1">
         {/* Many tabs scroll here, sideways, rather than pushing the new-tab
@@ -450,7 +461,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
               <span
                 className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              >{isFailedExit(tab.lastExit) && <TriangleAlert size={12} strokeWidth={1.5} aria-hidden className="mr-0.5 inline-block align-[-1px]" />}{tab.lastExit}</span>
+              >{isFailedExit(tab.lastExit) && <Warning size={12} aria-hidden className="mr-0.5 inline-block align-[-1px]" />}{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button
@@ -474,7 +485,7 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                 className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-safe/70 hover:text-redlog-safe hover:bg-redlog-safe/12 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-safe/40 ${HIT_AREA}`}
                 title={t('terminal.restart')}
                 aria-label={t('terminal.restart')}
-              ><RotateCw size={16} strokeWidth={1.5} aria-hidden /></button>
+              ><ArrowClockwise size={16} aria-hidden /></button>
             )}
             <button
               onClick={(e) => { e.stopPropagation(); closeTab(tab.id) }}
@@ -510,12 +521,12 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                 title={t('terminal.pickShell')}
                 aria-label={t('terminal.pickShell')}
               >
-                <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
+                <CaretDown size={16} aria-hidden />
               </button>
             )}
             {shellMenuOpen && shells.length > 1 && (
               <>
-                <div className="fixed inset-0 z-40" onClick={() => setShellMenuOpen(false)} />
+                <ShellMenuDismiss onDismiss={() => setShellMenuOpen(false)} />
                 <div
                   role="menu"
                   aria-label={t('terminal.pickShell')}
@@ -534,11 +545,16 @@ export default function TerminalView({ allowNew = true }: { allowNew?: boolean }
                       className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 text-redlog-text hover:bg-redlog-elevated-hover focus-visible:outline-none focus-visible:bg-redlog-elevated-hover"
                     >
                       <span className="w-3 shrink-0 text-redlog-accent">{preferredShell === sh.id ? '•' : ''}</span>
-                      <span className="flex-1 truncate" title={sh.label}>{sh.label}</span>
+                      <span className="flex-1 truncate" title={sh.command ?? sh.label}>{sh.label}</span>
+                      {/* Two shells with one name (zsh from /bin and from
+                          Homebrew) are told apart by where they live. */}
+                      {sh.command && shells.some((o) => o !== sh && o.label === sh.label) && (
+                        <span className="max-w-[10rem] shrink truncate font-mono text-xs text-redlog-text-faint" title={sh.command}>{sh.command}</span>
+                      )}
                       {/* The point of the picker: an unhookable shell is
                           labelled as such before it is chosen, not after. */}
                       {sh.flavour === 'none'
-                        ? <span className="shrink-0 text-xs text-redlog-warn">{t('terminal.ptyOnly')} · {t('terminal.notRecorded')}</span>
+                        ? <span className="shrink-0 text-xs text-redlog-warn">{t('terminal.ptyOnly')}, {t('terminal.notRecorded')}</span>
                         : wslDelayed && sh.id.startsWith('wsl:')
                         ? <span data-testid="terminal-shell-wsl-delayed" className="shrink-0 text-xs text-redlog-warn">{t('terminal.wslDelayed')}</span>
                         : <span data-testid="terminal-shell-hooked" className="shrink-0 text-xs text-redlog-text-faint">{t('terminal.hookSupported')}</span>}
@@ -656,7 +672,7 @@ function tabName(tab: Tab, all: Tab[], fallback: string): string {
 
 /** The tab's name, the full directory its shell reported and its process. */
 function tabTitle(tab: Tab, name: string): string {
-  return [name, tab.cwdFull ?? tab.cwd, tab.alive && tab.pid > 0 ? `PID ${tab.pid}` : null].filter(Boolean).join(' · ')
+  return [name, tab.cwdFull ?? tab.cwd, tab.alive && tab.pid > 0 ? `PID ${tab.pid}` : null].filter(Boolean).join(', ')
 }
 
 const WORD = 'shrink-0 rounded border px-1 text-xs font-mono'
@@ -705,7 +721,7 @@ function TabState({ tab }: { tab: Tab }): JSX.Element {
  *  full. Null when there is nothing to say. */
 function gapLine(t: (key: string, vars?: Record<string, string | number>) => string, spawnError: string | null, ended: EndedRecording | undefined, state: TerminalCastState | null): string | null {
   if (spawnError !== null) return t('terminal.spawnFailed', { reason: spawnError })
-  if (ended !== undefined) return ended ? `${t('terminal.meta.ended')} · ${t(ENDED_LABELS[ended][1])}` : null
+  if (ended !== undefined) return ended ? `${t('terminal.meta.ended')}, ${t(ENDED_LABELS[ended][1])}` : null
   if (!state) return null
   if (state.recordingReason === 'no-project') return t('terminal.noProjectRecording')
   if (state.recordingReason === 'recording-failed') return t('terminal.recordingFailed', { reason: state.recordingError ?? '' })
@@ -1004,11 +1020,28 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
           data-testid="terminal-no-hook"
           className="shrink-0 flex items-start gap-2 px-3 py-1.5 border-b border-redlog-border bg-redlog-warn/12 text-xs text-redlog-text-dim"
         >
-          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="text-redlog-warn shrink-0" />
+          <Warning size={16} aria-hidden className="text-redlog-warn shrink-0" />
           <span>{t('terminal.noHook', { shell: unhookedShell.split(/[\\/]/).pop() ?? unhookedShell })}</span>
         </div>
       )}
       <div ref={containerRef} className="flex-1 min-h-0" onContextMenu={showContextMenu} />
     </div>
   )
+}
+
+/** Closes the shell menu on Escape (a menu on the Escape stack) or a press
+ *  outside it. It used to be a transparent full-window layer that ignored
+ *  Escape and swallowed the first click anywhere else (UI v2 friction list). */
+function ShellMenuDismiss({ onDismiss }: { onDismiss: () => void }): null {
+  const latest = useRef(onDismiss)
+  latest.current = onDismiss
+  useEscapeLayer(1, true, () => latest.current())
+  useEffect(() => {
+    const onDown = (e: MouseEvent): void => {
+      if (!(e.target instanceof Element) || !e.target.closest('[role="menu"], [aria-haspopup]')) latest.current()
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [])
+  return null
 }

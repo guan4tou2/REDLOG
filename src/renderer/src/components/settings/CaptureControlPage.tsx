@@ -1,12 +1,18 @@
 import { useEffect, useRef } from 'react'
 import { FieldGroup, NumberField, ListField, type ConfigState } from './SettingsShared'
+import { CheckRow } from './CheckRow'
+import { Button } from '../Button'
 import { OptionalSourceRow } from './OptionalSourceRow'
 import ExternalCaptureGroup from './ExternalCaptureGroup'
+import { CaptureTierOverview } from './CaptureTierOverview'
+import type { CaptureSourcePage } from '../../../../core/capture-tiers'
 import { SourceLastSeen } from './SourceLastSeen'
 import { useCaptureHealth } from '../../lib/useCaptureHealth'
 import { holdSourceRow, landOnSourceRow, SOURCE_ROW } from '../../lib/sourceRow'
 import { connectionPollMs } from '../../../../core/connection-table'
 import type { CaptureSourceInfo } from '../../../../preload/api-contract'
+import { PeriodicScreenshotGroup, PERIODIC_DEFAULT } from './PeriodicScreenshotGroup'
+import { useProjectReadOnly } from '../../lib/shellStore'
 
 /** Which health row speaks for an optional source. The health ids are the
  *  source names the capture runtime uses; the keys are the config's. */
@@ -17,12 +23,14 @@ const SOURCE_HEALTH_ID = {
 } as const
 
 export default function CaptureControlPage({
-  config, setConfig, t, onOpenPlugins, focusSource, onFocusHandled
+  config, setConfig, t, onOpenPlugins, onOpenPage, focusSource, onFocusHandled
 }: {
   config: ConfigState
   setConfig: (c: ConfigState) => void
   t: (key: string, vars?: Record<string, string | number>) => string
   onOpenPlugins?: () => void
+  /** Opens another capture page, for a tier source whose switch is there. */
+  onOpenPage?: (page: CaptureSourcePage) => void
   /** The capture health id of the row to land on (#590): `screenshot`, a
    *  host monitor or an external hook. An AI tool's row is on its own
    *  page, and Settings sends a link to one there. */
@@ -34,6 +42,8 @@ export default function CaptureControlPage({
   // leave the page to learn whether a source is feeding the record.
   const captureSignature = JSON.stringify([config.optionalCapture ?? {}, config.screenshot ?? {}])
   const { health } = useCaptureHealth(5_000, captureSignature)
+  const periodic = { ...PERIODIC_DEFAULT, ...config.screenshot?.periodic }
+  const readOnly = useProjectReadOnly()
   const healthOf = (id: string): CaptureSourceInfo | undefined =>
     health?.sources.find(s => s.id === id)
   // A row is found by its `data-source-id`; the external list reads its state
@@ -63,6 +73,12 @@ export default function CaptureControlPage({
   }, [focusSource])
   return (
     <>
+      {/* C2.2: what to turn on first, in three tiers. Describes only. */}
+      <CaptureTierOverview
+        t={t}
+        onOpenPage={(page) => onOpenPage?.(page)}
+        onLandRow={(rowId) => landOnSourceRow(document.querySelector<HTMLElement>(`[data-source-id="${rowId}"]`))}
+      />
       {/* What is left once the shell, HTTP and the AI tools have pages of
           their own: sources that are off unless asked for. Most to least
           likely to be turned on. Each host monitor is one switch for this
@@ -115,11 +131,20 @@ export default function CaptureControlPage({
 
       <div data-source-id="screenshot" tabIndex={-1} className={SOURCE_ROW}>
       <FieldGroup title={t('settings.screenshotGroup')}>
-        {/* Ruling 7 (2026-11-12): no timed capture and no capture when a
-            command ends. Screenshots are taken when the operator asks; the
-            quality below is the one setting those use. Nothing is supposed to
-            be arriving on its own, so "nothing received yet" is not said. */}
-        <SourceLastSeen source={healthOf('screenshot')} active={false} t={t} />
+        {/* Periodic capture (owner ruling 2026-12-25 §3, revising ruling 7):
+            off by default, switched on by `screenshot.periodic.enabled` only --
+            an old file's top-level `intervalSec` is not read. "Screenshot when
+            a command ends" stays removed. The frames stay out of every export
+            unless picked one by one, which the line under the switch says:
+            it is a consequence the operator needs before relying on them. */}
+        <SourceLastSeen source={healthOf('screenshot')} active={periodic.enabled} t={t} />
+        <PeriodicScreenshotGroup
+          value={config.screenshot?.periodic}
+          onChange={(next) => setConfig({ ...config, screenshot: { ...config.screenshot, periodic: next } })}
+          status={healthOf('screenshot')?.periodic}
+          readOnly={readOnly}
+          t={t}
+        />
         <NumberField
           label={t('settings.jpegQuality')}
           value={config.screenshot?.quality ?? 85}
@@ -137,7 +162,7 @@ export default function CaptureControlPage({
           than on the Plugins page because the question it answers -- "is
           anything actually recording" -- is this page's question, and because
           what ships with RedLog is not a plugin. */}
-      <div className="empty:hidden">
+      <div data-source-id="external" tabIndex={-1} className={`empty:hidden ${SOURCE_ROW}`}>
         <ExternalCaptureGroup t={t} onOpenPlugins={onOpenPlugins} />
       </div>
     </>

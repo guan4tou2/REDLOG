@@ -1,6 +1,6 @@
-import { bodyTruncation, capturedContentIsPartial } from '../../../core/content-contract'
+import { bodySkipped, bodyTruncation, capturedContentIsPartial } from '../../../core/content-contract'
 import type { StreamCompletion } from '../../../core/stream-completion'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
 import { EventContentReader, type ReaderControl } from './EventContentReader'
@@ -86,7 +86,7 @@ export function CollapsibleStream({
         onClick={() => setOpen((o) => !o)}
         className="min-w-0 flex-1 flex items-center gap-2 px-2 py-1 text-left"
       >
-        {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-dim shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-dim shrink-0" />}
+        {open ? <CaretDown size={16} aria-hidden className="text-redlog-text-dim shrink-0" /> : <CaretRight size={16} aria-hidden className="text-redlog-text-dim shrink-0" />}
         <span className={`text-xs font-mono font-semibold uppercase tracking-wider ${acc.label}`}>{label}</span>
         <span className={`text-xs font-mono px-1.5 py-0.5 rounded ${acc.badge}`}>
           {formatBytes(shownBytes)}
@@ -403,7 +403,11 @@ function HttpHalf({ data, projectId, eventId, reader, duration }: {
   const startLine = (isRequest ? [data.method, data.url, data.http_version] : [data.http_version, data.status])
     .filter(value => (typeof value === 'string' && value !== '') || typeof value === 'number').join(' ')
 
-  const bodyless = isResponse && !preview && !hasFullRespBody && contentLength !== null && contentLength > 0
+  // C3.2: a body the capture limits did not keep. Its type, size and SHA-256
+  // are on the event; saying so replaces the generic "not captured" line.
+  const skippedBody = isRequest ? inlineReqBody : isResponse ? inlineRespBody : undefined
+  const skipped = bodySkipped(skippedBody) ? skippedBody as { size?: number; sha256?: string; content_type?: string } : null
+  const bodyless = !skipped && isResponse && !preview && !hasFullRespBody && contentLength !== null && contentLength > 0
   const binaryish = bodyless && !!contentType && !/json|html|text|xml|javascript/i.test(contentType)
 
   const ownBlock = (
@@ -465,6 +469,14 @@ function HttpHalf({ data, projectId, eventId, reader, duration }: {
           accent={data.direction === 'client' ? 'zinc' : 'emerald'}
           startOpen
         />
+      )}
+
+      {skipped && (
+        <p data-testid="http-body-skipped" className="text-xs text-redlog-warn/80 font-mono px-2 py-1 rounded border border-redlog-warn/30 bg-redlog-warn/12 break-all">
+          {t('timeline.detail.httpBodySkipped', {
+            type: skipped.content_type || contentType || '—', size: formatBytes(skipped.size ?? 0), sha256: skipped.sha256 || '—'
+          })}
+        </p>
       )}
 
       {bodyless && (

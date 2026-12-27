@@ -2,11 +2,21 @@
 
 > **Status:** current  
 > **Scope:** the plugin manifest and what a plugin may add  
-> **Last verified:** not re-verified in this pass
+> **Last verified:** 2026-12-25 at `main@b89049cc`: the manifest checks, the hash, the trust states, where capture entries are listed and which contributions wait for approval, against `src/core/plugins/` and the Settings pages. The worked AI-agent example below was not re-run
 
 RedLog is extensible through **plugins** — directories with a `plugin.json`
-manifest that add capture integrations, detection rules, event types, and
-bundled transcript tailers. Agent-operable plugin tools have been removed. This guide covers the manifest format,
+manifest that add capture integrations, detection rules, event types and
+terminal profiles. Agent-operable plugin tools have been removed. Claude Code
+and Codex capture is not a plugin you write: it ships as two official packages
+(`optional-plugins/`), installed from **Settings ▸ AI agent capture** or
+**Settings ▸ Plugins** (see [Agent integration](agent-integration.md)).
+
+Not planned (owner, 2026-12-25): a plugin registry, a plugin updater and the
+Trust Diff rollback that [#177](https://github.com/guan4tou2/REDLOG/issues/177)
+proposed. Built-in rule packs and local declarative JSON plugins are the model
+([MASTER-BACKLOG §三](records/2026-12-24/MASTER-BACKLOG.md)). What remains of
+#177 is read-only detection of the tools already on the machine. This page
+describes only what is on `main`. This guide covers the manifest format,
 every contribution type, the code contract for privileged plugins, and the
 trust/security model that keeps an audit tool from running code it shouldn't.
 
@@ -29,7 +39,7 @@ So plugins are split by how much they can affect that record:
 | Tier | What it contributes | Runs code in RedLog? | Can it subvert the evidence log? |
 |------|--------------------|----------------------|----------------------------------|
 | 🟢 **declarative** | loot/redaction/target patterns, event types, capture scripts | **No** — data the app reads, or scripts *you* run that only reach the authenticated HTTP API | **Not by itself.** The data cannot. A capture script that RedLog installs into your shell or Claude Code settings can: from then on it runs as you, outside RedLog, with your access to the files under `~/.redlog`, the evidence log included. That is why such a plugin waits for your approval (below) |
-| 🔴 **privileged** | `tailers` (bundled plugins only) | **Yes** — in the main process, only after you grant trust | Yes — it is not isolated, which is why only bundled plugins may contribute it |
+| 🔴 **privileged** | `tailers` (bundled plugins only; no bundled plugin declares one on `main`) | **Yes** — in the main process, only after you grant trust | Yes — it is not isolated, which is why only bundled plugins may contribute it |
 
 A plugin is 🔴 **only** if it contributes code, and the only code contribution is
 `tailers`. (`exporters` and `monitors` are refused — see below.)
@@ -42,8 +52,13 @@ code RedLog runs, and that wait for your approval like a 🔴 plugin does:
   entry whose `installMethod` is anything but `manual`, because RedLog would put
   that hook in your shell startup file or in Claude Code's settings.
 
-🔴 plugins are inert until you review and trust them (see
-[the trust gate](#the-trust-gate)).
+Until you trust such a plugin (see [the trust gate](#the-trust-gate)), the
+parts that wait for approval do not take effect: its `tailers`, its terminal
+profiles, its installable capture hooks and (for a user plugin) the commands
+in its manual steps. **Trust does not hold back the rest.** Its loot patterns,
+redaction entries, command tags, target extractors and event types apply as
+soon as it loads, also while it shows NEEDS CONSENT (`src/core/plugins/index.ts`
+`applyAll`).
 
 ---
 
@@ -85,14 +100,19 @@ Every path referenced in the manifest must stay **inside** the plugin directory
   "homepage": "https://…",      // optional
   "redlogApi": 1,               // required — plugin API version you target
   "contributes": { … },         // required — see below
-  "capabilities": ["…"],        // 🔴 only — what the code needs (least authority)
-  "signature": "…",             // optional — reserved for signed publishing
+  "capabilities": ["…"],        // 🔴 only — labels shown in the trust dialog; not enforced
+  "signature": "…",             // optional — parsed, never verified
 }
 ```
 
-`redlogApi` is checked against the RedLog build: a plugin targeting a **newer**
-API than the host supports is rejected rather than half-loaded. Current API
-version: **1**.
+`redlogApi` is checked against the RedLog build. Current API version: **1**.
+A manifest one version ahead (2) still loads its declarative parts, and unknown
+contribution keys are ignored; a code plugin at version 2 is refused. Two or
+more versions ahead is rejected.
+
+`capabilities` are recorded and shown when you review the plugin; nothing
+limits the code to them. `publisher` and `signature` are read and not used:
+there is no publishing, signature check or marketplace.
 
 ---
 
@@ -123,11 +143,12 @@ the same value on another target again, and every occurrence is masked. A
 pattern that can match the empty string is tolerated (empty matches are
 skipped).
 
-Plugin patterns run in a worker thread with a time bound: all of a plugin set's
-rules together get 250 ms per scanned text. A rule still running when time is up
-— typically catastrophic backtracking such as `(a+)+$` — is **stopped**: it no
-longer runs, so it no longer masks what it would match, and Settings ▸ Capture ▸
-Loot detection marks it. Reloading the plugin gives it a fresh start. Anchor
+User plugin patterns run in a worker thread with a time bound (bundled rules
+do not): all of a plugin set's rules together get 250 ms per scanned text. A rule
+still running when time is up — typically catastrophic backtracking such as
+`(a+)+$` — is **stopped**: it no longer runs, so it no longer masks what it
+would match, and the Loot detection group in Settings ▸ Data rules and retention
+marks it. Reloading the plugin gives it a fresh start. Anchor
 patterns on a literal prefix and avoid nested quantifiers.
 
 ### `redaction` — add deny entries
@@ -289,13 +310,16 @@ started: the class list says so, and that command is recorded as metadata only
 ]
 ```
 
-Capture entries appear in **Settings ▸ Other capture sources** alongside the built-ins, with the
-same one-click install (`shell-source`/`claude-settings`) or guided steps
-(`manual`). An entry that RedLog installs (anything but `manual`) is not offered
+Plugin capture entries are listed in **Settings ▸ Other capture sources ▸
+External capture sources**, not beside the built-in shells. That list has no
+install control on `main`: a `manual` entry shows its steps, and a
+`shell-source` or `claude-settings` entry shows only how to remove what is
+installed. An entry that RedLog would install (anything but `manual`) waits
 until you approve the plugin in Settings ▸ Plugins, at its current content: the
 approval is pinned to the manifest and to the hook file's bytes, so a changed
-hook asks again. A `manual` entry only shows steps. When one of those steps
-has a `command`, the plugin waits for approval too: until it is approved, its
+hook asks again. When a step of a user plugin has a `command`, the plugin waits
+for approval too (a bundled plugin is not asked; if its content changes the row
+says so): until it is approved, its
 row in Settings ▸ Other capture sources says so and shows no commands, and the
 approval dialog lists the commands it covers. A command is shown only while
 the plugin's content is still the approved content, checked again each time
@@ -345,7 +369,7 @@ environment:
   for it too. Uninstall removes only the hook command RedLog wrote, never an
   entry the operator added.
 - **`shell-source`** — copies the hook to `~/.redlog/<name>` and appends a
-  `source …` line to `shellRcFile` (default `.zshrc`). Fires on every shell
+  `source …` line to `shellRcFile` (default: `.zshrc` when `$SHELL` contains zsh, otherwise `.bashrc`). Fires on every shell
   command; use it for wrappers whose entry point IS the shell. `installTarget` is
   the file name only (`acme-hook.sh`; default: the hook file's own name): a bare
   name ending in `.sh`, `.zsh` or `.bash`, with no folder, written directly inside
@@ -390,16 +414,20 @@ Read the current shell adapter and wrapper patterns:
 
 1. Drop the plugin dir under `~/.redlog/plugins/`.
 2. Restart RedLog (or click **Reload** in Settings ▸ Plugins).
-3. The plugin should appear in Settings ▸ Plugins as 🟢 declarative and in
-   Settings ▸ Other capture sources as an installable capture.
+3. The plugin should appear in Settings ▸ Plugins as **LOADED** (or **NEEDS
+   CONSENT** if it waits for approval), and its capture entry under Settings ▸
+   Other capture sources ▸ External capture sources.
 4. Run your tool against a disposable local fixture and fire its configured hook.
 5. Verify the events land via CLI or timeline:
    ```bash
    redlog-cli events --agent_type agent --limit 3
    ```
 
-If nothing shows up: check RedLog is recording, check the cwd isn't in
-your exclusion list, and inspect your tool’s own plugin-loading errors.
+If nothing shows up: check RedLog is recording and a project is open, and
+inspect your tool's own plugin-loading errors. A producer can post
+`system.producer_heartbeat` (`subtype`, `producer`) so capture health sees it
+alive; the bundled `pcap-capture` plugin sends one every 15 s. `hooks/redlog-send.sh`
+is a ready-made sender for hook scripts.
 
 ---
 
@@ -413,9 +441,17 @@ transcript files. Be clear about what that means:
   and there is no capability boundary around it; it can reach whatever the main
   process can.
 - For that reason tailers are accepted from **bundled plugins only**. A
-  third-party plugin that contributes `tailers` is loaded without them.
+  third-party plugin that contributes `tailers` stays privileged: its tailer
+  never runs, it shows NEEDS CONSENT, and its declarative parts still apply.
 - A bundled tailer is still gated by the trust flow below: pinned to a content
   hash and inert until you grant trust.
+- No bundled plugin declares `tailers` on `main`. The Claude Code and Codex
+  adapters are the official packages in `optional-plugins/`: they install into
+  `~/.redlog/plugins/official-ai-claude-code` and `official-ai-codex` with a
+  checksum and an install receipt, RedLog loads them through their
+  `createAdapter` export, and what gates them is the project's AI capture
+  authorization, not `trust.json`. A user folder with one of those names is
+  shown as a conflict.
 
 `exporters` and `monitors` are **refused**. Earlier versions documented them as
 code that would run in an isolated, capability-scoped process with a `ctx` API.
@@ -434,15 +470,16 @@ installable capture hook), are governed by a content-hash-pinned consent record
 (`~/.redlog/plugins/trust.json`):
 
 1. On load, RedLog computes a **content hash** over the manifest (id, version,
-   contributes, capabilities) plus every code file it references.
+   `redlogApi`, contributes, capabilities) plus every code file it references
+   and every capture `hookFile`.
 2. A 🔴 plugin shows as **NEEDS CONSENT** until you review it in
    **Settings ▸ Plugins** and click **Review & trust**. The dialog lists the
    exact capabilities requested.
 3. Granting pins the current hash + capabilities.
 4. If the content later changes, the hash no longer matches → trust is
    automatically revoked and the plugin shows **CODE CHANGED** until you
-   review again. A manifest that asks for more capabilities at the same hash
-   shows **NEEDS CONSENT**.
+   review again. Capabilities are part of the hash, so a manifest that asks
+   for more also shows **CODE CHANGED**.
 5. **Revoke trust** at any time; RedLog reloads its plugins and the plugin's
    contributions are removed. Nothing is killed: there is no isolated process
    (see above).
@@ -460,14 +497,17 @@ silently gain execution — a human re-approves every material change.
 4. 🔴 plugins, and 🟢 plugins with terminal profiles or an installable capture
    hook, show **NEEDS CONSENT** — **Review & trust** to approve them.
 
-The panel shows each plugin's tier, status, what it contributes, and (for 🔴)
-the capabilities it requests.
+The panel shows each plugin's status and what it contributes; a privileged
+plugin carries a "runs code" badge and lists the capabilities it requests.
+`starter-pack`, `builtin-tools`, `c2-tailers` and `pcap-capture` are not listed
+there unless they are disabled: the last two are run by the operator from
+Settings ▸ Other capture sources ▸ External capture sources.
 
 To try the examples:
 
 ```bash
 cp -r examples/plugins/recon-pack ~/.redlog/plugins/
-# The former geoip-tool example has been removed.
+cp -r examples/plugins/codex-hook ~/.redlog/plugins/
 ```
 
 ---
@@ -486,8 +526,9 @@ RedLog's extension points, and their tier:
 | Event types + timeline lanes | 🟢 | ✅ shipped (`eventTypes`) |
 | Terminal tool profiles (native / pty / relayed) | 🟢 | ✅ shipped (`terminalProfiles`) |
 | Tailer adapters | 🔴 | ✅ shipped v0.8.2 (`tailers`, bundled only) |
-| Exporters / reporters | 🔴 | 🛣️ reserved (`exporters`) |
-| Background monitors | 🔴 | 🛣️ reserved (`monitors`) |
+| Exporters / reporters | — | ❌ refused (`exporters`) |
+| Background monitors | — | ❌ refused (`monitors`) |
+| Mappers | — | ❌ refused (`mappers`) |
 
 **Deliberately NOT extension points:**
 
@@ -498,8 +539,10 @@ RedLog's extension points, and their tier:
 | Downstream ATT&CK correlation | A SIEM (ELK / Splunk / Chronicle) does this with more signal than a pattern list |
 
 **Design principle:** anything that can be expressed as **data** (patterns,
-rules, metadata) or as an **out-of-process script** stays 🟢 and needs no trust,
-because it can't touch the evidence chain. Anything that must **run code inside
+rules, metadata) or as an **out-of-process script** stays 🟢. It needs no trust
+unless it changes what is recorded or installs something on your machine
+(terminal profiles, installable capture hooks, step commands), as listed under
+[Trust tiers](#trust-tiers). Anything that must **run code inside
 RedLog** is 🔴: it runs in the main process with no isolation, so it is accepted
 from bundled plugins only, pinned to a content hash, and inert until a human
 approves it — because in an audit tool, executing untrusted code against the

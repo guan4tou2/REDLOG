@@ -1,4 +1,5 @@
-import { ipcMain, shell, systemPreferences } from 'electron'
+import { shell, systemPreferences } from 'electron'
+import type { GatedIpc } from '../ipc/gate'
 import { isOnPath } from '../../core/command-lookup'
 import { configureCapturePrerequisites, type CapturePrerequisite } from '../../core/capture-health'
 
@@ -98,8 +99,13 @@ export function installCapturePrerequisites(): void {
       ...(conn ? { 'connection-monitor': [conn] } : {})
     }
   })
+}
+
+/** The renderer's one way to open the fix for a prerequisite (#315: registered
+ *  through the IPC gate like every other channel). */
+export function registerCapturePrerequisitesIpc(ipc: GatedIpc): void {
   // app:openExternal stays http/https only. This opens one named privacy pane.
-  ipcMain.handle('capture:openPrerequisiteFix', async (_e, url: unknown) => {
+  ipc.handle('capture:openPrerequisiteFix', async (_e, url: unknown) => {
     if (process.platform !== 'darwin' || !isOpenablePrerequisiteUrl(url)) return { ok: false, error: 'not allowed' }
     try {
       await shell.openExternal(url)

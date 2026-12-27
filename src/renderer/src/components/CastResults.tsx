@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { SectionLabel } from './SectionLabel'
-import { Terminal, ChevronRight, ChevronDown, ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, CaretDown, CaretRight, Terminal } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { formatWhen } from '../lib/time'
 import { useInfiniteScroll } from '../lib/useInfiniteScroll'
@@ -57,8 +57,8 @@ function CastRow({ hit, onOpenAt }: { hit: CastHit; onOpenAt?: (tMs: number) => 
           title={t('castSearch.showOutput')}
         >
           {open
-            ? <ChevronDown size={13} strokeWidth={1.5} className="shrink-0 mt-0.5 text-redlog-text-dim" aria-hidden />
-            : <ChevronRight size={13} strokeWidth={1.5} className="shrink-0 mt-0.5 text-redlog-text-dim" aria-hidden />}
+            ? <CaretDown size={13} className="shrink-0 mt-0.5 text-redlog-text-dim" aria-hidden />
+            : <CaretRight size={13} className="shrink-0 mt-0.5 text-redlog-text-dim" aria-hidden />}
           <span className="text-redlog-text font-mono flex-1 min-w-0 truncate" title={hit.snippet}>
             {hit.snippet}
           </span>
@@ -70,7 +70,7 @@ function CastRow({ hit, onOpenAt }: { hit: CastHit; onOpenAt?: (tMs: number) => 
             title={t('common.openAtMoment')}
             aria-label={t('common.openAtMoment')}
             className="shrink-0 text-redlog-text-dim hover:text-redlog-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-accent/40 rounded px-1"
-          ><ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></button>
+          ><ArrowUpRight size={16} aria-hidden /></button>
         )}
       </div>
       {open && (
@@ -91,7 +91,7 @@ export function CastResults({ hits, pending, onOpenAt }: Props): JSX.Element | n
   return (
     <div className="mt-4">
       <div className="flex items-center gap-2 mb-2">
-        <Terminal size={13} strokeWidth={1.5} className="text-redlog-text-dim" aria-hidden />
+        <Terminal size={13} className="text-redlog-text-dim" aria-hidden />
         <SectionLabel className="tracking-[0.15em]">
           {t('castSearch.heading')}
         </SectionLabel>

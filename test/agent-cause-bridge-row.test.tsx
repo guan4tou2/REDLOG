@@ -35,14 +35,19 @@ const toggle = (): HTMLInputElement => screen.getByTestId('agent-cause-bridge-to
 
 describe('the cause bridge row', () => {
   it('is disabled while its state loads, then off, and says where the hooks go', async () => {
-    let resolve: (v: unknown) => void = () => undefined
-    status.mockImplementation(() => new Promise(r => { resolve = r }))
+    // The panel can mount the row more than once while its own lists load, so
+    // every pending read is answered and the row is looked up afresh.
+    const pending: Array<(v: unknown) => void> = []
+    status.mockImplementation(() => new Promise(r => { pending.push(r) }))
     render(<Harness />)
-    const row = await screen.findByTestId('agent-cause-bridge')
-    expect(row.getAttribute('data-state')).toBe('loading')
+    const loading = await screen.findByTestId('agent-cause-bridge')
+    expect(loading.getAttribute('data-state')).toBe('loading')
     expect(toggle().disabled).toBe(true)
-    resolve(OFF)
-    await waitFor(() => expect(row.getAttribute('data-state')).toBe('off'))
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0))
+    for (const resolve of pending.splice(0)) resolve(OFF)
+    status.mockImplementation(async () => OFF)
+    await waitFor(() => expect(screen.getByTestId('agent-cause-bridge').getAttribute('data-state')).toBe('off'))
+    const row = screen.getByTestId('agent-cause-bridge')
     expect(toggle().checked).toBe(false)
     expect(toggle().disabled).toBe(false)
     expect(within(row).getByText(/settings\.agents\.causeBridgeNote/).textContent).toContain('/home/op/.claude/settings.json')

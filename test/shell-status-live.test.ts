@@ -53,7 +53,7 @@ for (const shell of ['bash', 'zsh'] as const) {
   const available = python && curl && spawnSync(shell, ['-c', 'exit 0'], { stdio: 'ignore' }).status === 0
   const hook = path.resolve(`hooks/shell-${shell}-hook.${shell === 'zsh' ? 'zsh' : 'sh'}`)
 
-  const status = (port: number | null, body = 'redlog status'): Promise<{ out: string; rc: number }> => {
+  const status = (port: number | null, body = 'redlog status', extraEnv: Record<string, string> = {}): Promise<{ out: string; rc: number }> => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-status-live-'))
     const dir = path.join(home, '.redlog')
     fs.mkdirSync(dir)
@@ -69,7 +69,7 @@ for (const shell of ['bash', 'zsh'] as const) {
         encoding: 'utf8', timeout: 20_000,
         // Forward slashes, as Git Bash spells `$HOME`: the hook finds the home
         // above `_REDLOG_DIR` by its last `/` (see shell-status.test.ts).
-        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir) }
+        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir), ...extraEnv }
       }, (error, stdout, stderr) => {
         fs.rmSync(home, { recursive: true, force: true })
         if (error && (error as { killed?: boolean }).killed) { reject(error); return }
@@ -123,6 +123,27 @@ for (const shell of ['bash', 'zsh'] as const) {
       expect(r.out).not.toContain('recording enabled')
       expect(r.out).toContain('mode auto')
       expect(r.rc, r.out).not.toBe(0)
+    })
+
+    // In a RedLog tab the pane's own recording holds the output, and ingest
+    // places a late command in it by the command's own times (#94). Such a tab
+    // closes with the app, so "not reachable" there is WSL's NAT networking,
+    // and "their output is not" kept was untrue (#101).
+    it('RedLog not reachable from a RedLog tab: says the output comes from the tab', async () => {
+      const r = await status(await freePort(), 'redlog status', { REDLOG_TERMINAL: '1' })
+      expect(r.out).toContain('RedLog not reachable')
+      expect(r.out).toContain('commands are kept and taken in within a minute while the project is open, their output from this RedLog tab')
+      expect(r.out).not.toContain('their output is not')
+      expect(r.rc, r.out).not.toBe(0)
+    })
+
+    // The notice goes by the port file alone (`_redlog_is_running`), so none here.
+    it('RedLog not reachable: the once-per-shell notice says the same in and out of a RedLog tab', async () => {
+      const outside = await status(null, '_redlog_warn_dropped 1')
+      expect(outside.out).toContain('their text is kept for replay, their output is not')
+      const inside = await status(null, '_redlog_warn_dropped 1', { REDLOG_TERMINAL: '1' })
+      expect(inside.out).toContain('their text is kept for replay, their output from this RedLog tab')
+      expect(inside.out).not.toContain('their output is not')
     })
 
     it('RedLog not reachable: no port file at all', async () => {

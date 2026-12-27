@@ -157,6 +157,10 @@ export class IPSignalProducer {
     link: { type: 'unknown', name: '' }
   }
   private checking: AbortController | null = null
+  /** e2e only (TestHooks.fixedExternalIp): every read answers this address and
+   *  nothing is asked of DNS or HTTP, so a screenshot or trace of the app never
+   *  carries the runner's real egress address. */
+  private fixedExternal: string | null = null
   /** Fired after every check completes — even when the address didn't
    *  change. Main subscribes so the StatusBar/HUD `ip:status` push still
    *  fires when only `lastCheck`/`link` shifts (which the badge doesn't
@@ -185,6 +189,10 @@ export class IPSignalProducer {
     if (this.timer) { this.stop(); this.start() }
   }
 
+  useFixedExternal(address: string | null): void {
+    this.fixedExternal = address
+  }
+
   setLink(link: IPProducerState['link']): void {
     this.state.link = link
   }
@@ -209,6 +217,7 @@ export class IPSignalProducer {
     // a stale read, and IPPolicy renders that as `unknown` with the internal
     // IP still shown — the honest state for "I chose not to look".
     if (this.cfg.offline) return Promise.reject(new Error('offline (air-gap)'))
+    if (this.fixedExternal) return Promise.resolve(this.fixedExternal)
     if (this.cfg.ipMode === 'http') return getExternalIPviaHTTP(this.cfg.providers, signal)
     const dns = getExternalIPviaDNS(this._dnsLookups, signal)
     if (this.cfg.ipMode === 'dns') return dns

@@ -2,7 +2,7 @@ import { useDeliveryExclusions } from '../hooks/useDeliveryExclusions'
 import { useTimelineInspector } from '../hooks/useTimelineInspector'
 import { useTimelineViewport, useTimelineZoom } from '../hooks/useTimelineViewport'
 import { useTimelineDerived } from '../hooks/useTimelineDerived'
-import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { useTimelinePan } from '../hooks/useTimelinePan'
 import { useTimelineSummary } from '../hooks/useTimelineSummary'
@@ -10,6 +10,7 @@ import { usePanelHeight } from '../hooks/usePanelHeight'
 import { useContainerWidth } from '../hooks/useContainerWidth'
 import { EVENT_NOTE_SAVED } from './timeline/EventNoteField'
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
+import { useBundleView } from '../lib/bundleView'
 import { DETAIL_LAYOUT_EVENT, setDetailLayout, storedDetailLayout, type DetailLayout } from '../lib/detailLayout'
 import { useSharedFilter, toEventFilter, describeActiveConditions } from '../lib/FilterContext'
 import { windowAround } from '../lib/timeRangeInput'
@@ -56,6 +57,7 @@ import { TimelineLaneLabels } from './timeline/TimelineLaneLabels'
 import { TimelineTrackBackdrop } from './timeline/TimelineTrackBackdrop'
 import { TimelineMarkers } from './timeline/TimelineMarkers'
 import { TimelineDetailPane } from './timeline/TimelineDetailPane'
+import { InspectorPortal } from './shell/Inspector'
 import { TimelineAllFolded, TimelineEmptyFiltered, TimelineLoadFailed, TimelineNoEvents } from './timeline/TimelineEmptyStates'
 import { buildSessionBands, pausedMsWithin, type SessionBand } from '../lib/timelineSessionBands'
 import { createFocusChainStore, useFocusChain } from '../lib/timelineFocusChainStore'
@@ -72,6 +74,9 @@ import { TimelineCommandTracks } from './timeline/TimelineCommandTracks'
 import { TimelineTunnelBands } from './timeline/TimelineTunnelBands'
 import { createRowBuffer } from '../lib/timelineRowBuffer'
 import { TimelineHelpModal } from './TimelineHelpModal'
+import { useProjectReadOnly, useShell } from '../lib/shellStore'
+import { createPortal } from 'react-dom'
+import { useEscapeLayer } from '../lib/escapeStack'
 import { isMac } from '../lib/platform'
 import { useContributeExport } from '../lib/exportScope'
 import {
@@ -173,6 +178,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // Spec 038: the shared filter is applied where the events are stored, for
   // every page, count and live row. Nothing below filters on it again.
   const { filter: sharedFilter, personalDomains, scopePolicyKey, setTimeRange: setSharedTimeRange, clearAll: clearSharedFilter } = shared
+  // C3.2(a): in a bundle view, the stubs the exporter left in the chain.
+  const bundleView = useBundleView()
   const eventFilter = useMemo(() => toEventFilter(sharedFilter), [sharedFilter])
   const filterKey = JSON.stringify([eventFilter, scopePolicyKey])
   const eventFilterRef = useRef(eventFilter)
@@ -231,7 +238,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   // loaded back to and opened exactly like an explicit "open in Timeline".
   const [restoreFocusId, setRestoreFocusId] = useState<string | undefined>(undefined)
   const [deliveryRevision, setDeliveryRevision] = useState(0)
-  const [{ excluded: dneFlag, ruleLocked }, setExclusionStatus] = useState({ excluded: false, ruleLocked: false })
+  const [{ excluded: dneFlag, ruleLocked, automatic: exportAutomatic }, setExclusionStatus] = useState<{ excluded: boolean; ruleLocked: boolean; automatic?: boolean }>({ excluded: false, ruleLocked: false })
   // §6: the Inspector is a separate layer from the selection. They used to be
   // the same state, so an operator could not walk the timeline by keyboard
   // without a panel covering a third of it — and closing the panel lost their
@@ -507,6 +514,17 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     clearSelection: () => { setSelectedEvent(null); setDetailOpen(false) }
   })
   const admitLiveRef = publishLive.admit
+  const readOnly = useProjectReadOnly()
+  // The toolbar's place in the shell's context row (UI v2 §2, P1-4); a narrow
+  // window moves its low-frequency parts into 更多 (§8.5).
+  const timelineSlot = useShell((s) => s.timelineSlot)
+  const inRow = active && timelineSlot !== null
+  const compactShell = useShell((s) => s.compact)
+  // When the rows on screen were last read (§14 "last known"): a later page or
+  // live read that fails says how old what is shown is. A ref, set after each
+  // publish, so it costs no render of its own.
+  const lastReadAt = useRef<number | null>(null)
+  useEffect(() => { if (rawEvents.length > 0) lastReadAt.current = Date.now() }, [rawEvents])
 
   const { timeStart, timeEnd, ticks } = useMemo(() => {
     const tracks = timelineMode === 'standard' ? intervalSet.tracks : []
@@ -839,11 +857,19 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
 
   // One keydown listener for the Timeline's global single-key surface. This
   // replaced four separate window listeners that each re-implemented the "am I
-  // typing?" guard and independently handled Escape — with the detail panel,
-  // help modal and focus mode all open, one Escape press fired all three.
-  // resolveTimelineKey (pure, unit-tested in test/timeline-keys.test.ts) makes
-  // the precedence explicit and unambiguous: a modal wins, then focus mode,
-  // then the detail panel; a second Escape peels the next layer.
+  // typing?" guard (resolveTimelineKey, test/timeline-keys.test.ts).
+  //
+  // Escape is not one of its keys: the Timeline's layers are on the Escape
+  // stack (lib/escapeStack.ts, UI v2 §12.3), one press per layer. A popover
+  // (the overlapping events) is a menu, step 1; the help is a dialog, step 2;
+  // the `/` field clears and then gives up focus, step 4; the focus chain is
+  // the Timeline's selection, step 5; the detail pane and then the selected
+  // event, step 6, beside the shared Inspector.
+  useEscapeLayer(1, active && cluster !== null, closeCluster)
+  useEscapeLayer(5, active && focusAnchorId !== null, () => focusStore.setAnchor(null))
+  useEscapeLayer(6, active && !!selectedEvent, () => {
+    if (detailOpen) { setDetailOpen(false); setShowJson(false) } else setSelectedEvent(null)
+  })
   // Anchor priority for `f`: the selected event, else the last-hovered dot.
   const hoveredEventRef = useRef<RedLogEvent | null>(null)
   useTimelineKeys(active, {
@@ -932,40 +958,12 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
   }, [wantedFocusId, loading, loadBackTo])
 
   const trackGestures = useTrackGestures(scrollRef, {
-    timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, t
+    timeSpan, fromX, trackW: TRACK_W, maxZoomRef, minZoom: MIN_ZOOM, pendingZoomAnchor, setZoom, onDropMarker, readOnly, t
   })
-
-  if (loading && events.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <LoadingSpinner label={t('common.loading')} />
-      </div>
-    )
-  }
-
-  // A read that failed is a failure, never an empty timeline (FR-010).
-  if (loadError && rawEvents.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />
-      </div>
-    )
-  }
-
-  // Rows are held but the agent-turn collapse hides every one (FR-015): they
-  // are events, folded out of view, not a project that recorded nothing.
-  if (rawEvents.length > 0 && events.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />
-      </div>
-    )
-  }
 
   // The toolbar renders what it is given; the follow badge and the panel's
   // own view toggles close over panel state, so they come in as slots.
-  // It is drawn above an empty filtered page too, so the page does not lose
-  // its controls when the filter admits nothing.
+  // It is drawn above every state (see `framed` below).
   const toolbar = (
     <TimelineToolbar
       t={t}
@@ -992,6 +990,8 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
       pausedMs={pausedMs}
       lanes={populatedLanes}
       active={active}
+      inline={inRow}
+      compact={compactShell}
       followBadge={
         <FollowBadge
           latestTs={events.at(-1)?.timestamp ?? null}
@@ -1019,36 +1019,17 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
     />
   )
 
-  // Nothing admitted by the filter is not the same as an empty project: say
-  // which conditions are narrowing it. Personal traffic is one of them once
-  // personal domains are set, though FilterContext's badge count leaves it
-  // out (Constitution II).
-  const activeConditions = describeActiveConditions(sharedFilter, t, { personalDomains })
-  if (events.length === 0 && activeConditions.length > 0) {
-    return (
-      <div className="flex flex-col h-full">
-        <TimelineHelpModal open={showHelp && active} onClose={() => setShowHelp(false)} isMac={isMacPlatform} t={t} />
-        {toolbar}
-        <div className="flex-1 flex items-center justify-center">
-          <TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />
-        </div>
-      </div>
-    )
-  }
-
-  if (events.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <TimelineNoEvents t={t} />
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className="flex flex-col h-full relative"
-      onScrollCapture={keepVerticalOffset}
-    >
+  // Every state draws the toolbar above it (UI v2 §14, P1-4): the range, the
+  // zoom and the mode stay where the operator left them, and the page does not
+  // jump when the rows arrive, a read fails or the filter admits nothing. Only
+  // the area under the toolbar changes.
+  //
+  // The head of the page (banner, help, focus badge, toolbar) is the same
+  // elements in the same order as the page with rows below, so React keeps
+  // the toolbar mounted across the change: a "More" panel opened while the
+  // first page loads is still open when the rows land.
+  const head = (
+    <>
       {/* v0.6.89.5 feature 5: broken-chain top banner. Sticks above the header
           so it can't be missed. Dismiss hides for the current mount only —
           the module cache still holds the result, so re-opening Timeline (or
@@ -1059,7 +1040,46 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           while focus mode is active. Anchored on the wrapper so it floats
           above the minimap without shifting layout. */}
       <FocusChainBadge size={focusChain?.size ?? 0} active={!!focusChain} meta={focusMeta} onExit={() => focusStore.setAnchor(null)} t={t} />
-      {toolbar}
+      {inRow && timelineSlot ? createPortal(toolbar, timelineSlot) : toolbar}
+    </>
+  )
+  const framed = (body: JSX.Element, testId: string): JSX.Element => (
+    <div className="flex flex-col h-full relative" onScrollCapture={keepVerticalOffset}>
+      {head}
+      <div data-testid={testId} className="flex-1 min-h-0 flex items-center justify-center">{body}</div>
+    </div>
+  )
+
+  if (loading && events.length === 0) return framed(<LoadingSpinner label={t('common.loading')} />, 'timeline-state-loading')
+
+  // A read that failed is a failure, never an empty timeline (FR-010).
+  if (loadError && rawEvents.length === 0) {
+    return framed(<TimelineLoadFailed error={loadError} onRetry={() => loadFirstPage()} t={t} />, 'timeline-state-failed')
+  }
+
+  // Rows are held but the agent-turn collapse hides every one (FR-015): they
+  // are events, folded out of view, not a project that recorded nothing.
+  if (rawEvents.length > 0 && events.length === 0) {
+    return framed(<TimelineAllFolded count={hiddenAgentTurnCount} onShow={() => setCollapseAgentTurns(false)} t={t} />, 'timeline-state-folded')
+  }
+
+  // Nothing admitted by the filter is not the same as an empty project: say
+  // which conditions are narrowing it. Personal traffic is one of them once
+  // personal domains are set, though FilterContext's badge count leaves it
+  // out (Constitution II).
+  const activeConditions = describeActiveConditions(sharedFilter, t, { personalDomains })
+  if (events.length === 0 && activeConditions.length > 0) {
+    return framed(<TimelineEmptyFiltered conditions={activeConditions} onClearAll={clearSharedFilter} t={t} />, 'timeline-state-filtered')
+  }
+
+  if (events.length === 0) return framed(<TimelineNoEvents t={t} />, 'timeline-state-empty')
+
+  return (
+    <div
+      className="flex flex-col h-full relative"
+      onScrollCapture={keepVerticalOffset}
+    >
+      {head}
 
       {/* Spec 038: what the panel could not do, said where the operator is
           looking. A failed read is never shown as fewer rows (FR-010), and a
@@ -1068,6 +1088,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
         parseOutcome={parseOutcome} queried={!!parsedQuery} boxState={boxState} matchCount={matchedIds?.size ?? 0}
         hiddenByCollapse={boxLit?.hiddenByCollapse ?? 0} earlier={earlier} loadBack={loadBack}
         pageFailed={!!loadError && rawEvents.length > 0} liveFailed={!!liveError} outsideFilter={outsideFilter}
+        lastReadAt={lastReadAt.current}
         onRetryQuery={matchStore.retry}
         onLoadEarlier={() => { if (earlier.state === 'ok' && earlier.nearestId) void loadBackTo(earlier.nearestId) }}
         onRetryEarlier={retryEarlier}
@@ -1256,6 +1277,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             selected event opens in the detail pane, and the two strips only
             the log could say stay under the lanes. */}
         <TimelineEventLog
+          withheldAfter={bundleView.info ? bundleView.withheldAfter : undefined}
           hiddenByQuery={hiddenByQuery}
           annotatedIds={annotatedIds}
           deliveryExcludedIds={deliveryExcludedIds}
@@ -1293,6 +1315,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
           top edge sets height in px (persisted to localStorage). Falling back
           to the CSS `max-h-[45vh]` when the operator hasn't dragged. */}
       {selectedEvent && detailOpen && active && (
+        <DetailDock inInspector={layout === 'right'} label={t('shell.inspector')} onClose={() => setDetailOpen(false)}>
         <TimelineDetailPane layout={layout} panel={detailPanel} panelRef={detailPanelRef} t={t}>
           <TimelineEventInspector
             headerRef={detailHeaderRef}
@@ -1301,6 +1324,7 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             tierChip={tierChip}
             doNotExport={dneFlag}
             exportRuleLocked={ruleLocked}
+            exportAutomatic={exportAutomatic === true}
             onToggleDoNotExport={() => toggleDoNotExport(selectedEvent.id, !dneFlag)}
             onAround={() => setSharedTimeRange(windowAround(selectedEvent.timestamp))}
             operatorLabel={operatorLabel}
@@ -1327,8 +1351,20 @@ const TimelinePanelView = memo(function TimelinePanelView({ focusEventId, focusT
             t={t}
           />
         </TimelineDetailPane>
+        </DetailDock>
       )}
       </div>
     </div>
   )
 })
+
+/** UI v2 (docs/UIUX-STANDARD.md §28.3): beside the list, the detail pane is the
+ *  shell's shared Inspector; under the list it stays in the Timeline. */
+function DetailDock({ inInspector, label, onClose, children }: {
+  inInspector: boolean
+  label: string
+  onClose: () => void
+  children: ReactNode
+}): JSX.Element {
+  return inInspector ? <InspectorPortal owner="timeline" label={label} onClose={onClose}>{children}</InspectorPortal> : <>{children}</>
+}
