@@ -174,6 +174,18 @@ const SITES: Record<string, SiteEntry> = {
     exit: 3, internal: 1, notEvents: 5,
     why: 'One line writer (`jsonLine`) writes every line of events.jsonl, events_logged.jsonl and v5 `intervals.jsonl` (spans rebuilt from the delivered rows: their ids, times and values); two more re-serialize a delivered row\'s `data` after a manual replacement; one folds each delivered logged row into the v5 `tiers.loggedDigest` and drops the text; the other three write the anchors list, the public operator fields and the manifest, none of which holds event content; two compare the approved AI transcripts\' file list (paths, digests, byte and replacement counts) with the approval row and drop the text (Spec 080).'
   },
+  'src/core/bundle-import/build.ts': {
+    internal: 3, notEvents: 2,
+    why: 'C3.2(a) bundle import: two re-serialize a line, and its `data`, the verifier just read, to compare with the text and drop it (the round-trip rule); one rewrites each row read back from the view database and hashes it for the recheck, then drops the text; the other two are the bundle version in a refusal and the list of a row\'s column names stored with its line.'
+  },
+  'src/core/bundle-import/import.ts': {
+    notEvents: 1,
+    why: 'C3.2(a): the view\'s completion file (a version, a time and the verdict category); no event content.'
+  },
+  'src/main/services/bundle-import-protocol.ts': {
+    internal: 1,
+    why: 'C3.2(a): measures a message from the bundle import process (which can quote sanitized bundle text in a refusal) against the size cap, and drops the text.'
+  },
   'src/core/bundle-verify.ts': {
     internal: 1, notEvents: 1,
     why: 'Re-serializes each logged-tier row of a bundle under test to compare its digest with the one the manifest declares; the text is hashed and dropped. The `notEvents` site quotes an unknown v5 `evidence.kind` value in the verdict line.'
@@ -253,6 +265,10 @@ const SITES: Record<string, SiteEntry> = {
   'src/core/cleanup-markdown.ts': {
     notEvents: 1,
     why: 'Spec 081: the cleanup list\'s closing section writes the delivery summary (counts and id-list hashes, FR-045). The to-dos themselves are written as text, after `deliver()` masked them, never as JSON.'
+  },
+  'src/core/events-markdown.ts': {
+    notEvents: 1,
+    why: 'C3.4: the events list\'s closing section writes the delivery summary (counts and id-list hashes, FR-045). The rows themselves are written as text, after `deliver()` masked them, never as JSON; an AI turn or a command comes in as the session file\'s text, which `export-events-file.ts` asks `session-markdown.ts` for.'
   },
   'src/core/session-markdown.ts': {
     exit: 1, notEvents: 1,
@@ -634,6 +650,15 @@ describe('the cleanup list writer has one caller (Spec 081)', () => {
   it('only export-events-file.ts imports cleanup-markdown.ts', () => {
     const root = path.join(__dirname, '..', '..')
     const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/cleanup-markdown(?:\.[cm]?[jt]sx?)?['"]/
+    const importers = glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root }).filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
+    expect(importers).toEqual(['src/core/export-events-file.ts'])
+  })
+})
+
+describe('the events list writer has one caller (C3.4)', () => {
+  it('only export-events-file.ts imports events-markdown.ts', () => {
+    const root = path.join(__dirname, '..', '..')
+    const names = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"][^'"]*\/events-markdown(?:\.[cm]?[jt]sx?)?['"]/
     const importers = glob.sync('src/**/*.{ts,tsx,js,mjs,cjs}', { cwd: root }).filter(file => names.test(fs.readFileSync(path.join(root, file), 'utf8'))).sort()
     expect(importers).toEqual(['src/core/export-events-file.ts'])
   })

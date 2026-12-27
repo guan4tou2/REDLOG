@@ -197,7 +197,7 @@ const api: RedLogAPI = {
     distinctAgentTypes: () => ipcRenderer.invoke('events:distinctAgentTypes') as Promise<string[]>,
     aggregateTargets: () => ipcRenderer.invoke('events:aggregateTargets') as Promise<import('../core/db/events').TargetAggregate[]>,
     queryBackgroundHosts: () => ipcRenderer.invoke('http:backgroundHosts') as Promise<import('../core/http-browser-own').BackgroundHostsReply>,
-    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) =>
+    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null; targetId?: string | null }) =>
       ipcRenderer.invoke('events:queryScreenshotPage', opts) as Promise<{
         items: import('../core/db/events').RedLogEvent[]
         hasMore: boolean
@@ -350,6 +350,15 @@ const api: RedLogAPI = {
     exportDestination: () => ipcRenderer.invoke('data:exportDestination') as Promise<string | null>,
     pickExportDir: () => ipcRenderer.invoke('data:pickExportDir') as Promise<string | null>,
     revealExport: (target: string) => ipcRenderer.invoke('data:revealExport', target) as Promise<boolean>
+  },
+  bundleView: {
+    pickAndImport: () => ipcRenderer.invoke('bundleView:pickAndImport'),
+    cancel: () => ipcRenderer.invoke('bundleView:cancel'),
+    onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => {
+      const handler = (_e: unknown, progress: { stage: import('../core/bundle-import/import').ImportProgress }): void => cb(progress)
+      ipcRenderer.on('bundleView:progress', handler)
+      return () => ipcRenderer.removeListener('bundleView:progress', handler)
+    }
   },
   hooks: {
     detect: () => ipcRenderer.invoke('hooks:detect'),

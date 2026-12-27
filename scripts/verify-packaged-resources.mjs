@@ -120,6 +120,8 @@ if (variant === 'release') {
   const { listPackage } = createRequire(import.meta.url)('@electron/asar')
   const entries = listPackage(path.join(root, 'app.asar')).map(file => file.split(path.sep).join('/'))
   if (!entries.includes('/out/main/query-worker.js')) throw new Error('Missing query-worker.js in app.asar')
+  // C3.2(a): the bundle import runs this entry as an Electron utility process.
+  if (!entries.includes('/out/main/bundle-import-worker.js')) throw new Error('Missing bundle-import-worker.js in app.asar')
   if (entries.some(file => file.endsWith('/derived.db'))) throw new Error('Project derived.db shipped in app.asar')
 }
 

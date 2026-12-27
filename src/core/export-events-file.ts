@@ -2,12 +2,13 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { eventsToNdjson } from './ndjson-export'
 import { operatorPiiReplacements } from './delivery/pii'
-import { deliver, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
-import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
+import { deliver, type DeliverableRow, type DeliveryMask, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
+import { deliveryBasis, exportChainHead, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
 import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader } from './session-markdown'
 import { CleanupMarkdownList, cleanupMarkdownFooter } from './cleanup-markdown'
+import { eventMarkdown, eventsMarkdownFooter, eventsMarkdownHeader, type EventsMarkdownSource } from './events-markdown'
 import type { SessionMarkdownMode } from './transcript-reading'
 
 export type EventFileFormat = 'json' | 'ndjson' | 'timeline' | 'markdown'
@@ -21,6 +22,9 @@ export interface EventFileMetadata {
   transcriptMode?: SessionMarkdownMode
   /** Markdown only, instead of a reading: the cleanup list (Spec 081). */
   cleanup?: { project: string }
+  /** Markdown only, instead of a reading: the events picked by hand or a
+   *  selection, for a write-up (UI v2 C3.4). */
+  events?: { project: string; source: EventsMarkdownSource }
 }
 
 /** Writes one approved event file row by row. The JSON envelope, per-row
@@ -42,8 +46,10 @@ export class EventFileWriter {
     this.replacements = scrubPii ? operatorPiiReplacements() : []
     if (format === 'ndjson') return
     if (format === 'markdown') {
-      if (!metadata?.exportedAt || !metadata.transcriptMode === !metadata.cleanup) throw new Error('Invalid Markdown export metadata')
+      // Exactly one of a reading, the cleanup list and the events list.
+      if (!metadata?.exportedAt || [metadata.transcriptMode, metadata.cleanup, metadata.events].filter(Boolean).length !== 1) throw new Error('Invalid Markdown export metadata')
       if (metadata.cleanup) this.cleanup = new CleanupMarkdownList()
+      if (metadata.events) this.write(eventsMarkdownHeader({ ...metadata.events, exportedAt: metadata.exportedAt, exportPlan: metadata.exportPlan }))
       return
     }
     const document = JSON.stringify(format === 'timeline'
@@ -57,6 +63,7 @@ export class EventFileWriter {
   row(event: RedLogEvent): void {
     if (this.format === 'markdown') {
       if (this.cleanup) this.cleanup.add(event)
+      else if (this.metadata!.events) this.eventsRow(event)
       else this.markdownRow(event)
       this.count++
       return
@@ -77,6 +84,8 @@ export class EventFileWriter {
       const m = this.metadata!
       this.write(this.cleanup.render({ project: m.cleanup!.project, exportedAt: m.exportedAt!, exportPlan: m.exportPlan }), this.scrubRows)
       this.write(cleanupMarkdownFooter(this.cleanup.size, record))
+    } else if (this.format === 'markdown' && this.metadata!.events) {
+      this.write(eventsMarkdownFooter(this.count, record))
     } else if (this.format === 'markdown') {
       this.markdownHeader(null)
       this.write(sessionMarkdownFooter(this.count, this.shown, record))
@@ -104,6 +113,13 @@ export class EventFileWriter {
     this.shown++
   }
 
+  /** One row of the events list: an AI turn, a tool call or a finished
+   *  command in the session file's full reading, anything else as the events
+   *  file writes it. Each row is written as it is delivered. */
+  private eventsRow(event: RedLogEvent): void {
+    this.write(eventMarkdown(event, rowToMarkdown(event, 'full')) + '\n', this.scrubRows)
+  }
+
   private write(text: string, scrub = true): void {
     if (scrub) for (const [re, value] of this.replacements) text = text.replace(re, value)
     const buffer = Buffer.from(text)
@@ -121,7 +137,7 @@ export function writeApprovedEvents(
   plan: ExportPlan, format: EventFileFormat, metadata: EventFileMetadata | null, fd: number,
   selection: DeliveryRequest<RedLogEvent>
 ): void {
-  const writer = new EventFileWriter(fd, format, metadata, plan.request.scrubPii, false)
+  const writer = new EventFileWriter(fd, format, withMaskedProject(metadata, selection.redact), plan.request.scrubPii, false)
   const digest = createHash('sha256').update('[')
   let count = 0
   let delivery: DeliverySummary | null = null
@@ -138,5 +154,16 @@ export function writeApprovedEvents(
   if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
     || delivery.redacted !== plan.delivery.redacted || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
   const { kind: _kind, ...summary } = delivery
-  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: exportChainHead(plan), scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
+}
+
+/** The project name a Markdown file's heading names, masked as the rows are:
+ *  through the same delivery mask, so a denylisted word in it is not written. */
+function withMaskedProject(metadata: EventFileMetadata | null, redact?: DeliveryMask): EventFileMetadata | null {
+  const named = metadata?.events ?? metadata?.cleanup
+  if (!metadata || !named || !redact) return metadata
+  const row = { id: 'project-name', timestamp: 0, agentType: 'manual', tier: 'logged', targetId: null, data: { subtype: '', project: named.project } } as unknown as DeliverableRow
+  const masked = (redact(row).data as Record<string, unknown>).project
+  const project = typeof masked === 'string' ? masked : named.project
+  return metadata.events ? { ...metadata, events: { ...metadata.events, project } } : { ...metadata, cleanup: { project } }
 }

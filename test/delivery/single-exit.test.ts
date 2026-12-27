@@ -521,6 +521,10 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'integrity',
     why: 'copies every readable row of a closed, damaged project into a new local folder and walks the kept chain for its report (Spec 073 FR-039a); nothing leaves the computer'
   },
+  'src/core/bundle-import/build.ts': {
+    role: 'integrity',
+    why: 'C3.2(a): reads back the rows it just built into a bundle view\'s own database, to prove they reproduce the verified bundle files byte for byte; never a project\'s database, and hands nothing out'
+  },
   'src/core/signing-key-change.ts': {
     role: 'integrity',
     why: 'reads the last chained row\'s hash, which the previous signing key\'s endorsement of a key change covers (Spec 073 FR-039); no row content'
@@ -1410,6 +1414,8 @@ const CHANNELS: Record<string, IpcLabel> = {
   'clipboard:writeText': 'no-event-content:writes the clipboard; the response is a boolean',
   'config:exportProfile': 'no-event-content:the project profile — scope, hooks and settings — never event rows (FR-113 names the profile export here)',
   'config:get': 'no-event-content:the loaded config, not the record',
+  'bundleView:cancel': 'no-event-content:stops the running bundle import; the response is whether one was running',
+  'bundleView:pickAndImport': 'no-event-content:a folder chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
   'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
   'config:patch': 'no-event-content:writes config.yaml and logs a system:config_changed row; the response is the new config and its revision',
   'config:save': 'no-event-content:writes the whole config and logs a system:config_changed row; the response is the save result',

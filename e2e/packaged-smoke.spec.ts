@@ -350,6 +350,7 @@ test.describe('packaged app', () => {
         expect(shellEnd(await events(page), 'echo after-loopback')?.data.exit_code).toBe(0)
       })
 
+      let bundleDir = ''
       await test.step('an evidence bundle exports and its bundled verifier passes', async () => {
         // FR-027: the canary `echo` has no target, so it is pending until answered.
         // The loopback flows are the group answered 不交付: they stand in for the
@@ -368,6 +369,7 @@ test.describe('packaged app', () => {
         // and one export in fourteen failed with no way to say why (#344).
         expect(done.ok, `export failed: ${JSON.stringify(done)}`).toBe(true)
         const dir = done.artifactPath!
+        bundleDir = dir
         expect(readdirSync(dir)).toEqual(expect.arrayContaining(['manifest.json', 'events.jsonl', 'redlog-verify.py', 'verify.cmd', 'verify.sh']))
 
         // The verifier is Python. A machine without it cannot verify, which is
@@ -407,6 +409,21 @@ test.describe('packaged app', () => {
           expect(manifest.evidence.selection).toBe('filtered')
           expect(v.stdout).toMatch(/filtered delivery, not the complete original chain/)
         }
+      })
+
+      // C3.2(a): the import runs in a separate process (an Electron utility
+      // process) that loads the packaged better-sqlite3. Only an installed
+      // build shows the entry and the native module load there.
+      await test.step('the exported bundle imports as a read-only view', async () => {
+        await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] }) }, bundleDir)
+        const r = await page.evaluate(async () => window.redlog.bundleView.pickAndImport()) as { ok: boolean; id?: string; category?: string }
+        expect(r.ok, `import failed: ${JSON.stringify(r)}`).toBe(true)
+        expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(r.category)
+        // Under REDLOG_E2E the app moves userData into HOME (src/main/index.ts):
+        // ask it where it is rather than assume --user-data-dir.
+        const views = join(await app.evaluate(({ app }) => app.getPath('userData')), 'views')
+        expect(readdirSync(views)).toEqual([r.id])
+        expect(existsSync(join(views, r.id!, 'view-complete.json'))).toBe(true)
       })
 
       await app.close()

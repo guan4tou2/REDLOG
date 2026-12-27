@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { PenLine, Search, Settings as SettingsIcon } from 'lucide-react'
+import { Gear as SettingsIcon, MagnifyingGlass, PencilLine } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { isMac } from '../../lib/platform'
 import { FIELD_FOCUS_RING } from '../Button'
@@ -23,9 +23,11 @@ import { setBarSqueeze } from '../../lib/shellStore'
 
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
-export function TopBar({ project, view, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
+export function TopBar({ project, view, settingsOpen = false, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
   project: { id: string; name: string; readOnly?: boolean }
   view: string
+  /** The Settings sheet is open over the view (UI v2 spec §3.3f). */
+  settingsOpen?: boolean
   recording: boolean | null
   exportableCount: number
   onCloseProject: () => void
@@ -91,7 +93,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
         aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
         className={`flex h-7 min-w-[2.25rem] max-w-[28rem] ${narrow ? 'shrink-0' : 'flex-1'} items-center gap-2 overflow-hidden rounded border border-redlog-border bg-redlog-elevated px-2 text-sm text-redlog-muted hover:text-redlog-text-dim ${FIELD_FOCUS_RING}`}
       >
-        <Search size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+        <MagnifyingGlass size={16} aria-hidden className="shrink-0" />
         <span className={narrow ? 'sr-only' : 'min-w-0 flex-1 truncate text-left max-[1000px]:sr-only'}>{t('shell.omnibar')}</span>
         {!narrow && <kbd aria-hidden className="shrink-0 font-mono text-xs text-redlog-text-faint">{mod}K</kbd>}
       </button>
@@ -105,7 +107,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
             aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
             className="h-7 w-7 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
             onClick={() => window.dispatchEvent(new Event('redlog:open-marker'))}>
-            <PenLine size={16} strokeWidth={1.5} aria-hidden />
+            <PencilLine size={16} aria-hidden />
           </IconButton>
         )}
         {/* §10: one export control, in the shell. Its scope is an option. */}
@@ -113,11 +115,11 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
           <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={onOpenScopeSettings} />
         </ControlBoundary>
         <IconButton label={`${t('sidebar.settings')} ${mod},`} data-view-btn="settings"
-          aria-current={view === 'settings' ? 'page' : undefined}
+          aria-haspopup="dialog" aria-expanded={settingsOpen}
           aria-keyshortcuts={isMac ? 'Meta+,' : 'Control+,'}
-          className={`h-7 w-7 border ${view === 'settings' ? 'border-redlog-text-dim bg-redlog-elevated text-redlog-text' : 'border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text'}`}
+          className={`h-7 w-7 border ${settingsOpen ? 'border-redlog-text-dim bg-redlog-elevated text-redlog-text' : 'border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text'}`}
           onClick={() => onNavigate('settings')}>
-          <SettingsIcon size={16} strokeWidth={1.5} aria-hidden />
+          <SettingsIcon size={16} aria-hidden />
         </IconButton>
       </div>
     </div>

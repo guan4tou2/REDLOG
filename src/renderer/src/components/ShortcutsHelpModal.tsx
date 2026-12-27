@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { X } from '@phosphor-icons/react'
 import { appShortcuts, type ShortcutGroup } from '../lib/shortcuts'
 import { DEFAULT_ORDER, NUMBERED_SLOTS } from '../lib/sidebarOrder'
 import { IconButton } from './IconButton'

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useRef, useState } from 'react'
-import { FolderOpen, X } from 'lucide-react'
+import { FolderOpen, X } from '@phosphor-icons/react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
@@ -30,11 +30,16 @@ const params = new URLSearchParams(location.search)
 const view = params.get('view') || 'controls'
 const Settings = lazy(() => import('@ui/components/Settings'))
 if (view === 'settings') {
-  Object.assign(window, { redlog: {
+  // The sheet opens on section 5 here (this machine: appearance, HUD, about),
+  // the one that needs no project. Any other call answers "nothing yet"
+  // (`on…` subscribes to nothing), so a group's read cannot break the page.
+  const known: Record<string, unknown> = {
     platform: 'darwin', config: { get: async () => ({ engagement: { id: 'preview' } }) },
     // The HUD is a section of the appearance page (#138 S2).
     hudPrefs: { get: async () => DEFAULT_HUD_PREFS, set: async (p: object) => ({ ...DEFAULT_HUD_PREFS, ...p }), onChanged: () => () => {} }
-  } })
+  }
+  const nothing = (): unknown => new Proxy({}, { get: (_t, prop: string) => (prop.startsWith('on') ? () => () => {} : async () => null) })
+  Object.assign(window, { redlog: new Proxy(known, { get: (t, prop: string) => (prop in t ? t[prop] : nothing()) }) })
 }
 if (view === 'picker') {
   const names = params.has('many') ? Array.from({ length: 200 }, (_, i) => `春季排版 ${i + 1}`)
@@ -132,7 +137,7 @@ function Preview() {
   const [empty, setEmpty] = useState(view === 'empty')
   const [opened, setOpened] = useState('')
   const position = useRef<PickerPosition | null>(null)
-  if (view === 'settings') return <main className="h-full"><Suspense><Settings /></Suspense></main>
+  if (view === 'settings') return <main className="h-full"><Suspense><Settings request={{ page: 'general' }} /></Suspense></main>
   if (view === 'picker') return <main className="h-full">
     {opened ? <><output>{opened}</output><button onClick={() => setOpened('')}>Back</button></>
       : <ProjectPicker position={position} onProjectOpen={p => setOpened(p.name)} />}
@@ -172,7 +177,7 @@ function Preview() {
       <>
         <header className="flex items-center justify-between gap-3">
           <h1 className="text-lg font-semibold">{zh ? '顯示偏好' : 'Display preferences'}</h1>
-          <IconButton label={zh ? '關閉' : 'Close'} onClick={() => setEmpty(true)}><X size={16} strokeWidth={1.5} /></IconButton>
+          <IconButton label={zh ? '關閉' : 'Close'} onClick={() => setEmpty(true)}><X size={16} /></IconButton>
         </header>
         <Field label={label} value={value} onChange={setValue} readOnly={view === 'readonly'}
           error={value ? undefined : zh ? '請輸入字型名稱。' : 'Enter a typeface.'} />

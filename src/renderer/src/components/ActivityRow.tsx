@@ -1,4 +1,4 @@
-import { Dot, Globe, MessageSquare, Pin, Terminal, Wrench, type LucideIcon } from 'lucide-react'
+import { ChatText, DotOutline, Globe, PushPin, Terminal, Wrench, type Icon } from '@phosphor-icons/react'
 import { DeliveryExcludedIcon } from './DeliveryExcludedIcon'
 import type { ActivityKind, ActivitySummary } from '../../../core/activity-contract'
 import { useI18n } from '../i18n'
@@ -19,14 +19,14 @@ import { activityResultLabel } from '../lib/commandStatus'
 export const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_56px_64px] @min-[480px]:grid-cols-[72px_16px_minmax(0,1fr)_104px_96px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_96px]'
 /** The kind of activity as one leading mark. Chosen by the projection's kind,
  *  not by event type: an HTTP exchange and an AI tool call are kinds already.
- *  Lucide icons, the repo's one icon set, in place of the Unicode marks
+ *  Phosphor icons, the repo's one icon set, in place of the Unicode marks
  *  ($ → ◇ ·) the row used to draw (UI v2 design bans). */
-const KIND_ICON: Record<ActivityKind, LucideIcon> = { command: Terminal, http: Globe, tool: Wrench, message: MessageSquare, event: Dot }
+const KIND_ICON: Record<ActivityKind, Icon> = { command: Terminal, http: Globe, tool: Wrench, message: ChatText, event: DotOutline }
 /** One kind's icon, at the 16px kind column's size. Module scope: the list,
  *  the Reader and the folded system run draw it. */
 export function KindIcon({ kind }: { kind: ActivityKind }): JSX.Element {
-  const Icon = KIND_ICON[kind] ?? Dot
-  return <Icon size={14} strokeWidth={1.5} aria-hidden data-kind-icon={kind in KIND_ICON ? kind : 'event'} />
+  const Icon = KIND_ICON[kind] ?? DotOutline
+  return <Icon size={14} aria-hidden data-kind-icon={kind in KIND_ICON ? kind : 'event'} />
 }
 /** What `eventTitle` leads a title with to say its kind. The glyph column says
  *  it on this row, so the content does not begin with it again. */
@@ -74,7 +74,7 @@ export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo
       {excluded && <DeliveryExcludedIcon testId="activity-delivery-excluded" />}
       {cleanupTodo && <span data-testid="cleanup-todo-label" className="shrink-0 text-redlog-text-dim">{t('marker.cleanupTag')}</span>}
       {/* UI v2 §13.1: in the evidence basket. Quiet, like the cleanup word. */}
-      {pinned && <span role="img" aria-label={t('pins.pinned')} title={t('pins.pinned')} data-testid="activity-pinned" className="shrink-0 text-redlog-text-dim"><Pin size={13} aria-hidden /></span>}
+      {pinned && <span role="img" aria-label={t('pins.pinned')} title={t('pins.pinned')} data-testid="activity-pinned" className="shrink-0 text-redlog-text-dim"><PushPin size={13} aria-hidden /></span>}
       <span className={listRow.primary} title={title}>{title}</span>
       {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
     </span>

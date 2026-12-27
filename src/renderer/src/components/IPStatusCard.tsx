@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { usePivotRead, type ActivePivot } from '../lib/usePivots'
@@ -158,7 +158,7 @@ export default function IPStatusCard(): JSX.Element {
 
       {!offline && safety === 'exposed' && !lookupFailed && (
         <p className="text-xs text-redlog-danger/90 flex items-start gap-1.5">
-          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+          <Warning size={16} aria-hidden className="shrink-0" />
           <span>{t('ip.exposedHint')}</span>
         </p>
       )}

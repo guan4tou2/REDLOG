@@ -2,7 +2,7 @@ import { screenshotTriggerLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useEffect, useCallback, useMemo, useRef, type HTMLAttributes } from 'react'
 import { flushSync } from 'react-dom'
-import { Image, LayoutList, LayoutGrid } from 'lucide-react'
+import { GridFour, Image, ListBullets } from '@phosphor-icons/react'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
 import { toast, toastDeferred } from './Toast'
@@ -154,7 +154,10 @@ function ShotCard({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
   </div>
 }
 
-export function ScreenshotsView(): JSX.Element {
+/** A target's own screenshots (UI v2 PR 3b): `targetId` reads only that
+ *  target's, by target_id in any casing (the one target predicate). Without
+ *  it, every screenshot in the project. */
+export function ScreenshotsView({ targetId = null }: { targetId?: string | null } = {}): JSX.Element {
   const readOnly = useProjectReadOnly()
   // Re-render when the display zone changes; the status bar names the zone.
   useDisplayZone()
@@ -173,6 +176,8 @@ export function ScreenshotsView(): JSX.Element {
   const [mode, setMode] = useState<ViewMode>(readViewMode)
   const triggerFilterRef = useRef(triggerFilter)
   triggerFilterRef.current = triggerFilter
+  const targetRef = useRef(targetId)
+  targetRef.current = targetId
   const { t } = useI18n()
   // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
   const pasteRoot = useRef<HTMLDivElement>(null)
@@ -188,12 +193,13 @@ export function ScreenshotsView(): JSX.Element {
   // before is dropped. A failed read is not "no screenshots": it says so and
   // offers the read again.
   const shotRead = useLivePagedQuery<RedLogEvent>({
-    key: JSON.stringify(triggerFilter),
+    key: JSON.stringify([triggerFilter, targetId]),
     fetch: async (cursor, signal) => {
       const page = await window.redlog.events.queryScreenshotPage({
         limit: PAGE_SIZE,
         ...(cursor ? { cursor } : {}),
-        trigger: triggerFilter
+        trigger: triggerFilter,
+        ...(targetId ? { targetId } : {})
       })
       const deleted = page.deletedIds
       if (!signal.cancelled && deleted?.length) {
@@ -221,7 +227,9 @@ export function ScreenshotsView(): JSX.Element {
       for (const event of events) {
         if (event.agentType === 'screenshot') {
           const tf = triggerFilterRef.current
-          if (!tf || event.data?.trigger === tf) {
+          const target = targetRef.current
+          const ofTarget = !target || (event.targetId ?? '').toLowerCase() === target.toLowerCase()
+          if (ofTarget && (!tf || event.data?.trigger === tf)) {
             updateShots((prev) => {
               if (prev.some((e) => e.id === event.id)) return prev
               return [event, ...prev]
@@ -337,9 +345,9 @@ export function ScreenshotsView(): JSX.Element {
               value={query} onChange={setQuery} placeholder={t('screenshots.searchPlaceholder')} />
             <div role="group" aria-label={t('screenshots.viewMode')} className="flex items-center rounded border border-redlog-border bg-redlog-elevated p-0.5">
               <button type="button" data-testid="screenshots-view-list" aria-pressed={mode === 'list'} title={t('screenshots.viewList')} aria-label={t('screenshots.viewList')}
-                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutList size={14} aria-hidden /></button>
+                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><ListBullets size={14} aria-hidden /></button>
               <button type="button" data-testid="screenshots-view-grid" aria-pressed={mode === 'grid'} title={t('screenshots.viewGrid')} aria-label={t('screenshots.viewGrid')}
-                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutGrid size={14} aria-hidden /></button>
+                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><GridFour size={14} aria-hidden /></button>
             </div>
           </div>
         </div>

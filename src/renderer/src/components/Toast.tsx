@@ -1,4 +1,4 @@
-import { Check, Info, TriangleAlert, X } from 'lucide-react'
+import { Check, Info, Warning, X } from '@phosphor-icons/react'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useI18n } from '../i18n'
 
@@ -124,14 +124,14 @@ const TYPE_STYLES: Record<ToastType, string> = {
   warning: 'border-redlog-warn/40 bg-redlog-surface text-redlog-warn'
 }
 
-// All four from one set: two Lucide icons beside two Unicode marks would be two
+// All four from one set: two Phosphor icons beside two Unicode marks would be two
 // stroke weights in one stack of toasts.
 const ICON = { size: 16, strokeWidth: 1.5, 'aria-hidden': true, className: 'inline-block align-middle' } as const
 const TYPE_ICONS: Record<ToastType, JSX.Element> = {
   success: <Check {...ICON} />,
   info: <Info {...ICON} />,
   error: <X {...ICON} />,
-  warning: <TriangleAlert {...ICON} />
+  warning: <Warning {...ICON} />
 }
 
 export function ToastContainer(): JSX.Element | null {

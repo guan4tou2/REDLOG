@@ -1,0 +1,99 @@
+// C3.2(a): hostile bundles for the import, made at test time from a real
+// export. Nothing hostile is committed: each case is a copy of a bundle the
+// app wrote, changed in one way. Keys are made at run time into a temporary
+// directory; nothing here is a real credential.
+
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { initDB, closeDB, bindDBEngagement } from '../../src/core/db/index'
+import * as events from '../../src/core/db/events'
+import * as ops from '../../src/core/db/operators'
+import { closeHttpBodyIndex } from '../../src/core/http-body-index'
+import { buildExportPlan } from '../../src/core/export-planning'
+import { exportBundle } from '../../src/core/bundle-export'
+import { DELIVERED_TARGET } from './delivered-fixtures'
+
+const ENG = 'eng-import'
+
+/** A project exported as a real v5 bundle: a withheld row (a stub), a masked
+ *  bearer value (a redaction row), the seal, a logged-tier DNS row, and two values accepted on
+ *  purpose and flagged (an integer beyond 2^53, a lone surrogate). Closes the
+ *  project's database before it returns. */
+export function exportRealBundle(root: string): { bundle: string; project: string; markerId: string } {
+  const project = path.join(root, 'project')
+  fs.mkdirSync(project, { recursive: true })
+  fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
+  initDB(project); bindDBEngagement(ENG)
+  ops.createOperator({ id: 'op-imp', name: 'op-imp', token: ops.generateToken(), isPrimary: true })
+  const ins = (type: string, data: Record<string, unknown>, targetId = DELIVERED_TARGET) =>
+    events.insertEvent(type, { _ingest: { target_via: 'explicit' }, ...data }, { operatorId: 'op-imp', targetId })!
+  ins('shell', { subtype: 'command_start', command: 'nmap -sV 192.0.2.10', command_id: 'c1', cwd: '/home/op' })
+  ins('shell', { subtype: 'command_end', command: 'nmap -sV 192.0.2.10', command_id: 'c1', exit_code: 0, stdout: '22/tcp open ssh\n' })
+  const bearer = ['imp-bear', 'er-0123456789abcdef'].join('')
+  ins('shell', { subtype: 'command_end', command: `curl -H '${['Author', 'ization'].join('')}: Bearer ${bearer}' https://${DELIVERED_TARGET}/`, command_id: 'c2', exit_code: 0, stdout: '{}' })
+  // Out of scope: withheld, so the bundle carries a stub.
+  ins('shell', { subtype: 'command_end', command: 'ping -c1 198.51.100.7', exit_code: 0, stdout: '1 packet' }, '198.51.100.7')
+  // B1: kept as the writer wrote them, and flagged.
+  ins('marker', { subtype: 'marker', title: 'odd values', big: 2 ** 60 + 1, text: 'half \ud800 pair' })
+  // The logged tier: a DNS lookup, so events_logged.jsonl has a row.
+  ins('dns', { subtype: 'dns_query', qname: DELIVERED_TARGET, qtype: 'A' })
+  // B1, kind: a chain row claiming to be the seal is a row.
+  const marker = ins('marker', { subtype: 'seal', title: 'claims to be the seal' })
+  const meta = { id: ENG, name: 'import', path: project, createdAt: 1, lastOpened: 1 }
+  const plan = buildExportPlan(meta as never, { format: 'bundle' })
+  const bundle = exportBundle(ENG, {
+    scope: plan.scopeSnapshot, snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds),
+    exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+    delivery: { summary: plan.delivery, chainHead: plan.chainHead }, attachments: plan.attachments,
+    outRoot: path.join(root, 'exports')
+  }).outDir
+  closeHttpBodyIndex()
+  closeDB()
+  return { bundle, project, markerId: (marker as { id: string }).id }
+}
+
+const made: string[] = []
+
+/** A new temporary folder, removed by removeCorpusFolders. */
+export function corpusFolder(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-corpus-'))
+  made.push(dir)
+  return dir
+}
+
+/** Remove every folder copyBundle and corpusFolder made. Call it in afterEach. */
+export function removeCorpusFolders(): void {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+}
+
+/** A fresh copy of `bundle` to change, under a folder removeCorpusFolders removes. */
+export function copyBundle(bundle: string): string {
+  const out = path.join(corpusFolder(), 'bundle')
+  fs.cpSync(bundle, out, { recursive: true })
+  return out
+}
+
+/** Change the manifest and write its checksum again, so that what refuses
+ *  the copy is the rule under test, not the checksum. */
+export function editManifest(dir: string, change: (m: Record<string, unknown>) => void): void {
+  const file = path.join(dir, 'manifest.json')
+  const m = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
+  change(m)
+  const text = JSON.stringify(m, null, 2)
+  fs.writeFileSync(file, text)
+  fs.writeFileSync(path.join(dir, 'manifest.sha256'), crypto.createHash("sha256").update(text).digest("hex") + "\n")
+}
+
+/** Replace line `n` (1-based) of an events file with `text`, or insert a copy
+ *  of it after itself when `duplicate` is set. */
+export function editLine(dir: string, file: string, n: number, change: { text?: string; duplicate?: boolean }): string {
+  const abs = path.join(dir, file)
+  const lines = fs.readFileSync(abs, 'utf8').split('\n')
+  const old = lines[n - 1]
+  if (change.duplicate) lines.splice(n, 0, old)
+  else lines[n - 1] = change.text ?? old
+  fs.writeFileSync(abs, lines.join('\n'))
+  return old
+}

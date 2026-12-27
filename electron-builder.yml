@@ -26,8 +26,8 @@ extraResources:
     to: licenses/jetbrains-mono.txt
   - from: node_modules/@fontsource/noto-sans-tc/LICENSE
     to: licenses/noto-sans-tc.txt
-  - from: node_modules/lucide-react/LICENSE
-    to: licenses/lucide-react.txt
+  - from: node_modules/@phosphor-icons/react/LICENSE
+    to: licenses/phosphor-icons-react.txt
   # Optional AI packages are inert here; install copies only the selected package.
   - from: out/optional-ai
     to: optional-ai
@@ -76,7 +76,11 @@ extraResources:
 electronFuses:
   # Nothing ships that runs the RedLog binary as plain Node: workers are
   # worker_threads, the CLI runs on the user's own node, and there is no
-  # child_process.fork or utilityProcess. test/package-fuses.test.ts guards it.
+  # child_process.fork. The one separate process is the bundle import, an
+  # Electron utilityProcess (src/main/index.ts), which Electron starts as its
+  # own utility service, not through ELECTRON_RUN_AS_NODE, so this fuse does
+  # not affect it; the install smoke runs it on the installed build.
+  # test/package-fuses.test.ts guards all of it.
   runAsNode: false
   # NODE_OPTIONS / NODE_EXTRA_CA_CERTS are ignored by RedLog's own main process;
   # the environment its terminals inherit is unchanged.

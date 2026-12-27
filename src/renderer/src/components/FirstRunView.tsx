@@ -42,7 +42,7 @@ import { commandCaptureBlockers, missingDependencies, shellLabel } from '../lib/
 import { useRevalidateOnFocus } from '../hooks/useRevalidateOnFocus'
 import { ScreenRecordingNotice } from './ScreenRecordingNotice'
 import { commandsVerification, coreCaptureReady, type CommandsVerification } from '../lib/coreCapture'
-import { ChevronRight } from 'lucide-react'
+import { CaretRight } from '@phosphor-icons/react'
 import { settingsTarget } from '../lib/navigation'
 import type { RedLogEvent } from '../../../core/db/events'
 import { visibleInterval } from '../lib/visibleInterval'
@@ -55,6 +55,8 @@ const TerminalView = lazy(() => import('./TerminalView'))
 /** The progress strip reaches the scroller's edges and sticks at its top edge,
  *  over the page padding, so nothing scrolls past above it. */
 const PROGRESS_BLEED = { top: 'calc(var(--pad) * -1)', marginInline: 'calc(var(--pad) * -1)', marginTop: 'calc(var(--pad) * -1)' } as const
+/** The same bleed under a short window's 0.5rem top padding. */
+const PROGRESS_BLEED_SHORT = { ...PROGRESS_BLEED, top: '-0.5rem', marginTop: '-0.5rem' } as const
 
 /** How long to wait after the operator starts typing before admitting that
  *  nothing is arriving — used only once preflight has found every dependency,
@@ -365,20 +367,24 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
   return (
     <>
     {preparation}
-    <div hidden={preparing} className="h-full p-pad overflow-auto"><div className={`${PAGE_BODY} flex flex-col gap-gap`}>
+    {/* A short window (the 800 x 500 floor at 200% zoom, spec §8.5) leaves the
+        page about 145px under the shell: the title takes one line and the
+        spacing tightens, so the first card's status starts on the first
+        screen with room to spare, not by a rounding margin. */}
+    <div hidden={preparing} className={`h-full overflow-auto ${short ? 'px-pad pb-pad pt-2' : 'p-pad'}`}><div className={`${PAGE_BODY} flex flex-col ${short ? 'gap-2' : 'gap-gap'}`}>
       {/* The built-in terminal opens below both steps and is scrolled to, which
           took the two verification states out of view while the operator
           typed the command meant to light one of them (#135). This keeps both
           at the top for as long as the terminal is open. */}
       {showBuiltin && (
-        <div data-testid="first-run-progress" role="status" style={PROGRESS_BLEED} className="sticky z-10 flex flex-wrap gap-x-6 gap-y-1 border-b border-redlog-border-subtle bg-redlog-bg px-pad py-2 text-xs">
+        <div data-testid="first-run-progress" role="status" style={short ? PROGRESS_BLEED_SHORT : PROGRESS_BLEED} className="sticky z-10 flex flex-wrap gap-x-6 gap-y-1 border-b border-redlog-border-subtle bg-redlog-bg px-pad py-2 text-xs">
           <span className="text-redlog-text-dim">{t('firstRun.commands.title')} <span className={states.commands === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{t(`day0.state.${states.commands}`)}</span></span>
           <span className="text-redlog-text-dim">{t('firstRun.http.title')} <span className={states.browser === 'verified' ? 'text-redlog-safe' : 'text-redlog-text-faint'}>{t(`day0.state.${states.browser}`)}</span></span>
         </div>
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className={`${short ? 'text-sm' : 'text-lg'} font-semibold text-redlog-text`}>{t('firstRun.title')}</h1>
+          <h1 title={short ? t('firstRun.title') : undefined} className={`${short ? 'truncate text-sm' : 'text-lg'} font-semibold text-redlog-text`}>{t('firstRun.title')}</h1>
         </div>
         {!short && coreFooter}
 
@@ -396,7 +402,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
         >
           <div className="grid grid-cols-1 items-start gap-gap [&>*]:min-w-0">
             <div className="min-w-0 space-y-4">
-              <section data-testid="first-run-commands" className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
+              <section data-testid="first-run-commands" className={`bg-redlog-surface border border-redlog-border rounded-lg ${short ? 'p-3' : 'p-pad'} text-xs space-y-2 shadow-card`}>
                 <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">01</span>{t('firstRun.commands.title')}</p>
                 {cardStatus('commands')}
 
@@ -557,7 +563,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, projectId, onDone,
           aria-expanded={showSources}
           className="flex items-center gap-1 min-h-8 text-xs text-redlog-text-dim hover:text-redlog-text"
         >
-          <ChevronRight
+          <CaretRight
             size={14}
             aria-hidden
             className={`transition-transform ${showSources ? 'rotate-90' : ''}`}

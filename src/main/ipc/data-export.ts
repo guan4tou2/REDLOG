@@ -12,6 +12,7 @@ import { loadConfig } from '../../core/config'
 import { getProjectDir as getProjectPath } from '../../core/project-manager'
 import { getProjectDir, getReadonlyDB } from '../../core/db/index'
 import { manualReplacementsRevision } from '../../core/delivery/replacements'
+import { exportChainHead } from '../../core/delivery/record'
 import type { EventFileMetadata } from '../../core/export-events-file'
 import { ExportPlanRegistry, fingerprintValue, type ExportPlan, type ExportRequest } from '../../core/export-plan'
 import { deliveryMarkSince, writeAnswerMarks, writeDeliveryMark } from '../../core/delivery/marks'
@@ -439,7 +440,8 @@ export function registerDataExportIpc(
       const sealFile: BeforePublish = ({ sha256 }) => sealExportedFile(
         engagementId,
         { exportId: plan.id, format: plan.request.format, destination: 'folder', artifactSha256: sha256 },
-        { chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope },
+        // The same chain head the file's own record names (none for a subset).
+        { chainHead: exportChainHead(plan), scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope },
         plan.delivery
       )
       // JSON, NDJSON and Timeline slices are selected, redacted, digested and
@@ -488,7 +490,9 @@ export function registerDataExportIpc(
       } else if (plan.request.format === 'markdown') {
         artifactPath = await deliverEvents('markdown', {
           exportedAt: new Date().toISOString(), exportPlan: { id: plan.id, fingerprint: plan.fingerprint },
-          ...(plan.request.subset.kind === 'cleanup' ? { cleanup: { project: project.name } } : { transcriptMode: plan.request.transcriptMode })
+          ...(plan.request.subset.kind === 'cleanup' ? { cleanup: { project: project.name } }
+            : plan.request.subset.kind === 'picked' || plan.request.subset.kind === 'selection' ? { events: { project: project.name, source: plan.request.subset.kind } }
+            : { transcriptMode: plan.request.transcriptMode })
         })
       } else {
         return { ok: false as const, error: 'unsupported-format' }

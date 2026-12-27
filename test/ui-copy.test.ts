@@ -51,7 +51,7 @@ describe('UI copy: no redundant descriptions', () => {
   // one configures a producer, the other reads what was captured. When both
   // read the same, the settings section looks like a reading mode that was
   // dropped into the wrong page — which is exactly how `AI 對話` read before
-  // it was renamed to `AI 代理擷取`. Neither string was wrong on its own, so
+  // it was renamed to `AI 代理擷取` (now `AI Agent 擷取`). Neither string was wrong on its own, so
   // no existing rule could see it; only the pair was.
   // Chinese text takes full-width punctuation (the Microsoft zh-TW style guide,
   // and the rest of this file's 2,400 strings). Eleven strings had a half-width

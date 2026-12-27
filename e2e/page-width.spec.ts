@@ -2,7 +2,7 @@ import { type Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openTestProject, openView, openSettingsPage, resizeMainWindow } from './helpers'
+import { openTestProject, openView, resizeMainWindow } from './helpers'
 
 // UIUX-STANDARD §27: every page fills the main pane and starts at the pane's
 // left padding. This is the one assertion that holds the pages to it together:
@@ -22,20 +22,13 @@ import { openTestProject, openView, openSettingsPage, resizeMainWindow } from '.
 // first VISIBLE match (a hidden duplicate, such as the setup view kept mounted
 // behind the dashboard, is skipped). What `first` is, per page:
 //   - a heading (h1/h2) on every page that has one: dashboard, first run,
-//     activity, targets, evidence, settings home. Headings carry no padding of
-//     their own, so their box left is the page's content left edge.
-//   - the settings sub-page has no heading before its back button, so it uses
-//     the row that holds both (`settings-content`'s first child): the container
-//     box, not the button's text, which would sit a button's padding further in.
+//     activity, targets, evidence. Headings carry no padding of their own, so
+//     their box left is the page's content left edge.
+// Settings is not a page: it is a sheet over the page (UI v2 spec §3.3f), so
+// it is not held to the page's left edge.
 // Every one of them is expected to share the left offset to within 1.5px (one
 // rounding step at fractional zoom); the tolerance is not widened for any page.
 interface PageSpec { name: string; open: (page: Page) => Promise<void>; first: string; body: string }
-
-const settingsHome = async (p: Page): Promise<void> => {
-  await openView(p, 'settings')
-  await expect(p.getByTestId('settings-content')).toBeVisible()
-  for (let i = 0; i < 3 && (await p.getByTestId('settings-content').getAttribute('data-page')) !== 'home'; i++) await p.getByTestId('settings-back').click()
-}
 
 // Fresh project: the setup view. Its heading is an h1 with no test id; the
 // body is the heading block's grandparent (PAGE_BODY itself while the setup
@@ -46,11 +39,10 @@ const FIRST_RUN: PageSpec = { name: 'first run', open: p => openView(p, 'dashboa
 const PAGES: PageSpec[] = [
   { name: 'dashboard', open: p => openView(p, 'dashboard'), first: '[data-testid="dashboard-header"] h1', body: '[data-testid="dashboard-header"]' },
   { name: 'activity', open: p => openView(p, 'search'), first: '[data-testid="activity-title"]', body: '[data-testid="activity-tab-row"]' },
-  { name: 'targets', open: p => openView(p, 'targets'), first: '[data-testid="targets-scope-header"] h1', body: '[data-testid="targets-scope-header"] > div' },
-  { name: 'evidence', open: p => openView(p, 'evidence'), first: '[data-testid="evidence-header"] h1', body: '[data-testid="evidence-header"] [role="tablist"]' },
-  { name: 'settings home', open: settingsHome, first: '[data-testid="settings-home"] h1', body: '[data-testid="settings-home"]' },
-  { name: 'settings sub-page', open: async p => { await openView(p, 'settings'); await openSettingsPage(p, 'general') },
-    first: '[data-testid="settings-content"] > :first-child', body: '[data-testid="settings-content"] > :first-child' }
+  // UI v2 PR 3a: Targets is master-detail. Its left column starts at the
+  // edge; its detail, here HTTP or Facts & Loot, reaches the right padding.
+  { name: 'targets', open: p => openView(p, 'targets'), first: '[data-testid="targets-fixed-rows"]', body: '[data-testid="targets-detail"] [role="tablist"]' },
+  { name: 'evidence', open: p => openView(p, 'evidence'), first: '[data-testid="targets-fixed-rows"]', body: '[data-testid="evidence-header"] [role="tablist"]' },
 ]
 
 // Full-bleed panes have no heading to measure: what must hold is that the
