@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense, useRef, useState } from 'react'
-import { FolderOpen, X } from 'lucide-react'
+import { FolderOpen, X } from '@phosphor-icons/react'
 import '@ui/styles/fonts'
 import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
@@ -172,7 +172,7 @@ function Preview() {
       <>
         <header className="flex items-center justify-between gap-3">
           <h1 className="text-lg font-semibold">{zh ? '顯示偏好' : 'Display preferences'}</h1>
-          <IconButton label={zh ? '關閉' : 'Close'} onClick={() => setEmpty(true)}><X size={16} strokeWidth={1.5} /></IconButton>
+          <IconButton label={zh ? '關閉' : 'Close'} onClick={() => setEmpty(true)}><X size={16} /></IconButton>
         </header>
         <Field label={label} value={value} onChange={setValue} readOnly={view === 'readonly'}
           error={value ? undefined : zh ? '請輸入字型名稱。' : 'Enter a typeface.'} />

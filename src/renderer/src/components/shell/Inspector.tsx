@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { CaretLeft, CaretRight, X } from '@phosphor-icons/react'
 import { claimInspector, closeInspector, setInspectorSlot, useShell, type InspectorStep } from '../../lib/shellStore'
 import { useEscapeLayer } from '../../lib/escapeStack'
 import { useI18n } from '../../i18n'
@@ -100,16 +100,16 @@ function InspectorStepBar({ step, onClose, t }: {
   return (
     <div data-testid="inspector-step" className="flex h-[34px] shrink-0 items-center gap-1 border-b border-redlog-border-subtle px-2">
       <IconButton label={t('shell.inspectorPrev')} aria-keyshortcuts="ArrowUp k" disabled={first} onClick={() => step.onStep(step.index - 1)} data-testid="inspector-prev">
-        <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />
+        <CaretLeft size={16} aria-hidden />
       </IconButton>
       <span data-testid="inspector-position" className="min-w-[4rem] text-center font-mono text-xs tabular-nums text-redlog-text-dim">
         {t('shell.inspectorPosition', { index: step.index + 1, total: step.total })}
       </span>
       <IconButton label={t('shell.inspectorNext')} aria-keyshortcuts="ArrowDown j" disabled={last} onClick={() => step.onStep(step.index + 1)} data-testid="inspector-next">
-        <ChevronRight size={16} strokeWidth={1.5} aria-hidden />
+        <CaretRight size={16} aria-hidden />
       </IconButton>
       <IconButton label={t('shell.inspectorClose')} aria-keyshortcuts="Escape" onClick={onClose} className="ml-auto" data-testid="inspector-close">
-        <X size={16} strokeWidth={1.5} aria-hidden />
+        <X size={16} aria-hidden />
       </IconButton>
     </div>
   )

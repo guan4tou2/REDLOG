@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight } from '@phosphor-icons/react'
 import { useEffect } from 'react'
 import { HEADER_GUTTER } from '../lib/pageLayout'
 import { useI18n } from '../i18n'
@@ -65,7 +65,7 @@ export function TargetsRulesStrip({ rules, onOpenSettings }: {
     </div>
     {failed && <Button size="compact" data-testid="scope-context-retry" onClick={rules.retry}>{t('common.retry')}</Button>}
     {/* The scope tester, warning switch and scope file live in Settings. */}
-    <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+    <Button data-testid="targets-scope-settings" size="compact" onClick={onOpenSettings}>{t('targetsScope.openSettings')} <ArrowUpRight size={16} aria-hidden /></Button>
   </section>
     {/* The detail column below scrolls with a gutter; this keeps the same one. */}
     <span aria-hidden data-scroll-gutter className={HEADER_GUTTER} />

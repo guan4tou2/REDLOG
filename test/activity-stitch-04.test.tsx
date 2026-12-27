@@ -41,7 +41,7 @@ afterEach(() => cleanup())
 it('marks the kind with a glyph, names the source at the end, and says a failure in words', async () => {
   mount()
   const glyph = await screen.findByTestId('activity-kind')
-  // A Lucide icon, not a Unicode mark; the name is the span's.
+  // A Phosphor icon, not a Unicode mark; the name is the span's.
   expect(glyph.textContent).toBe('')
   expect(glyph.querySelector('svg')?.getAttribute('data-kind-icon')).toBe('command')
   expect(glyph.getAttribute('title')).toBe('timeline.shell, activity.kind.command')

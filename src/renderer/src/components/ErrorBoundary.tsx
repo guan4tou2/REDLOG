@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import { Component, useState, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
 import { buildDiagnostics } from '../lib/diagnostics'
@@ -89,7 +89,7 @@ function FatalScreen({ error, label, onRetry, onGoHome }: {
   return (
     <div className="h-full min-h-0 overflow-y-auto p-pad select-text">
       <div className="flex min-h-full min-w-0 flex-col items-center justify-center gap-3 text-center">
-        <div className="text-redlog-danger" aria-hidden><TriangleAlert size={20} strokeWidth={1.5} /></div>
+        <div className="text-redlog-danger" aria-hidden><Warning size={20} /></div>
         <p className="text-redlog-text text-sm font-medium">
           {t('fatal.title', { view: label ?? t('fatal.thisView') })}
         </p>

@@ -160,3 +160,34 @@ describe('UIUX §21 · source rules', () => {
     expect(bad).toEqual([])
   })
 })
+
+// Icons are Phosphor, at one weight (DESIGN.md, UIUX-STANDARD): regular,
+// whose stroke matches the 1.5px the interface was drawn with. Lucide is gone:
+// no renderer file and no visual-preview file imports it, and the package is
+// not a dependency, so a second icon set cannot come back unnoticed.
+describe('icon library', () => {
+  it('imports no Lucide anywhere in the renderer or the visual preview, and does not depend on it', () => {
+    const preview = fs.readFileSync(path.join(ROOT, 'visual', 'preview.tsx'), 'utf-8')
+    const lucide = [...RENDERER, { f: 'visual/preview.tsx', src: preview }]
+      .filter(({ src }) => /from ['"]lucide-react['"]|require\(['"]lucide-react['"]\)/.test(src)).map(({ f }) => f)
+    expect(lucide).toEqual([])
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf-8'))
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }['lucide-react']).toBeUndefined()
+  })
+
+  it('draws every Phosphor icon at the regular weight', () => {
+    const offenders: string[] = []
+    for (const { f, src } of RENDERER) {
+      const m = /import \{([^}]*)\} from ['"]@phosphor-icons\/react['"]/.exec(src)
+      if (!m) continue
+      const names = m[1].split(',').map((p) => p.trim()).filter((p) => p && !p.startsWith('type '))
+        .map((p) => p.split(/\s+as\s+/).pop()!)
+      for (const name of names) {
+        const tag = new RegExp(`<${name}\\b[^>]*\\bweight=(?!["']regular["'])`, 'g')
+        if (tag.test(src)) offenders.push(`${f}: <${name} weight=…>`)
+      }
+      if (/IconContext/.test(src)) offenders.push(`${f}: IconContext`)
+    }
+    expect(offenders).toEqual([])
+  })
+})

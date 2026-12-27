@@ -265,6 +265,7 @@ html {
 @utility py-pad { padding-block: var(--pad); }
 @utility pl-pad { padding-left: var(--pad); }
 @utility pr-pad { padding-right: var(--pad); }
+@utility pb-pad { padding-bottom: var(--pad); }
 @utility gap-gap { gap: var(--gap); }
 /* Room for the OS window buttons (lib/captionInsets). The properties are
    published on the root, already divided by the body zoom, and are 0px where the
