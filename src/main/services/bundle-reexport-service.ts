@@ -3,8 +3,8 @@
 // Cancel sets a flag the worker checks between lines; reexportView then
 // removes what it made and the worker answers `cancelled`. A worker that has
 // not answered within the grace period, or that dies, is terminated, and the
-// folders it reported (`reserved`) are removed here. Quit terminates at once
-// and removes what it can.
+// folders it reported (`reserved`) are removed here. Quit terminates at once,
+// waits a short while for the thread to stop, and then removes them.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,6 +17,8 @@ export type ReexportOutcome =
   | { ok: false; error: ReexportRefusal | 'busy' | 'cancelled' | 'reexport-failed' }
 
 const CANCEL_GRACE_MS = 5_000
+/** How long a quit waits for the terminated worker to stop. */
+const SHUTDOWN_BOUND_MS = 2_000
 
 export function bundleReexportWorkerPath(dir = __dirname): string {
   const adjacent = path.join(dir, 'bundle-reexport-worker.js')
@@ -37,9 +39,9 @@ function removeReserved(reserved: { finalDir: string; work: string } | null): vo
 }
 
 export class BundleReexporter {
-  private running: { viewDir: string; cancel: () => Promise<void>; kill: () => void } | null = null
+  private running: { viewDir: string; cancel: () => Promise<void>; kill: () => Promise<void> } | null = null
 
-  constructor(private readonly opts: { workerFile?: string; cancelGraceMs?: number; log?: (line: string) => void } = {}) {}
+  constructor(private readonly opts: { workerFile?: string; cancelGraceMs?: number; shutdownBoundMs?: number; log?: (line: string) => void } = {}) {}
 
   busy(): boolean { return this.running !== null }
 
@@ -84,7 +86,22 @@ export class BundleReexporter {
           grace.unref?.()
           return over
         },
-        kill: () => { settled = true; clearTimeout(grace); void worker.terminate(); removeReserved(reserved) },
+        // The folders go only once the thread has stopped, so it cannot write
+        // into them again; a thread that does not stop in time is left to the
+        // process exit, and its folders are removed anyway.
+        kill: async () => {
+          settled = true
+          clearTimeout(grace)
+          let bound: ReturnType<typeof setTimeout> | undefined
+          await Promise.race([
+            worker.terminate().catch(() => 0),
+            new Promise<void>((done) => { bound = setTimeout(done, this.opts.shutdownBoundMs ?? SHUTDOWN_BOUND_MS) }),
+          ])
+          clearTimeout(bound)
+          removeReserved(reserved)
+          resolve({ ok: false, error: 'cancelled' })
+          answered()
+        },
       }
       worker.on('message', (reply: ReexportReply) => {
         if (settled || !reply || typeof reply !== 'object') return
@@ -111,9 +128,11 @@ export class BundleReexporter {
     return true
   }
 
-  /** The app is quitting: terminate without waiting. */
-  shutdown(): void {
-    this.running?.kill()
+  /** The app is quitting: terminate, wait (bounded) for the thread to stop,
+   *  then remove its folders. */
+  async shutdown(): Promise<void> {
+    const running = this.running
     this.running = null
+    await running?.kill()
   }
 }

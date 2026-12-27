@@ -496,6 +496,12 @@ test.describe('packaged app', () => {
             test.info().annotations.push({ type: 'not-exercised', description: 'the bundle has redacted rows: the re-export itself was not run' })
           } else {
             await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] }) }, out)
+            // A signed smoke bundle and no key on this runner: unsigned needs the tick.
+            const anyway = dialog.getByTestId('reexport-unsigned-anyway')
+            if (await anyway.count() > 0) {
+              await expect(dialog.getByTestId('reexport-start')).toBeDisabled()
+              await anyway.check()
+            }
             await dialog.getByTestId('reexport-start').click()
             await expect(dialog.getByTestId('reexport-result')).toHaveAttribute('data-state', 'done', { timeout: 120_000 })
             const made = readdirSync(out).filter((n) => n.startsWith('bundle-reexport-'))

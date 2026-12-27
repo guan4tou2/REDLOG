@@ -35,6 +35,7 @@ export function ReexportDialog({ viewId, onClose }: { viewId: string | null; onC
   const [choices, setChoices] = useState<Ready | null>(null)
   const [operatorId, setOperatorId] = useState<string>('')
   const [maskProject, setMaskProject] = useState<string>(BUILT_IN)
+  const [unsignedAnyway, setUnsignedAnyway] = useState(false)
   const startRef = useRef<HTMLButtonElement | null>(null)
   const open = viewId !== null
   const running = phase.at === 'running'
@@ -48,6 +49,7 @@ export function ReexportDialog({ viewId, onClose }: { viewId: string | null; onC
     setChoices(got)
     setOperatorId(got.defaultOperatorId ?? got.operators[0]?.id ?? '')
     setMaskProject(got.defaultProjectId ?? BUILT_IN)
+    setUnsignedAnyway(false)
     setPhase({ at: 'ready' })
   }, [])
 
@@ -56,13 +58,15 @@ export function ReexportDialog({ viewId, onClose }: { viewId: string | null; onC
   if (!open) return null
   const signs = !!choices && choices.sourceSigned && choices.operators.length > 0
   const blocked = choices?.blocked ?? null
+  // A signed source with no key here: unsigned would verify weaker than the source.
+  const weaker = !!choices && choices.sourceSigned && choices.operators.length === 0
 
   const start = async (): Promise<void> => {
-    if (!viewId || !choices || running || blocked) return
+    if (!viewId || !choices || running || blocked || (weaker && !unsignedAnyway)) return
     setPhase({ at: 'running' })
     let result: ReexportResult
     try {
-      result = await window.redlog.bundleView.reexport(viewId, { operatorId: signs ? operatorId : null, maskProjectId: maskProject === BUILT_IN ? null : maskProject })
+      result = await window.redlog.bundleView.reexport(viewId, { operatorId: signs ? operatorId : null, maskProjectId: maskProject === BUILT_IN ? null : maskProject, ...(weaker ? { unsignedAnyway } : {}) })
     } catch { setPhase({ at: 'failed' }); return }
     if (result.ok) { setPhase({ at: 'done', folder: result.folder, signed: result.signed }); return }
     if (result.error === 'not-picked') setPhase({ at: 'ready' })
@@ -104,6 +108,14 @@ export function ReexportDialog({ viewId, onClose }: { viewId: string | null; onC
                   {choices.operators.map((o) => <option key={o.id} value={o.id} title={`sha256:${o.fingerprint}`}>{`${o.id}  ${shortFp(o.fingerprint)}`}</option>)}
                 </select>
               </label>
+            ) : weaker ? (
+              <div className="space-y-1">
+                <p data-testid="reexport-unsigned" data-weaker="true" className="text-redlog-warn">{t('bundleView.reexport.unsignedWeaker')}</p>
+                <label className="flex items-center gap-2 text-redlog-text">
+                  <input type="checkbox" data-testid="reexport-unsigned-anyway" checked={unsignedAnyway} disabled={running} onChange={(e) => setUnsignedAnyway(e.target.checked)} />
+                  <span>{t('bundleView.reexport.unsignedAnyway')}</span>
+                </label>
+              </div>
             ) : (
               <p data-testid="reexport-unsigned" className="text-redlog-warn">{t('bundleView.reexport.unsigned')}</p>
             )}
@@ -137,7 +149,7 @@ export function ReexportDialog({ viewId, onClose }: { viewId: string | null; onC
           ? <Button type="button" level="secondary" data-testid="reexport-cancel" onClick={cancel}>{t('bundleView.reexport.cancel')}</Button>
           : <Button type="button" level="secondary" data-testid="reexport-close" onClick={close}>{t('common.close')}</Button>}
         {phase.at !== 'done' && (
-          <Button ref={startRef} level="primary" data-testid="reexport-start" disabled={!formShown || running || !!blocked || (signs && !operatorId)} onClick={() => void start()}>
+          <Button ref={startRef} level="primary" data-testid="reexport-start" disabled={!formShown || running || !!blocked || (signs && !operatorId) || (weaker && !unsignedAnyway)} onClick={() => void start()}>
             {t('bundleView.reexport.start')}
           </Button>
         )}

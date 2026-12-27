@@ -135,8 +135,12 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   const cancelled = opts.checkCancelled ?? (() => {})
 
   // The source, read again: what the import verified must still verify the same.
+  // Cancel is checked before it and at every line of the walk (the throw passes
+  // through verifyBundleDir); the attachment digests after the walk are not
+  // interruptible.
+  cancelled()
   const lines: VerifiedLine[] = []
-  const verdict = verifyBundleDir(source, { onLine: (l) => { lines.push(l) } })
+  const verdict = verifyBundleDir(source, { onLine: (l) => { cancelled(); lines.push(l) } })
   if (verdict.category !== summary.category) throw new ReexportRefused('view-changed')
   let manifestBytes: Buffer, sourceManifest: Row, sourceOperators: Row[]
   try {

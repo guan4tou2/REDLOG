@@ -58,6 +58,7 @@ describe('the re-export dialog', () => {
     expect(screen.getByTestId('reexport-attachments').textContent).toBe('Attachments are copied as imported. Mask rules added since the import apply to rows, not to attachments.')
     expect(screen.getByTestId('reexport-logged').textContent).toContain('Logged rows are not carried.')
     expect(screen.getByTestId('reexport-dialog').textContent).toContain('the source\'s exporter applied its own')
+    expect(screen.getByTestId('reexport-dialog').textContent).toContain('The source\'s scope and selection stand, and its stubs and delivery record are the source\'s claims.')
     expect(start().disabled).toBe(false)
   })
 
@@ -82,6 +83,19 @@ describe('the re-export dialog', () => {
     fireEvent.click(start())
     await waitFor(() => expect(result().textContent).toBe('Re-exported, unsigned, to the folder f.'))
     expect(api.bundleView.reexport).toHaveBeenCalledWith(A, { operatorId: null, maskProjectId: 'p1' })
+  })
+
+  it('a signed source with no key here: says the re-export verifies weaker, and runs only once Export unsigned anyway is ticked', async () => {
+    const api = bridge({ reexportSigners: vi.fn(async () => choices({ operators: [], defaultOperatorId: null })), reexport: vi.fn(async () => ({ ok: true, folder: 'f', signed: false })) })
+    draw()
+    await waitFor(() => expect(screen.getByTestId('reexport-unsigned').getAttribute('data-weaker')).toBe('true'))
+    expect(screen.getByTestId('reexport-unsigned').textContent).toContain('weaker than the source\'s verdict')
+    expect(start().disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('reexport-unsigned-anyway'))
+    expect(start().disabled).toBe(false)
+    fireEvent.click(start())
+    await waitFor(() => expect(result().getAttribute('data-state')).toBe('done'))
+    expect(api.bundleView.reexport).toHaveBeenCalledWith(A, { operatorId: null, maskProjectId: 'p1', unsignedAnyway: true })
   })
 
   it('a bundle with redacted rows: says so before any folder is picked, and the button is disabled', async () => {

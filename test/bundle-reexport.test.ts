@@ -364,6 +364,16 @@ describeDB('re-exporting a bundle view', () => {
     expect(verifyBundleDir(done.outDir).category).toBe('notAuthenticated')
   })
 
+  it('Cancel is checked before the source is verified again and at every line of that walk; nothing is made', () => {
+    const before = fs.readdirSync(out)
+    class Stop extends Error {}
+    expect(() => reexport({ checkCancelled: () => { throw new Stop() } })).toThrow(Stop)
+    let calls = 0
+    expect(() => reexport({ checkCancelled: () => { if (++calls === 3) throw new Stop() } })).toThrow(Stop)
+    expect(calls).toBe(3)
+    expect(fs.readdirSync(out)).toEqual(before)
+  })
+
   it('refuses an output in or under the views, the projects or the view', () => {
     for (const bad of [views, projects, viewDir, path.join(viewDir, 'bundle')]) {
       expect(() => reexport({ outRoot: bad }), bad).toThrow(ReexportRefused)

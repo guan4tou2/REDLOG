@@ -69,9 +69,12 @@ export type ReexportChoices = { ok: false; error: 'not-found' } | {
   /** What stops this re-export before a folder is picked, or null. */
   blocked: 'source-redacted' | null
 }
-/** The operator signs (null: unsigned); the project gives the mask words (null: built-in rules only). */
-export type ReexportChoice = { operatorId: string | null; maskProjectId: string | null }
-export type ReexportResult = ReexportOutcome | { ok: false; error: 'not-found' | 'not-picked' | 'signer-invalid' | 'mask-project-invalid' }
+/** The operator signs (null: unsigned); the project gives the mask words (null: built-in rules only).
+ *  `unsignedAnyway`: the operator ticked "Export unsigned anyway", needed when
+ *  the source is signed and this machine holds no key, because the unsigned
+ *  re-export then verifies weaker than its source. */
+export type ReexportChoice = { operatorId: string | null; maskProjectId: string | null; unsignedAnyway?: boolean }
+export type ReexportResult = ReexportOutcome | { ok: false; error: 'not-found' | 'not-picked' | 'signer-invalid' | 'mask-project-invalid' | 'unsigned-not-confirmed' }
 
 export interface ReexportDeps {
   reexporter: BundleReexporter
@@ -81,6 +84,8 @@ export interface ReexportDeps {
   pluginLiterals: () => string[]
   /** The projects index (listProjectEntries): no database is opened. */
   projects: () => ProjectMeta[]
+  /** Main-side only: what the renderer is answered stays a code. */
+  log?: (line: string) => void
 }
 
 export interface BundleViewIpcDeps {
@@ -148,6 +153,18 @@ function signers(): Array<{ id: string; fingerprint: string }> {
   return listSigningOperators().map((o) => ({ id: o.operatorId, fingerprint: keyFingerprint(o.publicKey) }))
 }
 
+/** The name a project on this machine gives `operatorId` in its config.yaml,
+ *  most recently opened first, or the id when none does. */
+function operatorName(operatorId: string, projects: ProjectMeta[]): string {
+  for (const p of projects) {
+    const read = readConfig(p.path)
+    if (read.kind !== 'ok' || read.config.operator.id !== operatorId) continue
+    const name = read.config.operator.name
+    if (typeof name === 'string' && name.trim().length > 0 && name.length <= 128 && !/[\u0000-\u001f\u007f]/.test(name)) return name.trim()
+  }
+  return operatorId
+}
+
 function choicesFor(dir: string, r: ReexportDeps): Extract<ReexportChoices, { ok: true }> {
   const summary = readViewSummary(dir, VIEW_COMPLETE)
   const sourceSigned = summary?.category === 'verified' || summary?.category === 'keyChangeUnendorsed'
@@ -184,8 +201,11 @@ function registerReexport(ipc: GatedIpc, deps: BundleViewIpcDeps, r: ReexportDep
     let signer: { operatorId: string; operatorName: string } | null = null
     if (offered.sourceSigned && offered.operators.length > 0) {
       if (typeof c.operatorId !== 'string' || !offered.operators.some((o) => o.id === c.operatorId)) return { ok: false, error: 'signer-invalid' }
-      signer = { operatorId: c.operatorId, operatorName: c.operatorId }
+      signer = { operatorId: c.operatorId, operatorName: operatorName(c.operatorId, liveProjects(r)) }
     } else if (c.operatorId !== null) return { ok: false, error: 'signer-invalid' }
+    // A signed source re-exported unsigned verifies as not authenticated,
+    // weaker than its own verdict: only on the operator's explicit tick.
+    else if (offered.sourceSigned && c.unsignedAnyway !== true) return { ok: false, error: 'unsigned-not-confirmed' }
     let maskWords: string[] = []
     if (c.maskProjectId !== null) {
       const project = liveProjects(r).find((p) => p.id === c.maskProjectId)
@@ -194,6 +214,13 @@ function registerReexport(ipc: GatedIpc, deps: BundleViewIpcDeps, r: ReexportDep
       if (!read || read.kind === 'invalid') return { ok: false, error: 'mask-project-invalid' }
       maskWords = read.config.redaction.denylist.filter((w): w is string => typeof w === 'string' && w.length > 0)
     }
+    // A build without its verifier cannot ship a checkable bundle. The paths
+    // tried are logged here and never sent to the renderer.
+    let verifierPath: string
+    try { verifierPath = r.verifierPath() } catch (e) {
+      r.log?.(`[bundle-view] re-export: ${(e as Error).message}`)
+      return { ok: false, error: 'reexport-failed' }
+    }
     picking = true
     let outRoot: string | null
     try { outRoot = await pick(deps.getMainWindow()) } finally { picking = false }
@@ -201,8 +228,10 @@ function registerReexport(ipc: GatedIpc, deps: BundleViewIpcDeps, r: ReexportDep
     // Between the pick and here the view may have gone.
     if (!deps.session.finished(id)) return { ok: false, error: 'not-found' }
     return r.reexporter.start({
-      viewDir: view.dir, outRoot, forbidden: r.forbidden(), signer,
-      denylist: [...maskWords, ...r.pluginLiterals()], verifierPath: r.verifierPath(),
+      // Every project folder the index names, archived ones too, as well as
+      // the app's own roots: a re-export is never written into evidence.
+      viewDir: view.dir, outRoot, forbidden: [...r.forbidden(), ...r.projects().map((p) => p.path)], signer,
+      denylist: [...maskWords, ...r.pluginLiterals()], verifierPath,
     })
   })
   ipc.handle('bundleView:reexportCancel', async () => ({ ok: await r.reexporter.cancel() }))

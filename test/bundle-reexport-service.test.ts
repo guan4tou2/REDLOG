@@ -126,7 +126,7 @@ describeDB('the service around a worker that misbehaves', () => {
     expect(await new BundleReexporter({ workerFile: file }).start(job())).toEqual({ ok: false, error: 'reexport-failed' })
   })
 
-  it('shutdown terminates at once and removes the reported folders', async () => {
+  it('shutdown terminates, waits for the thread to stop, then removes the reported folders', async () => {
     const finalDir = path.join(out, 'bundle-reexport-quit')
     const file = fakeWorker('quit', `
       const finalDir = ${JSON.stringify(finalDir)}, work = finalDir + '.partial-1-ef'
@@ -134,10 +134,12 @@ describeDB('the service around a worker that misbehaves', () => {
       parentPort.postMessage({ t: 'reserved', finalDir, work })
       setInterval(() => {}, 1000)`)
     const r = new BundleReexporter({ workerFile: file })
-    void r.start(job())
+    const outcome = r.start(job())
     await new Promise((done) => setTimeout(done, 300))
-    r.shutdown()
+    const stopped = r.shutdown()
     expect(r.busy()).toBe(false)
+    await stopped
     expect(made()).toEqual([])
+    expect(await outcome).toEqual({ ok: false, error: 'cancelled' })
   })
 })

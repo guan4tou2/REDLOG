@@ -1823,7 +1823,13 @@ app.whenReady().then(() => {
   app.on('will-quit', () => { importer.shutdown() })
   // B2d-2: one re-export at a time, in its worker; a quit stops it.
   const reexporter = new BundleReexporter({ log: (line) => { console.warn(line) } })
-  app.on('will-quit', () => { reexporter.shutdown() })
+  // A running re-export holds the quit until its worker has stopped (bounded)
+  // and its folders are removed; the other will-quit work has run by then.
+  app.on('will-quit', (event) => {
+    if (!reexporter.busy()) return
+    event.preventDefault()
+    void reexporter.shutdown().finally(() => app.exit(0))
+  })
   bundleView = new BundleViewSession<ViewFiles>({
     viewsRoot,
     reexportBusy: (dir) => reexporter.runningView() === dir,
@@ -1862,6 +1868,7 @@ app.whenReady().then(() => {
       verifierPath: () => findBundleVerifier(__dirname),
       pluginLiterals: () => pluginDeliveryLiterals(),
       projects: () => listProjectEntries(),
+      log: (line) => { console.warn(line) },
     },
   })
   registerTerminalIpc(ipc, ipcCtx)

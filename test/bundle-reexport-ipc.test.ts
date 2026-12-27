@@ -28,7 +28,7 @@ function project(id: string, lastOpened: number, config: string | null, archived
 const config = (operator: string, words: string[]): string =>
   ['operator:', `  id: ${operator}`, `  name: ${operator}`, 'redaction:', '  denylist:', ...words.map((w) => `    - ${w}`)].join('\n') + '\n'
 
-function setup(over: { projects?: ProjectMeta[]; pick?: string | null } = {}) {
+function setup(over: { projects?: ProjectMeta[]; pick?: string | null; verifierPath?: () => string } = {}) {
   const map = new Map<string, Handler>()
   const start = vi.fn(async () => ({ ok: true as const, folder: 'bundle-reexport-x', signed: true }))
   const reexporter = { busy: vi.fn(() => false), start, cancel: vi.fn(async () => true), runningView: () => null, shutdown: () => {} }
@@ -36,15 +36,16 @@ function setup(over: { projects?: ProjectMeta[]; pick?: string | null } = {}) {
   const reexport: ReexportDeps = {
     reexporter: reexporter as never,
     forbidden: () => [path.join(root, 'userData'), path.join(root, 'projects')],
-    verifierPath: () => '/verifier.py',
+    verifierPath: over.verifierPath ?? (() => '/verifier.py'),
     pluginLiterals: () => ['plugin-literal'],
     projects: () => over.projects ?? [],
+    log: vi.fn(),
   }
   const session = { open: vi.fn(), close: vi.fn(), current: vi.fn(), list: vi.fn(), delete: vi.fn(), finished: vi.fn((id: unknown) => (id === 'v1' ? { id: 'v1', dir: viewDir, projectDir: path.join(viewDir, 'project') } : null)) }
   registerBundleViewIpc({ handle: (c: string, fn: Handler) => { map.set(c, fn) } } as never,
     { getMainWindow: () => null, importer: {} as never, session: session as never, reexport, pickFolder: pick })
   const call = (channel: string, ...args: unknown[]) => map.get(channel)!({}, ...args)
-  return { call, start, pick, reexporter }
+  return { call, start, pick, reexporter, log: reexport.log as ReturnType<typeof vi.fn> }
 }
 
 beforeEach(() => {
@@ -95,12 +96,46 @@ describe('bundleView:reexport checks the choice again', () => {
   it('runs with the chosen signer and the chosen project\'s mask words plus the plugin literals', async () => {
     view('verified')
     generateOperatorKeyPair('alice')
-    const { call, start } = setup({ projects: [project('p', 1, config('alice', ['Secret-Word']))] })
+    const elsewhere = { ...project('far', 0, null, true), path: path.join(root, 'elsewhere', 'far') }
+    const { call, start } = setup({ projects: [project('p', 1, config('alice', ['Secret-Word'])), elsewhere] })
     expect(await call('bundleView:reexport', 'v1', { operatorId: 'alice', maskProjectId: 'p' })).toEqual({ ok: true, folder: 'bundle-reexport-x', signed: true })
+    // Every project folder in the index is refused as an output, archived ones and those outside the projects root too.
     expect(start).toHaveBeenCalledWith({
-      viewDir, outRoot: path.join(root, 'out'), forbidden: [path.join(root, 'userData'), path.join(root, 'projects')],
+      viewDir, outRoot: path.join(root, 'out'),
+      forbidden: [path.join(root, 'userData'), path.join(root, 'projects'), path.join(root, 'projects', 'p'), path.join(root, 'elsewhere', 'far')],
       signer: { operatorId: 'alice', operatorName: 'alice' }, denylist: ['Secret-Word', 'plugin-literal'], verifierPath: '/verifier.py',
     })
+  })
+
+  it('the appended signer keeps the name a project here gives that operator, else the id', async () => {
+    view('verified')
+    generateOperatorKeyPair('alice'); generateOperatorKeyPair('bob')
+    const named = ['operator:', '  id: alice', '  name: Alice Chen', ''].join('\n')
+    const { call, start } = setup({ projects: [project('p', 1, named)] })
+    await call('bundleView:reexport', 'v1', { operatorId: 'alice', maskProjectId: null })
+    await call('bundleView:reexport', 'v1', { operatorId: 'bob', maskProjectId: null })
+    expect(start.mock.calls.map((c) => (c[0] as { signer: unknown }).signer)).toEqual([
+      { operatorId: 'alice', operatorName: 'Alice Chen' }, { operatorId: 'bob', operatorName: 'bob' },
+    ])
+  })
+
+  it('a signed source with no key here runs unsigned only when the operator ticked Export unsigned anyway', async () => {
+    view('verified')
+    const { call, start, pick } = setup()
+    expect(await call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null })).toEqual({ ok: false, error: 'unsigned-not-confirmed' })
+    expect(await call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null, unsignedAnyway: 'yes' })).toEqual({ ok: false, error: 'unsigned-not-confirmed' })
+    expect(pick).not.toHaveBeenCalled()
+    expect(await call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null, unsignedAnyway: true })).toMatchObject({ ok: true })
+    expect(start.mock.calls[0][0]).toMatchObject({ signer: null })
+  })
+
+  it('a build without its verifier answers reexport-failed before the folder dialog; the paths go to the main log only', async () => {
+    view('notAuthenticated')
+    const { call, pick, start, log } = setup({ verifierPath: () => { throw new Error('verifier not found. Tried: /secret/place/tools/redlog-verify.py') } })
+    expect(await call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null })).toEqual({ ok: false, error: 'reexport-failed' })
+    expect(pick).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+    expect(log.mock.calls[0][0]).toContain('/secret/place')
   })
 
   it('built-in rules only: the plugin literals and nothing from a project', async () => {
