@@ -154,6 +154,24 @@ echo MARK-3
     expect(third, out).toContain('[redlog] RedLog is not reachable; this terminal is not being recorded')
   }, 120_000)
 
+  it('an event kept in pending/ is not a delivery: a later drop is not said', async () => {
+    const run = await runInShell(target!, `${prelude()}
+_redlog_is_recording() { return 0; }
+: > "$work/down"
+_redlog_send_event command_start 'kept'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-1
+rm -f "$HOME/.redlog/active-identity.json"
+_redlog_send_event command_start 'dropped'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-2
+_redlog_warn_unsaved 2>&1
+echo "LIVE $([ -e "$_REDLOG_OUTBOX.live" ] && echo yes || echo no)"
+`, { timeoutMs: 90_000 })
+    expect(run.stdout, run.stderr.slice(0, 600)).toContain('DRAINED-2')
+    expect(run.stdout).toContain('LIVE no')
+    expect(run.stdout).not.toContain('[redlog]')
+    expect(run.stderr).not.toContain('[redlog]')
+  }, 120_000)
+
   it('a sender killed mid-session is started again and loses nothing', async () => {
     const run = await runInShell(target!, `${prelude()}
 for i in 1 2 3; do _redlog_send_event command_start "before $i"; done

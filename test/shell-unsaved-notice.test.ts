@@ -67,7 +67,7 @@ function script(s: Scenario): string {
   return `set -u
 work=$(mktemp -d "\${TMPDIR:-/tmp}/redlog-unsaved.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-export HOME="$work/home" ZDOTDIR="$work/zdot" RCF="$work/rc"
+export HOME="$work/home" ZDOTDIR="$work/zdot" RCF="$work/rc" BRC="$work/bashrc"
 mkdir -p "$HOME/.redlog" "$ZDOTDIR" "$work/bin"
 ${files}
 ${ident}
@@ -248,6 +248,16 @@ describeShell('a terminal says when its commands are being dropped', () => {
         expect(second, 'the second notice came before the second loss').toBeGreaterThan(o.transcript.indexOf('down-again'))
         expect(second).toBeLessThan(o.transcript.indexOf('lost-two'))
         expect(o.spooled).toBe(0)
+      }, 90_000)
+
+      // `exec` is the same terminal: what it recorded before still counts,
+      // here on the prompt path, where no outbox file carries it over.
+      it('recorded, then `exec` of the same shell, then RedLog goes: told once', async () => {
+        // RedLog goes as the shell is replaced: the new shell delivers nothing.
+        const again = shell === 'zsh' ? 'printf 7 > "$RCF"; exec zsh -d -i' : 'printf 7 > "$RCF"; exec bash --rcfile "$BRC" -i'
+        const o = await run({ shell, curl: 0, identity: false, commands: ['echo live', again, 'echo after-exec', 'echo after-2'] })
+        expect(o.transcript).toContain('after-2')
+        expect(count(o.transcript, '[redlog] RedLog is not reachable; this terminal is not being recorded'), o.raw).toBe(1)
       }, 90_000)
 
       it('a terminal stopped with `redlog stop` is not told it is losing anything', async () => {

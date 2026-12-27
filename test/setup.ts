@@ -178,3 +178,7 @@ try {
 // guard itself is tested with this variable taken away
 // (test/shell-hook-noninteractive.test.ts).
 process.env.REDLOG_HOOK_NONINTERACTIVE ??= '1'
+// On Windows the shell tests run inside WSL, which sees only what WSLENV names.
+if (process.platform === 'win32' && !(process.env.WSLENV ?? '').split(':').some((e) => e.split('/')[0] === 'REDLOG_HOOK_NONINTERACTIVE')) {
+  process.env.WSLENV = [process.env.WSLENV, 'REDLOG_HOOK_NONINTERACTIVE'].filter(Boolean).join(':')
+}
