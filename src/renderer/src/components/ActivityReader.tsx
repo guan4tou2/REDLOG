@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PinToggle } from './PinBasket'
 import { togglePin, useIsPinned, usePinBasket } from '../lib/pinBasket'
 import { useProjectReadOnly } from '../lib/shellStore'
-import { ChevronDown, ChevronLeft, ChevronUp } from 'lucide-react'
+import { CaretDown, CaretLeft, CaretUp } from '@phosphor-icons/react'
 import type { ActivityMembersPage, ActivityPage, ActivityRequest, ActivitySummary } from '../../../core/activity-contract'
 import type { RedLogEvent } from '../../../core/db/events'
 import { unlessProjectChanged } from '../../../core/ipc-outcome'
@@ -237,13 +237,13 @@ export function ActivityReader({ items, index, request, snapshot, active, filter
       }}
       className="min-w-0 pb-4 outline-none">
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-xs">
-        <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><ChevronLeft size={14} aria-hidden />{t('activity.pageTitle')}</Button>
+        <Button size="compact" level="quiet" data-testid="reader-close" onClick={onClose}><CaretLeft size={14} aria-hidden />{t('activity.pageTitle')}</Button>
         <div className="flex items-center gap-1 text-redlog-text-faint">
           <IconButton label={t('activity.reader.prev')} data-testid="reader-prev" disabled={atStart} onClick={() => onStep(-1)}
-            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronUp size={14} aria-hidden /></IconButton>
+            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><CaretUp size={14} aria-hidden /></IconButton>
           <span data-testid="reader-counter" className="px-1 font-mono text-redlog-text-dim">{t('activity.reader.counter', { index: index + 1, total: items.length })}{hasMore ? '+' : ''}</span>
           <IconButton label={t('activity.reader.next')} data-testid="reader-next" disabled={atEnd || loading} onClick={() => onStep(1)}
-            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><ChevronDown size={14} aria-hidden /></IconButton>
+            className="text-redlog-text-dim hover:text-redlog-text disabled:opacity-40"><CaretDown size={14} aria-hidden /></IconButton>
           <kbd aria-hidden className="ml-1 font-mono">Esc</kbd>
         </div>
       </div>

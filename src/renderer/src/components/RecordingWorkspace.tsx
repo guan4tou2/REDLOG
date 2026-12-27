@@ -14,7 +14,7 @@ import { useShortViewport } from '../hooks/useNarrowViewport'
 import { useI18n } from '../i18n'
 import { SearchPanel } from './SearchPanel'
 import { useSharedFilter, SOURCE_LABEL } from '../lib/FilterContext'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight } from '@phosphor-icons/react'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { keepFocusedInRow } from '../lib/rowScroll'
 import { HEADER_GUTTER } from '../lib/pageLayout'
@@ -246,7 +246,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     {onOpenTimeline && (
       <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
         className="shrink-0 ps-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
-      >{t('workspace.openTimeline')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden className="inline-block align-middle" /></button>
+      >{t('workspace.openTimeline')} <ArrowUpRight size={16} aria-hidden className="inline-block align-middle" /></button>
     )}
   </>
   return <div className="h-full min-h-0 min-w-0 flex flex-col" data-testid="recording-workspace">

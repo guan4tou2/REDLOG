@@ -94,14 +94,23 @@ describe('App decides the landing before the dashboard paints', () => {
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
   it('an empty project never renders the dashboard before the signals resolve', async () => {
-    let answer: (s: unknown) => void = () => {}
+    // Fake timers, as the bound's own test below: on the real clock a loaded
+    // runner could pass LANDING_HOLD_MS (2 s) before the answer, and the app
+    // would rightly land on the dashboard. The answer is given only once the
+    // signals were asked; given before, it resolves nothing.
+    vi.useFakeTimers()
+    const step = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
+    let answer: ((s: unknown) => void) | null = null
     installBridge(() => new Promise((resolve) => { answer = resolve }))
-    await mountApp()
+    render(<I18nProvider><App /></I18nProvider>)
+    await step(0)
+    expect(answer).not.toBeNull()
     expect(view()).toBe('dashboard')
     expect(screen.getByTestId('landing-held').getAttribute('aria-busy')).toBe('true')
     expect(h.dashboardRenders).toBe(0)
-    await act(async () => { answer(EMPTY) })
-    await screen.findByTestId('day0-standin')
+    await act(async () => { answer?.(EMPTY) })
+    await step(0)
+    expect(screen.getByTestId('day0-standin')).toBeTruthy()
     expect(view()).toBe('search')
     expect(h.dashboardRenders).toBe(0)
   })

@@ -1,7 +1,7 @@
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Kbd } from './Kbd'
 import { flushSync } from 'react-dom'
-import { Search } from 'lucide-react'
+import { MagnifyingGlass } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import type { HostAggregate } from '../../../core/db/events'
 import { useFocusTrap } from '../lib/useFocusTrap'
@@ -432,7 +432,7 @@ export function CommandPalette({
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2 px-3 border-b border-redlog-border">
-          <Search size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />
+          <MagnifyingGlass size={16} aria-hidden className="text-redlog-text-faint shrink-0" />
           <input
             ref={field}
             value={query}

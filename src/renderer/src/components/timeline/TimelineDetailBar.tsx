@@ -1,4 +1,4 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight } from '@phosphor-icons/react'
 // The Timeline's bottom bar (Stitch 05): one compact summary of the selected
 // event, shown while something is selected and the Inspector body is closed.
 // It carries the event's identity, the facts it really has, and the ways on
@@ -118,7 +118,7 @@ export function TimelineDetailBar({
         {onOpenInActivity && (
           <Button size="compact" level="secondary" type="button" data-testid="detail-open-activity" aria-keyshortcuts="a"
             onClick={() => onOpenInActivity(event.id, event.timestamp)}
-          >{t('timeline.openInActivity')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+          >{t('timeline.openInActivity')} <ArrowUpRight size={16} aria-hidden /></Button>
         )}
         <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body" aria-expanded={false}
           onClick={hasContentReader(event) ? onOpenReader : onToggleBody}

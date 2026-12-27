@@ -12,7 +12,7 @@ import { useInfiniteScroll } from '../lib/useInfiniteScroll'
 import { ListFooter } from './ListFooter'
 import { useReadState } from '../lib/readState'
 import { targetInScope } from '../lib/scope'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { useProjectReadOnly } from '../lib/shellStore'
 
 const SCOPE_SUBTYPES = new Set([SCOPE_VIOLATION_SUBTYPE, 'scope_cleared', 'scope_recomputed'])
@@ -273,8 +273,8 @@ export function ScopeStatus({ onOpenInTimeline, onOpenSettings }: { onOpenInTime
                   data-testid={v.judged === 'retroactive' ? 'scope-judged-retroactive' : 'scope-judged-live'}
                 >
                   {open
-                    ? <ChevronDown size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />
-                    : <ChevronRight size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />}
+                    ? <CaretDown size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />
+                    : <CaretRight size={14} className="mt-1 shrink-0 text-redlog-text-faint" aria-hidden />}
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className={`text-sm font-mono break-all ${v.cleared ? 'text-redlog-text-dim' : 'text-redlog-text'}`}>{v.target}</span>

@@ -1,5 +1,8 @@
-// Same browser, fixtures, dependency tree and fonts on both sides. The reviewed
-// screenshots in baselines/ are independent and are never written by this tool.
+// Same browser, fixtures and fonts on both sides, and the same dependency tree
+// unless the base's lockfile differs: then the base gets its own install, so a
+// package this branch removed (or added) still resolves for the side that
+// imports it. The reviewed screenshots in baselines/ are independent and are
+// never written by this tool.
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -22,11 +25,12 @@ const scenes = [
   ['about', 'view=about&lang=en', 800]
 ]
 
-/** Build one side's renderer and serve it; the caller closes the server. */
+/** Build one side's renderer and serve it; the caller closes the server.
+ *  React stays one copy, the preview's, when the base has its own install. */
 async function serve(dir, side) {
   const options = {
     ...config, configFile: false, logLevel: 'error',
-    resolve: { alias: { '@ui': resolve(dir, 'src/renderer/src') } },
+    resolve: { alias: { '@ui': resolve(dir, 'src/renderer/src') }, dedupe: ['react', 'react-dom'] },
     build: { ...config.build, outDir: resolve(temp, side) },
     preview: { host: '127.0.0.1', port: 0 }
   }
@@ -85,6 +89,17 @@ try {
   // Let Node set the directory. Git Bash tar cannot parse a native Windows
   // drive path passed to -C.
   execFileSync('tar', ['-xf', '-'], { input: archive, cwd: temp })
+  // The base's sources resolve packages from the nearest node_modules, so an
+  // install inside `temp` is the one they use; the preview entry keeps this tree's.
+  const lockChanged = (() => {
+    try { execFileSync('git', ['diff', '--quiet', base, 'HEAD', '--', 'package.json', 'package-lock.json']); return false } catch { return true }
+  })()
+  if (lockChanged) {
+    const manifest = execFileSync('git', ['archive', base, 'package.json', 'package-lock.json'], { maxBuffer: 32 * 1024 * 1024 })
+    execFileSync('tar', ['-xf', '-'], { input: manifest, cwd: temp })
+    console.log('base lockfile differs: installing its dependencies for the base side')
+    execFileSync('npm', ['ci', '--ignore-scripts', '--no-fund', '--no-audit'], { cwd: temp, stdio: 'inherit', shell: process.platform === 'win32' })
+  }
   // Both sides served at once, so measure() can take them in turns.
   const servers = {}
   let before, after

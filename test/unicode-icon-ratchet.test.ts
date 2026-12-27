@@ -14,7 +14,7 @@ const GLYPHS = /[✕↗⚠↻⛓⏸]/g
 // The HUD draws its own marks from inline styles and was not part of this pass.
 // The other three each hold ONE member of a set of marks that is read together:
 // the verdict marks (✓ ▲ ✗), the two tier marks (⛓ ⌇) and the fourteen lane
-// glyphs. Replacing one member with a Lucide icon leaves two stroke weights in
+// glyphs. Replacing one member with a Phosphor icon leaves two stroke weights in
 // one legend, so each set waits to be replaced whole.
 const ALLOWED: Record<string, Record<string, number>> = {
   'src/renderer/src/OverlayApp.tsx': { '✕': 2, '⚠': 1, '↻': 1 },

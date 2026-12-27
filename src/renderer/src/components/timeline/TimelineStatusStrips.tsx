@@ -5,7 +5,7 @@ import { Button, FIELD_FOCUS_RING } from '../Button'
 // behaviour — the panel still owns every value they show.
 
 import type { RefObject } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { Warning } from '@phosphor-icons/react'
 import type { FullVerifyResult } from '../../lib/verifyResultCache'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -22,7 +22,7 @@ export function StripAlert({ testId, message, onRetry, tone = 'danger', t }: {
 }): JSX.Element {
   return (
     <div role="alert" data-testid={testId} className={`flex items-center gap-1.5 ${tone === 'danger' ? 'text-redlog-danger' : 'text-redlog-warn'}`}>
-      <TriangleAlert size={14} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />
+      <Warning size={14} aria-hidden="true" className="shrink-0" />
       <span>{message}</span>
       <Button size="compact" level="quiet" type="button" onClick={onRetry}>{t('common.retry')}</Button>
     </div>

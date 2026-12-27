@@ -8,7 +8,7 @@
 // lines) arrives through main's bundleText and is shown as plain text.
 
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { X } from '@phosphor-icons/react'
 import { Modal } from './Modal'
 import { Button } from './Button'
 import { IconButton } from './IconButton'
@@ -86,7 +86,7 @@ export function ImportBundleModal({ open, onClose, onOpened }: {
         <h2 className="text-sm font-semibold text-redlog-text">{t('bundleView.importTitle')}</h2>
         <IconButton label={t('common.close')} data-testid="import-bundle-close" disabled={busy} onClick={close}
           className="p-1 text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text">
-          <X size={16} strokeWidth={1.5} aria-hidden />
+          <X size={16} aria-hidden />
         </IconButton>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-5 text-xs">

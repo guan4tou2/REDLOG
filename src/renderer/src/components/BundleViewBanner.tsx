@@ -5,7 +5,7 @@
 // plain text.
 
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { useI18n } from '../i18n'
 import { useBundleView, useInexact } from '../lib/bundleView'
@@ -50,7 +50,7 @@ export function BundleViewBanner({ onClose }: { onClose: () => Promise<boolean> 
         <div className="flex shrink-0 items-center gap-2">
           {keysShown && (
             <Button size="compact" level="quiet" data-testid="bundle-view-keys-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-              {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden />}
+              {open ? <CaretDown size={16} aria-hidden /> : <CaretRight size={16} aria-hidden />}
               {t('bundleView.keys')}
             </Button>
           )}

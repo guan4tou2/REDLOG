@@ -189,7 +189,7 @@
   "bundleView.list.verdict.unknown": "無法讀取判定結果",
   "bundleView.list.verdict.verified": "已簽署，與其所附金鑰一致",
   "bundleView.liveCloses": "開啟中的專案 {{name}} 會關閉，並記下它停止了。",
-  "bundleView.more": "另有 {{count}} 筆未顯示",
+  "bundleView.more": "另有 {{count}} 筆未列出",
   "bundleView.newKey": "新金鑰",
   "bundleView.noKey": "無",
   "bundleView.notEndorsed": "新金鑰沒有經舊金鑰認可。",

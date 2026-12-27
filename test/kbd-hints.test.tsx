@@ -5,7 +5,7 @@
 
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import { Image } from 'lucide-react'
+import { Image } from '@phosphor-icons/react'
 import { EmptyState } from '../src/renderer/src/components/EmptyState'
 import { ariaKeys, Kbd } from '../src/renderer/src/components/Kbd'
 
