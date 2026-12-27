@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { eventMarkdown, eventsMarkdownFooter, eventsMarkdownHeader, type EventsMarkdownRow } from '../src/core/events-markdown'
 import { rowToMarkdown } from '../src/core/session-markdown'
-import { fenced, utcTime } from '../src/core/markdown-text'
+import { code, fenced, utcTime } from '../src/core/markdown-text'
+import { bundleText } from '../src/core/bundle-import/sanitize'
 
 // The events list's row writer (UI v2 C3.4). The end-to-end cases, masking and
 // withholding through `deliver()`, are test/events-markdown-export.test.ts.
@@ -123,5 +124,44 @@ describe('fences and times (#449 review)', () => {
     for (const bad of [Number.NaN, 9e15, Number.POSITIVE_INFINITY]) expect(utcTime(bad)).toBe('invalid time')
     expect(write({ ...row('marker', '', { title: 't' }), timestamp: Number.NaN })).toContain('invalid time, event `e1`')
     expect(write({ ...row('agent', 'user_message', { full: 'x' }), timestamp: Number.NaN })).toContain('invalid time, event `e1`')
+  })
+})
+
+// #469 review: every character that can hide, reorder or join text, each
+// range by both its ends. markdown-text.ts and bundle-import/sanitize.ts read
+// the one list in hidden-characters.ts.
+describe('the hidden characters, one by one (#469 review)', () => {
+  const POINTS: Array<[string, number]> = [
+    ['soft hyphen', 0x00AD], ['combining grapheme joiner', 0x034F], ['Arabic letter mark', 0x061C],
+    ['Hangul choseong filler', 0x115F], ['Hangul jungseong filler', 0x1160], ['Khmer vowel inherent aq', 0x17B4], ['Khmer vowel inherent aa', 0x17B5],
+    ['Mongolian vowel separator', 0x180E], ['zero-width space', 0x200B], ['right-to-left mark', 0x200F],
+    ['line separator', 0x2028], ['paragraph separator', 0x2029], ['LRE', 0x202A], ['RLO', 0x202E],
+    ['word joiner', 0x2060], ['invisible plus', 0x2064], ['LRI', 0x2066], ['PDI', 0x2069],
+    ['braille blank', 0x2800], ['Hangul filler', 0x3164], ['variation selector 1', 0xFE00], ['variation selector 16', 0xFE0F],
+    ['byte-order mark', 0xFEFF], ['halfwidth Hangul filler', 0xFFA0],
+    ['tag first', 0xE0000], ['tag latin a', 0xE0061], ['cancel tag', 0xE007F],
+    ['variation selector 17', 0xE0100], ['variation selector 256', 0xE01EF]
+  ]
+  for (const [name, cp] of POINTS) {
+    it(`U+${cp.toString(16).toUpperCase().padStart(4, '0')} ${name}`, () => {
+      const c = String.fromCodePoint(cp)
+      const shown = `<U+${cp.toString(16).toUpperCase().padStart(4, '0')}>`
+      expect(fenced(`a${c}b`)).toBe('```\na' + shown + 'b\n```\n')
+      expect(code(`a${c}b`)).toBe('`a b`')
+      expect(bundleText(`a${c}b`)).toBe('ab')
+    })
+  }
+
+  it('leaves the characters next to them alone', () => {
+    for (const cp of [0x00AC, 0x00AE, 0x200A, 0x2010, 0x2027, 0x202F, 0x2065, 0x27FF, 0x2801, 0xFDFF, 0xFE10, 0xFEFE, 0xFF00, 0xE0080, 0xE00FF, 0xE01F0]) {
+      const c = String.fromCodePoint(cp)
+      expect(fenced(c), cp.toString(16)).toBe('```\n' + c + '\n```\n')
+      expect(bundleText(c), cp.toString(16)).toBe(c)
+    }
+  })
+
+  it('makes a run of them one space in inline code, and keeps recorded spaces', () => {
+    expect(code('a\u200B\u200B\u0007b')).toBe('`a b`')
+    expect(code('a  b')).toBe('`a  b`')
   })
 })

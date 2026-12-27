@@ -7,13 +7,17 @@
 // with each bidi or invisible character in it shown as its code point.
 
 import { fenceFor } from './transcript-reading'
+import { HIDDEN_CHARACTERS } from './hidden-characters'
 
-/** Line breaks, C0 and C1 controls, bidi overrides and zero-width or
- *  invisible characters, which can hide or reorder what a reader sees. */
-const UNSAFE = /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2028\u2029\u2060-\u2064\u2066-\u2069\uFEFF]+/g
+/** Line breaks and C0 and C1 controls. With HIDDEN_CHARACTERS (bidi,
+ *  separators, invisible characters), what can hide or reorder what a
+ *  reader sees. */
+const CONTROLS = /[\u0000-\u001F\u007F-\u009F]/g
 
 function oneLine(value: unknown): string {
-  return String(value).replace(UNSAFE, ' ').trim()
+  // A run of them becomes one space. NUL marks each first: no control is
+  // left by then to be confused with it.
+  return String(value).replace(CONTROLS, '\0').replace(HIDDEN_CHARACTERS, '\0').replace(/\0+/g, ' ').trim()
 }
 
 /** A single-line field as inline code nothing inside it can end. */
@@ -28,15 +32,11 @@ export function code(value: unknown): string {
   return `${tick}${pad}${text}${pad}${tick}`
 }
 
-/** Bidi controls and zero-width or invisible characters. Inside a fence a
- *  reader still sees what they do (reorder or hide text) and not that they
- *  are there, so a fence shows each as its code point. */
-const HIDDEN = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g
-
 /** Recorded text as a fenced block. A bidi or zero-width character in it is
  *  written as `<U+202E>` and the like, so it can be seen and not obeyed. */
 export function fenced(text: string, info = ''): string {
-  const shown = text.replace(HIDDEN, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
+  // Inside a fence a reader sees what these do and not that they are there.
+  const shown = text.replace(HIDDEN_CHARACTERS, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
   const f = fenceFor(shown)
   return `${f}${info}\n${shown}${shown.endsWith('\n') ? '' : '\n'}${f}\n`
 }

@@ -174,6 +174,12 @@ describe('the security review follow-ups (#449)', () => {
     }
     const whole = jsonRecord((await exportAs('json', { kind: 'all' })).text)
     expect(whole.basis.chainHead).toEqual({ id: expect.any(String), hash: expect.any(String) })
+    // The local seal of each exported file names what the file names.
+    const seals = (getDB().prepare("SELECT data FROM events WHERE json_extract(data, '$.subtype') = 'export_sealed' ORDER BY timestamp, rowid").all() as Array<{ data: string }>)
+      .map((r) => JSON.parse(r.data).delivery.basis.chainHead)
+    expect(seals.length).toBe(7)
+    expect(seals.slice(0, 6)).toEqual(Array(6).fill(null))
+    expect(seals[6]).toEqual(whole.basis.chainHead)
   })
 
   it('writes a row whose time is not a time as `invalid time`, and the export goes on', async () => {

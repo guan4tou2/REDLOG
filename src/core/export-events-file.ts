@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { eventsToNdjson } from './ndjson-export'
 import { operatorPiiReplacements } from './delivery/pii'
 import { deliver, type DeliverableRow, type DeliveryMask, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
-import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
+import { deliveryBasis, exportChainHead, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
 import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader } from './session-markdown'
@@ -155,14 +155,6 @@ export function writeApprovedEvents(
     || delivery.redacted !== plan.delivery.redacted || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
   const { kind: _kind, ...summary } = delivery
   writer.end({ ...summary, basis: deliveryBasis({ chainHead: exportChainHead(plan), scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
-}
-
-/** The chain head a delivery record names: the project's, for an export of
- *  the whole project. A subset (picked events, a selection, a session, a time
- *  range) is not that chain, and its file should not name a row that is not
- *  in it, so the record has none. Every event-file format and HAR go by it. */
-export function exportChainHead(plan: Pick<ExportPlan, 'chainHead' | 'request'>): ExportPlan['chainHead'] {
-  return plan.request.subset.kind === 'all' ? plan.chainHead : null
 }
 
 /** The project name a Markdown file's heading names, masked as the rows are:
