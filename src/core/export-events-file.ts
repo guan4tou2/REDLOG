@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { eventsToNdjson } from './ndjson-export'
 import { operatorPiiReplacements } from './delivery/pii'
-import { deliver, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
-import { deliveryBasis, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
+import { deliver, type DeliverableRow, type DeliveryMask, type DeliveryRequest, type DeliverySummary } from './delivery/deliver'
+import { deliveryBasis, exportChainHead, fileDeliverySummary, type DeliveryBasis } from './delivery/record'
 import type { ExportPlan } from './export-plan'
 import type { RedLogEvent } from './db/events'
 import { rowToMarkdown, sessionMarkdownFooter, sessionMarkdownHeader } from './session-markdown'
@@ -137,7 +137,7 @@ export function writeApprovedEvents(
   plan: ExportPlan, format: EventFileFormat, metadata: EventFileMetadata | null, fd: number,
   selection: DeliveryRequest<RedLogEvent>
 ): void {
-  const writer = new EventFileWriter(fd, format, metadata, plan.request.scrubPii, false)
+  const writer = new EventFileWriter(fd, format, withMaskedProject(metadata, selection.redact), plan.request.scrubPii, false)
   const digest = createHash('sha256').update('[')
   let count = 0
   let delivery: DeliverySummary | null = null
@@ -154,5 +154,16 @@ export function writeApprovedEvents(
   if (!delivery || count !== plan.selectedEventIds.length || digest.digest('hex') !== plan.selectedEvidenceDigest
     || delivery.redacted !== plan.delivery.redacted || delivery.selectedIdsSha256 !== plan.delivery.selectedIdsSha256) throw new Error('source-unavailable')
   const { kind: _kind, ...summary } = delivery
-  writer.end({ ...summary, basis: deliveryBasis({ chainHead: plan.chainHead, scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
+  writer.end({ ...summary, basis: deliveryBasis({ chainHead: exportChainHead(plan), scopeVersion: plan.scopeVersion, includeOutOfScope: plan.request.includeOutOfScope }) })
+}
+
+/** The project name a Markdown file's heading names, masked as the rows are:
+ *  through the same delivery mask, so a denylisted word in it is not written. */
+function withMaskedProject(metadata: EventFileMetadata | null, redact?: DeliveryMask): EventFileMetadata | null {
+  const named = metadata?.events ?? metadata?.cleanup
+  if (!metadata || !named || !redact) return metadata
+  const row = { id: 'project-name', timestamp: 0, agentType: 'manual', tier: 'logged', targetId: null, data: { subtype: '', project: named.project } } as unknown as DeliverableRow
+  const masked = (redact(row).data as Record<string, unknown>).project
+  const project = typeof masked === 'string' ? masked : named.project
+  return metadata.events ? { ...metadata, events: { ...metadata.events, project } } : { ...metadata, cleanup: { project } }
 }
