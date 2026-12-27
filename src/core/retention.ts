@@ -22,7 +22,7 @@ import { readDeliveryMarks } from './delivery/marks'
 import { getPinnedIds } from './db/event-pins'
 import { isAutomaticScreenshot, isAutomaticShotFile, resolveMarks } from './delivery/state'
 import { pruneHttpBodyIndex, pruneSavedFileIndex } from './http-body-index'
-import type { RedLogConfig } from './config'
+import { periodicBudgetBytes, type RedLogConfig } from './config'
 
 // v0.6.89 `_causes`: cast_pruned and screenshot_pruned should reference the
 // upstream event so focus chain walks light up the "originally recorded here
@@ -489,15 +489,23 @@ function pickedAutomaticFiles(): Set<string> | null {
 
 export function sweepArtifactStore(
   kind: 'cast' | 'screenshot',
-  config: Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] }; periodicMaxBytes?: number },
+  config: Pick<RedLogConfig, 'retention'> & {
+    scope?: { targets?: string[] }
+    /** After a periodic frame: the value config-apply read. */
+    periodicMaxBytes?: number
+    /** At project open: the whole config, read here when the above is absent. */
+    screenshot?: { periodic?: { maxBytes?: number } }
+  },
   opts: { engagementId: string; operatorId: string }
 ): { evicted: number; freedBytes: number; shortfallBytes: number } {
   const none = { evicted: 0, freedBytes: 0, shortfallBytes: 0 }
   if (!opts.operatorId || dbReadOnly()) return none
   const budget = (kind === 'cast' ? config.retention?.casts : config.retention?.screenshots)?.maxBytes ?? 0
   // C3.4: the unpicked periodic frames have a budget of their own (1 GiB by
-  // default), applied first, whatever the store's cap.
-  const periodicBudget = kind === 'screenshot' && Number.isFinite(config.periodicMaxBytes) ? Math.max(0, config.periodicMaxBytes ?? 0) : 0
+  // default), applied first, whatever the store's cap. It applies at project
+  // open as well as after each frame, and a value that is not a usable size
+  // means the default, never unbounded.
+  const periodicBudget = kind === 'screenshot' ? periodicBudgetBytes(config.periodicMaxBytes ?? config.screenshot?.periodic?.maxBytes) : 0
   if (budget <= 0 && periodicBudget <= 0) return none  // unbounded is the default; opt in to bound it
 
   let projectDir: string
