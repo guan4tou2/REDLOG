@@ -12,6 +12,17 @@
 - [ ] **C0.1** 完成並合併目前進行中的 PR：`#226`（`#37` HUD 閒置零 GPU）、`#270`（CI 耗時分片）、`#14`（AI Sidecar 兩段式簽署匯出）與 `#15`（AI `REDLOG_CAUSE_ID` 零侵入關聯 + `TranscriptView` 閱讀升級）。
 - [ ] **C0.2** 關閉已全部完成的 Issue，清理已合併舊 worktrees，並透過 worktree PR 將本文件更新入版。
 
+### Owner 決定（2026-12-27）
+
+1. 遮罩關鍵字比對分大小寫，維持現行行為。
+2. 刪除含 runner 環境資訊的公開 CI artefact：已刪除 7 個 install-smoke artefact。
+3. 刪除分支 `feat/pane-key-328`、`local/masking-corpus-held`、`fix/topbar-no-wrap`：已刪除。
+4. 關閉 #177、#133、#328：已關閉。
+5. bash 5 的 DEBUG trap 遇到 SIGINT 的行為回報上游：報告草稿已備妥，由 owner 審閱後寄出。
+6. 介面用詞「AI 代理」改為「AI Agent」。
+7. 圖示統一用 Phosphor（regular weight）：#447、#456 已合併，`lucide-react` 已移除，design-rules 禁止再引入。
+8. 紀錄包檢視中可以重新匯出：B2d-1（#465）與 B2d-2（#467）實作；含 redacted 列的來源暫時拒絕匯出，待 B2d-4 完成。
+
 ---
 
 ## 二、4 根核心支柱剩餘必做項（做完即達 v0.20 / v0.21 發版標準）

@@ -261,6 +261,13 @@ export interface RedLogConfig {
 /** `screenshot.periodic.maxBytes` when the file has none: 1 GiB (C3.4). */
 export const PERIODIC_DEFAULT_MAX_BYTES = 1024 * 1024 * 1024
 
+/** The periodic frames' budget a value stands for: 0 is unbounded, a finite
+ *  non-negative number is itself, and anything else (absent, negative, NaN,
+ *  Infinity, not a number) is the 1 GiB default, never unbounded. */
+export function periodicBudgetBytes(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : PERIODIC_DEFAULT_MAX_BYTES
+}
+
 export const DEFAULT_CONFIG: RedLogConfig = {
   engagement: {
     id: 'default',

@@ -3,6 +3,7 @@ import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { periodicBudgetBytes, PERIODIC_DEFAULT_MAX_BYTES } from '../src/core/config'
 
 // docs/DESIGN-OPEN-ITEMS §3b. sweepArtifactStore gives casts + screenshots the
 // same scope-pinned size-pressure eviction the http-body store already has:
@@ -278,6 +279,27 @@ describeDB('artifact store size-pressure eviction', () => {
     const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 2000 } }, periodicMaxBytes: 2000 }, OPTS)
     expect(r.evicted).toBe(2)
     expect(fs.readdirSync(path.join(dir, 'screenshots')).sort()).toEqual(['2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-14-00-000Z_periodic.jpg'])
+  })
+
+  // Review of #440, low 2: the project-open sweep passes the whole config, with
+  // no periodicMaxBytes; the budget is read from screenshot.periodic there.
+  it('applies the periodic budget at project open, from the whole config', () => {
+    const MIN = 60_000
+    for (const [name, age] of [['2026-12-25T10-12-00-000Z_periodic.jpg', 90], ['2026-12-25T10-13-00-000Z_periodic.jpg', 80], ['2026-12-25T10-14-00-000Z_periodic.jpg', 70]] as const) {
+      const p = write('screenshots', name, 1000, age * MIN)
+      insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS)
+    }
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 0 } }, screenshot: { periodic: { maxBytes: 2000 } } }, OPTS)
+    expect(r.evicted).toBe(1)
+    expect(fs.readdirSync(path.join(dir, 'screenshots')).sort()).toEqual(['2026-12-25T10-13-00-000Z_periodic.jpg', '2026-12-25T10-14-00-000Z_periodic.jpg'])
+  })
+
+  // Review of #440, low 1: a value that is not a usable size is the default,
+  // never unbounded.
+  it('reads a negative, NaN, infinite or non-number budget as the 1 GiB default', () => {
+    for (const v of [-1, -Infinity, Infinity, Number.NaN, '5', null, undefined]) expect(periodicBudgetBytes(v), String(v)).toBe(PERIODIC_DEFAULT_MAX_BYTES)
+    expect(periodicBudgetBytes(0)).toBe(0)
+    expect(periodicBudgetBytes(2000)).toBe(2000)
   })
 
   it('evicts unpicked command and idle shots before a manual one with no target', () => {

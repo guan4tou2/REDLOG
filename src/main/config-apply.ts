@@ -18,7 +18,7 @@ import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { agentTranscriptRoot, resolveAgentCapture } from '../core/agent-capture-policy'
 import { isOptionalCaptureOn, type OptionalCaptureSource } from '../core/optional-capture'
-import { DEFAULT_CONFIG, PERIODIC_DEFAULT_MAX_BYTES, snapshotScope, type RedLogConfig } from '../core/config'
+import { DEFAULT_CONFIG, periodicBudgetBytes, snapshotScope, type RedLogConfig } from '../core/config'
 import { captureLimits } from '../core/capture-limits'
 import {
   APPLY_ORDER, planConfigApply,
@@ -151,7 +151,7 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
         storeCap: {
           retention: { screenshots: cfg.retention?.screenshots },
           scope: { targets: cfg.scope.targets },
-          periodicMaxBytes: cfg.screenshot.periodic?.maxBytes ?? PERIODIC_DEFAULT_MAX_BYTES
+          periodicMaxBytes: periodicBudgetBytes(cfg.screenshot.periodic?.maxBytes)
         }
       })
       return
