@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useReducer, useState } from 'react'
 import { Button } from './Button'
 import { IconButton } from './IconButton'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { CaretDown, CaretUp } from '@phosphor-icons/react'
 import { toast } from './Toast'
 import { useI18n } from '../i18n'
 import { formatDateTime, formatWhen, useDisplayZone } from '../lib/time'
@@ -410,7 +410,7 @@ export function EvidenceVerify({ heading, standing = false }: { heading: JSX.Ele
         <IconButton label={t('evidence.details')} aria-expanded={open} aria-controls={detailsId}
           className="h-7 w-7 shrink-0 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
           onClick={() => setOpenFor({ at: resultAt, open: !open })}>
-          {open ? <ChevronUp size={14} aria-hidden /> : <ChevronDown size={14} aria-hidden />}
+          {open ? <CaretUp size={14} aria-hidden /> : <CaretDown size={14} aria-hidden />}
         </IconButton>
       </div>
     </div>
