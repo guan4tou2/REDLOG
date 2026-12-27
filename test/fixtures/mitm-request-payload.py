@@ -5,15 +5,27 @@ package (not installed in CI) and calls the addon's own `request` hook once per
 case. Only `_send_to_redlog` is replaced: it records the payload instead of
 posting it.
 
-Usage: python3 -I mitm-request-payload.py <addon path> < cases.json
-  cases.json: [{"content_type": "...", "body_b64": "...", "url": "optional"}, ...]
-Prints {"python": "<version>", "results": [{"data": {...}} | {"error": "<exception name>"}, ...]}.
+Usage: python3 -I mitm-request-payload.py <addon path> [watchdog seconds] < input.json
+  input.json: {"groups": [{"env": {"NAME": "value"}, "cases": [case, ...]}, ...]}
+    or a bare list of cases, which is one group with no env of its own.
+  case: {"content_type": "...", "body_b64": "...", "url": "optional"}
+Prints {"python": "<version>", "groups": [{"results": [{"data": {...}} | {"error": "<exception name>"}, ...]}, ...]}.
+
+The addon reads its settings (REDLOG_MAX_BODY and the rest) when it loads, so
+each group sets its env over the environment this process started with and
+loads a fresh copy of the addon: many settings, one Python start-up.
+
 Run with HOME (and USERPROFILE) pointing at an empty directory: the addon reads
 ~/.redlog files when it loads.
+
+With a watchdog, a run still going after that many seconds prints every
+thread's stack to stderr and exits, so a stall says where it was.
 """
 import base64
+import faulthandler
 import importlib.util
 import json
+import os
 import re
 import sys
 import types
@@ -64,19 +76,22 @@ class Request:
         return self.content.decode(found.group(1) if found else 'utf-8', errors='strict' if strict else 'replace')
 
 
-def main() -> None:
-    stub_mitmproxy()
-    spec = importlib.util.spec_from_file_location('redlog_mitmproxy_addon', sys.argv[1])
+def load_addon(path: str):
+    spec = importlib.util.spec_from_file_location('redlog_mitmproxy_addon', path)
     addon = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(addon)
+    return addon
 
+
+def run_group(addon_path: str, cases: list) -> list:
+    addon = load_addon(addon_path)
     sent = []
     addon._send_to_redlog = lambda payload: sent.append(json.loads(json.dumps(payload))) or True
     addon._socket_owner_pid = lambda addr: None
     hooks = addon.RedLogAddon()
 
     results = []
-    for n, case in enumerate(json.load(sys.stdin)):
+    for n, case in enumerate(cases):
         flow = types.SimpleNamespace(
             id=f'flow-{n}',
             metadata={},
@@ -92,7 +107,25 @@ def main() -> None:
             results.append({'error': type(exc).__name__})
             continue
         results.append({'data': sent[0]['data']} if sent else {'error': 'nothing sent'})
-    json.dump({'python': sys.version.split()[0], 'results': results}, sys.stdout)
+    return results
+
+
+def main() -> None:
+    if len(sys.argv) > 2:
+        faulthandler.dump_traceback_later(float(sys.argv[2]), exit=True)
+    stub_mitmproxy()
+    given = json.load(sys.stdin)
+    groups = given['groups'] if isinstance(given, dict) else [{'env': {}, 'cases': given}]
+    start_env = dict(os.environ)
+    out = []
+    for group in groups:
+        os.environ.clear()
+        os.environ.update(start_env)
+        os.environ.update(group.get('env') or {})
+        out.append({'results': run_group(sys.argv[1], group['cases'])})
+    json.dump({'python': sys.version.split()[0], 'groups': out}, sys.stdout)
+    sys.stdout.flush()
+    faulthandler.cancel_dump_traceback_later()
 
 
 main()

@@ -93,6 +93,10 @@ for (const locale of ['en', 'zh-TW'] as const) {
       try {
         await resizeMainWindow(app, 800, 500)
         await win.evaluate((w) => w.webContents.setZoomFactor(2))
+        // The shell has taken its short layout (the context row on one line,
+        // §8.5) before anything is measured: read before it, the row still
+        // wraps and the page under it is about 50px shorter.
+        await expect(page.getByTestId('context-row')).toHaveAttribute('data-one-line', 'true')
         // No card is cut sideways and the window never scrolls sideways. The
         // page's vertical room at this size is the shell's (#360), not the cards'.
         expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
@@ -113,7 +117,9 @@ for (const locale of ['en', 'zh-TW'] as const) {
           const r = document.querySelector('[data-testid="day0-commands"]')!.getBoundingClientRect()
           return { top: r.top, bottom: r.bottom, height: innerHeight }
         })
-        expect(top.top, `the first card starts on the first screen (${JSON.stringify(top)})`).toBeLessThan(top.height)
+        // With room to spare, not by rounding: CI saw 250.375 against 250 on
+        // some runners and a pass on others while main sat at the edge.
+        expect(top.top, `the first card starts on the first screen, 24px clear of the fold (${JSON.stringify(top)})`).toBeLessThan(top.height - 24)
         expect(top.bottom, 'the first card is below the top of the window').toBeGreaterThan(0)
         await shot(`${locale}-800x500-200.png`)
       } finally {
