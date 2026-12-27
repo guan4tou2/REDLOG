@@ -628,7 +628,7 @@ export default function App(): JSX.Element {
               <TargetsView view={targetsShown} active={isTargetsView(view)} projectId={project.id} onNavigate={navigate}
                 onOpenInTimeline={openInTimeline} onOpenActivity={() => jump('search')} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow}
                 onOpenScopeSettings={(candidate) => jump(settingsTarget('scope', { candidate }))}
-                renderHttp={(on) => <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={on} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>} />
+                renderHttp={(on, targetId) => <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={on} targetId={targetId} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>} />
             </ErrorBoundary>
           </div>}
           </div>

@@ -139,15 +139,19 @@ function eventsToFlows(events: RedLogEvent[]): HttpFlow[] {
 // this panel only presents the HTTP record.
 // ---------------------------------------------------------------------------
 
-export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = true }: {
+export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = true, targetId = null }: {
   onOpenInTimeline?: (eventId: string, ts: number) => void
+  /** A target's own HTTP (UI v2 PR 3b): the place names the target, in place
+   *  of the shared filter's, and changes no filter anyone else reads. */
+  targetId?: string | null
   onOpenSettings?: () => void
   /** False while kept mounted but hidden (as SearchPanel): no export scope,
    *  no list keys, and the scroll offset is kept for the return. */
   active?: boolean
 }): JSX.Element {
   const { t } = useI18n()
-  const { filter: sharedFilter, scopePolicyKey, personalDomains } = useSharedFilter()
+  const { filter: shared, scopePolicyKey, personalDomains } = useSharedFilter()
+  const sharedFilter = useMemo(() => (targetId ? { ...shared, targetId } : shared), [shared, targetId])
   const scopeRead = useReadState(() => window.redlog.scope.policy())
   useRevalidateOnFocus(scopeRead.retry)
   useEffect(() => window.redlog.events.onNewBatch(events => {
@@ -374,7 +378,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
   // nothing returns zero flows too. Which line is true depends on whether
   // anything is narrowing the list, not on how many flows came back.
   const narrowedByChoice = !!(filterText || methodFilter || statusFilter || hostFilter
-    || sharedFilter.targetId || sharedFilter.timeRange || sharedFilter.inScopeOnly)
+    || (!targetId && sharedFilter.targetId) || sharedFilter.timeRange || sharedFilter.inScopeOnly)
   // The non-work filter is on in every project until someone turns it off, so
   // "it is on" does not say it is hiding anything: a new project's empty list
   // is empty because nothing was captured. Asked only when the list came back
