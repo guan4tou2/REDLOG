@@ -121,6 +121,39 @@ PY
     expect(run.stderr).not.toContain('[redlog]')
   }, 120_000)
 
+  // Only a delivery counts as recording: the sender marks `<base>.live` the
+  // first time RedLog takes an event, and until then a drop is not said
+  // (owner, 2026-12-27). Kept in pending/ is not a delivery.
+  it('a drop is said only after this terminal has delivered an event', async () => {
+    const run = await runInShell(target!, `${prelude()}
+_redlog_is_recording() { return 0; }
+rm -f "$HOME/.redlog/active-identity.json"
+: > "$work/down"
+_redlog_send_event command_start 'never-delivered'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-1
+_redlog_warn_unsaved 2>&1
+echo MARK-1
+rm -f "$work/down"
+_redlog_send_event command_start 'delivered'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-2
+_redlog_warn_unsaved 2>&1
+echo MARK-2
+: > "$work/down"
+_redlog_send_event command_start 'dropped-after'
+_redlog_outbox_wait "$_REDLOG_OUTBOX_SEQ" 1000 && echo DRAINED-3
+_redlog_warn_unsaved 2>&1
+echo MARK-3
+`, { timeoutMs: 90_000 })
+    const out = run.stdout
+    expect(out, run.stderr.slice(0, 600)).toContain('DRAINED-3')
+    const first = out.slice(0, out.indexOf('MARK-1'))
+    const second = out.slice(out.indexOf('MARK-1'), out.indexOf('MARK-2'))
+    const third = out.slice(out.indexOf('MARK-2'), out.indexOf('MARK-3'))
+    expect(first, out).not.toContain('[redlog]')
+    expect(second, out).not.toContain('[redlog]')
+    expect(third, out).toContain('[redlog] RedLog is not reachable; this terminal is not being recorded')
+  }, 120_000)
+
   it('a sender killed mid-session is started again and loses nothing', async () => {
     const run = await runInShell(target!, `${prelude()}
 for i in 1 2 3; do _redlog_send_event command_start "before $i"; done
