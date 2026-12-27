@@ -2523,6 +2523,7 @@
   "targetsView.places": "目標：要顯示的內容",
   "targetsView.tabActivity": "活動",
   "targetsView.tabFacts": "事實與戰利品",
+  "targetsView.untargetedNote": "沒有目標的證據只計入「全部目標」。",
   "terminal.castNotRecording": "此工作階段未進行錄製",
   "terminal.castNotRecordingShort": "未錄製",
   "terminal.castPaused": "錄製已暫停 — 暫停期間此終端的輸出不會寫入",

@@ -766,6 +766,58 @@ test.describe('ai-transcript-journey', () => {
   })
 })
 
+// UI v2 PR 3b: a target's HTTP and Facts & Loot read that target, in any
+// casing; a row with no target is counted under All targets only.
+test.describe.serial('targets-per-target: a target reads its own evidence', () => {
+  test.beforeAll(async () => {
+    await resetShared()
+    await openTestProject(page, 'targets-per-target')
+    const seedBase = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf-8').trim()}`
+    const seedToken = readFileSync(join(tmpHome, '.redlog', 'api-token'), 'utf-8').trim()
+    const post = async (agentType: string, targetId: string | null, data: Record<string, unknown>): Promise<void> => {
+      const response = await fetch(`${seedBase}/api/events/seed`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${seedToken}` },
+        body: JSON.stringify({ agent_type: agentType, ...(targetId ? { target_id: targetId } : {}), data })
+      })
+      expect(response.ok).toBe(true)
+    }
+    const flow = async (id: string, targetId: string, url: string): Promise<void> => {
+      const host = new URL(url).host
+      await post('scanner', targetId, { subtype: 'http_request_start', flow_id: id, method: 'GET', url, host })
+      await post('scanner', targetId, { subtype: 'http_response', flow_id: id, status: 200, url, host, duration_ms: 5 })
+    }
+    await flow('pt-a1', 'Alpha.Example', 'http://alpha.example/alpha-one')
+    await flow('pt-a2', 'alpha.example', 'http://alpha.example/alpha-two')
+    await flow('pt-b1', 'beta.example', 'http://beta.example/beta-one')
+    await post('file_transfer', 'ALPHA.example', { subtype: 'artifact_added', stored: 'artifacts/alpha-1.txt' })
+    await post('file_transfer', 'alpha.example', { subtype: 'artifact_added', stored: 'artifacts/alpha-2.txt' })
+    await post('file_transfer', null, { subtype: 'artifact_added', stored: 'artifacts/no-target.txt' })
+    await openView(page, 'targets')
+  })
+
+  test("HTTP and Facts & Loot show the target's rows", async () => {
+    const row = page.locator('[data-target-row]').filter({ hasText: /alpha\.example/i }).first()
+    await row.click()
+    await page.locator('#targets-detail-tab-http').click()
+    const detail = page.getByTestId('targets-detail')
+    await expect(detail.locator('tr', { hasText: '/alpha-one' })).toBeVisible()
+    await expect(detail.locator('tr', { hasText: '/alpha-two' })).toBeVisible()
+    await expect(detail.locator('tr', { hasText: '/beta-one' })).toHaveCount(0)
+
+    await page.locator('#targets-detail-tab-facts').click()
+    // Both casings are the one target; the file with no target is not its.
+    await expect(detail.getByTestId('evidence-count-files')).toHaveText(/ 2$/)
+    await expect(detail.getByTestId('evidence-target-note')).toBeVisible()
+
+    // All targets counts every file, the one with no target among them.
+    await page.getByTestId('targets-row-all').click()
+    await page.locator('#targets-detail-tab-facts').click()
+    await expect(page.getByTestId('evidence-count-files')).toHaveText(/ 3$/)
+
+  })
+})
+
 test.describe.serial('scope-recompute: recomputing scope after the boundary moves', () => {
   test.beforeAll(async () => {
     await resetShared()
