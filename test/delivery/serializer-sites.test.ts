@@ -182,6 +182,10 @@ const SITES: Record<string, SiteEntry> = {
     notEvents: 1,
     why: 'C3.2(a) B2b: the row ids the renderer asked about, bound as one JSON array for `json_each` in the flagged-value query; no event content.'
   },
+  'src/core/bundle-import/reexport.ts': {
+    exit: 1, internal: 2, notEvents: 7,
+    why: 'C3.2(a) B2d-1, re-export of a bundle view: one writer (`eventText`) writes a source row re-masked by this export (the row and its `data`) into events.jsonl, and the intervals.jsonl spans rebuilt from the carried rows; two compare a row\'s `data` before and after the mask and drop the text; the rest are this export\'s own provenance, redaction and seal rows and their `data`, operators.json, the manifest and a copy of the source\'s delivery record, none of which holds event content.'
+  },
   'src/core/bundle-import/import.ts': {
     notEvents: 1,
     why: 'C3.2(a): the view\'s completion file (a version, a time and the verdict category); no event content.'
@@ -569,7 +573,12 @@ const SITES: Record<string, SiteEntry> = {
 // call's input into the Markdown file. Like export-events-file.ts's `row()`
 // it only sees rows `deliver()` has already masked for an approved plan; it is
 // a new exit format, not a path around delivery. Flagged for review in its PR.
-const EXIT_SERIALIZER_BASELINE = 8
+// C3.2(a) B2d-1 raises it once, 8 -> 9: reexport.ts writes a bundle view's
+// source rows that its mask changed, and the spans rebuilt from the carried
+// rows, into the re-export. Every such row went through redactForDelivery with
+// the current rules; rows the mask leaves alone are copied as the import
+// verified them, not serialized. Flagged for review in its PR (#465).
+const EXIT_SERIALIZER_BASELINE = 9
 
 // ─────────────────────────────────────────────────────────────────────────────
 
