@@ -1,6 +1,6 @@
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { IconButton } from './IconButton'
-import { ChevronLeft, X } from 'lucide-react'
+import { CaretLeft, X } from '@phosphor-icons/react'
 import { SectionLabel } from './SectionLabel'
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import { useI18n } from '../i18n'
@@ -712,7 +712,7 @@ export default function Settings({ request = null, onClose }: {
         <>
           {pluginDetail !== null && (
             <Button size="compact" level="quiet" data-testid="settings-back" onClick={() => setPluginDetail(null)}>
-              <ChevronLeft size={14} aria-hidden className="mr-1 inline" />{t('plugins.back')}
+              <CaretLeft size={14} aria-hidden className="mr-1 inline" />{t('plugins.back')}
             </Button>
           )}
           <PluginsPanel t={t} config={config} focus={pluginFocus} onFocusHandled={() => setPluginFocus(null)}
@@ -748,7 +748,7 @@ export default function Settings({ request = null, onClose }: {
         {onClose && (
           <IconButton label={t('common.close')} data-testid="settings-close" onClick={onClose}
             className="h-7 w-7 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text">
-            <X size={16} strokeWidth={1.5} aria-hidden />
+            <X size={16} aria-hidden />
           </IconButton>
         )}
       </div>
