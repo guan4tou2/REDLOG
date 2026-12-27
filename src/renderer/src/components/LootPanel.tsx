@@ -4,7 +4,7 @@ import { useState, useMemo, useCallback } from 'react'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useI18n } from '../i18n/I18nContext'
 import { LoadingSpinner } from './Feedback'
-import { Gem, ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight, Diamond } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { FilterChip } from './FilterChip'
 import { SearchInput } from './SearchInput'
@@ -203,7 +203,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
         />
       ) : lootEvents.length === 0 ? (
         <EmptyState
-          icon={Gem}
+          icon={Diamond}
           title={t('loot.empty')}
           reason={t('loot.emptyReason')}
         />
@@ -219,7 +219,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
             // here, why it is not, and the one action that changes that. A
             // filter that hides every hit used to leave a single grey line.
             <EmptyState
-              icon={Gem}
+              icon={Diamond}
               title={t('loot.noMatches')}
               reason={t('loot.noMatchesReason')}
               action={{ label: t('loot.clearFilter'), onClick: () => { setTypeFilter(null); setQuery('') } }}
@@ -250,7 +250,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                           ? t('loot.itemsOfTotal', { count: le.stored, total: le.found })
                           : t('loot.items', { count: le.matches.length })}</span>
                       </div>
-                      <span aria-hidden className="shrink-0 text-redlog-text-faint">{open.has(le.id) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+                      <span aria-hidden className="shrink-0 text-redlog-text-faint">{open.has(le.id) ? <CaretDown size={16} /> : <CaretRight size={16} />}</span>
                     </div>
                     <div>{le.matches.map((m, j) => (
                       <div key={j} className="border-t border-redlog-border-subtle pt-1 mt-1 first:border-0 first:pt-0 first:mt-0">

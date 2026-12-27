@@ -208,7 +208,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     remasked++
     redactions.push(...entries)
     redactedIds.add(id)
-    return JSON.stringify({ ...row, data: JSON.stringify(masked) })
+    return eventText({ ...row, data: eventText(masked) })
   }
 
   // The final name is taken first, exclusively (no recursive mkdir), so two
@@ -338,7 +338,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       let kindsJson: string
       try {
         kindsJson = rebuildBundleCompanions(companionRows.map((row) => ({ kind: 'row' as const, row: row as never, reason: 'in-scope' as const, redacted: false })),
-          (span) => { fs.writeSync(intervalsFd, JSON.stringify(span) + '\n') })
+          (span) => { fs.writeSync(intervalsFd, eventText(span) + '\n') })
       } finally { fs.closeSync(intervalsFd) }
       fs.writeFileSync(path.join(work, 'kinds.json'), kindsJson, { mode: 0o600, flag: 'wx' })
       files.push(fileEntry(work, 'intervals.jsonl'), fileEntry(work, 'kinds.json'))
@@ -469,6 +469,12 @@ export function rewrittenNameProblem(rel: string): 'rewritten' | 'case' | null {
   const lower = rel.toLowerCase()
   return REWRITTEN.some((f) => f.toLowerCase() === lower) ? 'case' : null
 }
+
+/** The one writer of event content into the re-export: a source row the mask
+ *  changed, its `data`, and the interval spans rebuilt from the carried rows.
+ *  Every value it sees has been through redactForDelivery (or is a span made
+ *  from rows that have). */
+const eventText = (value: unknown): string => JSON.stringify(value)
 
 const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)
 

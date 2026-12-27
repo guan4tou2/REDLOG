@@ -26,8 +26,8 @@ extraResources:
     to: licenses/jetbrains-mono.txt
   - from: node_modules/@fontsource/noto-sans-tc/LICENSE
     to: licenses/noto-sans-tc.txt
-  - from: node_modules/lucide-react/LICENSE
-    to: licenses/lucide-react.txt
+  - from: node_modules/@phosphor-icons/react/LICENSE
+    to: licenses/phosphor-icons-react.txt
   # Optional AI packages are inert here; install copies only the selected package.
   - from: out/optional-ai
     to: optional-ai

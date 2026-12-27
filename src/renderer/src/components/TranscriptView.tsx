@@ -18,7 +18,7 @@ import { EmptyState } from './EmptyState'
 import { UnappliedFilterNotice } from './FilterNotice'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
-import { AlignLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleDashed, Copy, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, CaretDown, CaretRight, CircleDashed, Copy, ShieldCheck, TextAlignLeft, User, type Icon } from '@phosphor-icons/react'
 import { useContributeExport } from '../lib/exportScope'
 import { SessionMarkdownExport } from './SessionMarkdownExport'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
@@ -176,8 +176,8 @@ const spawnedOf = (d: Record<string, unknown> | undefined): string | undefined =
  * recorded; nothing is matched by time or by command text.
  */
 type Provenance = 'operator' | 'verified' | 'reported'
-const PROVENANCE: Record<Provenance, { icon: LucideIcon; label: string; tone: string }> = {
-  operator: { icon: UserRound, label: 'transcript.provenance.operator', tone: 'text-redlog-text-dim' },
+const PROVENANCE: Record<Provenance, { icon: Icon; label: string; tone: string }> = {
+  operator: { icon: User, label: 'transcript.provenance.operator', tone: 'text-redlog-text-dim' },
   verified: { icon: ShieldCheck, label: 'transcript.provenance.verified', tone: 'text-redlog-text' },
   reported: { icon: CircleDashed, label: 'transcript.provenance.reported', tone: 'text-redlog-text-faint' }
 }
@@ -264,7 +264,7 @@ function ProvenanceMark({ provenance, t }: { provenance: Provenance; t: (k: stri
   const { icon: Icon, label, tone } = PROVENANCE[provenance]
   return (
     <span data-testid="transcript-provenance" data-provenance={provenance} className={`inline-flex items-center gap-1 text-xs shrink-0 ${tone}`}>
-      <Icon size={16} strokeWidth={1.5} aria-hidden />{t(label)}
+      <Icon size={16} aria-hidden />{t(label)}
     </span>
   )
 }
@@ -1145,7 +1145,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             )
             : (
               <EmptyState
-                icon={AlignLeft}
+                icon={TextAlignLeft}
                 // The AI reading is empty when no agent worked here, even in a
                 // project full of other activity: say that, not "nothing yet".
                 title={t(reading === 'ai' ? 'transcript.emptyAi' : 'transcript.empty')}
@@ -1212,7 +1212,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             return next
           })}
           className={`flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left text-xs text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}>
-          {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />}
+          {open ? <CaretDown size={16} aria-hidden className="shrink-0" /> : <CaretRight size={16} aria-hidden className="shrink-0" />}
           {/* Open, the prompt row below carries the time and the text; folded,
               its time and first line stand in. The label keeps the toggle named. */}
           <span className="font-mono tabular-nums shrink-0">{open ? '' : formatTime(prompt.ts, { seconds: true })}</span>
@@ -1317,7 +1317,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     aria-label={thinking ? t(revealed ? 'transcript.thinkingHide' : 'transcript.thinkingShow') : undefined}
                     aria-expanded={revealed}
                   >
-                    {revealed ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden />}{b.outputBytes ? fmtBytes(b.outputBytes) : ''}
+                    {revealed ? <CaretDown size={16} aria-hidden /> : <CaretRight size={16} aria-hidden />}{b.outputBytes ? fmtBytes(b.outputBytes) : ''}
                   </button>
                 )}
                 <button
@@ -1328,7 +1328,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   title={t('transcript.copyStep')}
                   aria-label={t('transcript.copyStep')}
                 >
-                  <Copy size={16} strokeWidth={1.5} aria-hidden />
+                  <Copy size={16} aria-hidden />
                 </button>
                 {onOpenInTimeline && (
                   <button
@@ -1338,7 +1338,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     title={t('transcript.openInTimeline')}
                     aria-label={t('transcript.openInTimeline')}
                   >
-                    <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden />
+                    <ArrowUpRight size={16} aria-hidden />
                   </button>
                 )}
               </div>

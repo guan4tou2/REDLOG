@@ -189,7 +189,7 @@
   "bundleView.list.verdict.unknown": "Verdict could not be read",
   "bundleView.list.verdict.verified": "Signed, consistent with the keys it carries",
   "bundleView.liveCloses": "The open project {{name}} closes, and records that it stopped.",
-  "bundleView.more": "{{count}} more not shown",
+  "bundleView.more": "{{count}} more not listed",
   "bundleView.newKey": "New key",
   "bundleView.noKey": "none",
   "bundleView.notEndorsed": "The new key is not endorsed by the old one.",

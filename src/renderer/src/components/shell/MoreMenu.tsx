@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MoreHorizontal } from 'lucide-react'
+import { DotsThree } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { Button } from '../Button'
 import { IconButton } from '../IconButton'
@@ -34,7 +34,7 @@ export function MoreMenu({ readOnly }: { readOnly: boolean }): JSX.Element {
       <IconButton label={t('shell.more')} data-testid="titlebar-more" aria-haspopup="menu" aria-expanded={open}
         className="h-7 w-7 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
         onClick={() => setOpen((v) => !v)}>
-        <MoreHorizontal size={16} strokeWidth={1.5} aria-hidden />
+        <DotsThree size={16} aria-hidden />
       </IconButton>
       {open && (
         <div role="menu" data-testid="titlebar-more-menu" className="absolute right-0 top-full z-40 mt-1 flex w-44 flex-col gap-1 rounded border border-redlog-border bg-redlog-surface p-1 shadow-card">

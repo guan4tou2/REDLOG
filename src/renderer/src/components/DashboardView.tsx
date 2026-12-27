@@ -1,7 +1,7 @@
 import { PAGE_BODY } from '../lib/pageLayout'
 import { useState, useEffect, useCallback } from 'react'
 import { launchedToast, launchErrorText } from '../lib/browserLaunchOutcome'
-import { Globe } from 'lucide-react'
+import { Globe } from '@phosphor-icons/react'
 import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { SectionLabel } from './SectionLabel'
@@ -183,7 +183,7 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
           : 'bg-redlog-elevated/60 text-redlog-text-dim border-redlog-border/50 hover:bg-redlog-elevated-hover/60 hover:text-redlog-text'
       }`}
     >
-      {narrow ? <Globe size={14} strokeWidth={1.75} aria-hidden /> : busy ? '…' : label}
+      {narrow ? <Globe size={14} aria-hidden /> : busy ? '…' : label}
     </button>
     </div>
   )
