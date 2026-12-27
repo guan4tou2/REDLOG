@@ -183,11 +183,22 @@ describe('a cast row finds its recording by basename, among exactly one listed e
       // Replaced after the check: a new file at the same path.
       const at = path.join(dir, 'bundle', 'casts', 's1.cast')
       fs.writeFileSync(`${at}.new`, '{"version":2,"width":80,"height":24,"timestamp":1}\n[0.1,"o","swapped"]\n')
-      fs.renameSync(`${at}.new`, at)
+      if (process.platform === 'win32') {
+        // Windows refuses to replace a file another handle holds open, so the
+        // swap cannot happen there: the refusal is the protection itself.
+        let code: string | undefined
+        try { fs.renameSync(`${at}.new`, at) } catch (e) { code = (e as NodeJS.ErrnoException).code }
+        expect(code).toBe('EPERM')
+      } else {
+        fs.renameSync(`${at}.new`, at)
+      }
       const slice = await readCastSlice(opened.parts[0].file, 0, Number.MAX_SAFE_INTEGER, undefined, opened.parts)
       expect(slice?.text).toBe('hi')
       // The projection refuses: the path no longer names the checked file.
-      await expect(prepareCastProjection(path.join(dir, 'bundle'), { ref: 'casts/s1.cast', off: 0, len: cast.length }, opened.parts)).rejects.toThrow(/replaced/)
+      // (On Windows the path still names it, as the swap was refused.)
+      if (process.platform !== 'win32') {
+        await expect(prepareCastProjection(path.join(dir, 'bundle'), { ref: 'casts/s1.cast', off: 0, len: cast.length }, opened.parts)).rejects.toThrow(/replaced/)
+      }
     } finally { await opened.close() }
   })
 
