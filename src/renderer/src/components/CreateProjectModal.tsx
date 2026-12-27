@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronRight, Upload, X } from 'lucide-react'
+import { CaretRight, UploadSimple, X } from '@phosphor-icons/react'
 import { LocalPath } from './LocalPath'
 import { useI18n } from '../i18n'
 import { toast } from './Toast'
@@ -228,7 +228,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
             <button type="button" data-testid="create-project-advanced" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((v) => !v)}
               className={`flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-3 text-left hover:bg-redlog-elevated ${FIELD_FOCUS_RING}`}>
               <span className="flex items-center gap-2 text-xs font-semibold text-redlog-text">
-                <ChevronRight size={14} aria-hidden className={`transition-transform ${advancedOpen ? 'rotate-90' : ''}`} />
+                <CaretRight size={14} aria-hidden className={`transition-transform ${advancedOpen ? 'rotate-90' : ''}`} />
                 {t('project.advanced')}
               </span>
               <span data-testid="create-project-advanced-summary" className="rounded border border-redlog-border bg-redlog-elevated px-2 py-0.5 font-mono text-xs text-redlog-text-dim">{summary}</span>
@@ -254,7 +254,7 @@ export function CreateProjectModal({ open, onClose, onCreated, root, inherit = n
                   {foreignPlan && <ScopeImportPreview plan={foreignPlan} busy={busy} t={t} onConfirm={confirmForeign} onCancel={() => setForeign(null)} />}
                   {!foreignPlan && <button type="button" disabled={busy} onClick={() => void handleImportProfile()}
                     className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-redlog-border py-2 text-xs text-redlog-text-dim hover:border-redlog-text-faint hover:text-redlog-text disabled:opacity-50">
-                    <Upload size={14} aria-hidden />{t(importing ? 'scopeImport.reading' : 'project.importProfile')}
+                    <UploadSimple size={14} aria-hidden />{t(importing ? 'scopeImport.reading' : 'project.importProfile')}
                   </button>}
                   {foreignAdded && <p data-testid="scope-import-added" role="status" className="mt-2 text-xs text-redlog-text-dim">{t('scopeImport.added', foreignAdded)}</p>}
                   {appliedText && <div className="mt-2 flex items-center gap-2"><p data-testid="profile-applied" className="text-xs text-redlog-text-dim">{appliedText}</p>

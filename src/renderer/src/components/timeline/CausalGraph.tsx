@@ -18,7 +18,7 @@
 // because "which one is the event I opened" is the only status here.
 
 import { useEffect, useState } from 'react'
-import { X } from 'lucide-react'
+import { X } from '@phosphor-icons/react'
 import type { RedLogEvent, EventCausalChain } from '../../../../core/db/event-types'
 import { Modal } from '../Modal'
 import type { Translate } from '../../lib/eventTitle'
@@ -325,7 +325,7 @@ export function CausalGraph({ anchorId, pluginTypes, titleOf, onSelect, t }: Cau
             title={t('common.close')}
             aria-label={t('common.close')}
             className="relative w-5 h-5 flex items-center justify-center rounded border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border transition-colors after:absolute after:-inset-1"
-          ><X size={12} strokeWidth={1.75} aria-hidden /></button>
+          ><X size={12} aria-hidden /></button>
         </div>
         {/* `min-h-0` so the canvas gets the leftover height rather than
             overflowing the panel: a flex child's default min-height is its

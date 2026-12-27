@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react'
+import { CaretLeft } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useI18n } from '../../i18n'
 import { useSharedFilter } from '../../lib/FilterContext'
@@ -154,7 +154,7 @@ export function TargetsView({ view, active, projectId, onNavigate, onOpenInTimel
   const PAGE_FLOOR = 'min-h-[12rem]'
   const backButton = (
     <Button level="quiet" size="compact" data-testid="targets-back" onClick={back} aria-keyshortcuts="Escape" className="mb-1 shrink-0 gap-1">
-      <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />{t('targetsView.back')}
+      <CaretLeft size={16} aria-hidden />{t('targetsView.back')}
     </Button>
   )
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { CaretDown } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { Button, FIELD_FOCUS_RING } from '../Button'
 import { useEscapeLayer } from '../../lib/escapeStack'
@@ -46,7 +46,7 @@ export function ProjectMenu({ name, recording, readOnly, onSwitch, onClose }: {
         className={`inline-flex h-7 min-w-[3rem] max-w-[16rem] items-center gap-1 rounded border border-redlog-border px-2 text-sm text-redlog-text hover:bg-redlog-elevated ${FIELD_FOCUS_RING}`}
       >
         <span className="min-w-0 truncate" title={name}>{name}</span>
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="shrink-0 text-redlog-text-dim" />
+        <CaretDown size={16} aria-hidden className="shrink-0 text-redlog-text-dim" />
       </button>
       {open && (
         <div role="menu" data-testid="project-menu" className="absolute left-0 top-full z-40 mt-1 flex w-64 flex-col rounded border border-redlog-border bg-redlog-surface shadow-card">
