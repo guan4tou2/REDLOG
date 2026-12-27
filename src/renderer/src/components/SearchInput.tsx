@@ -1,6 +1,6 @@
 import { forwardRef } from 'react'
 import type { InputHTMLAttributes } from 'react'
-import { Search } from 'lucide-react'
+import { MagnifyingGlass } from '@phosphor-icons/react'
 import { FIELD_FOCUS_RING } from './Button'
 
 // The one in-page search field (docs/UIUX-STANDARD.md §4 "輸入框", §26.5).
@@ -33,7 +33,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
   return (
     <label className={`relative block min-w-0 ${className}`}>
       <span className="sr-only">{label}</span>
-      <Search size={16} strokeWidth={1.5} aria-hidden className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-redlog-text-faint ${compact ? 'left-2' : 'left-2.5'}`} />
+      <MagnifyingGlass size={16} aria-hidden className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-redlog-text-faint ${compact ? 'left-2' : 'left-2.5'}`} />
       <input
         ref={ref}
         type={type}

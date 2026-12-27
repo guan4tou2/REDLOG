@@ -1,4 +1,4 @@
-import { ChevronDown, RotateCw, TriangleAlert } from 'lucide-react'
+import { ArrowClockwise, CaretDown, Warning } from '@phosphor-icons/react'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -461,7 +461,7 @@ export default function TerminalView({ allowNew = true, keyScope }: {
               <span
                 className="text-xs font-mono tabular-nums text-redlog-warn bg-redlog-warn/12 px-1 rounded"
                 title={t('terminal.lastExit', { code: tab.lastExit })}
-              >{isFailedExit(tab.lastExit) && <TriangleAlert size={12} strokeWidth={1.5} aria-hidden className="mr-0.5 inline-block align-[-1px]" />}{tab.lastExit}</span>
+              >{isFailedExit(tab.lastExit) && <Warning size={12} aria-hidden className="mr-0.5 inline-block align-[-1px]" />}{tab.lastExit}</span>
             )}
             {!tab.alive && allowNew && (
               <button
@@ -485,7 +485,7 @@ export default function TerminalView({ allowNew = true, keyScope }: {
                 className={`ml-0.5 w-6 h-6 rounded flex items-center justify-center text-redlog-safe/70 hover:text-redlog-safe hover:bg-redlog-safe/12 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-redlog-safe/40 ${HIT_AREA}`}
                 title={t('terminal.restart')}
                 aria-label={t('terminal.restart')}
-              ><RotateCw size={16} strokeWidth={1.5} aria-hidden /></button>
+              ><ArrowClockwise size={16} aria-hidden /></button>
             )}
             <button
               onClick={(e) => { e.stopPropagation(); closeTab(tab.id) }}
@@ -521,7 +521,7 @@ export default function TerminalView({ allowNew = true, keyScope }: {
                 title={t('terminal.pickShell')}
                 aria-label={t('terminal.pickShell')}
               >
-                <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
+                <CaretDown size={16} aria-hidden />
               </button>
             )}
             {shellMenuOpen && shells.length > 1 && (
@@ -1020,7 +1020,7 @@ function TerminalPane({ id, active, shellId, adopted, ended, onPid, onCastState,
           data-testid="terminal-no-hook"
           className="shrink-0 flex items-start gap-2 px-3 py-1.5 border-b border-redlog-border bg-redlog-warn/12 text-xs text-redlog-text-dim"
         >
-          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden className="text-redlog-warn shrink-0" />
+          <Warning size={16} aria-hidden className="text-redlog-warn shrink-0" />
           <span>{t('terminal.noHook', { shell: unhookedShell.split(/[\\/]/).pop() ?? unhookedShell })}</span>
         </div>
       )}

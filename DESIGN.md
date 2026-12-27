@@ -161,7 +161,7 @@ components:
 ## Shapes
 
 - 面板與輸入框 `{rounded.sm}`，卡片與按鈕 `{rounded.md}`，對話框 `{rounded.lg}`，狀態點是圓形（§3）。
-- 圖示用 Lucide，1.5px stroke，尺寸只用 16／20／24px。不用 Unicode 符號當圖示（§4）。
+- 圖示用 Phosphor（`@phosphor-icons/react`），一律 regular 粗細（筆畫等同原本的 1.5px），尺寸只用 16／20／24px。不用 Unicode 符號當圖示（§4）。不 import `lucide-react`，也不把它列為相依套件（`test/design-rules.test.ts`）。
 
 ## Motion
 

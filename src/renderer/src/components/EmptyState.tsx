@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react'
+import { type Icon } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { ariaKeys, Kbd } from './Kbd'
 import { PROSE_WIDTH } from '../lib/pageLayout'
@@ -20,7 +20,7 @@ import { PROSE_WIDTH } from '../lib/pageLayout'
 // you have not taken one manually" is the reason, and it implies the fix.
 
 export interface EmptyStateProps {
-  icon: LucideIcon
+  icon: Icon
   /** What will show up here, once there is something. */
   title: string
   /** Why there is nothing right now. The specific cause, not "it is empty". */
@@ -43,7 +43,7 @@ export function EmptyState({
 }: EmptyStateProps): JSX.Element {
   return (
     <div className="flex flex-col items-center text-center [overflow-wrap:anywhere] py-10 px-6 gap-3">
-      <Icon size={24} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint" />
+      <Icon size={24} aria-hidden className="text-redlog-text-faint" />
       {/* An empty state is the whole screen, so it takes screen-title weight
           rather than the size a list row would use — 19px/15px, not 15px/13px.
           Sized down, it reads as a caption for content that is not there. */}

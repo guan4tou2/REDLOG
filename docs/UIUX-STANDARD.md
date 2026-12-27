@@ -137,7 +137,7 @@
 - **徽章**：12% 底色 + 同色文字 + 圓點；只有危險用實心
 - **chip**：選取時 `elevated` + 1px 邊框，不用紅色
 - **輸入框**：placeholder `#6a6a74`；IP/CIDR/路徑類一律等寬
-- **圖示**：Lucide，1.5px stroke，尺寸只用 16/20/24px（取代 `◉ ▸ ═ ☰ ◻ ⊕ ⊘ ◆ ⚑`，這些 Unicode 在 Windows 落到不同 fallback）
+- **圖示**：Phosphor（`@phosphor-icons/react`），regular 粗細（筆畫等同原本的 1.5px），尺寸只用 16/20/24px（2026-12-27 由 Lucide 全面遷移；`test/design-rules.test.ts` 擋任何 `lucide-react` import、相依套件與 regular 以外的 `weight`）（取代 `◉ ▸ ═ ☰ ◻ ⊕ ⊘ ◆ ⚑`，這些 Unicode 在 Windows 落到不同 fallback）
 - **載入**：<300ms 不顯示 · <2s 行內 spinner · >2s 骨架屏 + 進度文字（骨架尺寸須與真實內容對齊）
 
 ### 4.1 何時可以用原生 `<button>`
@@ -625,7 +625,7 @@ Settings↔HUD 連動、capture-health 誠實度(外掛只能改善判定、鏈�
 
 - 首次設定與交戰開場**不得 icon-only**。
 - 高頻工具列、列內動作、狀態指示可以 icon-only，但須同時滿足：有快捷鍵且指令面板查得到；tooltip 符合 WCAG 1.4.13（Esc 可關、可滑入、不自行消失、鍵盤 focus 也出現）；同一圖示全 app 只有一個意思。
-- tooltip 只放「這顆按鈕做什麼」。圖示一律 Lucide、1.5px stroke、16/20/24px；不用 Unicode 符號（Windows fallback 不一致）。
+- tooltip 只放「這顆按鈕做什麼」。圖示一律 Phosphor、regular 粗細、16/20/24px；不用 Unicode 符號（Windows fallback 不一致）。
 
 ### 25.4 控制項要看得見邊界
 

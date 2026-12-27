@@ -12,7 +12,7 @@ import { toast } from '../Toast'
 
 import { lazy, Suspense, useState, type Ref } from 'react'
 import type { RedLogEvent } from '../../../../core/db/event-types'
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, PanelBottom, PanelRight, X } from 'lucide-react'
+import { ArrowUpRight, CaretDown, CaretLeft, CaretRight, SidebarSimple, SquareSplitVertical, X } from '@phosphor-icons/react'
 import type { DetailLayout } from '../../lib/detailLayout'
 import { EventNoteField } from './EventNoteField'
 import { useProjectReadOnly } from '../../lib/shellStore'
@@ -156,7 +156,7 @@ export function TimelineEventInspector({
           {onOpenInActivity && (
             <Button size="compact" level="secondary" type="button" data-testid="detail-open-activity" aria-keyshortcuts="a"
               onClick={() => onOpenInActivity(event.id, event.timestamp)}
-            >{t('timeline.openInActivity')} <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden /></Button>
+            >{t('timeline.openInActivity')} <ArrowUpRight size={16} aria-hidden /></Button>
           )}
           {hasContentReader(event) && (
             <Button size="compact" level="primary" type="button" data-testid="detail-toggle-body"
@@ -202,8 +202,8 @@ export function TimelineEventInspector({
               className="relative w-5 h-5 flex items-center justify-center rounded border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border transition-colors after:absolute after:-inset-1"
             >
               {layout === 'bottom'
-                ? <PanelBottom size={12} strokeWidth={1.75} aria-hidden />
-                : <PanelRight size={12} strokeWidth={1.75} aria-hidden />}
+                ? <SquareSplitVertical size={12} aria-hidden />
+                : <SidebarSimple mirrored size={12} aria-hidden />}
             </button>
           )}
           {onClose && (
@@ -214,7 +214,7 @@ export function TimelineEventInspector({
               title={t('httpHistory.closeDetail')}
               aria-label={t('httpHistory.closeDetail')}
               className="relative w-5 h-5 flex items-center justify-center rounded border border-redlog-border/60 bg-redlog-elevated/40 text-redlog-text-dim hover:text-redlog-text hover:border-redlog-border transition-colors after:absolute after:-inset-1"
-            ><X size={12} strokeWidth={1.75} aria-hidden /></button>
+            ><X size={12} aria-hidden /></button>
           )}
         </div>
       </div>
@@ -392,7 +392,7 @@ export function TimelineEventInspector({
                   style={{ color: cc, backgroundColor: `${cc}18`, border: `1px solid ${cc}40` }}
                   title={titleOf(cev)}
                 >
-                  <ChevronLeft size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <CaretLeft size={16} aria-hidden className="shrink-0" />
                   <span className="min-w-0 truncate" title={titleOf(cev)}>{titleOf(cev)}</span>
                 </button>
               )
@@ -463,7 +463,7 @@ export function TimelineEventInspector({
                   style={{ color: ec, backgroundColor: `${ec}18`, border: `1px solid ${ec}40` }}
                   title={titleOf(ev)}
                 >
-                  <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+                  <CaretRight size={16} aria-hidden className="shrink-0" />
                   <span className="min-w-0 truncate" title={titleOf(ev)}>{titleOf(ev)}</span>
                 </button>
               )
@@ -490,8 +490,8 @@ export function TimelineEventInspector({
           className="flex min-h-7 items-center gap-1 text-xs text-redlog-text-dim hover:text-redlog-text transition-colors"
         >
           {graphOpen
-            ? <ChevronDown size={12} strokeWidth={2} aria-hidden />
-            : <ChevronRight size={12} strokeWidth={2} aria-hidden />}
+            ? <CaretDown size={12} aria-hidden />
+            : <CaretRight size={12} aria-hidden />}
           <span className="font-mono uppercase tracking-wider">{t('timeline.causalGraph.heading')}</span>
         </button>
         {graphOpen && (
