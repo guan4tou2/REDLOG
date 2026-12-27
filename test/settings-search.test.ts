@@ -38,6 +38,11 @@ describe('settings search', () => {
       expect(SETTINGS_SEARCH_KEYS.general).not.toContain(key)
     }
   })
+  it('finds the periodic screenshot settings on the capture page, from their own group file (C3.4)', () => {
+    for (const key of ['settings.screenshot.periodic.enable', 'settings.screenshot.periodic.intervalLabel', 'settings.screenshot.periodic.diffLabel']) {
+      expect(SETTINGS_SEARCH_KEYS.captureControl).toContain(key)
+    }
+  })
   it('finds the CA setting without interpolation templates or foreign WSL states', () => {
     const hits = searchSettings('CA', tr(zh), 30, 'darwin')
     expect(hits.some(h => h.key === 'httpCapture.caReady' && h.text.includes('CA'))).toBe(true)
