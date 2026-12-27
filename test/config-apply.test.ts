@@ -391,6 +391,12 @@ describe('config apply: one path for every entry point', () => {
     })
   })
 
+  it('hands over a negative periodic budget as the 1 GiB default, not unbounded', () => {
+    h.args.length = 0
+    openWith(cfg((c) => { c.screenshot.periodic = { enabled: true, intervalSec: 300, diffThreshold: 12, maxBytes: -5 } }))
+    expect((h.args.find(([n]) => n === 'screenshotAgent.configure')?.[1] as { storeCap: { periodicMaxBytes: number } }).storeCap.periodicMaxBytes).toBe(1024 * 1024 * 1024)
+  })
+
   it('re-applies the screenshot step when the screenshot store cap or the scope it pins by changes', () => {
     const before = cfg((c) => { c.screenshot.periodic = { enabled: true, intervalSec: 60, diffThreshold: 5 } })
     openWith(before)

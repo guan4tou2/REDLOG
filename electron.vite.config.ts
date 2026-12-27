@@ -76,6 +76,11 @@ export default defineConfig(({ command }) => ({
   preload: {
     plugins: [externalizeDepsPlugin()],
     build: {
+      // Each preload is one self-contained file. A sandboxed preload can
+      // require only 'electron' and a few built-ins, so a chunk the two
+      // entries share (gated-ipc.ts, #315 item 9) would leave window.redlog
+      // undefined in the real app. test/preload-bundle.test.ts checks it.
+      isolatedEntries: true,
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/preload/index.ts'),

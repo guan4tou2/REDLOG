@@ -61,7 +61,8 @@ describe('periodic screenshots on the capture page', () => {
     })
     expect(page.textContent).toContain(text['settings.screenshot.periodic.notExported'])
     const pressed = [...page.querySelectorAll('button[aria-pressed="true"]')].map((b) => b.textContent)
-    expect(pressed).toEqual([text['settings.screenshot.periodic.interval.60s'], text['settings.screenshot.periodic.diff.standard']])
+    // C3.4: and the unpicked frames' 1 GB budget, shown though not written.
+    expect(pressed).toEqual([text['settings.screenshot.periodic.interval.60s'], text['settings.screenshot.periodic.diff.standard'], text['settings.screenshot.periodic.budget.1gb']])
   })
 
   it('change the interval and the threshold in the same block', async () => {
