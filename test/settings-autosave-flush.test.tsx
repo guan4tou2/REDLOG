@@ -7,8 +7,8 @@ import { ToastContainer, toast } from '../src/renderer/src/components/Toast'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { closeProjectAfterSaves } from '../src/renderer/src/lib/pendingSaves'
 
-// App renders Settings as `view === 'settings' && <Settings/>`, so navigating
-// away unmounts it. The 350ms autosave debounce cancelled its pending write in
+// App renders Settings inside a sheet that unmounts it on close (and it was a
+// page that unmounted on navigation before), so leaving it unmounts it. The 350ms autosave debounce cancelled its pending write in
 // the effect cleanup, so a change made within 350ms of leaving the page was
 // dropped — silently, with the operator having seen the control move.
 
@@ -153,14 +153,17 @@ describe('the settings autosave does not lose a change on the way out', () => {
     })
     change(await ready())
     await screen.findByTestId('settings-save-failed', {}, { timeout: 3000 })
+    // Section 1 also holds the retention group, whose own reads this bridge
+    // does not answer: only the alerts outside the form are counted.
+    const alerts = (): HTMLElement[] => screen.getAllByRole('alert').filter((el) => !el.closest('[data-testid="settings-content"]'))
     const expectSaveAlert = (): void => {
       expect(within(screen.getByTestId('settings-save-failed')).getByRole('alert')).toBeTruthy()
-      expect(screen.getAllByRole('alert')).toHaveLength(3)
+      expect(alerts()).toHaveLength(3)
     }
     expectSaveAlert()
 
     view.rerender(page(false))
-    expect(screen.getAllByRole('alert')).toHaveLength(3)
+    expect(alerts()).toHaveLength(3)
     view.rerender(page(true))
     await screen.findByTestId('settings-save-failed')
     expectSaveAlert()
@@ -175,7 +178,7 @@ describe('the settings autosave does not lose a change on the way out', () => {
     fireEvent.click(screen.getByRole('button', { name: /Retry|重試/ }))
     await waitFor(() => expect(screen.queryByTestId('settings-save-saved')).not.toBeNull())
     expect(within(screen.getByTestId('settings-save-saved')).getByRole('status')).toBeTruthy()
-    expect(screen.getAllByRole('alert')).toHaveLength(2)
+    expect(alerts()).toHaveLength(2)
     expect(screen.getByText('Other project save failed')).toBeTruthy()
     expect(screen.getByText('Evidence export failed')).toBeTruthy()
   })

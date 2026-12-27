@@ -37,7 +37,6 @@ import { installRejectionToast } from './lib/unhandledRejection'
 // pane renders nothing while it waits, which against a #121214 window is a
 // black screen with no explanation.
 const TerminalView = lazy(() => import('./components/TerminalView'))
-const Settings = lazy(() => import('./components/Settings'))
 const HttpHistoryPanel = lazy(() => import('./components/HttpHistoryPanel').then(m => ({ default: m.HttpHistoryPanel })))
 // How long an open waits for visibility.signals() before it lands on the dashboard.
 const LANDING_HOLD_MS = 2000
@@ -48,6 +47,7 @@ import { parseTarget, settingsTarget } from './lib/navigation'
 import { useDisplayZone } from './lib/time'
 import { noteOpenProject } from './lib/verifyResultCache'
 import type { SettingsPage } from './components/Settings'
+import { SettingsSheet } from './components/settings/SettingsSheet'
 import { isMac } from './lib/platform'
 import { FilterProvider } from './lib/FilterContext'
 import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
@@ -162,8 +162,16 @@ export default function App(): JSX.Element {
   // items during dragover, not their names); 0 when it does not. False when
   // nothing is being dragged.
   const [dropping, setDropping] = useState<number | false>(false)
-  // The Settings page a link asked for; see lib/navigation.ts.
+  // The Settings group a link asked for; see lib/navigation.ts. Settings is a
+  // sheet over the view (UI v2 spec §3.3f): opening it moves no view.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const openSettings = useCallback((page?: SettingsPage, scopeCandidate?: string, sourceId?: string): void => {
+    setSettingsRequest(page ? { page, scopeCandidate, sourceId } : null)
+    setSettingsOpen(true)
+  }, [])
+  // A sheet left open belongs to the project it was opened in.
+  useEffect(() => { setSettingsOpen(false) }, [project?.id])
   const { t } = useI18n()
   // Read by the stable callbacks below, which keep no deps.
   const tRef = useRef(t)
@@ -195,9 +203,9 @@ export default function App(): JSX.Element {
   const [kindRequest, setKindRequest] = useState<{ agentType: string; at: number } | null>(null)
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
-    // The terminal opens over the page on screen; nothing else moves.
+    // The terminal and Settings open over the page on screen; nothing else moves.
     if (next === 'terminal') { openTerminalOrSayWhy(tRef.current); return }
-    setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
+    if (next === 'settings') { openSettings(settingsPage, scopeCandidate, sourceId); return }
     // A page move names no event: one left over from an earlier jump would be an
     // arrival for a Timeline opened or re-created later.
     setFocusEvent(null)
@@ -206,7 +214,7 @@ export default function App(): JSX.Element {
     setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
     setKindRequest(null)
     setView((next === 'transcript' ? 'search' : next) as View)
-  }, [])
+  }, [openSettings])
   // A count on the Evidence page opens Activity with that source chosen. The
   // filter lives below FilterProvider, so RecordingWorkspace applies the request.
   const openActivityKind = useCallback((agentType: string): void => {
@@ -258,8 +266,8 @@ export default function App(): JSX.Element {
   const jump = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
     if (next === 'terminal') { openTerminalOrSayWhy(tRef.current); return }
+    if (next === 'settings') { openSettings(settingsPage, scopeCandidate, sourceId); return }
     const destination = next === 'transcript' ? 'search' : next
-    setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
     if (destination === view) return
     const base = currentTrail(trail, view)
     const nextTrail = trailTo(trail, view, destination)
@@ -270,7 +278,7 @@ export default function App(): JSX.Element {
     setFocusEvent(null)
     setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
     setView(destination as View)
-  }, [view, trail, projectId])
+  }, [view, trail, projectId, openSettings])
   // The Dashboard mixes page moves with links to Settings: only the links keep
   // the way back.
   const link = useCallback((target: string): void => (parseTarget(target).settingsPage ? jump(target) : navigate(target)), [jump, navigate])
@@ -572,6 +580,7 @@ export default function App(): JSX.Element {
       <TopBar
         project={project}
         view={view}
+        settingsOpen={settingsOpen}
         recording={recordingOn}
         exportableCount={exportableCount}
         onCloseProject={() => { void closeProject() }}
@@ -604,7 +613,6 @@ export default function App(): JSX.Element {
             {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
             {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}
             {!day0Active && (view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
-            {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
           </ErrorBoundary>
           {/* key on project.id: a project switch (e.g. project:open) must
               remount TimelinePanel — otherwise eventsMapRef keeps the prior
@@ -647,6 +655,7 @@ export default function App(): JSX.Element {
         readOnly={!!project?.readOnly}
         onProjectClosed={() => setProject(null)}
       />
+      {project && <SettingsSheet open={settingsOpen} projectId={project.id} request={settingsRequest} onClose={() => setSettingsOpen(false)} />}
       <ShortcutsHelpModal open={shortcutsOpen && view !== 'timeline'} onClose={() => setShortcutsOpen(false)} isMac={isMac} t={t} page={pageShortcutGroups(view, isMac)} />
       <ToastContainer />
       <ConfirmDialogContainer />
