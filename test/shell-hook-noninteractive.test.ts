@@ -7,7 +7,7 @@ import { findShellTarget, hookPath, runInShell, type ShellTarget } from './helpe
 import { requires } from './helpers/requires'
 
 // A shell that runs a script is not a terminal, and the recorder does not load
-// in it. `zsh -i -c`, a `.bashrc` read by a non-interactive bash (macOS has no
+// in it. `zsh -i -c` (interactive, but its commands come from the argument), a `.bashrc` read by a non-interactive bash (macOS has no
 // early return in it; an ssh remote command; BASH_ENV) and a script that
 // sources the rc file all reached the adapters, which had no guard of their
 // own. `REDLOG_HOOK_NONINTERACTIVE=1` loads it anyway: the test helpers that
@@ -51,6 +51,11 @@ describeShell('the shell hook loads only in an interactive shell', () => {
     expect(out).not.toContain('[redlog]')
   }, 90_000)
 
+  it('zsh -i -c: not loaded', async () => {
+    const out = await run(`zsh -f -i -c 'source "$1"; ${ZSH_PROBE}' zsh "$ZSH_HOOK" 2>&1`)
+    expect(out).toContain('@@SKIPPED')
+  }, 90_000)
+
   it('zsh -c with REDLOG_HOOK_NONINTERACTIVE=1: loaded', async () => {
     const out = await run(`REDLOG_HOOK_NONINTERACTIVE=1 zsh -f -c 'source "$1"; ${ZSH_PROBE}' zsh "$ZSH_HOOK"`)
     expect(out).toContain('@@LOADED')
@@ -68,6 +73,11 @@ describeShell('the shell hook loads only in an interactive shell', () => {
     expect(out).not.toContain('@@REDLOG')
     expect(out).toContain('rc=0')
     expect(out).not.toContain('[redlog]')
+  }, 90_000)
+
+  it('bash -i -c: not loaded', async () => {
+    const out = await run(`bash --norc -i -c 'source "$1"; ${BASH_PROBE}' bash "$BASH_HOOK" 2>&1`)
+    expect(out).toContain('@@SKIPPED')
   }, 90_000)
 
   it('a .bashrc read through BASH_ENV by a script: not loaded', async () => {
