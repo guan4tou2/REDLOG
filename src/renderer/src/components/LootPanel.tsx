@@ -59,8 +59,11 @@ function projectLootEvent(e: { id: string; timestamp: number; targetId?: string 
   }
 }
 
-export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
+export function LootPanel({ onOpenInTimeline, projectId, active = true, targetId = null }: {
   onOpenInTimeline?: (eventId: string, ts: number) => void
+  /** A target's own loot (UI v2 PR 3b): the place names the target, in place
+   *  of the shared filter's, and changes no filter anyone else reads. */
+  targetId?: string | null
   /** Without it a row opens to its actions only, with no source content. */
   projectId?: string
   /** False while the page is kept hidden behind another one. */
@@ -73,7 +76,8 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const toggleOpen = useCallback((id: string) => setOpen((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next }), [])
   const { t } = useI18n()
-  const { filter: sharedFilter, scopePolicyKey } = useSharedFilter()
+  const { filter: shared, scopePolicyKey } = useSharedFilter()
+  const sharedFilter = useMemo(() => (targetId ? { ...shared, targetId } : shared), [shared, targetId])
 
   // A shared-filter change must not leave rows from the previous predicate
   // visible while its replacement query is in flight. A live refresh re-reads

@@ -43,7 +43,7 @@ async function openHooksPage(): Promise<void> {
   const { default: Settings } = await import('../src/renderer/src/components/Settings')
   const { I18nProvider } = await import('../src/renderer/src/i18n')
   render(<I18nProvider><Settings /></I18nProvider>)
-  await screen.findByTestId('settings-home')
+  await screen.findByTestId('settings-rail')
   fireEvent.click(document.querySelector('[data-settings-page="hooks"]') as HTMLElement)
 }
 

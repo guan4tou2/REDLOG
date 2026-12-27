@@ -40,7 +40,10 @@ async function agent(img: Img | null): Promise<InstanceType<typeof import('../sr
 }
 
 beforeEach(() => {
-  h.events = []; h.gen = 0; h.ro = false; h.notes = []; made.length = 0
+  // A new database for each test, as a project open is: the generation only
+  // goes up. Reset to 0, a write a test left in flight (one cut by a close)
+  // matched the next test's database again and landed in its events.
+  h.events = []; h.gen++; h.ro = false; h.notes = []; made.length = 0
   h.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-paste-'))
   // Only the Undo window's timer is faked; file writes and vi.waitFor run as usual.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -106,7 +109,7 @@ describe('pasting an image', () => {
     expect(a.discardPaste(late)).toEqual({ ok: false, reason: 'unknown' })
 
     const other = token(await a.importClipboardImage())
-    h.gen = 1 // another project is open now
+    h.gen++ // another project is open now
     expect(a.discardPaste(other)).toEqual({ ok: false, reason: 'unknown' })
     expect(a.discardPaste('f'.repeat(32))).toEqual({ ok: false, reason: 'unknown' })
     expect(a.discardPaste(undefined)).toEqual({ ok: false, reason: 'unknown' })

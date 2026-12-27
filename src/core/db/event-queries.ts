@@ -849,6 +849,8 @@ export function queryScreenshotPage(opts: {
   limit?: number
   cursor?: string | null
   trigger?: string | null
+  /** One target's screenshots (UI v2 PR 3b), by the one target predicate. */
+  targetId?: string | null
 }): QueryPage<RedLogEvent> & { deletedIds: string[] } {
   const db = getReadonlyDB()
   const limit = opts.limit ?? 100
@@ -860,6 +862,10 @@ export function queryScreenshotPage(opts: {
   if (opts.trigger) {
     baseConds.push("json_extract(data, '$.trigger') = ?")
     baseParams.push(opts.trigger)
+  }
+  if (opts.targetId) {
+    baseConds.push(targetPredicate('target_id'))
+    baseParams.push(opts.targetId)
   }
 
   const chainedConds = [...baseConds]
