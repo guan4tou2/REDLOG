@@ -12,6 +12,21 @@ fi
 # twice. Plain, un-exported: a child shell is a new interpreter and must load.
 [[ "${_REDLOG_HOOK_LOADED_IN:-}" == "$$" ]] && return 0
 
+# A shell that runs a script is not a terminal: `zsh -c`, a script that
+# sources ~/.zshrc, and `zsh -i -c` or `zsh -i script` too (an editor reading
+# the login environment runs `$SHELL -i -l -c`), which are interactive and read
+# ~/.zshrc but take their commands from the argument, not from the terminal.
+# zsh names that argument in ZSH_EXECUTION_STRING (from 5.3) or ZSH_SCRIPT.
+# SHIN_STDIN cannot tell them apart: it is off in any file being sourced.
+# Nothing here loads there, and nothing is said. `REDLOG_HOOK_NONINTERACTIVE=1`
+# loads it anyway (tests that drive the hook from `zsh -c`, a script that wants
+# `redlog-run`). The built-in pane is interactive: RedLog starts the shell on a
+# PTY and types the `source` line into it.
+if [[ "${REDLOG_HOOK_NONINTERACTIVE:-}" != 1 ]] \
+   && { [[ ! -o interactive ]] || [[ -n "${ZSH_EXECUTION_STRING+set}${ZSH_SCRIPT:-}" ]]; }; then
+  return 0
+fi
+
 _redlog_adapter_dir="${${(%):-%N}:A:h}"
 
 # Local identity describes this interpreter; the exported value lets a

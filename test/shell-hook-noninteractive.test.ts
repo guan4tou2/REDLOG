@@ -28,8 +28,8 @@ export HOME="$work/home" ZDOTDIR="$work/home"
 mkdir -p "$HOME/.redlog"
 unset REDLOG_HOOK_NONINTERACTIVE _REDLOG_DIR REDLOG_TERMINAL REDLOG_TERMINAL_ID REDLOG_EXTERNAL_SESSION
 export REDLOG_SENDER=off
-ZSH_HOOK='${hookPath(target!, 'shell-zsh-hook.zsh')}'
-BASH_HOOK='${hookPath(target!, 'shell-bash-hook.sh')}'
+export ZSH_HOOK='${hookPath(target!, 'shell-zsh-hook.zsh')}'
+export BASH_HOOK='${hookPath(target!, 'shell-bash-hook.sh')}'
 ${body}
 `
 }

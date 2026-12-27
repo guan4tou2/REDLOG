@@ -2661,6 +2661,7 @@ class OutboxSender:
         self.status_path = self.base + ".status"
         self.seq = self.gen = self.offset = self.ok_seq = self.drop_seq = self.scope_seq = 0
         self.drop_reason = self.scope_target = "-"
+        self.live = os.path.exists(self.base + ".live")
         self.conn = None
         self.conn_key = None
         self._load_status()
@@ -2687,6 +2688,21 @@ class OutboxSender:
             finally:
                 os.close(fd)
             os.replace(tmp, self.status_path)
+        except OSError:
+            pass
+
+    def _mark_live(self):
+        """`<base>.live`, made the first time RedLog takes one of this shell's
+        events. `ok_seq` cannot say it: a frame kept in `pending/` counts there
+        too. The shell reads it to tell a terminal that was recording and lost
+        RedLog from one that never reached it, which says nothing (owner,
+        2026-12-27). Made before the status that acknowledges the frame, so a
+        prompt that reads that status sees it."""
+        if self.live:
+            return
+        try:
+            os.close(os.open(self.base + ".live", os.O_WRONLY | os.O_CREAT, 0o600))
+            self.live = True
         except OSError:
             pass
 
@@ -2804,6 +2820,7 @@ class OutboxSender:
                 status, head = self._post(endpoint[0], endpoint[1], body)
                 if status is not None and 200 <= status < 300:
                     self.ok_seq = seq
+                    self._mark_live()
                     target = _scope_target(head or "") if payload["data"].get("subtype") == "command_start" else None
                     if target:
                         self.scope_seq, self.scope_target = seq, target
@@ -2915,7 +2932,7 @@ class OutboxSender:
         self._close()
         if fh is not None:
             fh.close()
-        for path in (self.segment(self.gen), self.status_path, self.base + ".lock"):
+        for path in (self.segment(self.gen), self.status_path, self.base + ".live", self.base + ".lock"):
             try:
                 os.unlink(path)
             except OSError:
