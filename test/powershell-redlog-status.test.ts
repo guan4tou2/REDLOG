@@ -304,6 +304,23 @@ pwsh.describe.each(shells)('%s says once per reason that a command was not recor
     expect(reasons(out), out).toEqual([])
   }, 60_000)
 
+  // Loaded while RedLog ran with a project open: recording from the start
+  // (coordinator decision, 2026-12-27).
+  pwsh.it('loaded with a project open, lost before any delivery: one line', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
+    const modeFile = path.join(dir, 'mode')
+    fs.writeFileSync(modeFile, '503')
+    const app = await serveEvents(modeFile)
+    close = () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+    home = makeHome({ port: app.port })
+    const ident = path.join(home, '.redlog', 'active-identity.json')
+    const out = await typed(ps, home, [
+      `Remove-Item -LiteralPath '${ident}'`, 'Write-Output one', 'Write-Output two'
+    ], { REDLOG_TEST_MODE: modeFile, REDLOG_OUTBOX_SYNC: '1' })
+    expect(out).toContain('two')
+    expect(reasons(out), out).toEqual(['no-project'])
+  }, 60_000)
+
   pwsh.it('recorded, then RedLog closed with no project: one line, however many commands', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
     const modeFile = path.join(dir, 'mode')

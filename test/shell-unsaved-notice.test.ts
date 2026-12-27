@@ -252,6 +252,30 @@ describeShell('a terminal says when its commands are being dropped', () => {
 
       // `exec` is the same terminal: what it recorded before still counts,
       // here on the prompt path, where no outbox file carries it over.
+      // Loaded while RedLog was running with a project open (port, token and
+      // identity all there): recording from the start (coordinator decision,
+      // 2026-12-27). A loss before its first delivered command is still said.
+      const ID_GONE = 'rm -f "$HOME/.redlog/active-identity.json"'
+      it('loaded with RedLog running and a project open, lost before any delivery: told once', async () => {
+        const o = await run({ shell, curl: 7, identity: true, commands: [`${ID_GONE}; echo gone-1`, 'echo gone-2', 'echo gone-3'] })
+        expect(o.transcript).toContain('gone-3')
+        expect(count(o.transcript, '[redlog] RedLog is not reachable; this terminal is not being recorded'), o.raw).toBe(1)
+      }, 90_000)
+
+      it('loaded with a project open, then the port and token files go before any delivery: told once', async () => {
+        const o = await run({ shell, curl: 7, identity: true, commands: ['rm -f "$HOME/.redlog/api-port" "$HOME/.redlog/api-token"; echo gone-1', 'echo gone-2'] })
+        expect(o.transcript).toContain('gone-2')
+        expect(count(o.transcript, 'not reachable'), o.raw).toBe(1)
+        expect(o.transcript).toContain('commands are running without live recording')
+      }, 90_000)
+
+      it('loaded with a project open, `redlog stop`, then lost: nothing said', async () => {
+        const o = await run({ shell, curl: 7, identity: true, commands: ['redlog stop', `${ID_GONE}; echo gone-1`, 'echo gone-2'] })
+        expect(o.transcript).toContain('gone-2')
+        expect(count(o.transcript, NOT_RECORDED), o.raw).toBe(0)
+        expect(o.transcript).not.toContain('not reachable')
+      }, 90_000)
+
       it('recorded, then `exec` of the same shell, then RedLog goes: told once', async () => {
         // RedLog goes as the shell is replaced: the new shell delivers nothing.
         const again = shell === 'zsh' ? 'printf 7 > "$RCF"; exec zsh -d -i' : 'printf 7 > "$RCF"; exec bash --rcfile "$BRC" -i'
