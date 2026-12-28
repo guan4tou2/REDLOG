@@ -480,6 +480,11 @@ test.describe('packaged app', () => {
         await expect(page.getByTestId('bundle-view-meta')).toContainText('Verified at import')
         // The excluded marker is a stub in the chain (above); the banner counts the chain's stubs.
         await expect(page.getByTestId('bundle-view-withheld')).toContainText(/Rows withheld by the exporter: [1-9]/)
+        // Logged rows withheld (the loopback flows, when the proxy ran) leave no
+        // stub; the banner counts them as the manifest declares them.
+        const loggedWithheld = Object.values(JSON.parse(readFileSync(join(bundleDir, 'manifest.json'), 'utf8')).withheld.logged as Record<string, number>).reduce((n, x) => n + x, 0)
+        if (loggedWithheld > 0) await expect(page.getByTestId('bundle-view-withheld-logged')).toHaveText(`Logged rows withheld by the exporter, not in this bundle: ${loggedWithheld}`)
+        else await expect(page.getByTestId('bundle-view-withheld-logged')).toHaveCount(0)
         await expect(page.locator('[data-view-btn="timeline"]')).toHaveAttribute('aria-current', 'page')
         await page.locator('[data-view-btn="targets"]').click()
         await expect(page.getByTestId('targets-not-in-view')).toBeVisible()

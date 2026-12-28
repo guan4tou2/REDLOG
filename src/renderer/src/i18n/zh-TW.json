@@ -256,6 +256,7 @@
   "bundleView.verifiedAt": "匯入時驗證，{{when}}",
   "bundleView.verifiedAtUnknown": "匯入時驗證",
   "bundleView.withheldCount": "匯出者保留未交付的列：{{count}}",
+  "bundleView.withheldLoggedCount": "匯出者保留未交付、不在紀錄包內的 logged 列：{{count}}",
   "bundleView.withheldRow": "匯出者保留未交付：{{reason}}",
   "capture.actionFailed": "操作失敗",
   "capture.actionFailedWhy": "hook 沒有被改動。shell 設定檔可能是唯讀，或路徑已不存在。",

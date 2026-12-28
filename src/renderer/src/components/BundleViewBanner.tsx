@@ -45,6 +45,7 @@ export function BundleViewBanner({ onClose }: { onClose: () => Promise<boolean> 
           <p data-testid="bundle-view-meta" className="text-xs text-redlog-text-dim">
             {s && s.completedAt > 0 ? t('bundleView.verifiedAt', { when: formatDateTime(s.completedAt) }) : t('bundleView.verifiedAtUnknown')}
             {withheldTotal > 0 && <span data-testid="bundle-view-withheld" className="ml-3">{t('bundleView.withheldCount', { count: withheldTotal })}</span>}
+            {s && s.loggedWithheld > 0 && <span data-testid="bundle-view-withheld-logged" className="ml-3">{t('bundleView.withheldLoggedCount', { count: s.loggedWithheld })}</span>}
             {s && s.inexact > 0 && <span data-testid="bundle-view-inexact" className="ml-3">{t('bundleView.inexactCount', { count: s.inexact })}</span>}
           </p>
           {s && s.v === 1 && category !== 'notAuthenticated' && <p data-testid="bundle-view-keys-unrecorded" className="text-xs text-redlog-text-dim">{t('bundleView.keysUnrecorded')}</p>}
