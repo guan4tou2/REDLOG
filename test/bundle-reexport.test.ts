@@ -381,3 +381,109 @@ describeDB('re-exporting a bundle view', () => {
     expect(() => reexport({ outRoot: path.join(root, 'missing') })).toThrow('output-not-a-folder')
   })
 })
+
+// B2d-3: a text body in the body store is masked by the same delivery mask a
+// live export uses. Where the mask replaces something, the masked text leaves
+// in the row and the row's reference to the stored body is removed (the
+// redaction row declares both); a body stored as bytes leaves as imported and
+// is listed in `unredactable`.
+describeDB('re-exporting a bundle view: bodies in the body store (B2d-3)', () => {
+  const WORD = 'Ravenclaw-7731'
+  const TEXT = `user=admin\nnote: ${WORD} is the vault word\n`
+  const BINARY = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]), Buffer.from(WORD), Buffer.from([0x00, 0xfe, 0x01])])
+  const sha = (b: Buffer | string) => crypto.createHash('sha256').update(b).digest('hex')
+  const textFile = `http-bodies/${sha(TEXT)}.body`, binaryFile = `http-bodies/${sha(BINARY)}.body`
+  let bodiesView = ''
+  const manifestOf = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as { files: Array<{ path: string; sha256: string }>; unredactable: string[] }
+  /** The carried rows whose data once referenced the text body, by command or url. */
+  const bodyRows = (dir: string) => lines(dir).filter((r) => typeof r.data === 'string' && /cat notes\.txt|\/notes$/.test(String(dataOf(r).command ?? dataOf(r).url ?? '')))
+  const bothVerify = (dir: string) => {
+    const v = verifyBundleDir(dir)
+    expect(v.problems).toEqual([])
+    expect(v.category).toBe('verified')
+    if (PY) {
+      const py = spawnSync(PY, [VERIFIER, dir], { encoding: 'utf8' })
+      expect(py.stdout + py.stderr).not.toMatch(/FAILED|MISMATCH|BROKEN/)
+      expect(py.status).toBe(0)
+    }
+    return v
+  }
+  beforeAll(() => {
+    if (!sqlite.ok) return
+    const src = exportRealBundle(path.join(root, 'bodies'), { noSecret: true, chainedBodies: { text: TEXT, binary: BINARY } }).bundle
+    // The source carries both bodies as files, unmasked: the word was no rule at its export.
+    const files = manifestOf(src).files.map((f) => f.path)
+    expect(files).toEqual(expect.arrayContaining([textFile, binaryFile]))
+    bodiesView = importView(src)
+  })
+
+  it('without a new mask word the text body is carried as imported, and only the binary one is unredactable', () => {
+    const done = reexport({ viewDir: bodiesView })
+    bothVerify(done.outDir)
+    const m = manifestOf(done.outDir)
+    expect(m.files.map((f) => f.path)).toEqual(expect.arrayContaining([textFile, binaryFile]))
+    expect(fs.readFileSync(path.join(done.outDir, textFile), 'utf8')).toBe(TEXT)
+    expect(m.unredactable).toContain(binaryFile)
+    expect(m.unredactable).not.toContain(textFile)
+  })
+
+  it('a mask word added since the import is masked in a text body; every row that referenced it is changed and the body file is not carried', () => {
+    const before = snapshot(bodiesView)
+    const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
+    expect(snapshot(bodiesView)).toEqual(before) // the view is not written
+    bothVerify(done.outDir)
+    // Nothing carries the word as text: not the rows, not a body file.
+    expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')).not.toContain(WORD)
+    expect(fs.existsSync(path.join(done.outDir, textFile))).toBe(false)
+    const m = manifestOf(done.outDir)
+    expect(m.files.map((f) => f.path)).not.toContain(textFile)
+    // The three rows that referenced the one body: each holds the masked text, none the reference.
+    const rows = bodyRows(done.outDir)
+    expect(rows).toHaveLength(3)
+    for (const r of rows) {
+      const d = dataOf(r)
+      expect(d.stdout_ref ?? d.response_body_ref).toBeUndefined()
+      const delivered = d.command ? d.stdout as string : (d.response_body as { data: string }).data
+      expect(delivered).toContain('user=admin')
+      expect(delivered).not.toContain(WORD)
+    }
+    expect(done.remasked).toBeGreaterThanOrEqual(3)
+  })
+
+  it('the redaction row declares each replaced body: the sha256 of the text the row carries, and the reference removed', () => {
+    const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
+    const all = lines(done.outDir)
+    const redaction = dataOf(all[all.length - 2])
+    expect(redaction.subtype).toBe('redacted')
+    const entries = redaction.replacements as Array<{ event: string; field: string; sha256: string | null }>
+    for (const r of bodyRows(done.outDir)) {
+      const d = dataOf(r)
+      const mine = entries.filter((e) => e.event === r.id)
+      if (d.command) {
+        expect(mine).toContainEqual({ event: r.id, field: '/stdout', sha256: sha(d.stdout as string) })
+        expect(mine).toContainEqual({ event: r.id, field: '/stdout_ref', sha256: null })
+      } else {
+        expect(mine).toContainEqual({ event: r.id, field: '/response_body/data', sha256: sha((d.response_body as { data: string }).data) })
+        expect(mine).toContainEqual({ event: r.id, field: '/response_body_ref', sha256: null })
+      }
+    }
+    const manifest = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as { redacted: { rows: number } }
+    expect(manifest.redacted.rows).toBe(new Set(entries.map((e) => e.event)).size)
+  })
+
+  it('a body stored as bytes is copied byte for byte and listed unredactable, its row unchanged', () => {
+    const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
+    expect(fs.readFileSync(path.join(done.outDir, binaryFile)).equals(BINARY)).toBe(true)
+    const m = manifestOf(done.outDir)
+    expect(m.files.find((f) => f.path === binaryFile)?.sha256).toBe(sha(BINARY))
+    expect(m.unredactable).toContain(binaryFile)
+    const srcLine = fs.readFileSync(path.join(bodiesView, 'bundle', 'events.jsonl'), 'utf8').split('\n').find((l) => l.includes('logo.png'))!
+    expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8').split('\n')).toContain(srcLine)
+  })
+
+  it('the README and the provenance row say which attachments the mask read', () => {
+    const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
+    expect(fs.readFileSync(path.join(done.outDir, 'README.md'), 'utf8')).not.toContain('mask rules added since the import apply to rows,\nnot to attachments')
+    expect(REEXPORT_NOTE).toContain('text bodies')
+  })
+})

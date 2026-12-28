@@ -30,8 +30,14 @@ const ENG = 'eng-import'
  *  writer leaves them (the caller turns the export's mask off).
  *  `plantLogged`: one more logged-tier row, written as if by that operator id.
  *  `loggedBody`: an HTTP response (a logged-tier row) whose body is that text,
- *  stored as an attachment no chained row references. */
-export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; plantLogged?: string; loggedBody?: string; loot?: string } = {}): { bundle: string; project: string; markerId: string } {
+ *  stored as an attachment no chained row references.
+ *  `chainedBodies` (B2d-3): chained rows whose content is in the body store:
+ *  two command rows whose output is the one text body `text` (a `stdout_ref`
+ *  each), a browser response whose body is `text` too (`response_body_ref`),
+ *  and, when `binary` is given, a browser response whose body is those bytes
+ *  (stored as bytes, `encoding: base64`). */
+export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; plantLogged?: string; loggedBody?: string; loot?: string;
+  chainedBodies?: { text: string; binary?: Buffer } } = {}): { bundle: string; project: string; markerId: string } {
   const project = path.join(root, 'project')
   fs.mkdirSync(project, { recursive: true })
   fs.writeFileSync(path.join(project, 'config.yaml'), ['engagement:', `  id: ${ENG}`, 'scope:', '  targets:', `    - ${DELIVERED_TARGET}`].join('\n'))
@@ -63,6 +69,21 @@ export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSec
     fs.mkdirSync(path.join(project, 'http-bodies'), { recursive: true })
     fs.writeFileSync(path.join(project, 'http-bodies', `${sha}.body`), opts.loggedBody)
     ins('scanner', { subtype: 'http_response', flow_id: 'f1', response_body_ref: { sha256: sha, file: `${sha}.body`, size: opts.loggedBody.length, encoding: 'text' } })
+  }
+  if (opts.chainedBodies) {
+    const store = (bytes: Buffer, encoding: 'text' | 'base64') => {
+      const sha = crypto.createHash('sha256').update(bytes).digest('hex')
+      fs.mkdirSync(path.join(project, 'http-bodies'), { recursive: true })
+      fs.writeFileSync(path.join(project, 'http-bodies', `${sha}.body`), bytes)
+      return { sha256: sha, file: `${sha}.body`, size: bytes.length, encoding }
+    }
+    const text = store(Buffer.from(opts.chainedBodies.text, 'utf8'), 'text')
+    ins('shell', { subtype: 'command_end', command: 'cat notes.txt', command_id: 'b1', exit_code: 0, stdout_ref: text })
+    ins('shell', { subtype: 'command_end', command: 'cat notes.txt again', command_id: 'b2', exit_code: 0, stdout_ref: text })
+    ins('browser', { subtype: 'network_response', url: `https://${DELIVERED_TARGET}/notes`, status: 200, response_body_ref: text })
+    if (opts.chainedBodies.binary) {
+      ins('browser', { subtype: 'network_response', url: `https://${DELIVERED_TARGET}/logo.png`, status: 200, response_body_ref: store(opts.chainedBodies.binary, 'base64') })
+    }
   }
   if (opts.plantLogged) {
     events.insertEvent('dns', { _ingest: { target_via: 'explicit' }, subtype: 'dns_query', qname: `planted.${DELIVERED_TARGET}`, qtype: 'A' },
