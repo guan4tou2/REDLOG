@@ -205,7 +205,7 @@
   "bundleView.pick": "Choose folder",
   "bundleView.pickAnother": "Choose another folder",
   "bundleView.recordingStops": "Recording stops while you view this bundle.",
-  "bundleView.reexport.attachments": "Attachments are copied as imported. Mask rules added since the import apply to rows, not to attachments.",
+  "bundleView.reexport.attachments": "Mask rules apply to rows and to text bodies. Screenshots, recordings, artifacts and bodies stored as bytes are copied as imported.",
   "bundleView.reexport.cancel": "Cancel re-export",
   "bundleView.reexport.cancelled": "Re-export cancelled. Nothing was kept.",
   "bundleView.reexport.done": "Re-exported to the folder {{folder}}.",

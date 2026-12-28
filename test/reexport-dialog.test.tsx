@@ -55,7 +55,7 @@ describe('the re-export dialog', () => {
     const mask = screen.getByTestId('reexport-mask-source') as HTMLSelectElement
     expect(mask.value).toBe('p1')
     expect([...mask.options].map((o) => o.textContent)).toEqual(['Recent project', 'Older project', 'Built-in rules only'])
-    expect(screen.getByTestId('reexport-attachments').textContent).toBe('Attachments are copied as imported. Mask rules added since the import apply to rows, not to attachments.')
+    expect(screen.getByTestId('reexport-attachments').textContent).toBe('Mask rules apply to rows and to text bodies. Screenshots, recordings, artifacts and bodies stored as bytes are copied as imported.')
     expect(screen.getByTestId('reexport-logged').textContent).toContain('Logged rows are not carried.')
     expect(screen.getByTestId('reexport-dialog').textContent).toContain('the source\'s exporter applied its own')
     expect(screen.getByTestId('reexport-dialog').textContent).toContain('The source\'s scope and selection stand, and its stubs and delivery record are the source\'s claims.')
