@@ -23,6 +23,19 @@ export const BUNDLE_VERSION = 5
  *  what the writer produces when a bundle cannot be written as v5 yet
  *  (`bundle-export.ts` `v5Blockers`). */
 export const LEGACY_BUNDLE_VERSION = 4
+/** v6 (B2d-4, owner's choice A, 2026-12-30): a re-export that carries its
+ *  source's export as a source section (specs/077-personal-content-and-delivery/
+ *  reexport-nested-source.md). Every other export is still v5. A verifier from
+ *  before v6 stops at the version with exit 2 instead of reading the source's
+ *  seal in mid-chain as a break. */
+export const SOURCE_SECTION_BUNDLE_VERSION = 6
+/** The newest version both verifiers read. */
+export const NEWEST_BUNDLE_VERSION = 6
+/** Where a v6 bundle carries its source's manifest, byte for byte. */
+export const SOURCE_MANIFEST_PATH = 'source/manifest.json'
+/** Where a v6 bundle carries its source's operators.json, byte for byte: the
+ *  keys the source section is checked with. */
+export const SOURCE_OPERATORS_PATH = 'source/operators.json'
 export const SEAL_SUBTYPE = 'export_sealed'
 export const SEAL_VERSION = 1
 
@@ -301,6 +314,8 @@ export const V5_MANIFEST_KEYS = new Set([
   'withheld', 'includedOutOfScope', 'redacted', 'unredactable', 'exportPlan', 'tiers', 'attachments',
   'attachmentScopePolicy', 'eventSourceBreakdown', 'rawAgentTranscripts', 'files', 'seal', 'omittedAttachments'
 ])
+/** v6 manifest fields: v5's and the source section (B2d-4). */
+export const V6_MANIFEST_KEYS = new Set([...V5_MANIFEST_KEYS, 'source'])
 /** `evidence` in a v5 manifest. `window` (FR-042 item 2) is not written yet,
  *  so a v5 verifier does not claim to understand it. */
 export const V5_EVIDENCE_KEYS = new Set(['kind', 'selection', 'sourceChain'])
@@ -399,6 +414,33 @@ export function redactionEntryProblem(data: unknown, entry: RedactionEntry): str
   if (entry.sha256 === null) return at.found ? `${entry.event} ${entry.field} is declared removed but is delivered` : null
   if (!at.found || typeof at.value !== 'string') return `${entry.event} ${entry.field} is declared replaced but no string is delivered there`
   return sha256Hex(Buffer.from(at.value, 'utf8')) === entry.sha256 ? null : `${entry.event} ${entry.field} differs from the value the export declared`
+}
+
+/** v6: what the source section says, as both verifiers print it, one line each
+ *  (tools/redlog-verify.py `source_lines` prints the same). */
+export interface SourceSectionReport {
+  signer: { operatorId: string; fingerprint: string | null; signed: boolean }
+  exportId: string
+  positions: number
+  stubs: number
+  redactedRows: number
+  policyVersion: string | null
+  logged: number
+  loggedCarried: boolean
+  remasked: number
+}
+export function sourceLines(s: SourceSectionReport): string[] {
+  const op = s.signer.operatorId
+  const sealed = !s.signer.signed ? `sealed unsigned, export ${s.exportId}; the operator id ${op} is the source's own claim`
+    : s.signer.fingerprint === null ? `sealed by ${op}, export ${s.exportId}; operators.json lists no key for ${op}`
+      : `sealed by ${op} sha256:${s.signer.fingerprint}, export ${s.exportId}; checked with the source's key`
+  const out = [
+    sealed,
+    `${s.positions} chain positions, ${s.stubs} withheld placeholders; ${s.policyVersion === null ? 'no row redacted' : `${s.redactedRows} rows redacted by policy ${s.policyVersion}`}`,
+    s.loggedCarried ? `${s.logged} logged rows carried as the source sealed them` : `${s.logged} logged rows withheld by the re-exporter`,
+  ]
+  if (s.remasked > 0) out.push(`the re-export changed ${s.remasked} of the source's rows: what those rows hold and which reason each withheld placeholder gives are the re-exporter's claims, and the source's seal is not checked against the bytes before it`)
+  return out
 }
 
 /** FR-053: the line both verifiers print when a v5 bundle carries redacted rows. */

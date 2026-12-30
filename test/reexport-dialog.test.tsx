@@ -56,9 +56,9 @@ describe('the re-export dialog', () => {
     expect(mask.value).toBe('p1')
     expect([...mask.options].map((o) => o.textContent)).toEqual(['Recent project', 'Older project', 'Built-in rules only'])
     expect(screen.getByTestId('reexport-attachments').textContent).toBe('Mask rules apply to rows and to text bodies. Screenshots, recordings, artifacts and bodies stored as bytes are copied as imported.')
-    expect(screen.getByTestId('reexport-logged').textContent).toContain('Logged rows are not carried.')
+    expect(screen.getByTestId('reexport-logged').textContent).toContain('Logged rows are carried as the source sealed them.')
     expect(screen.getByTestId('reexport-dialog').textContent).toContain('the source\'s exporter applied its own')
-    expect(screen.getByTestId('reexport-dialog').textContent).toContain('The source\'s scope and selection stand, and its stubs and delivery record are the source\'s claims.')
+    expect(screen.getByTestId('reexport-dialog').textContent).toContain('The source\'s scope and selection stand, and its stubs, redacted rows and logged rows are checked against the source\'s seal with the source\'s key.')
     expect(start().disabled).toBe(false)
   })
 
@@ -98,10 +98,10 @@ describe('the re-export dialog', () => {
     expect(api.bundleView.reexport).toHaveBeenCalledWith(A, { operatorId: null, maskProjectId: 'p1', unsignedAnyway: true })
   })
 
-  it('a bundle with redacted rows: says so before any folder is picked, and the button is disabled', async () => {
-    const api = bridge({ reexportSigners: vi.fn(async () => choices({ blocked: 'source-redacted' })) })
+  it('a re-export of a re-export: says so before any folder is picked, and the button is disabled', async () => {
+    const api = bridge({ reexportSigners: vi.fn(async () => choices({ blocked: 'source-nested' })) })
     draw()
-    await waitFor(() => expect(screen.getByTestId('reexport-blocked').textContent).toBe('This bundle can\'t be re-exported yet: it contains redacted rows.'))
+    await waitFor(() => expect(screen.getByTestId('reexport-blocked').textContent).toBe('This bundle is a re-export that carries its source\'s export, so it can\'t be re-exported again.'))
     expect(start().disabled).toBe(true)
     fireEvent.click(start())
     expect(api.bundleView.reexport).not.toHaveBeenCalled()
