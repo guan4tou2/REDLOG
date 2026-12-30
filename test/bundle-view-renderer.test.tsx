@@ -24,7 +24,7 @@ const HOSTILE = '<img src=x onerror=alert(1)>'
 
 function summary(extra: Partial<ViewSummary> = {}): ViewSummary {
   return { v: 2, completedAt: Date.UTC(2026, 11, 20, 8, 30), category: 'verified', signers: [{ fingerprint: FP, operatorId: HOSTILE }], signersMore: 0,
-    keyChanges: [], keyChangesMore: 0, rows: 10, stubs: 0, inexact: 0, ...extra }
+    keyChanges: [], keyChangesMore: 0, rows: 10, stubs: 0, loggedWithheld: 0, inexact: 0, ...extra }
 }
 
 function bridge(over: Record<string, unknown> = {}, info: BundleViewInfo | null = { id: 'v1', summary: summary() }) {
@@ -132,6 +132,21 @@ describe('the banner', () => {
     const signer = screen.getByTestId('bundle-view-signers').querySelector('li')!
     expect(signer.textContent).toBe(`sha256:${FP}operator id claimed by the bundle: ${HOSTILE}`)
     expect(document.querySelector('img')).toBeNull()
+  })
+
+  it('logged rows withheld leave no stub: the banner counts them from the verified manifest, apart from the stubs', async () => {
+    bridge({}, { id: 'v1', summary: summary({ stubs: 0, loggedWithheld: 4 }) })
+    draw()
+    await screen.findByTestId('bundle-view-verdict')
+    expect(screen.queryByTestId('bundle-view-withheld')).toBeNull()
+    expect(screen.getByTestId('bundle-view-withheld-logged').textContent).toBe('Logged rows withheld by the exporter, not in this bundle: 4')
+  })
+
+  it('no logged row withheld: nothing extra', async () => {
+    bridge()
+    draw()
+    await screen.findByTestId('bundle-view-verdict')
+    expect(screen.queryByTestId('bundle-view-withheld-logged')).toBeNull()
   })
 
   it('not signed: the warning, and no keys to show', async () => {

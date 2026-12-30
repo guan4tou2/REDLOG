@@ -256,6 +256,7 @@
   "bundleView.verifiedAt": "Verified at import, {{when}}",
   "bundleView.verifiedAtUnknown": "Verified at import",
   "bundleView.withheldCount": "Rows withheld by the exporter: {{count}}",
+  "bundleView.withheldLoggedCount": "Logged rows withheld by the exporter, not in this bundle: {{count}}",
   "bundleView.withheldRow": "Withheld by the exporter: {{reason}}",
   "capture.actionFailed": "Action failed",
   "capture.actionFailedWhy": "The hook was not changed. The shell profile may be read-only, or the path no longer exists.",

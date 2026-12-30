@@ -103,6 +103,12 @@ describe('the banner facts as read back from view-complete.json', () => {
     expect([...s.signers[1].operatorId].length).toBe(200)
   })
 
+  it('the logged rows withheld are a count; a file without one (before it was recorded) reads 0', () => {
+    expect(readViewSummary(write({ v: 2, category: 'verified', loggedWithheld: 6 }), 'view-complete.json')!.loggedWithheld).toBe(6)
+    expect(readViewSummary(write({ v: 2, category: 'verified' }), 'view-complete.json')!.loggedWithheld).toBe(0)
+    expect(readViewSummary(write({ v: 2, category: 'verified', loggedWithheld: -1 }), 'view-complete.json')!.loggedWithheld).toBe(0)
+  })
+
   it('caps the lists', () => {
     const many = Array.from({ length: MAX_SUMMARY_ITEMS + 10 }, () => ({ fingerprint: FP, operatorId: 'op' }))
     expect(readViewSummary(write({ v: 2, category: 'verified', signers: many }), 'view-complete.json')!.signers).toHaveLength(MAX_SUMMARY_ITEMS)

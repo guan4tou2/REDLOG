@@ -183,6 +183,12 @@ describeDB('re-exporting a bundle view', () => {
     const v = verifyBundleDir(done.outDir)
     expect(v.category).toBe('verified')
     expect(v.withheld?.lines).toContain(expected)
+    // They leave no stub, so a view of the re-export counts them apart from
+    // the stubs, from the verdict reached at import.
+    const back = readViewSummary(importView(done.outDir), 'view-complete.json')!
+    expect(back.loggedWithheld).toBe(['operatorExcluded', 'outOfScope', 'unanswered', 'cleared'].reduce((n, k) => n + w.logged[k], 0))
+    expect(back.loggedWithheld).toBeGreaterThanOrEqual(srcLogged)
+    expect(back.stubs).toBe(v.withheld?.stubs)
     if (PY) {
       const py = spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' })
       expect(py.status).toBe(0)

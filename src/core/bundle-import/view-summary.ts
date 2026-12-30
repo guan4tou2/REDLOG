@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { BundleVerdict } from '../bundle-verify'
 import { bundleOperatorKeys } from '../bundle-verify'
+import { WITHHELD_COUNT_KEYS } from '../evidence-rules'
 import { keyFingerprint } from '../signer-keys'
 import { bundleText } from './sanitize'
 
@@ -32,6 +33,11 @@ export interface ViewSummary {
   keyChangesMore: number
   rows: number
   stubs: number
+  /** Rows the manifest's `withheld.logged` declares withheld from the logged
+   *  tier, all four reasons together. They leave no stub and are not in the
+   *  bundle; the seal commits to the count. 0 in a file from before it was
+   *  recorded. */
+  loggedWithheld: number
   inexact: number
 }
 
@@ -52,6 +58,7 @@ export function viewSummary(verdict: BundleVerdict, bundleDir: string, counts: {
     keyChangesMore: Math.max(0, changes.length - MAX_SUMMARY_ITEMS),
     rows: counts.rows,
     stubs: verdict.withheld?.stubs ?? 0,
+    loggedWithheld: verdict.withheld ? WITHHELD_COUNT_KEYS.reduce((n, k) => n + verdict.withheld!.logged[k], 0) : 0,
     inexact: counts.inexact,
   }
 }
@@ -86,6 +93,7 @@ export function readViewSummary(viewDir: string, file: string): ViewSummary | nu
     keyChangesMore: count(raw.keyChangesMore),
     rows: count(raw.rows),
     stubs: count(raw.stubs),
+    loggedWithheld: count(raw.loggedWithheld),
     inexact: count(raw.inexact),
   }
 }
