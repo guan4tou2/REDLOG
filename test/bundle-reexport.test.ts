@@ -849,5 +849,5 @@ describeDB('re-exporting a bundle view: the source section (B2d-4)', () => {
     const dirs = [...fs.readdirSync(out).map((n) => path.join(out, n)), ...(fs.existsSync(path.join(root, 'tampered')) ? fs.readdirSync(path.join(root, 'tampered')).map((n) => path.join(root, 'tampered', n)) : [])]
     expect(dirs.length).toBeGreaterThan(10)
     for (const dir of dirs) both(dir)
-  })
+  }, 180_000) // two verifiers on some 30 bundles: minutes on the Windows runner
 })
