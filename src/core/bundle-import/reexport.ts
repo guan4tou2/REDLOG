@@ -29,10 +29,16 @@
 // (no signature is added), so the re-export never reads better than its
 // source: a chain mixing signed and unsigned rows fails authentication.
 //
-// Attachments (bodies, screenshots, casts, artifacts) are copied as the
-// import verified them, not masked again (B2d-3); the manifest lists them in
-// `unredactable`. The verifier and its wrappers are this app's, never the
-// source's. Raw AI transcripts and their approval are not carried.
+// A body in the body store that is text (an HTTP body, command output) is
+// read from the imported copy and masked by the delivery mask a live export
+// uses (storedBodyDeliveryMask, B2d-3): where the mask replaces something, the
+// masked text leaves in the row, the row's reference to the stored body is
+// removed, and the redaction row declares both, as a live export's does. The
+// body file then leaves only if a carried row still references it.
+// Screenshots, casts, artifacts and bodies stored as bytes are copied as the
+// import verified them, and the manifest lists them in `unredactable`, as a
+// live export lists them. The verifier and its wrappers are this app's, never
+// the source's. Raw AI transcripts and their approval are not carried.
 
 import fs from 'node:fs'
 import os from 'node:os'
@@ -42,7 +48,11 @@ import { verifyBundleDir, type VerifiedLine } from '../bundle-verify'
 import { writeVerifierFiles, redactionEntries, type ManifestFile } from '../bundle-export'
 import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, attachmentRefs, chainedRowCanonical, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from '../evidence-rules'
 import { canonicalStringify } from '../db/event-write'
-import { deliveryRedactionPolicy, redactForDelivery } from '../delivery/redact'
+import { deliveryRedactionPolicy } from '../delivery/redact'
+import { storedBodyDeliveryMask } from '../delivery/file-mask'
+import { BODY_REF_FOR } from '../delivery/body-refs'
+import type { DeliverableRow } from '../delivery/deliver'
+import type { BodyRef } from '../http-body-store'
 import { isKeyChangeRow } from '../signer-keys'
 import { readOperatorPublicKey, signEvent } from '../signing'
 import { mkdirPrivate, restrictTree } from '../private-fs'
@@ -58,10 +68,11 @@ import { compareEventOrder } from '../event-order'
 import { takeExportSnapshot } from '../export-plan'
 
 export const REEXPORT_SUBTYPE = 'bundle_reexported'
-export const REEXPORT_VERSION = 1
+/** 2: text bodies are masked (B2d-3); 1 copied every attachment as imported. */
+export const REEXPORT_VERSION = 2
 const UNATTRIBUTED = 'unattributed-export'
 /** What a re-export says about itself, in its provenance row. */
-export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest; the manifest declares them withheld by the operator, the re-exporter being the operator who withheld them, and kinds.json and intervals.jsonl are rebuilt from the carried rows. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
+export const REEXPORT_NOTE = 'Re-exported from an imported bundle. Every row before this one is the source\'s, with the source\'s hash and signature, or unsigned where the source was. A row the redaction row names was verified at import and leaves changed only by this re-export\'s mask, which the redaction row declares. This row, the redaction row and the seal are the re-exporter\'s. The source\'s logged rows are not carried: events_logged.jsonl is empty, and source.logged records the source\'s logged count and digest; the manifest declares them withheld by the operator, the re-exporter being the operator who withheld them, and kinds.json and intervals.jsonl are rebuilt from the carried rows. A text body in the body store is masked as a live export masks it: where the mask replaced something the masked text is in the row, the row no longer references the stored body, and the redaction row declares both. Screenshots, recordings, artifacts and bodies stored as bytes leave as imported, and the manifest lists them in unredactable; text bodies are not listed there. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out, a text body no carried row references any more among them. The stubs and the delivery record are the source\'s claims, carried as the source sealed them (source.seal names that seal); the re-exporter\'s key does not attest them.'
 
 /** The files a re-export writes itself, never copied from the source. */
 const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'kinds.json', 'intervals.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
@@ -186,6 +197,25 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   }
 
   const policy = deliveryRedactionPolicy({ denylist: [...opts.denylist], lootValues: [...opts.lootValues] })
+  // The saved bodies the mask reads: a file of the source's manifest, found
+  // by the ref's sha256 (never its `file`), and checked against it.
+  const sourceReal = real(source) ?? source
+  const sourceFiles = new Set(arr(sourceManifest.files, obj).map((f) => f.path))
+  const readSourceBody = (ref: BodyRef): string | null => {
+    if (typeof ref?.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(ref.sha256)) return null
+    const rel = `http-bodies/${ref.sha256}.body`
+    if (!sourceFiles.has(rel)) return null
+    const file = path.join(source, rel)
+    let raw: Buffer
+    try {
+      // Not a link, and not reached through one: the real path is the path.
+      if (!fs.lstatSync(file).isFile() || fs.realpathSync(file) !== path.join(sourceReal, rel)) throw new Error('not the file')
+      raw = fs.readFileSync(file)
+    } catch { throw new ReexportRefused('view-changed') }
+    if (sha256Hex(raw) !== ref.sha256) throw new ReexportRefused('view-changed')
+    return ref.encoding === 'base64' ? raw.toString('base64') : raw.toString('utf8')
+  }
+  const mask = storedBodyDeliveryMask(policy, readSourceBody)
   const exportId = crypto.randomUUID()
   const redactions: RedactionEntry[] = []
   let remasked = 0
@@ -199,7 +229,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     const id = String(row.id)
     const stored = typeof row.data === 'string' ? JSON.parse(row.data) as Row : null
     if (!stored || isKeyChangeRow(row, stored)) return l.text
-    const out = redactForDelivery({ agentType: String(row.agent_type ?? 'unknown'), data: stored }, policy)
+    const out = mask({ id, agentType: String(row.agent_type ?? 'unknown'), tier: 'chained', timestamp: row.timestamp, data: stored } as unknown as DeliverableRow)
     const masked: Row = { ...out.data }
     delete masked.redactions
     if (canonicalStringify(masked) === canonicalStringify(stored)) return l.text
@@ -243,6 +273,8 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     let count = 0
     /** path + sha256 of every attachment a carried row references. */
     const referenced = new Set<string>()
+    /** Bodies a carried row references as bytes, not text: the mask cannot read them. */
+    const binaryBodies = new Set<string>()
     /** The carried rows as the companion rebuild reads them, in chain order. */
     const companionRows: CompanionInput[] = []
     let lastHash: string | null = null
@@ -258,6 +290,10 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
         const data = typeof row.data === 'string' ? JSON.parse(row.data) as unknown : null
         if (isObj(data)) {
           for (const ref of attachmentRefs(String(row.agent_type ?? ''), data)) if (!ref.prefix) referenced.add(`${ref.path}\n${ref.sha256}`)
+          for (const refKey of new Set(Object.values(BODY_REF_FOR))) {
+            const ref = data[refKey]
+            if (isObj(ref) && typeof ref.sha256 === 'string' && ref.encoding !== 'text') binaryBodies.add(`http-bodies/${ref.sha256}.body`)
+          }
           companionRows.push({ id: String(row.id), timestamp: Number(row.timestamp), rowId: companionRows.length, tier: 'chained', engagementId: String(row.engagement_id ?? ''),
             sessionId: String(row.session_id ?? ''), agentType: String(row.agent_type ?? ''), data })
         }
@@ -377,7 +413,9 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
       chained: shaped.withheld.chained,
       logged: { ...shaped.withheld.logged, operatorExcluded: shaped.withheld.logged.operatorExcluded + sourceLogged.count },
     }
-    const unredactable = files.map((f) => f.path).filter((p) => /^(screenshots|casts|artifacts|http-bodies)\//.test(p)).sort()
+    // As a live export lists them: what the mask cannot read. A text body
+    // carried was read by the mask above, so it is not listed.
+    const unredactable = files.map((f) => f.path).filter((p) => /^(screenshots|casts|artifacts)\//.test(p) || (p.startsWith('http-bodies/') && binaryBodies.has(p))).sort()
     const manifest: Row = {
       evidence: { kind: 'complete-chain', selection: sourceLogged.count > 0 ? 'filtered' : shaped.selection, sourceChain: shaped.sourceChain },
       bundleVersion: 5,
@@ -452,8 +490,11 @@ const README = [
   'row and the seal. The redaction row declares the source\'s replacements together with',
   'the re-exporter\'s, under the re-exporter\'s signature.',
   '',
-  'Attachments are copied as imported: mask rules added since the import apply to rows,',
-  'not to attachments.',
+  'Text bodies (HTTP bodies, command output kept as a file) are masked by the current',
+  'rules as a live export masks them: where a rule replaced something, the masked text is',
+  'in the row and the row no longer references the stored body. Screenshots, recordings,',
+  'artifacts and bodies stored as bytes are copied as imported, and `manifest.unredactable`',
+  'lists them.',
   '',
   'The source\'s logged rows (events_logged.jsonl) are not carried: the file is empty,',
   'and the provenance row records the source\'s logged count and digest. The manifest',
