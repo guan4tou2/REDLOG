@@ -2,7 +2,7 @@
 
 本檔是 MASTER-BACKLOG C3.2「重新匯出含來源遮蔽列的紀錄包」（B2d-4）與「verifier：重新匯出的紀錄包要顯示來源的遮蔽政策」的設計。程式在 `src/core/bundle-import/reexport.ts`、`src/core/bundle-verify.ts` 與 `tools/redlog-verify.py`。
 
-**狀態：等擁有者決定格式版本（見「待決定」）。** 決定之前不寫程式。第一版經過一次對抗式審查，本版已依審查的十項發現修改（見文末）。
+**狀態：擁有者 2026-12-30 選了 A（見「格式版本」）。** 第一版經過一次對抗式審查，本版已依審查的發現修改（見文末）。
 
 ## 問題
 
@@ -26,7 +26,7 @@ events.jsonl
   之後          重新匯出者的 redaction row（有才有）、seal
 events_logged.jsonl   來源的檔案逐位元組複製，或空檔（見「logged 列」）
 source/manifest.json  來源的 manifest.json，逐位元組；列在外層 manifest 的 files
-manifest.json         bundleVersion 6（待決定），多一個欄位 source: { "manifest": "source/manifest.json", "lines": K }
+manifest.json         bundleVersion 6，多一個欄位 source: { "manifest": "source/manifest.json", "lines": K }
 ```
 
 `source` 宣告只有這兩個成員，`lines` 是正整數且小於外層 `tiers.chained`。其餘都由 verifier 從檔案推得，不由重新匯出者宣告。provenance 列的 `source.logged.carried` 等欄位是重新匯出者的說明，verifier 不讀。
@@ -137,13 +137,17 @@ sealed by <operator> sha256:<指紋>, export <exportId>; checked with the source
 
 外層的 Redacted 行只算重新匯出者的 redaction row，與來源的分開。Withheld 行仍是外層的合計（含重新匯出者扣下的 logged 列）。
 
-## 待決定：格式版本（擁有者）
+## 格式版本（擁有者 2026-12-30 選了 A）
+
+**決定（2026-12-30，owner chose A）**：含來源區段的重新匯出寫 `bundleVersion` 6；一般匯出仍寫 5；舊 verifier 讀到 v6 以「版本太新」exit 2 停下；v1–v5 照舊驗證；匯入檢視接受 5 與 6。`test/bundle-reexport.test.ts` 以 e6f26b72（v6 之前最後一個 main）的兩個 verifier 驗一份 v6 包，要求兩者都 exit 2。
+
+以下是決定前列出的選項，保留作紀錄。
 
 第一版設計說「維持 v5，舊 verifier 遇到不認得的 manifest 欄位會以 exit 2 拒絕」。審查者實測後證明這對 Python 不成立：`tools/redlog-verify.py` 遇到不認得的 manifest 欄位只記為 unavailable，繼續走鏈；來源 seal 在鏈的中段，provenance 列連到第 N 個位置，於是舊 verifier 回報 `CHAIN BROKEN`、exit 1，把合法的包說成竄改過。TS 的舊 verifier 會以 exit 2 拒絕。
 
 選項：
 
-- **A（建議）：含來源區段的重新匯出寫成 `bundleVersion` 6。** 一般匯出仍寫 5。舊的兩個 verifier 在讀版本時就停下（TS：`bundle version 6 is newer than this verifier understands … nothing was verified`；Python：`unsupported bundle version 6 (supports up to 5)`），都是 exit 2，不檢查任何東西，不會說成竄改。新 verifier 讀 v1–v5 的規則不變；v6 = v5 加上來源區段，`source` 必填。匯入檢視改為接受 5 與 6。代價：
+- **A（建議，已選）：含來源區段的重新匯出寫成 `bundleVersion` 6。** 一般匯出仍寫 5。舊的兩個 verifier 在讀版本時就停下（TS：`bundle version 6 is newer than this verifier understands … nothing was verified`；Python：`unsupported bundle version 6 (supports up to 5)`），都是 exit 2，不檢查任何東西，不會說成竄改。新 verifier 讀 v1–v5 的規則不變；v6 = v5 加上來源區段，`source` 必填。匯入檢視改為接受 5 與 6。代價：
   - 拿舊版 RedLog 或舊包裡附的 `redlog-verify.py` 驗新的重新匯出包，只會得到「版本太新」。每份包都附寫出它的 app 的 verifier，收件者用那一份即可。
   - `BUNDLE_VERSION`（「兩個 verifier 都懂的最新版本」）變成 6，一般匯出改用另一個常數寫 5；Spec 077 與 `docs/audit-trail.md` 要加一節 v6。
 - **B：維持 v5。** 舊的 Python verifier 會把每一份新的重新匯出包判成 exit 1（竄改）。不建議。
