@@ -14,10 +14,11 @@ import type { ProjectMeta } from '../src/core/project-manager'
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 let root = '', viewDir = '', keysEnv: string | undefined
 
-function view(category: string, redactedRows = 0): void {
+/** `nested`: the view's bundle is itself a re-export carrying its source's export (B2d-4). */
+function view(category: string, nested = false): void {
   fs.mkdirSync(path.join(viewDir, 'bundle'), { recursive: true })
   fs.writeFileSync(path.join(viewDir, 'view-complete.json'), JSON.stringify({ v: 2, completedAt: 1, category, signers: [], signersMore: 0, keyChanges: [], keyChangesMore: 0, rows: 3, stubs: 0, inexact: 0 }))
-  fs.writeFileSync(path.join(viewDir, 'bundle', 'manifest.json'), JSON.stringify({ redacted: { rows: redactedRows } }))
+  fs.writeFileSync(path.join(viewDir, 'bundle', 'manifest.json'), JSON.stringify({ bundleVersion: nested ? 6 : 5, redacted: { rows: nested ? 0 : 2 }, ...(nested ? { source: { manifest: 'source/manifest.json', lines: 3 } } : {}) }))
 }
 function project(id: string, lastOpened: number, config: string | null, archived = false): ProjectMeta {
   const dir = path.join(root, 'projects', id)
@@ -84,10 +85,10 @@ describe('bundleView:reexportSigners', () => {
     })
   })
 
-  it('has no default operator when the latest project\'s is not a key here; a redacted source is blocked before anything runs', () => {
-    view('notAuthenticated', 2)
+  it('has no default operator when the latest project\'s is not a key here; a re-export of a re-export is blocked before anything runs; a redacted source is not (B2d-4)', () => {
+    view('notAuthenticated', true)
     const { call } = setup({ projects: [project('p', 1, config('nobody', []))] })
-    expect(call('bundleView:reexportSigners', 'v1')).toMatchObject({ ok: true, sourceSigned: false, operators: [], defaultOperatorId: null, blocked: 'source-redacted' })
+    expect(call('bundleView:reexportSigners', 'v1')).toMatchObject({ ok: true, sourceSigned: false, operators: [], defaultOperatorId: null, blocked: 'source-nested' })
     expect(call('bundleView:reexportSigners', 'not-a-view')).toEqual({ ok: false, error: 'not-found' })
   })
 })
@@ -174,10 +175,10 @@ describe('bundleView:reexport checks the choice again', () => {
     expect(await call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: 'ok' })).toMatchObject({ ok: true })
   })
 
-  it('refuses a redacted source before the folder dialog; answers not-picked, not-found and busy', async () => {
-    view('notAuthenticated', 1)
+  it('refuses a re-export of a re-export before the folder dialog; answers not-picked, not-found and busy', async () => {
+    view('notAuthenticated', true)
     const s = setup()
-    expect(await s.call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null })).toEqual({ ok: false, error: 'source-redacted' })
+    expect(await s.call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null })).toEqual({ ok: false, error: 'source-nested' })
     expect(s.pick).not.toHaveBeenCalled()
     view('notAuthenticated')
     expect(await setup({ pick: null }).call('bundleView:reexport', 'v1', { operatorId: null, maskProjectId: null })).toEqual({ ok: false, error: 'not-picked' })

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 // The crafted loot source (below): an export with its mask turned off, as an
@@ -17,7 +18,7 @@ vi.mock('../src/core/delivery/file-mask', async (orig) => {
   return { ...real, fileDeliveryMask: (...a: Parameters<typeof real.fileDeliveryMask>) => maskOff.on ? ((row: never) => row) : real.fileDeliveryMask(...a) }
 })
 import { importBundleFolder } from '../src/core/bundle-import/import'
-import { reexportView, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE, rewrittenNameProblem, viewLootValues } from '../src/core/bundle-import/reexport'
+import { reexportView, reexportPrecheck, ReexportRefused, REEXPORT_SUBTYPE, REEXPORT_NOTE, rewrittenNameProblem, viewLootValues } from '../src/core/bundle-import/reexport'
 import { ViewFiles } from '../src/core/bundle-import/resolver'
 import { openReadonlyProjectDB, closeDB } from '../src/core/db/index'
 import { verifyBundleDir } from '../src/core/bundle-verify'
@@ -115,9 +116,15 @@ describeDB('re-exporting a bundle view', () => {
     }
     const rows = lines(done.outDir)
     const src = lines(path.join(viewDir, 'bundle'))
-    // The source's tail (its redaction row and seal) is left out; its positions are all there.
+    // B2d-4: the source's export leaves as its first lines, its seal last among them.
     const srcSeal = src[src.length - 1]
-    expect(rows.some((r) => r.id === srcSeal.id)).toBe(false)
+    expect(rows.slice(0, src.length).map((r) => r.id)).toEqual(src.map((r) => r.id))
+    expect(fs.readFileSync(done.outDir + '/events.jsonl').subarray(0, fs.statSync(path.join(viewDir, 'bundle', 'events.jsonl')).size)
+      .equals(fs.readFileSync(path.join(viewDir, 'bundle', 'events.jsonl')))).toBe(true)
+    const m = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as Record<string, any>
+    expect(m.bundleVersion).toBe(6)
+    expect(m.source).toEqual({ manifest: 'source/manifest.json', lines: src.length })
+    expect(fs.readFileSync(path.join(done.outDir, 'source', 'manifest.json')).equals(fs.readFileSync(path.join(viewDir, 'bundle', 'manifest.json')))).toBe(true)
     const prov = rows.find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!
     expect(prov.operator_id).toBe(SIGNER.operatorId)
     expect(typeof prov.signature).toBe('string')
@@ -137,41 +144,54 @@ describeDB('re-exporting a bundle view', () => {
     expect(back.signers.map((s) => s.fingerprint)).toEqual(expect.arrayContaining([...summary.signers.map((s) => s.fingerprint), keyFingerprint(local)]))
   })
 
-  it('a source with a redacted row is refused: a row planted as the local operator, redacted by the source, would read as verified (#465 probe)', () => {
+  it('a row planted as the local operator and redacted by the source is vouched for by the source\'s seal, not the local key (#465 probe, B2d-4)', () => {
     const planted = exportRealBundle(path.join(root, 'planted'), { noSecret: true, plant: SIGNER.operatorId }).bundle
     const src = verifyBundleDir(planted)
     expect(src.redacted?.rows ?? 0).toBeGreaterThan(0)
-    const view = importView(planted)
-    let thrown: unknown
-    try { reexport({ viewDir: view }) } catch (e) { thrown = e }
-    expect(thrown).toBeInstanceOf(ReexportRefused)
-    expect((thrown as ReexportRefused).code).toBe('source-redacted')
-    expect(fs.readdirSync(out).filter((n) => n.includes('.partial-'))).toEqual([])
+    const done = reexport({ viewDir: importView(planted) })
+    const v = verifyBundleDir(done.outDir)
+    expect(v.problems).toEqual([])
+    expect(v.category).toBe('verified')
+    // The re-exporter declares nothing: its redaction row and its Redacted line are absent.
+    expect(v.redacted).toBeUndefined()
+    expect(v.source?.redactedRows).toBe(src.redacted!.rows)
+    expect(v.source?.signer).toEqual({ operatorId: 'op-imp', fingerprint: keyFingerprint(fs.readFileSync(path.join(process.env.REDLOG_KEYS_DIR!, 'op-imp.pub'), 'utf8').trim()) })
+    expect(v.source?.lines[0]).toContain('sealed by op-imp sha256:')
+    expect(v.source?.lines.join('\n')).not.toContain(SIGNER.operatorId)
+    if (PY) {
+      const py = spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' })
+      expect(py.status).toBe(0)
+      for (const line of v.source!.lines) expect(py.stdout).toContain(`Source           : ${line}`)
+      expect(py.stdout).not.toContain('Redacted         :')
+    }
   })
 
-  it('logged rows are not carried: a source logged row claiming the local operator does not leave vouched for by the local seal (#465 probe)', () => {
+  it('logged rows leave as the source sealed them: a source logged row claiming the local operator is vouched for by the source\'s seal, not the local one (#465 probe, B2d-4)', () => {
     const planted = exportRealBundle(path.join(root, 'planted-logged'), { noSecret: true, plantLogged: SIGNER.operatorId }).bundle
     const srcLogged = lines(planted, 'events_logged.jsonl')
     const claim = srcLogged.find((r) => r.operator_id === SIGNER.operatorId)!
     expect(claim).toBeDefined()
     const srcTiers = (JSON.parse(fs.readFileSync(path.join(planted, 'manifest.json'), 'utf8')) as { tiers: { loggedDigest: unknown } }).tiers
     const done = reexport({ viewDir: importView(planted) })
-    expect(fs.readFileSync(path.join(done.outDir, 'events_logged.jsonl'), 'utf8')).toBe('')
-    expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8')).not.toContain(String(claim.id))
+    expect(fs.readFileSync(path.join(done.outDir, 'events_logged.jsonl')).equals(fs.readFileSync(path.join(planted, 'events_logged.jsonl')))).toBe(true)
     const manifest = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as { tiers: Record<string, unknown> }
-    expect(manifest.tiers.logged).toBe(0)
+    expect(manifest.tiers.logged).toBe(srcLogged.length)
+    // The local seal does not digest them: only the source's manifest does.
     expect(manifest.tiers.loggedDigest).toBeUndefined()
     const prov = dataOf(lines(done.outDir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
-    expect((prov.source as Record<string, unknown>).logged).toEqual({ count: srcLogged.length, loggedDigest: srcTiers.loggedDigest, carried: false })
-    expect(String(prov.description)).toContain('logged rows are not carried')
-    expect(verifyBundleDir(done.outDir).category).toBe('verified')
+    expect((prov.source as Record<string, unknown>).logged).toEqual({ count: srcLogged.length, loggedDigest: srcTiers.loggedDigest, carried: true })
+    const v = verifyBundleDir(done.outDir)
+    expect(v.category).toBe('verified')
+    expect(v.source?.lines).toContain(`${srcLogged.length} logged rows carried as the source sealed them`)
     if (PY) expect(spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' }).status).toBe(0)
   })
 
-  it('the logged rows left out are declared withheld by the operator, and both verifiers print it (#465 review)', () => {
+  it('logged rows the mask would change are all left out, declared withheld by the operator, and both verifiers print it (#465 review, B2d-4)', () => {
     const srcLogged = lines(path.join(viewDir, 'bundle'), 'events_logged.jsonl').length
     expect(srcLogged).toBeGreaterThan(0)
-    const done = reexport()
+    // The DNS lookup's qname: a logged row only.
+    const done = reexport({ denylist: ['client.example'] })
+    expect(fs.readFileSync(path.join(done.outDir, 'events_logged.jsonl'), 'utf8')).toBe('')
     const manifest = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as Record<string, any>
     expect(manifest.evidence.selection).toBe('filtered')
     expect(manifest.withheld.logged.operatorExcluded).toBe(srcLogged)
@@ -189,33 +209,46 @@ describeDB('re-exporting a bundle view', () => {
     expect(back.loggedWithheld).toBe(['operatorExcluded', 'outOfScope', 'unanswered', 'cleared'].reduce((n, k) => n + w.logged[k], 0))
     expect(back.loggedWithheld).toBeGreaterThanOrEqual(srcLogged)
     expect(back.stubs).toBe(v.withheld?.stubs)
+    expect(v.source?.lines).toContain(`${srcLogged} logged rows withheld by the re-exporter`)
     if (PY) {
       const py = spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' })
       expect(py.status).toBe(0)
       expect(py.stdout).toContain(expected)
+      expect(py.stdout).toContain(`Source           : ${srcLogged} logged rows withheld by the re-exporter`)
     }
   })
 
-  it('copies only the files a carried row references: a body only a logged row named is counted, not carried (#465 review)', () => {
+  it('a body only a logged row references leaves with the logged rows; a mask word in it leaves both out, the body counted uncarried (#465 review, B2d-4)', () => {
     const src = exportRealBundle(path.join(root, 'logged-body'), { noSecret: true, loggedBody: 'HTTP/1.1 200 OK\n\nplain body' }).bundle
     const srcFiles = (JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8')) as { files: Array<{ path: string }> }).files.map((f) => f.path)
     const body = srcFiles.find((f) => f.startsWith('http-bodies/'))!
     expect(body).toBeDefined()
-    const done = reexport({ viewDir: importView(src) })
+    const view = importView(src)
+    const outFilesOf = (dir: string) => (JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as { files: Array<{ path: string }> }).files.map((f) => f.path)
+    const provOf = (dir: string) => dataOf(lines(dir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
+    const kept = reexport({ viewDir: view })
+    expect(fs.readFileSync(path.join(kept.outDir, body), 'utf8')).toBe('HTTP/1.1 200 OK\n\nplain body')
+    expect(outFilesOf(kept.outDir)).toContain(body)
+    expect((provOf(kept.outDir).source as Record<string, unknown>).uncarriedFiles).toBe(0)
+    expect(verifyBundleDir(kept.outDir).attachments.bound).toContain(body)
+    // The word is only in the body: the logged row that references it would change.
+    const done = reexport({ viewDir: view, denylist: ['plain body'] })
     expect(fs.existsSync(path.join(done.outDir, body))).toBe(false)
-    const outFiles = (JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as { files: Array<{ path: string }> }).files.map((f) => f.path)
-    expect(outFiles).not.toContain(body)
-    expect(outFiles).toEqual(expect.arrayContaining(['kinds.json', 'intervals.jsonl']))
-    const prov = dataOf(lines(done.outDir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
-    expect((prov.source as Record<string, unknown>).uncarriedFiles).toBe(1)
-    expect(verifyBundleDir(done.outDir).category).toBe('verified')
-    if (PY) expect(spawnSync(PY, [VERIFIER, done.outDir], { encoding: 'utf8' }).status).toBe(0)
+    expect(outFilesOf(done.outDir)).not.toContain(body)
+    expect(outFilesOf(done.outDir)).toEqual(expect.arrayContaining(['kinds.json', 'intervals.jsonl']))
+    expect(fs.readFileSync(path.join(done.outDir, 'events_logged.jsonl'), 'utf8')).toBe('')
+    expect((provOf(done.outDir).source as Record<string, unknown>).uncarriedFiles).toBe(1)
+    for (const dir of [kept.outDir, done.outDir]) {
+      expect(verifyBundleDir(dir).category).toBe('verified')
+      if (PY) expect(spawnSync(PY, [VERIFIER, dir], { encoding: 'utf8' }).status).toBe(0)
+    }
   })
 
-  it('kinds.json and intervals.jsonl are rebuilt from the carried rows: a kind only a logged row had leaves no trace (#465 review)', () => {
+  it('kinds.json and intervals.jsonl are rebuilt from the carried rows: a kind only a logged row had leaves no trace when the logged rows are left out (#465 review)', () => {
     const src = path.join(viewDir, 'bundle')
     expect(fs.readFileSync(path.join(src, 'kinds.json'), 'utf8')).toContain('dns_query')
-    const done = reexport()
+    expect(fs.readFileSync(path.join(reexport().outDir, 'kinds.json'), 'utf8')).toContain('dns_query')
+    const done = reexport({ denylist: ['client.example'] })
     const kinds = fs.readFileSync(path.join(done.outDir, 'kinds.json'), 'utf8')
     expect(kinds).not.toContain('dns_query')
     expect(kinds).toContain('command_end')
@@ -248,7 +281,7 @@ describeDB('re-exporting a bundle view', () => {
     expect((prov.source as { seal: Record<string, unknown> }).seal).toMatchObject({
       lineSha256: crypto.createHash('sha256').update(sealLine).digest('hex'), rowHash: (JSON.parse(sealLine) as { hash: string }).hash,
     })
-    expect(String(prov.description)).toContain('the re-exporter\'s key does not attest them')
+    expect(String(prov.description)).toContain('checked against the source\'s seal with the source\'s key')
   })
 
   it('a masked row holding a value JS cannot hold exactly (an integer above 2^53) is refused, not re-serialized', () => {
@@ -541,10 +574,231 @@ describeDB('re-exporting a bundle view: bodies in the body store (B2d-3)', () =>
     expect(readme).not.toContain('not to attachments')
     expect(readme).toContain('Text bodies (HTTP bodies, command output kept as a file) are masked')
     const prov = provenanceOf(done.outDir)
-    expect(prov.reexportVersion).toBe(2)
+    expect(prov.reexportVersion).toBe(3)
     expect(prov.description).toBe(REEXPORT_NOTE)
     expect(String(prov.description)).toContain('A text body in the body store is masked as a live export masks it')
     // The text body and the raw terminal copy: carried without the word, left out with it.
     expect((prov.source as { uncarriedFiles: number }).uncarriedFiles).toBe((plain.source as { uncarriedFiles: number }).uncarriedFiles + 2)
+  })
+})
+
+// B2d-4 (specs/077-personal-content-and-delivery/reexport-nested-source.md):
+// every re-export carries the source's export as its first lines, the source's
+// manifest as source/manifest.json, and the source's logged rows as the source
+// wrote them; both verifiers check that section with the source's key.
+describeDB('re-exporting a bundle view: the source section (B2d-4)', () => {
+  const CATEGORY_BY_EXIT: Record<number, string> = { 0: 'verified', 1: 'failed', 2: 'malformed', 3: 'notAuthenticated', 4: 'attachmentMismatch', 5: 'sealMismatch', 6: 'keyChangeUnendorsed' }
+  const sha = (b: Buffer | string) => crypto.createHash('sha256').update(b).digest('hex')
+  let redView = '', redSrc = ''
+  beforeAll(() => {
+    if (!sqlite.ok) return
+    // The default corpus: a bearer value the export redacts, so the source has a redaction row.
+    redSrc = exportRealBundle(path.join(root, 'red'), {}).bundle
+    expect(verifyBundleDir(redSrc).redacted?.rows ?? 0).toBeGreaterThan(0)
+    redView = importView(redSrc)
+  })
+  /** Both verifiers' verdicts on `dir`, which must agree. */
+  const both = (dir: string): { ts: ReturnType<typeof verifyBundleDir>; py: string } => {
+    const ts = verifyBundleDir(dir)
+    if (!PY) return { ts, py: '' }
+    const py = spawnSync(PY, [VERIFIER, dir], { encoding: 'utf8' })
+    expect(CATEGORY_BY_EXIT[py.status ?? -1], `${ts.problems.join('\n')}\n${py.stdout}${py.stderr}`).toBe(ts.category)
+    return { ts, py: py.stdout + py.stderr }
+  }
+  /** A re-export changed and sealed again with the local key, as a holder of
+   *  that key (a re-exporter) could: the outer layer verifies again, so only
+   *  the source section can catch it. */
+  function resealOuter(src: string, name: string, change: { lines?: (texts: string[]) => void; files?: Record<string, Buffer | string>; manifest?: (m: Record<string, any>) => void }): string {
+    const dir = path.join(root, 'tampered', name)
+    fs.cpSync(src, dir, { recursive: true })
+    const texts = fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean)
+    change.lines?.(texts)
+    for (const [rel, bytes] of Object.entries(change.files ?? {})) fs.writeFileSync(path.join(dir, rel), bytes)
+    const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as Record<string, any>
+    change.manifest?.(m)
+    for (const f of m.files as Array<{ path: string; sha256: string; bytes: number }>) {
+      if (f.path === 'events.jsonl' || !(change.files ?? {})[f.path]) continue
+      const b = fs.readFileSync(path.join(dir, f.path))
+      f.sha256 = sha(b); f.bytes = b.length
+    }
+    const seal = JSON.parse(texts[texts.length - 1]) as Record<string, any>
+    const prefix = Buffer.from(texts.slice(0, -1).map((t) => t + '\n').join(''))
+    const data = JSON.parse(seal.data)
+    data.events = { ...data.events, bytes: prefix.length, sha256: sha(prefix) }
+    data.manifestSha256 = sealedManifestDigest(m as never)
+    seal.data = JSON.stringify(data)
+    const canonical = chainedRowCanonical(seal as never, data)
+    seal.hash = sha(canonical)
+    seal.signature = signEvent(canonical, String(seal.operator_id))
+    // The chain head names the row before the seal's tail: unchanged here.
+    texts[texts.length - 1] = JSON.stringify(seal)
+    const ev = Buffer.from(texts.map((t) => t + '\n').join(''))
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), ev)
+    const entry = m.files.find((f: { path: string }) => f.path === 'events.jsonl')
+    entry.sha256 = sha(ev); entry.bytes = ev.length
+    const bytes = JSON.stringify(m, null, 2)
+    fs.writeFileSync(path.join(dir, 'manifest.json'), bytes)
+    fs.writeFileSync(path.join(dir, 'manifest.sha256'), sha(bytes) + '\n')
+    return dir
+  }
+  /** Change line `i` (0-based) of `texts` as a row; `resign` names it as operator `as`, re-hashes it and signs it with `key`'s key. */
+  const editLineAt = (texts: string[], i: number, edit: (row: Record<string, any>, data: Record<string, any>) => void, resign?: { as: string; key: string }) => {
+    const row = JSON.parse(texts[i]) as Record<string, any>
+    const data = JSON.parse(row.data)
+    edit(row, data)
+    row.data = JSON.stringify(data)
+    if (resign) {
+      row.operator_id = resign.as
+      const canonical = chainedRowCanonical(row as never, data)
+      row.hash = sha(canonical)
+      row.signature = signEvent(canonical, resign.key)
+    }
+    texts[i] = JSON.stringify(row)
+  }
+  const srcLines = () => fs.readFileSync(path.join(redView, 'bundle', 'events.jsonl'), 'utf8').split('\n').filter(Boolean)
+
+  it('a source with redacted rows re-exports; both verifiers pass and print the source\'s policy and counts apart from the re-export\'s', () => {
+    const done = reexport({ viewDir: redView })
+    const { ts, py } = both(done.outDir)
+    expect(ts.problems).toEqual([])
+    expect(ts.category).toBe('verified')
+    const srcV = verifyBundleDir(redSrc)
+    const m = JSON.parse(fs.readFileSync(path.join(done.outDir, 'manifest.json'), 'utf8')) as Record<string, any>
+    expect(m.bundleVersion).toBe(6)
+    expect(m.redacted).toEqual({ rows: 0 })
+    expect(ts.redacted).toBeUndefined()
+    expect(ts.source).toMatchObject({ redactedRows: srcV.redacted!.rows, policyVersion: srcV.redacted!.policyVersion, stubs: srcV.withheld!.stubs, loggedCarried: true, remasked: 0 })
+    expect(ts.source!.lines[1]).toBe(`${srcV.withheld!.positions} chain positions, ${srcV.withheld!.stubs} withheld placeholders; ${srcV.redacted!.rows} rows redacted by policy ${srcV.redacted!.policyVersion}`)
+    if (PY) for (const line of ts.source!.lines) expect(py).toContain(`Source           : ${line}`)
+    // The import opens it, and its banner reads the verdict reached at import.
+    expect(readViewSummary(importView(done.outDir), 'view-complete.json')!.category).toBe('verified')
+  })
+
+  it('a mask word that would change a row of a source with redacted rows refuses the re-export (source-sealed-masked)', () => {
+    let thrown: unknown
+    try { reexport({ viewDir: redView, denylist: ['nmap'] }) } catch (e) { thrown = e }
+    expect((thrown as ReexportRefused | undefined)?.code).toBe('source-sealed-masked')
+    expect(fs.readdirSync(out).filter((n) => n.includes('.partial-'))).toEqual([])
+  })
+
+  it('a source without redacted rows is re-masked; both verifiers say the source\'s seal is not checked against the bytes before it', () => {
+    const done = reexport({ denylist: ['nmap'] })
+    const { ts, py } = both(done.outDir)
+    expect(ts.category).toBe('verified')
+    expect(ts.redacted?.rows).toBe(done.redactedRows)
+    expect(ts.source?.remasked).toBe(done.redactedRows)
+    expect(ts.source?.lines.at(-1)).toBe(`the re-export changed ${done.redactedRows} of the source's rows: the source's seal is not checked against the bytes before it, and which reason each withheld placeholder gives is the re-exporter's copy`)
+    if (PY) expect(py).toContain(`Source           : ${ts.source!.lines.at(-1)}`)
+  })
+
+  it('a source-redacted row changed after import fails both verifiers, though the outer layer is sealed again', () => {
+    const done = reexport({ viewDir: redView })
+    const redaction = JSON.parse(JSON.parse(srcLines().at(-2)!).data) as { replacements: Array<{ event: string }> }
+    const target = srcLines().findIndex((l) => JSON.parse(l).id === redaction.replacements[0].event)
+    const dir = resealOuter(done.outDir, 'redacted-row', { lines: (t) => editLineAt(t, target, (row) => { row.operator_id = SIGNER.operatorId }) })
+    const { ts } = both(dir)
+    expect(ts.category).toBe('failed')
+    expect(ts.problems.join('\n')).toContain('SOURCE')
+  })
+
+  it('a self-signed source row changed after import fails both verifiers', () => {
+    const done = reexport({ viewDir: redView })
+    const i = srcLines().findIndex((l) => l.includes('nmap -sV'))
+    const dir = resealOuter(done.outDir, 'signed-row', { lines: (t) => editLineAt(t, i, (_r, d) => { d.command = 'nmap -sV 192.0.2.11' }) })
+    expect(both(dir).ts.category).toBe('failed')
+  })
+
+  it('the source\'s redaction row altered, even signed again by the local key, fails both verifiers', () => {
+    const done = reexport({ viewDir: redView })
+    const i = srcLines().length - 2
+    const dir = resealOuter(done.outDir, 'redaction-row', { lines: (t) => editLineAt(t, i, (_r, d) => { d.policyVersion = '000000000000' }, { as: SIGNER.operatorId, key: SIGNER.operatorId }) })
+    expect(both(dir).ts.category).toBe('failed')
+  })
+
+  it('a source seal that claims the local operator, signed by the source\'s key, fails both verifiers: it is checked with that operator\'s key', () => {
+    const done = reexport({ viewDir: redView })
+    const i = srcLines().length - 1
+    const dir = resealOuter(done.outDir, 'seal-claims-local', { lines: (t) => editLineAt(t, i, () => {}, { as: SIGNER.operatorId, key: 'op-imp' }) })
+    const { ts } = both(dir)
+    expect(ts.category).toBe('failed')
+  })
+
+  it('a logged row or the source manifest changed after import fails both verifiers', () => {
+    const done = reexport({ viewDir: redView })
+    const logged = fs.readFileSync(path.join(done.outDir, 'events_logged.jsonl'), 'utf8').split('\n').filter(Boolean)
+      .map((l) => l.replace('"qtype\\":\\"A\\"', '"qtype\\":\\"AAAA\\"'))
+    expect(logged.join('\n')).toContain('AAAA')
+    const a = resealOuter(done.outDir, 'logged-row', { files: { 'events_logged.jsonl': logged.map((l) => l + '\n').join('') } })
+    expect(both(a).ts.category).toBe('failed')
+    const sm = JSON.parse(fs.readFileSync(path.join(done.outDir, 'source', 'manifest.json'), 'utf8')) as Record<string, any>
+    sm.redacted.rows += 1
+    const b = resealOuter(done.outDir, 'source-manifest', { files: { 'source/manifest.json': JSON.stringify(sm, null, 2) } })
+    expect(both(b).ts.category).toBe('failed')
+    // Dropping the source section from the manifest leaves a v6 bundle without one.
+    const c = path.join(root, 'tampered', 'no-source')
+    fs.cpSync(done.outDir, c, { recursive: true })
+    const m = JSON.parse(fs.readFileSync(path.join(c, 'manifest.json'), 'utf8')) as Record<string, any>
+    delete m.source
+    const bytes = JSON.stringify(m, null, 2)
+    fs.writeFileSync(path.join(c, 'manifest.json'), bytes)
+    fs.writeFileSync(path.join(c, 'manifest.sha256'), sha(bytes) + '\n')
+    expect(both(c).ts.category).toBe('malformed')
+  })
+
+  it('a re-export changing a row of a source with redacted rows, and declaring it, fails both verifiers', () => {
+    // Mode 2 needs a source with no redaction row: here the source has one.
+    const done = reexport({ viewDir: redView })
+    const i = srcLines().findIndex((l) => l.includes('nmap -sV'))
+    const texts = fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean)
+    const id = JSON.parse(texts[i]).id as string
+    const dir = resealOuter(done.outDir, 'declared-change', { lines: (t) => {
+      editLineAt(t, i, (_r, d) => { d.command = 'masked' })
+      const seal = t.pop()!
+      const prov = JSON.parse(t[t.length - 1]) as Record<string, any>
+      const row: Record<string, any> = { ...prov, id: crypto.randomUUID(), data: JSON.stringify({ subtype: 'redacted', exportId: JSON.parse(JSON.parse(seal).data).exportId, policyVersion: '0123456789ab', replacements: [{ event: id, field: '/command', sha256: sha('masked') }], description: 'x' }) }
+      const canonical = chainedRowCanonical(row as never, JSON.parse(row.data))
+      row.hash = sha(canonical); row.signature = signEvent(canonical, String(row.operator_id))
+      t.push(JSON.stringify(row), seal)
+    }, manifest: (m) => { m.redacted = { rows: 1 }; m.tiers.chained += 1 } })
+    const { ts } = both(dir)
+    expect(ts.category).toBe('failed')
+    expect(ts.problems.join('\n')).toContain('SOURCE')
+  })
+
+  it('the verifiers of main before v6 (e6f26b72) stop with exit 2 on a v6 bundle, not 1', async () => {
+    const OLD = 'e6f26b72'
+    const base = path.resolve(__dirname, '..', 'out', '.old-verifiers', OLD)
+    if (!fs.existsSync(path.join(base, 'tools', 'redlog-verify.py'))) {
+      const tar = spawnSync('git', ['archive', '--format=tar', OLD, 'src', 'tools/redlog-verify.py'], { cwd: path.resolve(__dirname, '..'), maxBuffer: 1 << 30 })
+      expect(tar.status, String(tar.stderr)).toBe(0)
+      fs.mkdirSync(base, { recursive: true })
+      expect(spawnSync('tar', ['-x', '-C', base], { input: tar.stdout }).status).toBe(0)
+    }
+    const done = reexport({ viewDir: redView })
+    const old = await import(pathToFileURL(path.join(base, 'src', 'core', 'bundle-verify.ts')).href) as typeof import('../src/core/bundle-verify')
+    const v = old.verifyBundleDir(done.outDir)
+    expect(v.exitCode).toBe(2)
+    expect(v.problems[0]).toContain('bundle version 6 is newer than this verifier understands')
+    if (PY) {
+      const py = spawnSync(PY, [path.join(base, 'tools', 'redlog-verify.py'), done.outDir], { encoding: 'utf8' })
+      expect(py.status, py.stdout + py.stderr).toBe(2)
+      expect(py.stdout + py.stderr).toContain('unsupported bundle version 6')
+    }
+  })
+
+  it('a re-export of a re-export is refused (source-nested), and the precheck says so before anything runs', () => {
+    const done = reexport({ viewDir: redView })
+    const again = importView(done.outDir)
+    expect(reexportPrecheck(again)).toBe('source-nested')
+    expect(reexportPrecheck(redView)).toBeNull()
+    let thrown: unknown
+    try { reexport({ viewDir: again }) } catch (e) { thrown = e }
+    expect((thrown as ReexportRefused | undefined)?.code).toBe('source-nested')
+  })
+
+  it('both verifiers agree on every re-export made above', () => {
+    const dirs = [...fs.readdirSync(out).map((n) => path.join(out, n)), ...(fs.existsSync(path.join(root, 'tampered')) ? fs.readdirSync(path.join(root, 'tampered')).map((n) => path.join(root, 'tampered', n)) : [])]
+    expect(dirs.length).toBeGreaterThan(10)
+    for (const dir of dirs) both(dir)
   })
 })
