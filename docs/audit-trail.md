@@ -401,6 +401,7 @@ Version 6 is version 5 plus a required manifest field:
 | the next line | the re-exporter's `system.bundle_reexported` row, linked to the source's last position |
 | after it | the re-exporter's `system.redacted` row, if any, and its seal |
 | `source/manifest.json` | the source's manifest, byte for byte, listed in the re-export's `files` |
+| `source/operators.json` | the source's `operators.json`, byte for byte: the keys the section is checked with |
 | `events_logged.jsonl` | the source's file, byte for byte, or empty |
 
 Both verifiers check the section with the source's key: the source's seal and
@@ -409,6 +410,10 @@ seal's `manifestSha256`; the lines before the source's seal against its
 `events`; the stubs and both tiers' withheld counts against its delivery
 record; each row the source redacted against the source's redaction row; and
 the logged rows against the source manifest's digest of `events_logged.jsonl`.
+The source's approval and redaction rows must be by the operator who signed the
+source's seal, and `source/operators.json` must match the source manifest's
+digest of its `operators.json`, with each of its operators unchanged in the
+re-export's `operators.json`.
 So what only the source's seal vouches for is never vouched for by the
 re-exporter's key. An attachment referenced by a row the source redacted, or by
 a logged row, counts as bound only when the section checks pass.
@@ -418,8 +423,8 @@ it, and the app refuses a re-export whose mask would change one. Where it did
 not, every chained row is hash-checked and signed on its own, so a row the
 current mask changes leaves changed, declared in the re-exporter's
 `system.redacted` row; the verifiers then do not check the source's seal against
-the bytes before it, and say that which reason each stub gives is the
-re-exporter's copy. Logged rows the mask would change are not carried: the file
+the bytes before it, and say that what the changed rows hold and which reason
+each stub gives are the re-exporter's claims. Logged rows the mask would change are not carried: the file
 is empty and the re-export's `withheld.logged.operatorExcluded` counts them.
 
 They print the section apart from the re-export's own lines:

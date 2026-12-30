@@ -53,7 +53,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { verifyBundleDir, type VerifiedLine } from '../bundle-verify'
 import { writeVerifierFiles, redactionEntries, type ManifestFile } from '../bundle-export'
-import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, SOURCE_MANIFEST_PATH, SOURCE_SECTION_BUNDLE_VERSION, attachmentRefs, chainedRowCanonical, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from '../evidence-rules'
+import { REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, SOURCE_MANIFEST_PATH, SOURCE_OPERATORS_PATH, SOURCE_SECTION_BUNDLE_VERSION, attachmentRefs, chainedRowCanonical, sealedManifestDigest, sha256Hex, type RedactionEntry, type WithheldTally } from '../evidence-rules'
 import { canonicalStringify } from '../db/event-write'
 import { deliveryRedactionPolicy } from '../delivery/redact'
 import { storedBodyDeliveryMask } from '../delivery/file-mask'
@@ -81,11 +81,11 @@ export const REEXPORT_SUBTYPE = 'bundle_reexported'
 export const REEXPORT_VERSION = 3
 const UNATTRIBUTED = 'unattributed-export'
 /** What a re-export says about itself, in its provenance row. */
-export const REEXPORT_NOTE = 'Re-exported from an imported bundle. The lines before this one are the source\'s events.jsonl: its rows with the source\'s hash and signature, or unsigned where the source was, then the source\'s own export rows, its seal last; source/manifest.json is the source\'s manifest. The verifiers check that section with the source\'s key: the stubs, the withheld counts, the redacted rows and the logged rows are checked against the source\'s seal with the source\'s key. A row this export\'s redaction row names was changed by this re-export\'s mask, which the redaction row declares; that happens only when the source redacted no row. The logged rows are the source\'s events_logged.jsonl as it sealed it, or none, counted withheld by the operator, the re-exporter being the operator who withheld them, when the mask would change one. A text body in the body store is masked as a live export masks it. Screenshots, recordings, artifacts and bodies stored as bytes leave as imported, and the manifest lists them in unredactable. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out. This row, the redaction row and the seal are the re-exporter\'s.'
+export const REEXPORT_NOTE = 'Re-exported from an imported bundle. The lines before this one are the source\'s events.jsonl: its rows with the source\'s hash and signature, or unsigned where the source was, then the source\'s own export rows, its seal last; source/manifest.json and source/operators.json are the source\'s manifest and keys. The verifiers check that section with the source\'s key: the stubs, the withheld counts, the redacted rows and the logged rows are checked against the source\'s seal with the source\'s key. A row this export\'s redaction row names was changed by this re-export\'s mask, which the redaction row declares; that happens only when the source redacted no row, and then what that row holds and which reason each stub gives are the re-exporter\'s claims. The logged rows are the source\'s events_logged.jsonl as it sealed it, or none, counted withheld by the operator, the re-exporter being the operator who withheld them, when the mask would change one. A text body in the body store is masked as a live export masks it. Screenshots, recordings, artifacts and bodies stored as bytes leave as imported, and the manifest lists them in unredactable. An attachment leaves only when a carried row references it by path and sha256; source.uncarriedFiles counts the files left out. This row, the redaction row and the seal are the re-exporter\'s.'
 
 /** The files a re-export writes itself, never copied from the source. */
 const REWRITTEN: readonly string[] = Object.freeze(['events.jsonl', 'events_logged.jsonl', 'kinds.json', 'intervals.jsonl', 'operators.json', 'redlog-verify.py', 'verify.sh', 'verify.cmd',
-  'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac', SOURCE_MANIFEST_PATH])
+  'README.md', 'manifest.json', 'manifest.sha256', 'manifest.hmac', SOURCE_MANIFEST_PATH, SOURCE_OPERATORS_PATH])
 
 export const REEXPORT_REFUSALS = Object.freeze(['output-not-a-folder', 'output-forbidden', 'view-unreadable', 'view-changed', 'signer-conflict', 'signing-failed',
   'source-sealed-masked', 'source-nested', 'source-inexact', 'source-malformed'] as const)
@@ -162,11 +162,12 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   const lines: VerifiedLine[] = []
   const verdict = verifyBundleDir(source, { onLine: (l) => { cancelled(); lines.push(l) } })
   if (verdict.category !== summary.category) throw new ReexportRefused('view-changed')
-  let manifestBytes: Buffer, sourceManifest: Row, sourceOperators: Row[]
+  let manifestBytes: Buffer, sourceManifest: Row, sourceOperators: Row[], operatorsBytes: Buffer
   try {
     manifestBytes = fs.readFileSync(path.join(source, 'manifest.json'))
     sourceManifest = JSON.parse(manifestBytes.toString('utf8')) as Row
-    sourceOperators = JSON.parse(fs.readFileSync(path.join(source, 'operators.json'), 'utf8')) as Row[]
+    operatorsBytes = fs.readFileSync(path.join(source, 'operators.json'))
+    sourceOperators = JSON.parse(operatorsBytes.toString('utf8')) as Row[]
     if (!Array.isArray(sourceOperators)) throw new Error('operators')
   } catch { throw new ReexportRefused('view-unreadable') }
   // One level only: a source that carries a source section is refused.
@@ -430,6 +431,8 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     // source/manifest.json: the source's manifest, byte for byte.
     fs.mkdirSync(path.join(work, 'source'), { mode: 0o700 })
     fs.writeFileSync(path.join(work, SOURCE_MANIFEST_PATH), manifestBytes, { mode: 0o600, flag: 'wx' })
+    // source/operators.json: the keys the source section is checked with, byte for byte.
+    fs.writeFileSync(path.join(work, SOURCE_OPERATORS_PATH), operatorsBytes, { mode: 0o600, flag: 'wx' })
 
     // The files chosen above, as the import verified them.
     const files: ManifestFile[] = []
@@ -458,7 +461,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     fs.writeFileSync(path.join(work, 'operators.json'), JSON.stringify(operators, null, 2), { mode: 0o600 })
     files.push(fileEntry(work, 'operators.json'))
     files.push(fileEntry(work, 'events_logged.jsonl'))
-    files.push(fileEntry(work, SOURCE_MANIFEST_PATH))
+    files.push(fileEntry(work, SOURCE_MANIFEST_PATH), fileEntry(work, SOURCE_OPERATORS_PATH))
     files.push(...writeVerifierFiles(work, opts.verifierPath))
     fs.writeFileSync(path.join(work, 'README.md'), README, { mode: 0o600 })
     files.push(fileEntry(work, 'README.md'))
@@ -551,8 +554,8 @@ const README = [
   '',
   'This bundle was re-exported from a bundle imported into RedLog as a read-only view.',
   'It carries the source\'s export as a source section: the first lines of events.jsonl',
-  'are the source\'s events.jsonl, its seal last, and `source/manifest.json` is the',
-  'source\'s manifest. The verifiers check that section with the source\'s key, so the',
+  'are the source\'s events.jsonl, its seal last, and `source/manifest.json` and',
+  '`source/operators.json` are the source\'s manifest and keys. The verifiers check that section with the source\'s key, so the',
   'stubs, the withheld counts, the rows the source redacted and the logged rows are',
   'vouched for by the source\'s seal, and they print the source\'s signer and redaction',
   'policy apart from the re-export\'s. The last rows of events.jsonl are the re-exporter\'s:',
@@ -561,7 +564,8 @@ const README = [
   '',
   'Where the source redacted rows, every row leaves exactly as the source sealed it. Where',
   'it did not, the current rules mask the rows as a live export masks them, and the',
-  'redaction row declares what they changed.',
+  'redaction row declares what they changed; what such a row holds, and which reason each',
+  'withheld placeholder gives, are then the re-exporter\'s claims.',
   '',
   'Text bodies (HTTP bodies, command output kept as a file) are masked by the current rules.',
   'Screenshots, recordings, artifacts and bodies stored as bytes are copied as imported, and',

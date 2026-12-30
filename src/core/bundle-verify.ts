@@ -11,7 +11,7 @@ import { verifyEventSignature } from './signing'
 import { claimsGapContract, gapShapeProblem } from './gap-contract'
 import { handoffMessage, isKeyChangeRow, keyFingerprint, KeyLedger, parseSignerKeys, strictIntegerBounds, type KeyChange, type SignerKey } from './signer-keys'
 import {
-  ATTACHMENT_DIRS, NEWEST_BUNDLE_VERSION, SOURCE_MANIFEST_PATH, SOURCE_SECTION_BUNDLE_VERSION, sourceLines, type SourceSectionReport, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES, V6_MANIFEST_KEYS,
+  ATTACHMENT_DIRS, NEWEST_BUNDLE_VERSION, SOURCE_MANIFEST_PATH, SOURCE_OPERATORS_PATH, SOURCE_SECTION_BUNDLE_VERSION, sourceLines, type SourceSectionReport, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES, V6_MANIFEST_KEYS,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
   rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, keyForMessage, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
   type AttachmentRef, type ProvenanceCounts, type RawTranscriptApproval, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
@@ -410,7 +410,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   // v6: the source's rows after its boundary, the last lines of the source section.
   let sourceRows: SourceRows | null = null
   if (source) {
-    const located = locateSourceRows(source, sourceTail, (line, subtype) => exportRow(line, subtype, source!.exportId)?.data ?? null)
+    const located = locateSourceRows(source, sourceTail, (line, subtype) => exportRow(line, subtype, source!.exportId))
     if (typeof located === 'string') return located.startsWith('UNSUPPORTED') ? verdict('malformed', [located]) : verdict('failed', [located])
     sourceRows = located
   }
@@ -789,7 +789,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   let sourceOk = true
   if (source && sourceRows) {
     const checked = sourceSectionProblem({
-      source, rows: sourceRows, eventsPath, positionIds: sourcePositionIds, head: sourceHead, stubTally: sourceStubTally, stubIds: sourceStubIds,
+      dir, source, rows: sourceRows, eventsPath, positionIds: sourcePositionIds, head: sourceHead, stubTally: sourceStubTally, stubIds: sourceStubIds,
       redactedIds: sourceRedactedIds, redactedData: sourceRedactedData, outerRedacted: redactedIds, loggedRows: loggedRows ?? 0, loggedPath,
       outerWithheld: declaredWithheld, outerTiers: tiers,
     })
@@ -986,13 +986,16 @@ function readSourceSection(dir: string, manifest: Row): string | { failed: strin
   const chained = isObj(manifest.tiers) ? manifest.tiers.chained : undefined
   if (!isObj(decl) || Object.keys(decl).sort().join() !== 'lines,manifest' || decl.manifest !== SOURCE_MANIFEST_PATH
     || !isInt(decl.lines) || decl.lines < 1 || !isInt(chained) || decl.lines >= chained) return 'the manifest\'s source section is not one this verifier understands'
+  // The file is one the re-export lists: its digest is checked before it is read.
   const file = path.join(dir, 'source', 'manifest.json')
+  const listed = (Array.isArray(manifest.files) ? manifest.files : []).find((f) => isObj(f) && f.path === SOURCE_MANIFEST_PATH) as Row | undefined
+  if (!listed) return { failed: `SOURCE MISMATCH: the manifest does not list ${SOURCE_MANIFEST_PATH}` }
+  if (!present(dir, file)) return { failed: `SOURCE MISMATCH: ${SOURCE_MANIFEST_PATH} is missing` }
+  const got = hashFile(file)
+  if (got.sha256 !== listed.sha256 || got.bytes !== listed.bytes) return { failed: `SOURCE MISMATCH: ${SOURCE_MANIFEST_PATH} differs from the digest the manifest lists` }
   let text: string, m: unknown
-  try {
-    if (!present(dir, file)) throw new Error('absent')
-    text = fs.readFileSync(file, 'utf8'); m = JSON.parse(text)
-  } catch { return `${SOURCE_MANIFEST_PATH} is missing or unreadable` }
-  if (!isObj(m)) return `${SOURCE_MANIFEST_PATH} is not an object`
+  try { text = strictUtf8(fs.readFileSync(file)); m = JSON.parse(text) } catch { return { failed: `SOURCE MANIFEST MALFORMED: ${SOURCE_MANIFEST_PATH} is not UTF-8 JSON` } }
+  if (!isObj(m)) return { failed: `SOURCE MANIFEST MALFORMED: ${SOURCE_MANIFEST_PATH} is not an object` }
   const twice = duplicateJsonKeys(text)
   if (twice.length) return { failed: `SOURCE MANIFEST MALFORMED: ${SOURCE_MANIFEST_PATH} has a key written twice: ${keyForMessage(twice[0])}` }
   if (m.bundleVersion !== 5) return 'the source manifest is not a version 5 bundle\'s'
@@ -1007,12 +1010,19 @@ function readSourceSection(dir: string, manifest: Row): string | { failed: strin
  *  approval when they are its export's. A string is the problem: UNSUPPORTED
  *  ones say so first. */
 function locateSourceRows(source: SourceManifest, tail: Array<{ offset: number; text: string; n: number }>,
-  ownRow: (line: { text: string; n: number }, subtype: string) => Row | null): string | SourceRows {
+  ownRow: (line: { text: string; n: number }, subtype: string) => { row: Row; data: Row } | null): string | SourceRows {
   const at = (n: number) => tail.find((l) => l.n === n)
-  const own = (line: { text: string; n: number } | undefined, subtype: string): Row | null => (line ? ownRow(line, subtype) : null)
   const sealLine = at(source.lines)
-  const d = own(sealLine, SEAL_SUBTYPE)
-  if (!sealLine || !d) return `SOURCE MISMATCH: line ${source.lines} of events.jsonl is not the source's seal`
+  const sealFound = sealLine ? ownRow(sealLine, SEAL_SUBTYPE) : null
+  if (!sealLine || !sealFound) return `SOURCE MISMATCH: line ${source.lines} of events.jsonl is not the source's seal`
+  const d = sealFound.data
+  // The source's rows after its boundary are its seal's operator's, signed as
+  // the seal is: another key's row there is not the source's.
+  const own = (line: { text: string; n: number } | undefined, subtype: string): Row | null | 'other' => {
+    const found = line ? ownRow(line, subtype) : null
+    if (!found) return null
+    return found.row.operator_id === sealFound.row.operator_id && !found.row.signature === !sealFound.row.signature ? found.data : 'other'
+  }
   const ev = isObj(d.events) ? d.events : {}
   const unknown = Object.keys(d).filter((k) => !SEAL_DATA_KEYS.has(k))
   const unknownEv = Object.keys(ev).filter((k) => !SEAL_EVENTS_KEYS.has(k))
@@ -1024,6 +1034,7 @@ function locateSourceRows(source: SourceManifest, tail: Array<{ offset: number; 
   let redaction: RedactionRecord | null = null
   const redLine = at(source.lines - 1)
   const red = own(redLine, REDACTION_SUBTYPE)
+  if (red === 'other') return 'SOURCE MISMATCH: the source\'s redaction row is not by the operator who sealed the source'
   if (red && redLine) {
     const read = readRedactionRecord(red)
     if (typeof read === 'string') return read.includes('does not understand') ? `UNSUPPORTED: the source's ${read}; nothing was verified` : `SOURCE REDACTION MALFORMED: ${read}`
@@ -1031,14 +1042,21 @@ function locateSourceRows(source: SourceManifest, tail: Array<{ offset: number; 
     offsets.push(redLine.offset)
   }
   const approvalLine = at(source.lines - 1 - (redaction ? 1 : 0))
-  if (own(approvalLine, RAW_TRANSCRIPT_APPROVAL_SUBTYPE) && approvalLine) offsets.push(approvalLine.offset)
+  const approval = own(approvalLine, RAW_TRANSCRIPT_APPROVAL_SUBTYPE)
+  if (approval === 'other') return 'SOURCE MISMATCH: the source\'s approval row is not by the operator who sealed the source'
+  // The source's manifest names its approval, when it has one.
+  const raw = source.manifest.rawAgentTranscripts
+  const approvalId = isObj(raw) && typeof raw.approvalId === 'string' ? raw.approvalId : null
+  const approvalRowId = approval && approvalLine ? String(JSON.parse(approvalLine.text).id ?? '') : null
+  if (approvalRowId !== approvalId) return 'SOURCE MISMATCH: the source\'s approval row differs from the one its manifest names'
+  if (approval && approvalLine) offsets.push(approvalLine.offset)
   return { offsets, sealOffset: sealLine.offset, sealData: d, redaction }
 }
 
 /** Everything the source's seal vouches for, against what the bundle carries:
  *  the first problem, or what the verifiers print. */
 function sourceSectionProblem(a: {
-  source: SourceManifest; rows: SourceRows; eventsPath: string; positionIds: Set<string>; head: string | null
+  dir: string; source: SourceManifest; rows: SourceRows; eventsPath: string; positionIds: Set<string>; head: string | null
   stubTally: WithheldTally; stubIds: string[]; redactedIds: Set<string>; redactedData: Map<string, unknown>; outerRedacted: Set<string>
   loggedRows: number; loggedPath: string; outerWithheld: { chained: WithheldTally; logged: WithheldTally } | null; outerTiers: Row
 }): string | { logged: number; loggedCarried: boolean; remasked: number } {
@@ -1081,6 +1099,10 @@ function sourceSectionProblem(a: {
     const problem = redactionEntryProblem(a.redactedData.get(entry.event), entry)
     if (problem) return `SOURCE REDACTION MISMATCH: ${problem}`
   }
+  // The keys: the source's operators.json, which its manifest lists, and every
+  // operator of it unchanged in this bundle's operators.json, which the walk used.
+  const opsProblem = sourceOperatorsProblem(a.dir, m)
+  if (opsProblem) return opsProblem
   // The logged rows: the source's file byte for byte, or none, withheld by the re-exporter.
   if (a.outerTiers.loggedDigest !== undefined) return 'SOURCE MISMATCH: the re-export declares a logged digest of its own; only the source\'s manifest vouches for the logged rows'
   const srcLogged = tiers.logged
@@ -1097,4 +1119,29 @@ function sourceSectionProblem(a: {
     carried = srcLogged === 0
   }
   return { logged: srcLogged, loggedCarried: carried, remasked }
+}
+
+const strictUtf8 = (b: Buffer): string => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b)
+
+/** source/operators.json against the source manifest's operators.json entry,
+ *  and each of its operators in this bundle's operators.json as it is there. */
+function sourceOperatorsProblem(dir: string, m: Row): string | null {
+  const listed = (Array.isArray(m.files) ? m.files : []).find((f) => isObj(f) && f.path === 'operators.json') as Row | undefined
+  const file = path.join(dir, 'source', 'operators.json')
+  if (!listed || !present(dir, file)) return `SOURCE MISMATCH: ${SOURCE_OPERATORS_PATH} is missing, or the source manifest lists no operators.json`
+  const got = hashFile(file)
+  if (got.sha256 !== listed.sha256 || got.bytes !== listed.bytes) return `SOURCE MISMATCH: ${SOURCE_OPERATORS_PATH} differs from the operators.json the source sealed`
+  let source: unknown, outer: unknown
+  try {
+    source = JSON.parse(strictUtf8(fs.readFileSync(file)))
+    outer = JSON.parse(strictUtf8(fs.readFileSync(path.join(dir, 'operators.json'))))
+  } catch { return 'SOURCE MISMATCH: the operators the source section is checked with cannot be read' }
+  if (!Array.isArray(source) || !Array.isArray(outer)) return 'SOURCE MISMATCH: the operators the source section is checked with cannot be read'
+  for (const op of source) {
+    const here = isObj(op) ? outer.find((o) => isObj(o) && o.id === op.id) : undefined
+    if (!isObj(op) || !here || canonicalStringify(here) !== canonicalStringify(op)) {
+      return `SOURCE MISMATCH: operators.json does not list the source's operator ${isObj(op) ? String(op.id) : '?'} as the source did`
+    }
+  }
+  return null
 }

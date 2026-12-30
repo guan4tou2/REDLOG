@@ -33,6 +33,9 @@ export const SOURCE_SECTION_BUNDLE_VERSION = 6
 export const NEWEST_BUNDLE_VERSION = 6
 /** Where a v6 bundle carries its source's manifest, byte for byte. */
 export const SOURCE_MANIFEST_PATH = 'source/manifest.json'
+/** Where a v6 bundle carries its source's operators.json, byte for byte: the
+ *  keys the source section is checked with. */
+export const SOURCE_OPERATORS_PATH = 'source/operators.json'
 export const SEAL_SUBTYPE = 'export_sealed'
 export const SEAL_VERSION = 1
 
@@ -436,7 +439,7 @@ export function sourceLines(s: SourceSectionReport): string[] {
     `${s.positions} chain positions, ${s.stubs} withheld placeholders; ${s.policyVersion === null ? 'no row redacted' : `${s.redactedRows} rows redacted by policy ${s.policyVersion}`}`,
     s.loggedCarried ? `${s.logged} logged rows carried as the source sealed them` : `${s.logged} logged rows withheld by the re-exporter`,
   ]
-  if (s.remasked > 0) out.push(`the re-export changed ${s.remasked} of the source's rows: the source's seal is not checked against the bytes before it, and which reason each withheld placeholder gives is the re-exporter's copy`)
+  if (s.remasked > 0) out.push(`the re-export changed ${s.remasked} of the source's rows: what those rows hold and which reason each withheld placeholder gives are the re-exporter's claims, and the source's seal is not checked against the bytes before it`)
   return out
 }
 

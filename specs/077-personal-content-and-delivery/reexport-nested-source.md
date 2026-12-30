@@ -182,3 +182,13 @@ sealed by <operator> sha256:<指紋>, export <exportId>; checked with the source
 7. 計數、`VerifiedLine.kind`、key change、來源 manifest 的其他檔案：各自寫明。
 8. 「逐位元組」與實際檢查不符：`source/manifest.json` 列在外層 files、做重複鍵檢查；第 1..K 行以原始位元組寫出並比對。
 9. 小項：外層 seal 的 delivery 也記 stub；provenance 的說明不被檢查；`lines` 小於 `tiers.chained`；N = 0；未簽章的來源 seal 的 operator 是來源的聲明。
+
+## 實作後第二次審查改了什麼
+
+第二次審查只看最終的 diff，並以實際竄改後重新封存外層的方式測試。
+
+1. `source/manifest.json` 遺失、被截短或不是 UTF-8 時，TS 回 exit 2、Python 回 exit 1：兩個 verifier 現在都先對外層 `files` 比對它的 digest，再以嚴格的 UTF-8 讀取；這些情況都是 exit 1（`SOURCE MISMATCH` 或 `SOURCE MANIFEST MALFORMED`）。
+2. 來源的 approval 與 redaction row 只以 subtype 與 exportId 辨認，任何金鑰簽的都接受：現在它們必須與來源 seal 同一個 operator、同樣有或沒有簽章，approval 還必須是來源 manifest 的 `rawAgentTranscripts.approvalId` 指名的那一列。把來源的 redaction row 換成 approval、把宣告搬到外層 redaction row 的做法（攻擊 A）有了測試；拿掉 `redacted.rows` 的比對後它仍被擋下。
+3. 模式 2 中被改的列，verifier 只核對宣告的欄位，其餘欄位也可能被改：這是 v5 redacted 列本來的界線（plan D9），但在重新匯出時改列的是另一方。verifier 的那一行改為說「那些列的內容與每個 stub 的原因是重新匯出者的聲明」，對話框的說明同步。
+4. 「以來源的金鑰檢查」所用的金鑰來自重新匯出者重寫的 `operators.json`：現在 `source/operators.json` 是來源的 operators.json 逐位元組，兩個 verifier 對照來源 manifest 列的 digest，並要求外層 `operators.json` 原樣列出來源的每個 operator。
+5. Python 的 provenance 計數漏了來源遮蔽的列；Python 接受布林的 `sealVersion`：都已修正。

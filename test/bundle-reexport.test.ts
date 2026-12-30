@@ -687,7 +687,7 @@ describeDB('re-exporting a bundle view: the source section (B2d-4)', () => {
     expect(ts.category).toBe('verified')
     expect(ts.redacted?.rows).toBe(done.redactedRows)
     expect(ts.source?.remasked).toBe(done.redactedRows)
-    expect(ts.source?.lines.at(-1)).toBe(`the re-export changed ${done.redactedRows} of the source's rows: the source's seal is not checked against the bytes before it, and which reason each withheld placeholder gives is the re-exporter's copy`)
+    expect(ts.source?.lines.at(-1)).toBe(`the re-export changed ${done.redactedRows} of the source's rows: what those rows hold and which reason each withheld placeholder gives are the re-exporter's claims, and the source's seal is not checked against the bytes before it`)
     if (PY) expect(py).toContain(`Source           : ${ts.source!.lines.at(-1)}`)
   })
 
@@ -753,16 +753,65 @@ describeDB('re-exporting a bundle view: the source section (B2d-4)', () => {
     const id = JSON.parse(texts[i]).id as string
     const dir = resealOuter(done.outDir, 'declared-change', { lines: (t) => {
       editLineAt(t, i, (_r, d) => { d.command = 'masked' })
-      const seal = t.pop()!
-      const prov = JSON.parse(t[t.length - 1]) as Record<string, any>
-      const row: Record<string, any> = { ...prov, id: crypto.randomUUID(), data: JSON.stringify({ subtype: 'redacted', exportId: JSON.parse(JSON.parse(seal).data).exportId, policyVersion: '0123456789ab', replacements: [{ event: id, field: '/command', sha256: sha('masked') }], description: 'x' }) }
-      const canonical = chainedRowCanonical(row as never, JSON.parse(row.data))
-      row.hash = sha(canonical); row.signature = signEvent(canonical, String(row.operator_id))
-      t.push(JSON.stringify(row), seal)
+      outerRedaction(t, [{ event: id, field: '/command', sha256: sha('masked') }])
     }, manifest: (m) => { m.redacted = { rows: 1 }; m.tiers.chained += 1 } })
     const { ts } = both(dir)
     expect(ts.category).toBe('failed')
     expect(ts.problems.join('\n')).toContain('SOURCE')
+  })
+
+  /** A re-exporter's own redaction row, appended before the outer seal, declaring `replacements`. */
+  const outerRedaction = (t: string[], replacements: unknown[]): void => {
+    const seal = t.pop()!
+    const prov = JSON.parse(t[t.length - 1]) as Record<string, any>
+    const row: Record<string, any> = { ...prov, id: crypto.randomUUID(), data: JSON.stringify({ subtype: 'redacted', exportId: JSON.parse(JSON.parse(seal).data).exportId, policyVersion: '0123456789ab', replacements, description: 'x' }) }
+    const canonical = chainedRowCanonical(row as never, JSON.parse(row.data))
+    row.hash = sha(canonical); row.signature = signEvent(canonical, String(row.operator_id))
+    t.push(JSON.stringify(row), seal)
+  }
+
+  it('the source\'s redaction row swapped for an approval row, its entries moved to the re-export\'s, fails both verifiers (review, attack A)', () => {
+    const done = reexport({ viewDir: redView })
+    const k = srcLines().length
+    const replacements = (JSON.parse(JSON.parse(srcLines()[k - 2]).data) as { replacements: unknown[] }).replacements
+    const dir = resealOuter(done.outDir, 'redaction-swapped', { lines: (t) => {
+      editLineAt(t, k - 2, (_r, d) => { for (const key of Object.keys(d)) if (key !== 'exportId') delete d[key]; d.subtype = 'raw_transcripts_approved' }, { as: SIGNER.operatorId, key: SIGNER.operatorId })
+      outerRedaction(t, replacements)
+    }, manifest: (m) => { m.redacted = { rows: new Set(replacements.map((e) => (e as { event: string }).event)).size }; m.tiers.chained += 1 } })
+    const { ts } = both(dir)
+    expect(ts.category).toBe('failed')
+    expect(ts.problems.join('\n')).toContain('SOURCE MISMATCH')
+  })
+
+  it('source/manifest.json missing, cut short, or not UTF-8 fails both verifiers with exit 1, the outer digest left or resealed (review)', () => {
+    const done = reexport({ viewDir: redView })
+    const file = (d: string) => path.join(d, 'source', 'manifest.json')
+    const gone = path.join(root, 'tampered', 'source-manifest-gone')
+    fs.cpSync(done.outDir, gone, { recursive: true }); fs.rmSync(file(gone))
+    const cut = path.join(root, 'tampered', 'source-manifest-cut')
+    fs.cpSync(done.outDir, cut, { recursive: true }); fs.writeFileSync(file(cut), fs.readFileSync(file(cut)).subarray(0, -5))
+    const bad = fs.readFileSync(file(done.outDir))
+    const at = bad.indexOf('"hostname": "') + '"hostname": "'.length
+    const notUtf8 = resealOuter(done.outDir, 'source-manifest-not-utf8', { files: { 'source/manifest.json': Buffer.concat([bad.subarray(0, at), Buffer.from([0xff]), bad.subarray(at)]) } })
+    for (const dir of [gone, cut, notUtf8]) {
+      const { ts } = both(dir)
+      expect(ts.category, dir).toBe('failed')
+      expect(ts.problems.join('\n')).toMatch(/SOURCE (MISMATCH|MANIFEST MALFORMED)/)
+    }
+  })
+
+  it('the source\'s operators changed in operators.json, or source/operators.json missing, fails both verifiers (review)', () => {
+    const done = reexport({ viewDir: redView })
+    const ops = JSON.parse(fs.readFileSync(path.join(done.outDir, 'operators.json'), 'utf8')) as Array<Record<string, unknown>>
+    const imp = ops.find((o) => o.id === 'op-imp')!
+    imp.name = 'someone else'
+    const renamed = resealOuter(done.outDir, 'source-operator-renamed', { files: { 'operators.json': JSON.stringify(ops, null, 2) } })
+    const { ts } = both(renamed)
+    expect(ts.category).toBe('failed')
+    expect(ts.problems.join('\n')).toContain('does not list the source\'s operator op-imp as the source did')
+    const gone = path.join(root, 'tampered', 'source-operators-gone')
+    fs.cpSync(done.outDir, gone, { recursive: true }); fs.rmSync(path.join(gone, 'source', 'operators.json'))
+    expect(both(gone).ts.category).toBe('failed')
   })
 
   it('the verifiers of main before v6 (e6f26b72) stop with exit 2 on a v6 bundle, not 1', async () => {

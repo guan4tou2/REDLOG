@@ -490,6 +490,7 @@ def _rebuild_shapes(row: Dict[str, Any]) -> Tuple[List[Tuple[str, str]], Dict[st
 BUNDLE_VERSION = 6
 SOURCE_SECTION_BUNDLE_VERSION = 6
 SOURCE_MANIFEST_PATH = "source/manifest.json"
+SOURCE_OPERATORS_PATH = "source/operators.json"
 SEAL_SUBTYPE = "export_sealed"
 SEAL_VERSION = 1
 ATTACHMENT_DIRS = ("screenshots/", "casts/", "http-bodies/", "artifacts/", "agent-transcripts/")
@@ -816,8 +817,9 @@ def source_lines(s: Dict[str, Any]) -> List[str]:
          else f"{s['logged']} logged rows withheld by the re-exporter"),
     ]
     if s["remasked"] > 0:
-        out.append(f"the re-export changed {s['remasked']} of the source's rows: the source's seal is not checked "
-                   "against the bytes before it, and which reason each withheld placeholder gives is the re-exporter's copy")
+        out.append(f"the re-export changed {s['remasked']} of the source's rows: what those rows hold and which reason "
+                   "each withheld placeholder gives are the re-exporter's claims, and the source's seal is not checked "
+                   "against the bytes before it")
     return out
 
 
@@ -1403,16 +1405,27 @@ def _read_source_section(bundle_dir: Path, manifest: Dict[str, Any]) -> Any:
             or decl.get("manifest") != SOURCE_MANIFEST_PATH or not _is_int(decl.get("lines")) or decl["lines"] < 1
             or not _is_int(chained) or decl["lines"] >= chained):
         return "the manifest's source section is not one this verifier understands"
+    # The file is one the re-export lists: its digest is checked before it is read.
     path = bundle_dir / "source" / "manifest.json"
+    files = manifest.get("files") if isinstance(manifest.get("files"), list) else []
+    listed = next((f for f in files if isinstance(f, dict) and f.get("path") == SOURCE_MANIFEST_PATH), None)
+    if listed is None:
+        return {"failed": f"SOURCE MISMATCH: the manifest does not list {SOURCE_MANIFEST_PATH}"}
+    if not _link_free(bundle_dir, path) or not path.is_file():
+        return {"failed": f"SOURCE MISMATCH: {SOURCE_MANIFEST_PATH} is missing"}
     try:
-        if not _link_free(bundle_dir, path) or not path.is_file():
-            raise OSError("absent")
+        got_sha, got_bytes = _hash_file(path)
+    except OSError:
+        return {"failed": f"SOURCE MISMATCH: {SOURCE_MANIFEST_PATH} is missing"}
+    if got_sha != listed.get("sha256") or got_bytes != listed.get("bytes") or isinstance(listed.get("bytes"), bool):
+        return {"failed": f"SOURCE MISMATCH: {SOURCE_MANIFEST_PATH} differs from the digest the manifest lists"}
+    try:
         text = path.read_bytes().decode("utf-8")
         m = _json_loads(text)
     except (OSError, ValueError, RecursionError):
-        return f"{SOURCE_MANIFEST_PATH} is missing or unreadable"
+        return {"failed": f"SOURCE MANIFEST MALFORMED: {SOURCE_MANIFEST_PATH} is not UTF-8 JSON"}
     if not isinstance(m, dict):
-        return f"{SOURCE_MANIFEST_PATH} is not an object"
+        return {"failed": f"SOURCE MANIFEST MALFORMED: {SOURCE_MANIFEST_PATH} is not an object"}
     twice = duplicate_json_keys(text)
     if twice:
         return {"failed": f"SOURCE MANIFEST MALFORMED: {SOURCE_MANIFEST_PATH} has a key written twice: {key_for_message(twice[0])}"}
@@ -1431,7 +1444,7 @@ def _locate_source_rows(source: Dict[str, Any], tail: List[Tuple[int, int, Optio
     def at(n):
         return next((t for t in tail if t[0] == n), None)
 
-    def own(line, subtype):
+    def found(line, subtype):
         if line is None or line[2] is None:
             return None
         d = _parsed_data(line[2])
@@ -1441,22 +1454,37 @@ def _locate_source_rows(source: Dict[str, Any], tail: List[Tuple[int, int, Optio
         return None
 
     seal_line = at(source["lines"])
-    d = own(seal_line, SEAL_SUBTYPE)
+    d = found(seal_line, SEAL_SUBTYPE)
     if seal_line is None or d is None:
         return f"SOURCE MISMATCH: line {source['lines']} of events.jsonl is not the source's seal"
+    seal_row = seal_line[2]
+
+    # The source's rows after its boundary are its seal's operator's, signed as
+    # the seal is: another key's row there is not the source's.
+    def own(line, subtype):
+        data = found(line, subtype)
+        if data is None:
+            return None
+        row = line[2]
+        if row.get("operator_id") == seal_row.get("operator_id") and (not row.get("signature")) == (not seal_row.get("signature")):
+            return data
+        return "other"
     ev = d.get("events") if isinstance(d.get("events"), dict) else {}
     unknown = [k for k in d if k not in SEAL_DATA_KEYS]
     unknown_ev = [k for k in ev if k not in SEAL_EVENTS_KEYS]
     delivery = d.get("delivery")
     delivery_unsupported = "delivery" in d and (not isinstance(delivery, dict) or delivery.get("v") != 1
                                                 or isinstance(delivery.get("v"), bool))
-    if d.get("sealVersion") != SEAL_VERSION or unknown or unknown_ev or delivery_unsupported:
+    if (d.get("sealVersion") != SEAL_VERSION or isinstance(d.get("sealVersion"), bool) or unknown or unknown_ev
+            or delivery_unsupported):
         return (f"UNSUPPORTED: the source's seal version {d.get('sealVersion')} is not one this verifier "
                 "understands; nothing was verified")
     offsets = [seal_line[1]]
     redaction = None
     red_line = at(source["lines"] - 1)
     red = own(red_line, REDACTION_SUBTYPE)
+    if red == "other":
+        return "SOURCE MISMATCH: the source's redaction row is not by the operator who sealed the source"
     if red is not None:
         read = read_redaction_record(red)
         if isinstance(read, str):
@@ -1466,12 +1494,49 @@ def _locate_source_rows(source: Dict[str, Any], tail: List[Tuple[int, int, Optio
         redaction = read
         offsets.append(red_line[1])
     approval_line = at(source["lines"] - 1 - (1 if redaction else 0))
-    if own(approval_line, RAW_TRANSCRIPT_APPROVAL_SUBTYPE) is not None:
+    approval = own(approval_line, RAW_TRANSCRIPT_APPROVAL_SUBTYPE)
+    if approval == "other":
+        return "SOURCE MISMATCH: the source's approval row is not by the operator who sealed the source"
+    # The source's manifest names its approval, when it has one.
+    raw = source["manifest"].get("rawAgentTranscripts")
+    approval_id = raw.get("approvalId") if isinstance(raw, dict) and isinstance(raw.get("approvalId"), str) else None
+    approval_row_id = str(approval_line[2].get("id") or "") if approval is not None else None
+    if approval_row_id != approval_id:
+        return "SOURCE MISMATCH: the source's approval row differs from the one its manifest names"
+    if approval is not None:
         offsets.append(approval_line[1])
     return {"offsets": offsets, "sealOffset": seal_line[1], "sealData": d, "redaction": redaction}
 
 
-def _source_section_problem(*, source, rows, events_path, position_ids, head, stub_tally, stub_ids, redacted_ids,
+def _source_operators_problem(bundle_dir: Path, m: Dict[str, Any]) -> Optional[str]:
+    """source/operators.json against the source manifest's operators.json entry,
+    and each of its operators in this bundle's operators.json as it is there."""
+    files = m.get("files") if isinstance(m.get("files"), list) else []
+    listed = next((f for f in files if isinstance(f, dict) and f.get("path") == "operators.json"), None)
+    path = bundle_dir / "source" / "operators.json"
+    if listed is None or not _link_free(bundle_dir, path) or not path.is_file():
+        return f"SOURCE MISMATCH: {SOURCE_OPERATORS_PATH} is missing, or the source manifest lists no operators.json"
+    got_sha, got_bytes = _hash_file(path)
+    if got_sha != listed.get("sha256") or got_bytes != listed.get("bytes") or isinstance(listed.get("bytes"), bool):
+        return f"SOURCE MISMATCH: {SOURCE_OPERATORS_PATH} differs from the operators.json the source sealed"
+    unreadable = "SOURCE MISMATCH: the operators the source section is checked with cannot be read"
+    try:
+        source_ops = _json_loads(path.read_bytes().decode("utf-8"))
+        outer_ops = _json_loads((bundle_dir / "operators.json").read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return unreadable
+    if not isinstance(source_ops, list) or not isinstance(outer_ops, list):
+        return unreadable
+    for op in source_ops:
+        here = (next((o for o in outer_ops if isinstance(o, dict) and o.get("id") == op.get("id")), None)
+                if isinstance(op, dict) else None)
+        if not isinstance(op, dict) or here is None or canonical_stringify(here) != canonical_stringify(op):
+            name = str(op.get("id")) if isinstance(op, dict) else "?"
+            return f"SOURCE MISMATCH: operators.json does not list the source's operator {name} as the source did"
+    return None
+
+
+def _source_section_problem(*, bundle_dir, source, rows, events_path, position_ids, head, stub_tally, stub_ids, redacted_ids,
                             redacted_data, outer_redacted, logged_rows, logged_path, outer_withheld, outer_tiers) -> Any:
     """Everything the source's seal vouches for, against what the bundle carries:
     the first problem, or what the verifiers print."""
@@ -1533,6 +1598,11 @@ def _source_section_problem(*, source, rows, events_path, position_ids, head, st
         problem = redaction_entry_problem(redacted_data[entry["event"]], entry)
         if problem:
             return f"SOURCE REDACTION MISMATCH: {problem}"
+    # The keys: the source's operators.json, which its manifest lists, and every
+    # operator of it unchanged in this bundle's operators.json, which the walk used.
+    ops_problem = _source_operators_problem(bundle_dir, m)
+    if ops_problem:
+        return ops_problem
     # The logged rows: the source's file byte for byte, or none, withheld by the re-exporter.
     if "loggedDigest" in outer_tiers:
         return ("SOURCE MISMATCH: the re-export declares a logged digest of its own; only the source's manifest "
@@ -2448,7 +2518,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     source_ok = True
     if source is not None and source_rows is not None:
         checked = _source_section_problem(
-            source=source, rows=source_rows, events_path=events_path, position_ids=source_position_ids,
+            bundle_dir=bundle_dir, source=source, rows=source_rows, events_path=events_path, position_ids=source_position_ids,
             head=source_head, stub_tally=source_stub_tally, stub_ids=source_stub_ids,
             redacted_ids=source_redacted_ids, redacted_data=source_redacted_data, outer_redacted=redacted_ids,
             logged_rows=logged_rows or 0, logged_path=logged_path, outer_withheld=declared_withheld, outer_tiers=tiers)
@@ -2699,6 +2769,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
              for r, d in verified_rows]
             + [{"tier": "chained", "hash_checked": False, "session_id": r.get("session_id"), "agent_type": r.get("agent_type"), "data": d}
                for r, d in unverified_rows]
+            + [{"tier": "chained", "hash_checked": False, "session_id": r.get("session_id"), "agent_type": r.get("agent_type"), "data": d}
+               for r, d in source_vouched]
             + [{"tier": "logged", "hash_checked": False, "session_id": r.get("session_id"), "agent_type": r.get("agent_type"), "data": d}
                for r, d in logged_list])
         pc, pl = prov["chained"], prov["logged"]

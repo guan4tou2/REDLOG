@@ -215,7 +215,7 @@
   "bundleView.reexport.loading": "正在讀取重新匯出的選項",
   "bundleView.reexport.logged": "logged 列依來源封存時的樣子帶出。遮蔽若會改動其中任何一列，就一列都不帶出，重新匯出會記錄來源有幾筆。",
   "bundleView.reexport.maskBuiltIn": "只用內建規則",
-  "bundleView.reexport.maskHelp": "外掛的遮蔽字詞與內建的秘密格式一律套用。字詞比對區分大小寫。個人資訊不會再清洗一次：來源的匯出者已套用自己的設定。來源的範圍與選取維持不變，其中的 stub、已遮蔽的列與 logged 列，都以來源的金鑰對照來源的封存檢查。",
+  "bundleView.reexport.maskHelp": "外掛的遮蔽字詞與內建的秘密格式一律套用。字詞比對區分大小寫。個人資訊不會再清洗一次：來源的匯出者已套用自己的設定。來源的範圍與選取維持不變，其中的 stub、已遮蔽的列與 logged 列，都以來源的金鑰對照來源的封存檢查。來源沒有遮蔽任何列而遮蔽改動了某一列時，那一列的內容與 stub 的原因就是重新匯出者的聲明。",
   "bundleView.reexport.maskSource": "遮蔽字詞來源：",
   "bundleView.reexport.open": "重新匯出",
   "bundleView.reexport.operator": "簽章身分：",

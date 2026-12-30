@@ -215,7 +215,7 @@
   "bundleView.reexport.loading": "Reading the re-export options",
   "bundleView.reexport.logged": "Logged rows are carried as the source sealed them. If the mask would change one, none are carried, and the re-export records how many the source had.",
   "bundleView.reexport.maskBuiltIn": "Built-in rules only",
-  "bundleView.reexport.maskHelp": "Plugin mask words and the built-in secret patterns always apply. Words match case-sensitively. Personal details are not scrubbed again: the source's exporter applied its own. The source's scope and selection stand, and its stubs, redacted rows and logged rows are checked against the source's seal with the source's key.",
+  "bundleView.reexport.maskHelp": "Plugin mask words and the built-in secret patterns always apply. Words match case-sensitively. Personal details are not scrubbed again: the source's exporter applied its own. The source's scope and selection stand, and its stubs, redacted rows and logged rows are checked against the source's seal with the source's key. When the mask changes a row of a source that redacted none, that row and the stubs' reasons are the re-exporter's claims.",
   "bundleView.reexport.maskSource": "Mask words from:",
   "bundleView.reexport.open": "Re-export",
   "bundleView.reexport.operator": "Sign as:",
