@@ -199,6 +199,7 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
   const policy = deliveryRedactionPolicy({ denylist: [...opts.denylist], lootValues: [...opts.lootValues] })
   // The saved bodies the mask reads: a file of the source's manifest, found
   // by the ref's sha256 (never its `file`), and checked against it.
+  const sourceReal = real(source) ?? source
   const sourceFiles = new Set(arr(sourceManifest.files, obj).map((f) => f.path))
   const readSourceBody = (ref: BodyRef): string | null => {
     if (typeof ref?.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(ref.sha256)) return null
@@ -207,7 +208,8 @@ export function reexportView(opts: ReexportOptions): ReexportResult {
     const file = path.join(source, rel)
     let raw: Buffer
     try {
-      if (!fs.lstatSync(file).isFile()) throw new Error('not a file')
+      // Not a link, and not reached through one: the real path is the path.
+      if (!fs.lstatSync(file).isFile() || fs.realpathSync(file) !== path.join(sourceReal, rel)) throw new Error('not the file')
       raw = fs.readFileSync(file)
     } catch { throw new ReexportRefused('view-changed') }
     if (sha256Hex(raw) !== ref.sha256) throw new ReexportRefused('view-changed')
