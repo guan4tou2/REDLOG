@@ -21,7 +21,7 @@
 5. bash 5 的 DEBUG trap 遇到 SIGINT 的行為回報上游：報告草稿已備妥，由 owner 審閱後寄出。
 6. 介面用詞「AI 代理」改為「AI Agent」。
 7. 圖示統一用 Phosphor（regular weight）：#447、#456 已合併，`lucide-react` 已移除，design-rules 禁止再引入。
-8. 紀錄包檢視中可以重新匯出：B2d-1（#465）與 B2d-2（#467）實作，B2d-3（#478）重新遮蔽文字 body；B2d-4（#PRNUM）把來源的匯出整段帶著（bundle v6），含 redacted 列的來源可以重新匯出。
+8. 紀錄包檢視中可以重新匯出：B2d-1（#465）與 B2d-2（#467）實作，B2d-3（#478）重新遮蔽文字 body；B2d-4（#482）把來源的匯出整段帶著（bundle v6），含 redacted 列的來源可以重新匯出。
 
 ---
 
@@ -68,8 +68,8 @@
     - 匯入一份 `.redlog` 與匯入解開的資料夾，得到相同的唯讀檢視與驗證結果。
   - **檢視多個 engagement 的紀錄包**（view PR B2b 之後）：目前一份紀錄包的列若含一個以上的 engagement，或列的 engagement 與 manifest 寫的不同，檢視會以 `mixed-engagements` 拒絕開啟。若要支援，極可能需要讓使用者逐一選 engagement 的選擇器，並讓每個依 engagement 過濾的讀取改用選定的那一個。
   - ~~**重新匯出時重新遮蔽文字 body**（B2d-3，發行前）~~ 已完成（#478）：重新匯出從匯入的副本依 sha256 讀出每個文字 body（HTTP body、存成檔案的指令輸出），用一般匯出共用的遮罩（`storedBodyDeliveryMask`）遮蔽。遮罩有替換時，與一般匯出相同：遮蔽後的文字留在列內，列對 body 檔的參照移除，redaction row 宣告兩者；不另寫新的 body 檔，兩個 verifier 不需修改。截圖、cast、artifact 與以位元組保存的 body 仍照匯入時的原樣複製，列在 `unredactable`（一般匯出也不遮蔽 cast）。
-  - ~~**重新匯出含來源遮蔽列的紀錄包**~~（B2d-4，**完成，#PRNUM**：重新匯出寫 bundle v6，帶著來源的匯出當來源區段，兩個 verifier 用來源的金鑰檢查；logged 列一起帶出；設計見 `specs/077-personal-content-and-delivery/reexport-nested-source.md`，Spec 077 S60）：原本的問題：B2d-1 拒絕重新匯出任何含遮蔽列的來源（`source-redacted`）。這種列的 hash 與簽章涵蓋來源沒有交付的位元組，只有來源的 redaction row 以來源的金鑰為交付內容作保；若改由重新匯出的 redaction row 宣告，就只剩重新匯出者的金鑰作保，來源可以偽造一列冒稱任何 operator 並被讀成 verified。正確做法是把來源的 redaction row 與 seal 當成巢狀區段帶著，兩個 verifier 都用來源的金鑰檢查它；這需要兩個 verifier 一起改。同一個巢狀區段也要帶回來源的 logged 列：B2d-1 不帶 logged 列（`events_logged.jsonl` 留空，provenance 列記錄來源的 logged 筆數與 `loggedDigest`，manifest 以 `withheld.logged.operatorExcluded` 宣告，只由 logged 列引用的附件也不帶，計入 `uncarriedFiles`），因為 logged 列只由 seal 的 `loggedDigest` 作保，改由本機 seal 作保時，來源可以寫一列冒稱本機 operator 的 logged 列。另外 B2d-1 拒絕遮罩命中含 JS 無法精確保存之值（超過 2^53 的整數、孤立 surrogate）的列（`source-inexact`），因為兩個 verifier 的 stub 原因清單沒有對應項；巢狀區段的工作要重新評估這一點。stub 與來源的交付紀錄目前是來源的聲明，本機金鑰不為它們作保（provenance 列記錄來源 seal 的 sha256）。
-  - ~~**verifier：重新匯出的紀錄包要顯示來源的遮蔽政策**~~（隨 B2d-4，**完成，#PRNUM**：兩個 verifier 以 `Source` 行分開印出來源的簽署者、`policyVersion` 與筆數）：B2d-4 讓來源的遮蔽列可以重新匯出後，兩個 verifier 應分開顯示來源的 `policyVersion` 與筆數和重新匯出的。
+  - ~~**重新匯出含來源遮蔽列的紀錄包**~~（B2d-4，**完成，#482**：重新匯出寫 bundle v6，帶著來源的匯出當來源區段，兩個 verifier 用來源的金鑰檢查；logged 列一起帶出；設計見 `specs/077-personal-content-and-delivery/reexport-nested-source.md`，Spec 077 S60）：原本的問題：B2d-1 拒絕重新匯出任何含遮蔽列的來源（`source-redacted`）。這種列的 hash 與簽章涵蓋來源沒有交付的位元組，只有來源的 redaction row 以來源的金鑰為交付內容作保；若改由重新匯出的 redaction row 宣告，就只剩重新匯出者的金鑰作保，來源可以偽造一列冒稱任何 operator 並被讀成 verified。正確做法是把來源的 redaction row 與 seal 當成巢狀區段帶著，兩個 verifier 都用來源的金鑰檢查它；這需要兩個 verifier 一起改。同一個巢狀區段也要帶回來源的 logged 列：B2d-1 不帶 logged 列（`events_logged.jsonl` 留空，provenance 列記錄來源的 logged 筆數與 `loggedDigest`，manifest 以 `withheld.logged.operatorExcluded` 宣告，只由 logged 列引用的附件也不帶，計入 `uncarriedFiles`），因為 logged 列只由 seal 的 `loggedDigest` 作保，改由本機 seal 作保時，來源可以寫一列冒稱本機 operator 的 logged 列。另外 B2d-1 拒絕遮罩命中含 JS 無法精確保存之值（超過 2^53 的整數、孤立 surrogate）的列（`source-inexact`），因為兩個 verifier 的 stub 原因清單沒有對應項；巢狀區段的工作要重新評估這一點。stub 與來源的交付紀錄目前是來源的聲明，本機金鑰不為它們作保（provenance 列記錄來源 seal 的 sha256）。
+  - ~~**verifier：重新匯出的紀錄包要顯示來源的遮蔽政策**~~（隨 B2d-4，**完成，#482**：兩個 verifier 以 `Source` 行分開印出來源的簽署者、`policyVersion` 與筆數）：B2d-4 讓來源的遮蔽列可以重新匯出後，兩個 verifier 應分開顯示來源的 `policyVersion` 與筆數和重新匯出的。
   - ~~**紀錄包檢視的 banner 要顯示 logged 層被扣留的筆數**~~ 已完成（#477）：logged 層被扣留的列不會留下 stub，只記在 manifest 的 `withheld.logged`。匯入時把已驗證 manifest 的 `withheld.logged` 四項合計寫入 `view-complete.json`，banner 在合計大於 0 時另列這個筆數，與 stub 筆數分開。#477 之前匯入的檢視沒有這個欄位，讀為 0。
   - 補齊 4 項純核心設定：容量與大流量保護（單筆 HTTP Body 上限 5 MB / 略過大二進位 MIME / `logged` 保留天數）、自訂遮蔽詞與文字測試框、操作員代號與簽章公鑰指紋、進階本機 API Port / Token 輪換。
 - [ ] **C3.3 寫報告加速（零設定膨脹）**：
