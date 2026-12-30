@@ -67,7 +67,7 @@ export type ReexportChoices = { ok: false; error: 'not-found' } | {
   projects: Array<{ id: string; name: string }>
   defaultProjectId: string | null
   /** What stops this re-export before a folder is picked, or null. */
-  blocked: 'source-redacted' | null
+  blocked: 'source-nested' | null
 }
 /** The operator signs (null: unsigned); the project gives the mask words (null: built-in rules only).
  *  `unsignedAnyway`: the operator ticked "Export unsigned anyway", needed when

@@ -101,13 +101,14 @@ function checkEventBytes(staging: string, limits: ImportLimits): void {
 }
 
 /** Before the verifier: every path the manifest names stays inside the bundle,
- *  and the bundle is version 5. The verifier runs with `confine` as well. */
+ *  and the bundle is version 5, or 6 (a re-export carrying its source's
+ *  export, B2d-4). The verifier runs with `confine` as well. */
 function checkManifest(staging: string, limits: ImportLimits): void {
   let manifest: Record<string, unknown>
   try { manifest = JSON.parse(fs.readFileSync(path.join(staging, 'manifest.json'), 'utf8')) as Record<string, unknown> }
   catch { return fail('verify', 'verify-failed', 'manifest.json is missing or unreadable') }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return fail('verify', 'verify-failed', 'manifest.json is not an object')
-  if (manifest.bundleVersion !== 5) fail('verify', 'version', `bundle version ${bundleText(JSON.stringify(manifest.bundleVersion) ?? 'missing')} is not 5, the only version a view opens`)
+  if (manifest.bundleVersion !== 5 && manifest.bundleVersion !== 6) fail('verify', 'version', `bundle version ${bundleText(JSON.stringify(manifest.bundleVersion) ?? 'missing')} is not 5 or 6, the versions a view opens`)
   const named: unknown[] = []
   for (const list of [manifest.files, manifest.omittedAttachments]) if (Array.isArray(list)) for (const e of list) named.push((e as Record<string, unknown>)?.path)
   const raw = manifest.rawAgentTranscripts as Record<string, unknown> | undefined

@@ -566,6 +566,10 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/evidence-rules.ts#V6_MANIFEST_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/evidence-rules.ts#V5_REQUIRED_FILES": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."

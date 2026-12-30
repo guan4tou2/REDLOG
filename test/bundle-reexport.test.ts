@@ -155,7 +155,7 @@ describeDB('re-exporting a bundle view', () => {
     // The re-exporter declares nothing: its redaction row and its Redacted line are absent.
     expect(v.redacted).toBeUndefined()
     expect(v.source?.redactedRows).toBe(src.redacted!.rows)
-    expect(v.source?.signer).toEqual({ operatorId: 'op-imp', fingerprint: keyFingerprint(fs.readFileSync(path.join(process.env.REDLOG_KEYS_DIR!, 'op-imp.pub'), 'utf8').trim()) })
+    expect(v.source?.signer).toEqual({ operatorId: 'op-imp', signed: true, fingerprint: keyFingerprint(fs.readFileSync(path.join(process.env.REDLOG_KEYS_DIR!, 'op-imp.pub'), 'utf8').trim()) })
     expect(v.source?.lines[0]).toContain('sealed by op-imp sha256:')
     expect(v.source?.lines.join('\n')).not.toContain(SIGNER.operatorId)
     if (PY) {

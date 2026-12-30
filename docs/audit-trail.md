@@ -384,6 +384,58 @@ default); a request from the page alone writes nothing. The API, plugin
 credentials and the spool cannot write a `system` row, and the exporter uses
 only an approval this app process recorded, once.
 
+### Re-exports: the source section (bundle version 6)
+
+A bundle imported as a read-only view can be exported again (C3.2(a)). The
+re-export carries the source's export as a source section, and is the only
+bundle written as version 6 (the owner's ruling, 2026-12-30); every other
+export is still version 5. A verifier from before version 6 stops at the
+version with exit 2 and checks nothing; versions 1 to 5 verify as before.
+Version 6 is version 5 plus a required manifest field:
+
+    "source": { "manifest": "source/manifest.json", "lines": K }
+
+| Part | Is |
+|---|---|
+| `events.jsonl` lines 1 to K | the source's `events.jsonl`: its chain positions, then its own approval, redaction row and seal |
+| the next line | the re-exporter's `system.bundle_reexported` row, linked to the source's last position |
+| after it | the re-exporter's `system.redacted` row, if any, and its seal |
+| `source/manifest.json` | the source's manifest, byte for byte, listed in the re-export's `files` |
+| `events_logged.jsonl` | the source's file, byte for byte, or empty |
+
+Both verifiers check the section with the source's key: the source's seal and
+redaction row by their hash and signature; the source's manifest against the
+seal's `manifestSha256`; the lines before the source's seal against its
+`events`; the stubs and both tiers' withheld counts against its delivery
+record; each row the source redacted against the source's redaction row; and
+the logged rows against the source manifest's digest of `events_logged.jsonl`.
+So what only the source's seal vouches for is never vouched for by the
+re-exporter's key. An attachment referenced by a row the source redacted, or by
+a logged row, counts as bound only when the section checks pass.
+
+Where the source redacted rows, every row leaves exactly as the source sealed
+it, and the app refuses a re-export whose mask would change one. Where it did
+not, every chained row is hash-checked and signed on its own, so a row the
+current mask changes leaves changed, declared in the re-exporter's
+`system.redacted` row; the verifiers then do not check the source's seal against
+the bytes before it, and say that which reason each stub gives is the
+re-exporter's copy. Logged rows the mask would change are not carried: the file
+is empty and the re-export's `withheld.logged.operatorExcluded` counts them.
+
+They print the section apart from the re-export's own lines:
+
+    Source           : sealed by <operator> sha256:<fingerprint>, export <id>; checked with the source's key
+    Source           : N chain positions, S withheld placeholders; R rows redacted by policy <policyVersion>
+    Source           : L logged rows carried as the source sealed them
+
+An unsigned source reads `sealed unsigned, export <id>; the operator id <op> is
+the source's own claim`. The `Redacted` and `Withheld` lines count only what
+the re-exporter declared, and the re-export seal's `delivery.basis.policyVersion`
+is the re-exporter's policy. A source section problem is exit 1 with a message
+that starts with `SOURCE`; a source section, source manifest, source seal or
+source redaction row in a form the verifier does not know is exit 2. A source
+that is itself version 6 is not re-exported: one level only.
+
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown
 `sealVersion` or unknown fields. It still checks any supported evidence.

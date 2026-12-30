@@ -482,8 +482,14 @@ def _rebuild_shapes(row: Dict[str, Any]) -> Tuple[List[Tuple[str, str]], Dict[st
 # The newest bundle version this verifier understands. v5 (Spec 077 FR-042):
 # every chain position is its row or a four-field stub, the manifest counts
 # what was withheld, and kinds.json / intervals.jsonl travel in it. Versions
-# 1-4 are verified as before. Same as src/core/evidence-rules.ts.
-BUNDLE_VERSION = 5
+# 1-4 are verified as before. v6 (B2d-4, the owner's choice A, 2026-12-30) is
+# a re-export that carries its source's export as a source section
+# (specs/077-personal-content-and-delivery/reexport-nested-source.md); every
+# other export is still v5. Same as NEWEST_BUNDLE_VERSION in
+# src/core/evidence-rules.ts.
+BUNDLE_VERSION = 6
+SOURCE_SECTION_BUNDLE_VERSION = 6
+SOURCE_MANIFEST_PATH = "source/manifest.json"
 SEAL_SUBTYPE = "export_sealed"
 SEAL_VERSION = 1
 ATTACHMENT_DIRS = ("screenshots/", "casts/", "http-bodies/", "artifacts/", "agent-transcripts/")
@@ -516,6 +522,7 @@ V5_MANIFEST_KEYS = {
     "withheld", "includedOutOfScope", "redacted", "unredactable", "exportPlan", "tiers", "attachments",
     "attachmentScopePolicy", "eventSourceBreakdown", "rawAgentTranscripts", "files", "seal", "omittedAttachments",
 }
+V6_MANIFEST_KEYS = V5_MANIFEST_KEYS | {"source"}
 V5_EVIDENCE_KEYS = {"kind", "selection", "sourceChain"}
 V5_REQUIRED_FILES = ("events.jsonl", "events_logged.jsonl", "kinds.json", "intervals.jsonl")
 
@@ -787,6 +794,31 @@ def filtered_line(stubs: int, positions: int, policy_version: Any, scope_version
     scope = scope_version["id"] if isinstance(scope_version, dict) and isinstance(scope_version.get("id"), str) else "not recorded"
     return (f"This is a filtered delivery, not the complete original chain: {stubs} of {positions} chain positions "
             f"are withheld placeholders (policy {policy}, scope version {scope})")
+
+
+def source_lines(s: Dict[str, Any]) -> List[str]:
+    """v6: what the source section says, one line each. Same as sourceLines in
+    src/core/evidence-rules.ts."""
+    signer = s["signer"]
+    op = signer["operatorId"]
+    if not signer["signed"]:
+        sealed = f"sealed unsigned, export {s['exportId']}; the operator id {op} is the source's own claim"
+    elif signer["fingerprint"] is None:
+        sealed = f"sealed by {op}, export {s['exportId']}; operators.json lists no key for {op}"
+    else:
+        sealed = f"sealed by {op} sha256:{signer['fingerprint']}, export {s['exportId']}; checked with the source's key"
+    redacted = ("no row redacted" if s["policyVersion"] is None
+                else f"{s['redactedRows']} rows redacted by policy {s['policyVersion']}")
+    out = [
+        sealed,
+        f"{s['positions']} chain positions, {s['stubs']} withheld placeholders; {redacted}",
+        (f"{s['logged']} logged rows carried as the source sealed them" if s["loggedCarried"]
+         else f"{s['logged']} logged rows withheld by the re-exporter"),
+    ]
+    if s["remasked"] > 0:
+        out.append(f"the re-export changed {s['remasked']} of the source's rows: the source's seal is not checked "
+                   "against the bytes before it, and which reason each withheld placeholder gives is the re-exporter's copy")
+    return out
 
 
 def _hex64(v: Any) -> bool:
@@ -1354,6 +1386,179 @@ def _hash_file(path: Path, limit: Optional[int] = None) -> Tuple[str, int]:
     return h.hexdigest(), n
 
 
+# ---------------------------------------------------------------------------
+# v6: the source section (B2d-4)
+# ---------------------------------------------------------------------------
+# specs/077-personal-content-and-delivery/reexport-nested-source.md. A re-export
+# carries its source's export as its first `lines` lines of events.jsonl, the
+# source's manifest as source/manifest.json and the source's logged rows as the
+# source wrote them. Same rules, in the same order, as src/core/bundle-verify.ts:
+# every problem is a failure (exit 1) except the unsupported ones (exit 2).
+
+def _read_source_section(bundle_dir: Path, manifest: Dict[str, Any]) -> Any:
+    decl = manifest.get("source")
+    tiers = manifest.get("tiers")
+    chained = tiers.get("chained") if isinstance(tiers, dict) else None
+    if (not isinstance(decl, dict) or sorted(decl.keys()) != ["lines", "manifest"]
+            or decl.get("manifest") != SOURCE_MANIFEST_PATH or not _is_int(decl.get("lines")) or decl["lines"] < 1
+            or not _is_int(chained) or decl["lines"] >= chained):
+        return "the manifest's source section is not one this verifier understands"
+    path = bundle_dir / "source" / "manifest.json"
+    try:
+        if not _link_free(bundle_dir, path) or not path.is_file():
+            raise OSError("absent")
+        text = path.read_bytes().decode("utf-8")
+        m = _json_loads(text)
+    except (OSError, ValueError, RecursionError):
+        return f"{SOURCE_MANIFEST_PATH} is missing or unreadable"
+    if not isinstance(m, dict):
+        return f"{SOURCE_MANIFEST_PATH} is not an object"
+    twice = duplicate_json_keys(text)
+    if twice:
+        return {"failed": f"SOURCE MANIFEST MALFORMED: {SOURCE_MANIFEST_PATH} has a key written twice: {key_for_message(twice[0])}"}
+    if m.get("bundleVersion") != 5 or isinstance(m.get("bundleVersion"), bool):
+        return "the source manifest is not a version 5 bundle's"
+    unknown = sorted((k for k in m if k not in V5_MANIFEST_KEYS), key=_utf16_order)
+    if unknown:
+        return f"the source manifest has field(s) this verifier does not understand: {', '.join(unknown)}"
+    seal = m.get("seal")
+    if not isinstance(seal, dict) or not isinstance(seal.get("exportId"), str) or not seal["exportId"]:
+        return "the source manifest has no valid seal block"
+    return {"lines": decl["lines"], "manifest": m, "exportId": seal["exportId"]}
+
+
+def _locate_source_rows(source: Dict[str, Any], tail: List[Tuple[int, int, Optional[Dict[str, Any]]]]) -> Any:
+    def at(n):
+        return next((t for t in tail if t[0] == n), None)
+
+    def own(line, subtype):
+        if line is None or line[2] is None:
+            return None
+        d = _parsed_data(line[2])
+        if (line[2].get("agent_type") == "system" and isinstance(d, dict) and d.get("subtype") == subtype
+                and d.get("exportId") == source["exportId"]):
+            return d
+        return None
+
+    seal_line = at(source["lines"])
+    d = own(seal_line, SEAL_SUBTYPE)
+    if seal_line is None or d is None:
+        return f"SOURCE MISMATCH: line {source['lines']} of events.jsonl is not the source's seal"
+    ev = d.get("events") if isinstance(d.get("events"), dict) else {}
+    unknown = [k for k in d if k not in SEAL_DATA_KEYS]
+    unknown_ev = [k for k in ev if k not in SEAL_EVENTS_KEYS]
+    delivery = d.get("delivery")
+    delivery_unsupported = "delivery" in d and (not isinstance(delivery, dict) or delivery.get("v") != 1
+                                                or isinstance(delivery.get("v"), bool))
+    if d.get("sealVersion") != SEAL_VERSION or unknown or unknown_ev or delivery_unsupported:
+        return (f"UNSUPPORTED: the source's seal version {d.get('sealVersion')} is not one this verifier "
+                "understands; nothing was verified")
+    offsets = [seal_line[1]]
+    redaction = None
+    red_line = at(source["lines"] - 1)
+    red = own(red_line, REDACTION_SUBTYPE)
+    if red is not None:
+        read = read_redaction_record(red)
+        if isinstance(read, str):
+            if "does not understand" in read:
+                return f"UNSUPPORTED: the source's {read}; nothing was verified"
+            return f"SOURCE REDACTION MALFORMED: {read}"
+        redaction = read
+        offsets.append(red_line[1])
+    approval_line = at(source["lines"] - 1 - (1 if redaction else 0))
+    if own(approval_line, RAW_TRANSCRIPT_APPROVAL_SUBTYPE) is not None:
+        offsets.append(approval_line[1])
+    return {"offsets": offsets, "sealOffset": seal_line[1], "sealData": d, "redaction": redaction}
+
+
+def _source_section_problem(*, source, rows, events_path, position_ids, head, stub_tally, stub_ids, redacted_ids,
+                            redacted_data, outer_redacted, logged_rows, logged_path, outer_withheld, outer_tiers) -> Any:
+    """Everything the source's seal vouches for, against what the bundle carries:
+    the first problem, or what the verifiers print."""
+    d = rows["sealData"]
+    ev = d.get("events") if isinstance(d.get("events"), dict) else {}
+    m = source["manifest"]
+    n = source["lines"] - len(rows["offsets"])
+    if d.get("bundleVersion") != 5 or isinstance(d.get("bundleVersion"), bool):
+        return "SOURCE SEAL MISMATCH: the source's seal names another bundle version"
+    if d.get("manifestSha256") != sealed_manifest_digest(m):
+        return f"SOURCE SEAL MISMATCH: {SOURCE_MANIFEST_PATH} differs from the manifest the source sealed"
+    if ev.get("count") != n or isinstance(ev.get("count"), bool) or ev.get("headHash") != head:
+        return "SOURCE SEAL MISMATCH: the source's chain positions differ from the ones its seal names"
+    # The re-export may change a source row (declared in its own redaction row)
+    # only where every row has its own hash and signature: a source with no
+    # redaction row. Otherwise the bytes are the ones the source sealed.
+    remasked = 0
+    for rid in sorted(outer_redacted):
+        if rid not in position_ids:
+            return (f"SOURCE MISMATCH: the re-export's redaction row names {rid}, which is not one of the "
+                    "source's chain positions")
+        remasked += 1
+    if remasked and rows["redaction"]:
+        return ("SOURCE MISMATCH: the re-export changed rows of a source that redacted rows, which only the "
+                "source's seal vouches for")
+    if not remasked:
+        prefix_sha, _n = _hash_file(events_path, rows["sealOffset"])
+        if ev.get("bytes") != rows["sealOffset"] or ev.get("sha256") != prefix_sha:
+            return "SOURCE SEAL MISMATCH: events.jsonl lines before the source's seal differ from the ones it sealed"
+    delivery = d.get("delivery") if isinstance(d.get("delivery"), dict) else None
+    if delivery is None or delivery.get("exportId") != d.get("exportId") or delivery.get("format") != "bundle":
+        return "SOURCE SEAL MISMATCH: the source's seal carries no delivery record of its own export"
+    result = delivery.get("result") if isinstance(delivery.get("result"), dict) else None
+    sealed_w = result.get("withheld") if result is not None and isinstance(result.get("withheld"), dict) else None
+    mw = m.get("withheld") if isinstance(m.get("withheld"), dict) else None
+    sc = _read_tally(sealed_w.get("chained")) if sealed_w else None
+    sl = _read_tally(sealed_w.get("logged")) if sealed_w else None
+    mc = _read_tally(mw.get("chained")) if mw else None
+    ml = _read_tally(mw.get("logged")) if mw else None
+    if (sc is None or sl is None or mc is None or ml is None or not _same_tally(sc, stub_tally)
+            or not _same_tally(mc, stub_tally) or not _same_tally(sl, ml)):
+        return "SOURCE SEAL MISMATCH: the withheld counts differ from the ones the source sealed"
+    if result.get("stubIdsSha256") != id_list_digest(stub_ids):
+        return "SOURCE SEAL MISMATCH: the stubs differ from the ones the source sealed"
+    tiers = m.get("tiers") if isinstance(m.get("tiers"), dict) else {}
+    if tiers.get("chained") != source["lines"] or isinstance(tiers.get("chained"), bool):
+        return "SOURCE MISMATCH: the source manifest counts another number of chained rows"
+    chain_head = m.get("chainHead") if isinstance(m.get("chainHead"), dict) else None
+    if chain_head is not None and (
+            (head is not None and chain_head.get("hash") != hashlib.sha256((head + str(n)).encode("utf-8")).hexdigest())
+            or chain_head.get("eventCount") != n or isinstance(chain_head.get("eventCount"), bool)):
+        return "SOURCE MISMATCH: the source manifest's chain head differs from the source's positions"
+    red = m.get("redacted")
+    if not isinstance(red, dict) or red.get("rows") != len(redacted_ids) or isinstance(red.get("rows"), bool):
+        return "SOURCE MISMATCH: the source manifest's redacted count differs from the source's redaction row"
+    for entry in (rows["redaction"]["replacements"] if rows["redaction"] else []):
+        if entry["event"] not in redacted_data:
+            return f"SOURCE REDACTION MISMATCH: {entry['event']} is declared redacted but is not a delivered row"
+        problem = redaction_entry_problem(redacted_data[entry["event"]], entry)
+        if problem:
+            return f"SOURCE REDACTION MISMATCH: {problem}"
+    # The logged rows: the source's file byte for byte, or none, withheld by the re-exporter.
+    if "loggedDigest" in outer_tiers:
+        return ("SOURCE MISMATCH: the re-export declares a logged digest of its own; only the source's manifest "
+                "vouches for the logged rows")
+    src_logged = tiers.get("logged")
+    if not _is_int(src_logged) or src_logged < 0 or outer_withheld is None:
+        return "SOURCE MISMATCH: the source manifest has no logged count"
+    if logged_rows > 0:
+        files = m.get("files") if isinstance(m.get("files"), list) else []
+        entry = next((f for f in files if isinstance(f, dict) and f.get("path") == "events_logged.jsonl"), None)
+        got_sha, got_bytes = _hash_file(logged_path)
+        if (entry is None or entry.get("sha256") != got_sha or entry.get("bytes") != got_bytes
+                or logged_rows != src_logged):
+            return "SOURCE MISMATCH: events_logged.jsonl differs from the logged rows the source sealed"
+        if not _same_tally(outer_withheld["logged"], ml):
+            return "SOURCE MISMATCH: the re-export's withheld logged counts differ from the source's"
+        carried = True
+    else:
+        want = dict(ml)
+        want["operatorExcluded"] = ml["operatorExcluded"] + src_logged
+        if not _same_tally(outer_withheld["logged"], want):
+            return "SOURCE MISMATCH: the re-export's withheld logged counts differ from the source's"
+        carried = src_logged == 0
+    return {"logged": src_logged, "loggedCarried": carried, "remasked": remasked}
+
+
 def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = False,
                   require_seal: bool = False, unreadable_members=None) -> int:
     manifest_path = bundle_dir / "manifest.json"
@@ -1481,9 +1686,11 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         return no_manifest_verdict("bundleVersion missing or not an integer", "MALFORMED BUNDLE")
     if bundle_version > BUNDLE_VERSION:
         return no_manifest_verdict(f"unsupported bundle version {bundle_version} (supports up to {BUNDLE_VERSION})")
-    # v4 and v5 are both sealed and declare their omissions; v5 adds stubs.
+    # v4 and v5 are both sealed and declare their omissions; v5 adds stubs; v6
+    # is v5 with a source section (a re-export, B2d-4).
     v4 = bundle_version >= 4
     v5 = bundle_version >= 5
+    v6 = bundle_version >= SOURCE_SECTION_BUNDLE_VERSION
     if v4:
         paths = [e.get("path") for e in file_entries]
         if (any(not isinstance(e.get("path"), str) or not isinstance(e.get("sha256"), str)
@@ -1497,7 +1704,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     om = []
     unknown_manifest_keys = []
     if v4:
-        known_keys = V5_MANIFEST_KEYS if v5 else V4_MANIFEST_KEYS
+        known_keys = V6_MANIFEST_KEYS if v6 else V5_MANIFEST_KEYS if v5 else V4_MANIFEST_KEYS
         unknown_manifest_keys = sorted((k for k in manifest if k not in known_keys), key=_utf16_order)
         if unknown_manifest_keys:
             unavailable.append(f"unsupported manifest field(s): {', '.join(unknown_manifest_keys)}")
@@ -1561,6 +1768,16 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         if manifest.get(field) is not None and not isinstance(manifest[field], dict):
             failures.append(f"manifest field {field} must be an object")
             return no_manifest_verdict("invalid manifest shape")
+    # -- v6: the source section's declaration and the source's manifest --
+    source: Optional[Dict[str, Any]] = None
+    if v6:
+        read = _read_source_section(bundle_dir, manifest)
+        if isinstance(read, str):
+            return no_manifest_verdict(read)
+        if "failed" in read:
+            print(f"VERIFICATION FAILED: {read['failed']}", file=sys.stderr)
+            return 1
+        source = read
     evidence = manifest.get("evidence") or {}
     kind = evidence.get("kind", "complete-chain")
     if kind not in ("complete-chain", "projection"):
@@ -1608,6 +1825,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     events_mode = read_path(events_path, _file_mode, regular=False, missing=0)
     unavailable_before = len(unavailable)
     malformed_events = []
+    # v6: the source's last three lines (its seal last), as the walk counts them.
+    source_tail: List[Tuple[int, int, Optional[Dict[str, Any]]]] = []
     if not stat.S_ISREG(events_mode or 0):
         events_readable = False
         if events_mode is not None and "events.jsonl" not in files_missing:
@@ -1618,6 +1837,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             line_before = last
             last = (offset, row)
             total += 1
+            if source is not None and source["lines"] - 3 < total <= source["lines"]:
+                source_tail.append((total, offset, row))
             if operators is None and row is not None and row.get("signature"):
                 signed_no_operators += 1
         events_readable = len(unavailable) == unavailable_before
@@ -1677,6 +1898,27 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             approval_offset = approval_line[0]
             approval = read
             approval_row = approval_line[1]
+    # v6: the source's rows after its boundary, the last lines of the source section.
+    source_rows: Optional[Dict[str, Any]] = None
+    if source is not None:
+        located = _locate_source_rows(source, source_tail)
+        if isinstance(located, str):
+            if located.startswith("UNSUPPORTED: "):
+                return no_manifest_verdict(located[len("UNSUPPORTED: "):])
+            print(f"VERIFICATION FAILED: {located}", file=sys.stderr)
+            return 1
+        source_rows = located
+    source_offsets = set(source_rows["offsets"]) if source_rows else set()
+    source_redacted_ids = ({e["event"] for e in source_rows["redaction"]["replacements"]}
+                           if source_rows and source_rows["redaction"] else set())
+    source_redacted_data: Dict[str, Any] = {}
+    source_position_ids: set = set()
+    source_stub_tally = _empty_tally()
+    source_stub_ids: List[str] = []
+    source_head: Optional[str] = None
+    source_signer: Optional[Dict[str, Any]] = None
+    # Rows only the source's seal vouches for (its redacted rows), for the attachment check.
+    source_vouched: List[Tuple[Dict[str, Any], Any]] = []
     redacted_ids = {e["event"] for e in redaction["replacements"]} if redaction else set()
     redacted_data: Dict[str, Any] = {}
 
@@ -1733,8 +1975,11 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         if (is_approval or (is_redaction and approval_offset is None)
                 or (is_seal and redaction_offset is None and approval_offset is None)):
             hash_before_seal = last_hash
-        # One of this export's own rows after its boundary.
-        is_export_row = is_seal or is_redaction or is_approval
+        # v6: one of the source's own rows after its boundary.
+        is_source_row = offset in source_offsets
+        # One of this export's own rows after its boundary, or the source's.
+        is_export_row = is_seal or is_redaction or is_approval or is_source_row
+        in_source = source is not None and walked <= source["lines"]
         # The seal is exempt from linking to the row before it: rows recorded
         # between the export boundary and the seal are not in the bundle. What
         # it follows is checked against its own `events` commitment instead.
@@ -1753,6 +1998,10 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             previous_row_readable = True
             stub_tally[WITHHELD_COUNT_KEYS[WITHHELD_REASONS.index(row["withheld"])]] += 1
             stub_ids.append(rid)
+            if in_source:
+                source_stub_tally[WITHHELD_COUNT_KEYS[WITHHELD_REASONS.index(row["withheld"])]] += 1
+                source_stub_ids.append(rid)
+                source_head = row["hash"]
             expected_prev = row["hash"]
             last_hash = row["hash"]
             continue
@@ -1778,8 +2027,20 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         # change is a signed row that cannot be checked, as every other one.
         key_change = operators is not None and not is_export_row and _is_key_change(row, _parsed_data(row))
         # A key change is read for what it says, so it must arrive as written.
-        if key_change and (rid in redacted_ids or rid in transformed):
+        if key_change and (rid in redacted_ids or rid in source_redacted_ids or rid in transformed):
             return report_failure(f"KEY CHANGE INVALID at event {rid}: the row was not delivered as written")
+        if in_source and not is_source_row:
+            source_position_ids.add(rid)
+            source_head = stored_hash
+        # v6: a row the source redacted is checked as one the export redacted,
+        # against the source's redaction row (after the walk).
+        if not is_export_row and rid in source_redacted_ids and rid not in redacted_ids:
+            data = _parsed_data(row)
+            source_redacted_data[rid] = data
+            source_vouched.append((row, data))
+            expected_prev = stored_hash
+            last_hash = stored_hash
+            continue
 
         # FR-053: a redacted row's link is checked; its hash and signature
         # cover bytes that were not delivered, so neither is checked. What was
@@ -1853,6 +2114,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             if not pub_b64:
                 if operators is not None:
                     signed_no_pubkey += 1
+                if is_source_row and offset == source_rows["sealOffset"]:
+                    source_signer = {"operatorId": str(op_id or ""), "fingerprint": None, "signed": True}
             else:
                 try:
                     sig_bytes = base64.b64decode(sig_b64, validate=True)
@@ -1867,6 +2130,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 if is_seal:
                     seal_signature_ok = True
                 fingerprint = _pubkey_fingerprint(pub_b64)
+                if is_source_row and offset == source_rows["sealOffset"]:
+                    source_signer = {"operatorId": str(op_id or ""), "fingerprint": fingerprint, "signed": True}
                 if fingerprint not in signers.setdefault(op_id, []):
                     signers[op_id].append(fingerprint)
                 now = time.monotonic()
@@ -1877,8 +2142,14 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             unsigned += 1
             if first_unsigned is None:
                 first_unsigned = rid
+            if is_source_row and offset == source_rows["sealOffset"]:
+                source_signer = {"operatorId": str(row.get("operator_id") or ""), "fingerprint": None, "signed": False}
 
         verified_rows.append((row, _parsed_data(row)))
+        # The source's rows after its boundary do not move the chain: the next
+        # row links to the source's last position, as the source's seal says.
+        if is_source_row:
+            continue
         expected_prev = stored_hash
         last_hash = stored_hash
 
@@ -1899,6 +2170,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         return report_failure(f"VERIFICATION FAILED: {malformed_events[0]}")
     before_seal = (walked - (1 if seal_row is not None else 0) - (1 if redaction_offset is not None else 0)
                    - (1 if approval_offset is not None else 0))
+    # The chain positions, without the source's rows after its boundary.
+    positions = before_seal - len(source_offsets)
     head_last = hash_before_seal if seal_row is not None else last_hash
     head_ok: Optional[bool] = None
     manifest_head = manifest.get("chainHead") or {}
@@ -1937,6 +2210,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             data = _parsed_data(row)
             if rid in redacted_ids:
                 redacted_data[rid] = data
+            if rid in source_redacted_ids:
+                source_redacted_data[rid] = data
             logged_list.append((row, data))
             logged_rows += 1
     if malformed_logged:
@@ -2082,7 +2357,7 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                     if withheld_lines and selection == "filtered":
                         basis = delivery_object.get("basis") if delivery_object is not None else None
                         basis = basis if isinstance(basis, dict) else {}
-                        withheld_lines.append(filtered_line(len(stub_ids), before_seal,
+                        withheld_lines.append(filtered_line(len(stub_ids), positions,
                                                             basis.get("policyVersion"), basis.get("scopeVersion")))
                 manifest_checkable = not (unknown_manifest_keys or malformed)
                 if manifest_checkable and d.get("manifestSha256") != sealed_manifest_digest(manifest):
@@ -2167,21 +2442,50 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
             logged_digest_state = "not comparable (the delivered logged tier is a subset or transformed)"
 
     # ---------------------------------------------------------------------
+    # v6: the source section, checked with the source's key.
+    # ---------------------------------------------------------------------
+    source_report: Optional[Dict[str, Any]] = None
+    source_ok = True
+    if source is not None and source_rows is not None:
+        checked = _source_section_problem(
+            source=source, rows=source_rows, events_path=events_path, position_ids=source_position_ids,
+            head=source_head, stub_tally=source_stub_tally, stub_ids=source_stub_ids,
+            redacted_ids=source_redacted_ids, redacted_data=source_redacted_data, outer_redacted=redacted_ids,
+            logged_rows=logged_rows or 0, logged_path=logged_path, outer_withheld=declared_withheld, outer_tiers=tiers)
+        if isinstance(checked, str):
+            source_ok = False
+            failures.append(checked)
+        else:
+            source_report = {
+                "signer": source_signer or {"operatorId": "", "fingerprint": None, "signed": False},
+                "exportId": source["exportId"], "positions": source["lines"] - len(source_rows["offsets"]),
+                "stubs": len(source_stub_ids), "redactedRows": len(source_redacted_ids),
+                "policyVersion": source_rows["redaction"]["policyVersion"] if source_rows["redaction"] else None,
+                **checked,
+            }
+
+    # ---------------------------------------------------------------------
     # Attachments against the digests their events recorded at capture.
     # ---------------------------------------------------------------------
     refs_by_path: Dict[str, List[Dict[str, Any]]] = {}
 
-    def add_refs(rows: List[Tuple[Dict[str, Any], Any]], verified: bool) -> None:
+    # `by_seal`: what vouches for these rows when they are not verified one by
+    # one: this export's seal, or (v6) the source section's checks.
+    def add_refs(rows: List[Tuple[Dict[str, Any], Any]], verified: bool, by_seal: Optional[bool] = None) -> None:
+        vouched = seal_ok if by_seal is None else by_seal
         for r, d in rows:
             if not isinstance(d, dict):
                 continue
             for ref in attachment_refs(str(r.get("agent_type") or ""), d):
-                ref["verified"] = verified or seal_ok
+                ref["verified"] = verified or vouched
                 refs_by_path.setdefault(ref["path"], []).append(ref)
 
     add_refs(verified_rows, True)
     add_refs(unverified_rows, False)
-    add_refs(logged_list, False)
+    # v6: the source's redacted rows and its logged rows are vouched for by the
+    # source's seal alone, never by this export's.
+    add_refs(source_vouched, False, source_ok)
+    add_refs(logged_list, False, source_ok if source is not None else seal_ok)
     declared_omissions: Dict[str, str] = {}
     for o in om:
         declared_omissions[o["path"]] = o["reason"]
@@ -2316,6 +2620,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
         print(f"Withheld         : {line}")
     for line in redacted_lines:
         print(f"Redacted         : {line}")
+    for line in (source_lines(source_report) if source_report else []):
+        print(f"Source           : {line}")
     for line in raw_transcript_lines:
         print(f"AI transcripts   : {line}")
     print(f"Manifest checksum: {checksum_state}")

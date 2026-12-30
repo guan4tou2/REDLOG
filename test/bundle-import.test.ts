@@ -223,7 +223,8 @@ describeDB('the copy refuses (gap 1)', () => {
 })
 
 describeDB('the verify and build stages refuse (B1)', () => {
-  it.each([4, 6, '5', null])('bundle version %j: version', (v) => {
+  // 6 is a re-export carrying its source's export (B2d-4): a view opens it.
+  it.each([4, 7, '5', null])('bundle version %j: version', (v) => {
     const dir = copyBundle(bundle)
     editManifest(dir, (m) => { m.bundleVersion = v })
     const r = refusal(() => importOf(dir))

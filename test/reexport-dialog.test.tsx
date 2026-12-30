@@ -58,7 +58,7 @@ describe('the re-export dialog', () => {
     expect(screen.getByTestId('reexport-attachments').textContent).toBe('Mask rules apply to rows and to text bodies. Screenshots, recordings, artifacts and bodies stored as bytes are copied as imported.')
     expect(screen.getByTestId('reexport-logged').textContent).toContain('Logged rows are carried as the source sealed them.')
     expect(screen.getByTestId('reexport-dialog').textContent).toContain('the source\'s exporter applied its own')
-    expect(screen.getByTestId('reexport-dialog').textContent).toContain('The source\'s scope and selection stand, and its stubs and delivery record are the source\'s claims.')
+    expect(screen.getByTestId('reexport-dialog').textContent).toContain('The source\'s scope and selection stand, and its stubs, redacted rows and logged rows are checked against the source\'s seal with the source\'s key.')
     expect(start().disabled).toBe(false)
   })
 

@@ -9,9 +9,9 @@ import path from 'path'
 import crypto from 'crypto'
 import { verifyEventSignature } from './signing'
 import { claimsGapContract, gapShapeProblem } from './gap-contract'
-import { handoffMessage, isKeyChangeRow, KeyLedger, parseSignerKeys, strictIntegerBounds, type KeyChange, type SignerKey } from './signer-keys'
+import { handoffMessage, isKeyChangeRow, keyFingerprint, KeyLedger, parseSignerKeys, strictIntegerBounds, type KeyChange, type SignerKey } from './signer-keys'
 import {
-  ATTACHMENT_DIRS, BUNDLE_VERSION, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES,
+  ATTACHMENT_DIRS, NEWEST_BUNDLE_VERSION, SOURCE_MANIFEST_PATH, SOURCE_SECTION_BUNDLE_VERSION, sourceLines, type SourceSectionReport, RAW_TRANSCRIPT_APPROVAL_SUBTYPE, REDACTION_SUBTYPE, SEAL_SUBTYPE, SEAL_VERSION, VERIFY_EXIT, V5_EVIDENCE_KEYS, V5_MANIFEST_KEYS, V5_REQUIRED_FILES, V6_MANIFEST_KEYS,
   attachmentRefs, authenticationVerdict, chainedRowCanonical, countKeyOf, emptyTally, filteredLine, idListDigest, looksLikeStub,
   rawTranscriptLine, rawTranscriptManifestProblem, readRawTranscriptApproval, fractionalNumberPaths, duplicateJsonKeys, keyForMessage, readRedactionRecord, readTally, receiverProvenance, redactedLine, redactionEntryProblem, sameTally, sealedManifestDigest, sha256Hex, stubProblem, withheldLine,
   type AttachmentRef, type ProvenanceCounts, type RawTranscriptApproval, type RedactionRecord, type StubReason, type VerifyCategory, type WithheldTally
@@ -43,11 +43,14 @@ export interface VerifiedLine {
   file: 'events.jsonl' | 'events_logged.jsonl'
   /** 1-based, counting non-blank lines, as the problem messages do. */
   n: number
+  /** The byte offset in its file where the line starts. */
+  offset: number
   text: string
   row: Record<string, unknown>
   /** `stub`: a withheld row's four keys. `redacted`, `approval`, `seal`: this
-   *  export's own rows after its boundary. `row`: any other. */
-  kind: 'row' | 'stub' | 'redacted' | 'approval' | 'seal'
+   *  export's own rows after its boundary. `source` (v6): the source's rows
+   *  after its boundary, carried in the source section. `row`: any other. */
+  kind: 'row' | 'stub' | 'redacted' | 'approval' | 'seal' | 'source'
 }
 
 export interface BundleVerdict {
@@ -86,6 +89,10 @@ export interface BundleVerdict {
    *  both verifiers print for them. Absent when there is none, which is every
    *  bundle from before key history. */
   keyChanges?: { changes: KeyChange[]; unendorsedSigned: number; lines: string[] }
+  /** v6 (B2d-4): the source section, checked with the source's key, and the
+   *  lines both verifiers print for it. Absent before v6, and when a check of
+   *  the section failed. */
+  source?: SourceSectionReport & { lines: string[] }
 }
 
 /** The report line for one key change; tools/redlog-verify.py prints the same. */
@@ -253,13 +260,15 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   // ── Version: refuse what this verifier does not understand ────────────────
   const version = manifest.bundleVersion
   if (!isInt(version)) return verdict('malformed', ['bundleVersion missing or not an integer'])
-  if (version > BUNDLE_VERSION) return verdict('malformed', [`UNSUPPORTED: bundle version ${version} is newer than this verifier understands (up to ${BUNDLE_VERSION}); nothing was verified`])
-  // v4 and v5 are both sealed and declare their omissions; v5 adds stubs.
+  if (version > NEWEST_BUNDLE_VERSION) return verdict('malformed', [`UNSUPPORTED: bundle version ${version} is newer than this verifier understands (up to ${NEWEST_BUNDLE_VERSION}); nothing was verified`])
+  // v4 and v5 are both sealed and declare their omissions; v5 adds stubs; v6
+  // is v5 with a source section (a re-export, B2d-4).
   const v4 = version >= 4
   const v5 = version >= 5
+  const v6 = version >= SOURCE_SECTION_BUNDLE_VERSION
   let sealId: string | null = null
   if (v4) {
-    const known = v5 ? V5_MANIFEST_KEYS : V4_MANIFEST_KEYS
+    const known = v6 ? V6_MANIFEST_KEYS : v5 ? V5_MANIFEST_KEYS : V4_MANIFEST_KEYS
     const unknown = Object.keys(manifest).filter((k) => !known.has(k)).sort()
     if (unknown.length) return verdict('malformed', [`UNSUPPORTED: manifest field(s) this verifier does not understand: ${unknown.join(', ')}; nothing was verified`])
     const seal = manifest.seal as Record<string, unknown> | undefined
@@ -302,6 +311,15 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (unlistedRequired.length) return verdict('malformed', [`v5 bundle does not list ${unlistedRequired.join(', ')} in its manifest files`])
   }
 
+  // ── v6: the source section's declaration and the source's manifest ───────
+  let source: SourceManifest | null = null
+  if (v6) {
+    const read = readSourceSection(dir, manifest)
+    if (typeof read === 'string') return verdict('malformed', [`UNSUPPORTED: ${read}; nothing was verified`])
+    if ('failed' in read) return verdict('failed', [read.failed])
+    source = read
+  }
+
   // ── Evidence kind and boundary declarations (unchanged since v3) ──────────
   const evidence = (manifest.evidence ?? {}) as Record<string, unknown>
   const kind = evidence.kind ?? 'complete-chain'
@@ -330,12 +348,18 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   let lineBefore: { offset: number; text: string; n: number } | null = null
   let lineBefore2: { offset: number; text: string; n: number } | null = null
   let lineCount = 0
-  for (const l of lines(eventsPath)) { lineBefore2 = lineBefore; lineBefore = lastLine; lastLine = { ...l, n: ++lineCount } }
-  /** The row of `line` and its data, when it is this export's `system` row of `subtype`. */
-  const exportRow = (line: { text: string; n: number }, subtype: string): { row: Row; data: Record<string, unknown> } | null => {
+  /** v6: the source's last three lines (its seal last), as the main pass counts them. */
+  const sourceTail: Array<{ offset: number; text: string; n: number }> = []
+  for (const l of lines(eventsPath)) {
+    lineBefore2 = lineBefore; lineBefore = lastLine; lastLine = { ...l, n: ++lineCount }
+    if (source && lineCount <= source.lines && lineCount > source.lines - 3) sourceTail.push(lastLine)
+  }
+  /** The row of `line` and its data, when it is the `system` row of `subtype`
+   *  of this export, or of the export `exportId` names (v6: the source's). */
+  const exportRow = (line: { text: string; n: number }, subtype: string, exportId: unknown = sealId): { row: Row; data: Record<string, unknown> } | null => {
     const row = parseLine('events.jsonl', line.n, line.text)
     const d = parsedData(row) as Record<string, unknown> | null
-    return row.agent_type === 'system' && d && typeof d === 'object' && !Array.isArray(d) && d.subtype === subtype && d.exportId === sealId ? { row, data: d } : null
+    return row.agent_type === 'system' && d && typeof d === 'object' && !Array.isArray(d) && d.subtype === subtype && d.exportId === exportId ? { row, data: d } : null
   }
   if (v4 && sealId && lastLine) {
     const found = exportRow(lastLine, SEAL_SUBTYPE)
@@ -383,6 +407,25 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       approvalRow = found.row
     }
   }
+  // v6: the source's rows after its boundary, the last lines of the source section.
+  let sourceRows: SourceRows | null = null
+  if (source) {
+    const located = locateSourceRows(source, sourceTail, (line, subtype) => exportRow(line, subtype, source!.exportId)?.data ?? null)
+    if (typeof located === 'string') return located.startsWith('UNSUPPORTED') ? verdict('malformed', [located]) : verdict('failed', [located])
+    sourceRows = located
+  }
+  const sourceOffsets = new Set(sourceRows?.offsets ?? [])
+  const sourceRedactedIds = new Set(sourceRows?.redaction?.replacements.map((e) => e.event) ?? [])
+  /** The parsed `data` of each delivered row the source's redaction row names. */
+  const sourceRedactedData = new Map<string, unknown>()
+  /** The source's chain positions: their full rows' ids, the stubs, and the hash of the last. */
+  const sourcePositionIds = new Set<string>()
+  const sourceStubTally = emptyTally()
+  const sourceStubIds: string[] = []
+  let sourceHead: string | null = null
+  let sourceSigner: SourceSectionReport['signer'] | null = null
+  /** Rows only the source's seal vouches for (its redacted rows), for the attachment check. */
+  const sourceVouched: Array<{ row: Row; data: unknown }> = []
   const redactedIds = new Set(redaction?.replacements.map((e) => e.event) ?? [])
   /** The parsed `data` of each delivered row the redaction row names. */
   const redactedData = new Map<string, unknown>()
@@ -418,19 +461,23 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const isRedaction = redactionOffset !== null && l.offset === redactionOffset
     const isApproval = approvalOffset !== null && l.offset === approvalOffset
     if (isApproval || (isRedaction && approvalOffset === null) || (isSeal && redactionOffset === null && approvalOffset === null)) hashBeforeSeal = lastHash
-    /** One of this export's own rows after its boundary. */
-    const isExportRow = isSeal || isRedaction || isApproval
+    /** v6: one of the source's own rows after its boundary. */
+    const isSourceRow = sourceOffsets.has(l.offset)
+    /** One of this export's own rows after its boundary, or the source's. */
+    const isExportRow = isSeal || isRedaction || isApproval || isSourceRow
+    const inSource = source !== null && lineNo <= source.lines
     // FR-043: a stub's link is checked; its hash is not recomputed and it has
     // no signature. The next row's prev_hash (or the seal's headHash and the
     // chain head, for the last position) is what proves it.
-    opts.onLine?.({ file: 'events.jsonl', n: lineNo, text: l.text, row,
-      kind: isSeal ? 'seal' : isRedaction ? 'redacted' : isApproval ? 'approval' : v5 && looksLikeStub(row) ? 'stub' : 'row' })
+    opts.onLine?.({ file: 'events.jsonl', n: lineNo, offset: l.offset, text: l.text, row,
+      kind: isSeal ? 'seal' : isRedaction ? 'redacted' : isApproval ? 'approval' : isSourceRow ? 'source' : v5 && looksLikeStub(row) ? 'stub' : 'row' })
     if (v5 && !isExportRow && looksLikeStub(row)) {
       const problem = stubProblem(row)
       if (problem) return verdict('failed', [`STUB MALFORMED at line ${lineNo}: ${problem}`])
       if (row.prev_hash !== expectedPrev) return verdict('failed', [`CHAIN BROKEN at event ${rid}: prev_hash mismatch`])
       stubTally[countKeyOf(row.withheld as StubReason)]++
       stubIds.push(rid)
+      if (inSource) { sourceStubTally[countKeyOf(row.withheld as StubReason)]++; sourceStubIds.push(rid); sourceHead = row.hash as string }
       expectedPrev = row.hash as string; lastHash = row.hash as string
       continue
     }
@@ -454,7 +501,16 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     // is a signed row that cannot be checked, as every other one.
     const keyChange = loaded.readable && !isExportRow && isKeyChangeRow(row, data)
     // A key change is read for what it says, so it must arrive as written.
-    if (keyChange && (redactedIds.has(rid) || transformed.has(rid))) return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: the row was not delivered as written`])
+    if (keyChange && (redactedIds.has(rid) || sourceRedactedIds.has(rid) || transformed.has(rid))) return verdict('failed', [`KEY CHANGE INVALID at event ${rid}: the row was not delivered as written`])
+    if (inSource && !isSourceRow) { sourcePositionIds.add(rid); sourceHead = stored as string }
+    // v6: a row the source redacted is checked as one the export redacted,
+    // against the source's redaction row (after the walk).
+    if (!isExportRow && sourceRedactedIds.has(rid) && !redactedIds.has(rid)) {
+      sourceRedactedData.set(rid, data)
+      sourceVouched.push({ row, data })
+      expectedPrev = stored as string; lastHash = stored as string
+      continue
+    }
     // FR-053: a redacted row's link is checked; its hash and signature cover
     // bytes that were not delivered, so neither is checked. What was
     // delivered in its place is checked against the redaction row below.
@@ -495,16 +551,23 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       // rows were signed by this app, and a recipient checks them anyway.
       else if (!opts.selfCheck && !verifyEventSignature(canonical, String(row.signature), pub)) return verdict('failed', [`SIGNATURE INVALID at event ${rid} (operator=${String(row.operator_id)})`])
       else if (unendorsedNow.has(String(row.operator_id))) unendorsedSigned++
+      if (isSourceRow && l.offset === sourceRows!.sealOffset) sourceSigner = { operatorId: String(row.operator_id ?? ''), fingerprint: pub ? keyFingerprint(pub) : null, signed: true }
     } else {
       unsigned++
       firstUnsigned ??= rid
+      if (isSourceRow && l.offset === sourceRows!.sealOffset) sourceSigner = { operatorId: String(row.operator_id ?? ''), fingerprint: null, signed: false }
     }
     verifiedRows.push({ row, data })
+    // The source's rows after its boundary do not move the chain: the next
+    // row links to the source's last position, as the source's seal says.
+    if (isSourceRow) continue
     expectedPrev = stored as string; lastHash = stored as string
   }
   // The delivered chain the manifest's chainHead describes: everything before
   // this export's seal.
   const beforeSeal = walked - (sealLine ? 1 : 0) - (redactionOffset !== null ? 1 : 0) - (approvalOffset !== null ? 1 : 0)
+  /** The chain positions, without the source's rows after its boundary. */
+  const positions = beforeSeal - sourceOffsets.size
   const headLast = sealLine ? hashBeforeSeal : lastHash
 
   const problems: string[] = []
@@ -541,12 +604,13 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     try {
       for (const l of lines(loggedPath)) {
         const row = parseLine('events_logged.jsonl', ++n, l.text)
-        try { opts.onLine?.({ file: 'events_logged.jsonl', n, text: l.text, row, kind: 'row' }) } catch (e) { fromHook = e; throw e }
+        try { opts.onLine?.({ file: 'events_logged.jsonl', n, offset: l.offset, text: l.text, row, kind: 'row' }) } catch (e) { fromHook = e; throw e }
         const rid = row.id
         if (typeof rid !== 'string' || seen.has(rid)) return verdict('failed', [`missing or duplicate event identity: ${String(rid)}`])
         seen.add(rid)
         const data = parsedData(row)
         if (redactedIds.has(rid)) redactedData.set(rid, data)
+        if (sourceRedactedIds.has(rid)) sourceRedactedData.set(rid, data)
         loggedList.push({ row, data })
         loggedRows++
       }
@@ -566,7 +630,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const anyWithheld = stubIds.length > 0 || Object.values(declaredWithheld.logged).some((n) => n > 0)
     if ((selection === 'filtered') !== anyWithheld) return verdict('failed', [`evidence.selection is ${selection}, but ${anyWithheld ? 'rows were' : 'no row was'} withheld`])
     const lines = [withheldLine(stubTally, declaredWithheld.logged)]
-    withheld = { chained: stubTally, logged: declaredWithheld.logged, selection, stubs: stubIds.length, positions: beforeSeal, lines }
+    withheld = { chained: stubTally, logged: declaredWithheld.logged, selection, stubs: stubIds.length, positions, lines }
   }
   for (const id of transformed) if (!seen.has(id)) return verdict('failed', ['transformed event identity is not delivered'])
 
@@ -684,7 +748,7 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
         else if (result?.stubIdsSha256 !== idListDigest(stubIds)) sealFail('the stubs differ from the ones the export sealed')
         if (withheld && selection === 'filtered') {
           const basis = deliveryObject?.basis as Record<string, unknown> | undefined
-          withheld.lines.push(filteredLine(stubIds.length, beforeSeal, basis?.policyVersion, basis?.scopeVersion))
+          withheld.lines.push(filteredLine(stubIds.length, positions, basis?.policyVersion, basis?.scopeVersion))
         }
       }
       if (d.manifestSha256 !== sealedManifestDigest(manifest)) sealFail('manifest differs from the one the export sealed')
@@ -720,21 +784,46 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     if (h.digest('hex') !== declaredDigest.sha256) fail('logged tier differs from its recorded digest')
   }
 
+  // ── v6: the source section, checked with the source's key ────────────────
+  let sourceReport: BundleVerdict['source']
+  let sourceOk = true
+  if (source && sourceRows) {
+    const checked = sourceSectionProblem({
+      source, rows: sourceRows, eventsPath, positionIds: sourcePositionIds, head: sourceHead, stubTally: sourceStubTally, stubIds: sourceStubIds,
+      redactedIds: sourceRedactedIds, redactedData: sourceRedactedData, outerRedacted: redactedIds, loggedRows: loggedRows ?? 0, loggedPath,
+      outerWithheld: declaredWithheld, outerTiers: tiers,
+    })
+    if (typeof checked === 'string') { sourceOk = false; fail(checked) }
+    else {
+      const report: SourceSectionReport = {
+        signer: sourceSigner ?? { operatorId: '', fingerprint: null, signed: false }, exportId: source.exportId, positions: source.lines - sourceRows.offsets.length,
+        stubs: sourceStubIds.length, redactedRows: sourceRedactedIds.size, policyVersion: sourceRows.redaction?.policyVersion ?? null,
+        logged: checked.logged, loggedCarried: checked.loggedCarried, remasked: checked.remasked,
+      }
+      sourceReport = { ...report, lines: sourceLines(report) }
+    }
+  }
+
   // ── Attachments against the digests their events recorded ────────────────
   const refsByPath = new Map<string, Array<AttachmentRef & { verified: boolean }>>()
-  const addRefs = (rows: Array<{ row: Row; data: unknown }>, verified: boolean): void => {
+  /** `bySeal`: what vouches for these rows when they are not verified one by
+   *  one: this export's seal, or (v6) the source section's checks. */
+  const addRefs = (rows: Array<{ row: Row; data: unknown }>, verified: boolean, bySeal = sealOk): void => {
     for (const { row, data } of rows) {
       if (!data || typeof data !== 'object' || Array.isArray(data)) continue
       for (const ref of attachmentRefs(String(row.agent_type ?? ''), data as Record<string, unknown>)) {
         const list = refsByPath.get(ref.path) ?? []
-        list.push({ ...ref, verified: verified || sealOk })
+        list.push({ ...ref, verified: verified || bySeal })
         refsByPath.set(ref.path, list)
       }
     }
   }
   addRefs(verifiedRows, true)
   addRefs(unverifiedRows, false)
-  addRefs(loggedList, false)
+  // v6: the source's redacted rows and its logged rows are vouched for by the
+  // source's seal alone, never by this export's.
+  addRefs(sourceVouched, false, sourceOk)
+  addRefs(loggedList, false, source ? sourceOk : sealOk)
   const declaredOmissions = new Map<string, string>()
   if (v4) for (const o of manifest.omittedAttachments as Array<{ path: string; reason: string }>) declaredOmissions.set(o.path, o.reason)
   const fileMismatchPaths = new Set<string>()
@@ -815,9 +904,11 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
   const asProvenance = (list: Array<{ row: Row; data: unknown }>, tier: 'chained' | 'logged', hashChecked: boolean) =>
     list.map(({ row, data }) => ({ tier, hashChecked, sessionId: row.session_id, agentType: row.agent_type, data }))
   const provenance = receiverProvenance([
-    ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(loggedList, 'logged', false)
+    ...asProvenance(verifiedRows, 'chained', true), ...asProvenance(unverifiedRows, 'chained', false), ...asProvenance(sourceVouched, 'chained', false),
+    ...asProvenance(loggedList, 'logged', false)
   ])
-  return { ...verdict(category, problems, sealState, provenance, withheld, redacted), ...(keyChanges ? { keyChanges } : {}), ...(rawTranscripts ? { rawTranscripts } : {}) }
+  return { ...verdict(category, problems, sealState, provenance, withheld, redacted), ...(keyChanges ? { keyChanges } : {}), ...(rawTranscripts ? { rawTranscripts } : {}),
+    ...(sourceReport ? { source: sourceReport } : {}) }
 }
 
 /** The keys operators.json lists, by operator, for a bundle view's banner
@@ -872,4 +963,138 @@ function bundleLinks(dir: string, sub = ''): string[] {
     else if (st.isDirectory()) out.push(...bundleLinks(dir, rel))
   }
   return out
+}
+
+// ── v6: the source section (B2d-4) ───────────────────────────────────────────
+// specs/077-personal-content-and-delivery/reexport-nested-source.md. A re-export
+// carries its source's export as its first `lines` lines of events.jsonl, the
+// source's manifest as source/manifest.json and the source's logged rows as the
+// source wrote them. What only the source's seal vouches for is checked here,
+// with the source's key. tools/redlog-verify.py holds the same rules in the same
+// order; every problem is a failure (exit 1) except the UNSUPPORTED ones (exit 2).
+
+const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)
+
+interface SourceManifest { lines: number; manifest: Row; exportId: string }
+/** The source's rows after its boundary: their offsets, its seal's and its redaction record. */
+interface SourceRows { offsets: number[]; sealOffset: number; sealData: Row; redaction: RedactionRecord | null }
+
+/** The declaration and the source's manifest, or why not: a string is
+ *  UNSUPPORTED (exit 2); `failed` is a failure. */
+function readSourceSection(dir: string, manifest: Row): string | { failed: string } | SourceManifest {
+  const decl = manifest.source
+  const chained = isObj(manifest.tiers) ? manifest.tiers.chained : undefined
+  if (!isObj(decl) || Object.keys(decl).sort().join() !== 'lines,manifest' || decl.manifest !== SOURCE_MANIFEST_PATH
+    || !isInt(decl.lines) || decl.lines < 1 || !isInt(chained) || decl.lines >= chained) return 'the manifest\'s source section is not one this verifier understands'
+  const file = path.join(dir, 'source', 'manifest.json')
+  let text: string, m: unknown
+  try {
+    if (!present(dir, file)) throw new Error('absent')
+    text = fs.readFileSync(file, 'utf8'); m = JSON.parse(text)
+  } catch { return `${SOURCE_MANIFEST_PATH} is missing or unreadable` }
+  if (!isObj(m)) return `${SOURCE_MANIFEST_PATH} is not an object`
+  const twice = duplicateJsonKeys(text)
+  if (twice.length) return { failed: `SOURCE MANIFEST MALFORMED: ${SOURCE_MANIFEST_PATH} has a key written twice: ${keyForMessage(twice[0])}` }
+  if (m.bundleVersion !== 5) return 'the source manifest is not a version 5 bundle\'s'
+  const unknown = Object.keys(m).filter((k) => !V5_MANIFEST_KEYS.has(k)).sort(compareCodeUnits)
+  if (unknown.length) return `the source manifest has field(s) this verifier does not understand: ${unknown.join(', ')}`
+  const seal = m.seal
+  if (!isObj(seal) || typeof seal.exportId !== 'string' || !seal.exportId) return 'the source manifest has no valid seal block'
+  return { lines: decl.lines, manifest: m, exportId: seal.exportId }
+}
+
+/** The source's seal at line `lines`, and before it its redaction row and its
+ *  approval when they are its export's. A string is the problem: UNSUPPORTED
+ *  ones say so first. */
+function locateSourceRows(source: SourceManifest, tail: Array<{ offset: number; text: string; n: number }>,
+  ownRow: (line: { text: string; n: number }, subtype: string) => Row | null): string | SourceRows {
+  const at = (n: number) => tail.find((l) => l.n === n)
+  const own = (line: { text: string; n: number } | undefined, subtype: string): Row | null => (line ? ownRow(line, subtype) : null)
+  const sealLine = at(source.lines)
+  const d = own(sealLine, SEAL_SUBTYPE)
+  if (!sealLine || !d) return `SOURCE MISMATCH: line ${source.lines} of events.jsonl is not the source's seal`
+  const ev = isObj(d.events) ? d.events : {}
+  const unknown = Object.keys(d).filter((k) => !SEAL_DATA_KEYS.has(k))
+  const unknownEv = Object.keys(ev).filter((k) => !SEAL_EVENTS_KEYS.has(k))
+  const deliveryUnsupported = 'delivery' in d && (!isObj(d.delivery) || d.delivery.v !== 1)
+  if (d.sealVersion !== SEAL_VERSION || unknown.length || unknownEv.length || deliveryUnsupported) {
+    return `UNSUPPORTED: the source's seal version ${String(d.sealVersion)} is not one this verifier understands; nothing was verified`
+  }
+  const offsets = [sealLine.offset]
+  let redaction: RedactionRecord | null = null
+  const redLine = at(source.lines - 1)
+  const red = own(redLine, REDACTION_SUBTYPE)
+  if (red && redLine) {
+    const read = readRedactionRecord(red)
+    if (typeof read === 'string') return read.includes('does not understand') ? `UNSUPPORTED: the source's ${read}; nothing was verified` : `SOURCE REDACTION MALFORMED: ${read}`
+    redaction = read
+    offsets.push(redLine.offset)
+  }
+  const approvalLine = at(source.lines - 1 - (redaction ? 1 : 0))
+  if (own(approvalLine, RAW_TRANSCRIPT_APPROVAL_SUBTYPE) && approvalLine) offsets.push(approvalLine.offset)
+  return { offsets, sealOffset: sealLine.offset, sealData: d, redaction }
+}
+
+/** Everything the source's seal vouches for, against what the bundle carries:
+ *  the first problem, or what the verifiers print. */
+function sourceSectionProblem(a: {
+  source: SourceManifest; rows: SourceRows; eventsPath: string; positionIds: Set<string>; head: string | null
+  stubTally: WithheldTally; stubIds: string[]; redactedIds: Set<string>; redactedData: Map<string, unknown>; outerRedacted: Set<string>
+  loggedRows: number; loggedPath: string; outerWithheld: { chained: WithheldTally; logged: WithheldTally } | null; outerTiers: Row
+}): string | { logged: number; loggedCarried: boolean; remasked: number } {
+  const { source, rows } = a
+  const d = rows.sealData
+  const ev = isObj(d.events) ? d.events : {}
+  const m = source.manifest
+  const n = source.lines - rows.offsets.length
+  if (d.bundleVersion !== 5) return 'SOURCE SEAL MISMATCH: the source\'s seal names another bundle version'
+  if (d.manifestSha256 !== sealedManifestDigest(m)) return `SOURCE SEAL MISMATCH: ${SOURCE_MANIFEST_PATH} differs from the manifest the source sealed`
+  if (ev.count !== n || (ev.headHash ?? null) !== a.head) return 'SOURCE SEAL MISMATCH: the source\'s chain positions differ from the ones its seal names'
+  // The re-export may change a source row (declared in its own redaction row)
+  // only where every row has its own hash and signature: a source with no
+  // redaction row. Otherwise the bytes are the ones the source sealed.
+  let remasked = 0
+  for (const id of a.outerRedacted) {
+    if (!a.positionIds.has(id)) return `SOURCE MISMATCH: the re-export's redaction row names ${id}, which is not one of the source's chain positions`
+    remasked++
+  }
+  if (remasked && rows.redaction) return 'SOURCE MISMATCH: the re-export changed rows of a source that redacted rows, which only the source\'s seal vouches for'
+  if (!remasked) {
+    const prefix = hashFile(a.eventsPath, rows.sealOffset)
+    if (ev.bytes !== rows.sealOffset || ev.sha256 !== prefix.sha256) return 'SOURCE SEAL MISMATCH: events.jsonl lines before the source\'s seal differ from the ones it sealed'
+  }
+  const del = isObj(d.delivery) ? d.delivery : null
+  if (!del || del.exportId !== d.exportId || del.format !== 'bundle') return 'SOURCE SEAL MISMATCH: the source\'s seal carries no delivery record of its own export'
+  const result = isObj(del.result) ? del.result : null
+  const sealedW = result && isObj(result.withheld) ? result.withheld : null
+  const mw = isObj(m.withheld) ? m.withheld : null
+  const sc = readTally(sealedW?.chained), sl = readTally(sealedW?.logged), mc = readTally(mw?.chained), ml = readTally(mw?.logged)
+  if (!sc || !sl || !mc || !ml || !sameTally(sc, a.stubTally) || !sameTally(mc, a.stubTally) || !sameTally(sl, ml)) return 'SOURCE SEAL MISMATCH: the withheld counts differ from the ones the source sealed'
+  if (result?.stubIdsSha256 !== idListDigest(a.stubIds)) return 'SOURCE SEAL MISMATCH: the stubs differ from the ones the source sealed'
+  const tiers = isObj(m.tiers) ? m.tiers : {}
+  if (tiers.chained !== source.lines) return 'SOURCE MISMATCH: the source manifest counts another number of chained rows'
+  const head = isObj(m.chainHead) ? m.chainHead : null
+  if (head && ((a.head !== null && head.hash !== sha256Hex(a.head + String(n))) || head.eventCount !== n)) return 'SOURCE MISMATCH: the source manifest\'s chain head differs from the source\'s positions'
+  if (!isObj(m.redacted) || m.redacted.rows !== a.redactedIds.size) return 'SOURCE MISMATCH: the source manifest\'s redacted count differs from the source\'s redaction row'
+  for (const entry of rows.redaction?.replacements ?? []) {
+    if (!a.redactedData.has(entry.event)) return `SOURCE REDACTION MISMATCH: ${entry.event} is declared redacted but is not a delivered row`
+    const problem = redactionEntryProblem(a.redactedData.get(entry.event), entry)
+    if (problem) return `SOURCE REDACTION MISMATCH: ${problem}`
+  }
+  // The logged rows: the source's file byte for byte, or none, withheld by the re-exporter.
+  if (a.outerTiers.loggedDigest !== undefined) return 'SOURCE MISMATCH: the re-export declares a logged digest of its own; only the source\'s manifest vouches for the logged rows'
+  const srcLogged = tiers.logged
+  if (!isInt(srcLogged) || srcLogged < 0 || !a.outerWithheld) return 'SOURCE MISMATCH: the source manifest has no logged count'
+  let carried: boolean
+  if (a.loggedRows > 0) {
+    const entry = (Array.isArray(m.files) ? m.files : []).find((f) => isObj(f) && f.path === 'events_logged.jsonl') as Row | undefined
+    const got = hashFile(a.loggedPath)
+    if (!entry || entry.sha256 !== got.sha256 || entry.bytes !== got.bytes || a.loggedRows !== srcLogged) return 'SOURCE MISMATCH: events_logged.jsonl differs from the logged rows the source sealed'
+    if (!sameTally(a.outerWithheld.logged, ml)) return 'SOURCE MISMATCH: the re-export\'s withheld logged counts differ from the source\'s'
+    carried = true
+  } else {
+    if (!sameTally(a.outerWithheld.logged, { ...ml, operatorExcluded: ml.operatorExcluded + srcLogged })) return 'SOURCE MISMATCH: the re-export\'s withheld logged counts differ from the source\'s'
+    carried = srcLogged === 0
+  }
+  return { logged: srcLogged, loggedCarried: carried, remasked }
 }
