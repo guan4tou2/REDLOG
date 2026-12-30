@@ -34,7 +34,9 @@ const ENG = 'eng-import'
  *  `chainedBodies` (B2d-3): chained rows whose content is in the body store:
  *  two command rows whose output is the one text body `text` (a `stdout_ref`
  *  each), a browser response whose body is `text` too (`response_body_ref`),
- *  and, when `binary` is given, a browser response whose body is those bytes
+ *  a command row holding its own text beside a `stdout_ref` to `text`, a
+ *  command row whose raw terminal output (`output_body_ref`, bytes) is `text`
+ *  in colour codes, and, when `binary` is given, a browser response whose body is those bytes
  *  (stored as bytes, `encoding: base64`). */
 export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSecret?: boolean; plant?: string; plantLogged?: string; loggedBody?: string; loot?: string;
   chainedBodies?: { text: string; binary?: Buffer } } = {}): { bundle: string; project: string; markerId: string } {
@@ -81,6 +83,11 @@ export function exportRealBundle(root: string, opts: { unsigned?: boolean; noSec
     ins('shell', { subtype: 'command_end', command: 'cat notes.txt', command_id: 'b1', exit_code: 0, stdout_ref: text })
     ins('shell', { subtype: 'command_end', command: 'cat notes.txt again', command_id: 'b2', exit_code: 0, stdout_ref: text })
     ins('browser', { subtype: 'network_response', url: `https://${DELIVERED_TARGET}/notes`, status: 200, response_body_ref: text })
+    // A row holding text of its own beside a ref to the saved body (older rows hold both).
+    ins('shell', { subtype: 'command_end', command: 'cat notes.txt inline', command_id: 'b3', exit_code: 0, stdout: 'see the saved copy\n', stdout_ref: text })
+    // Terminal output kept raw, as bytes: the body text with colour codes around it.
+    ins('shell', { subtype: 'command_end', command: 'cat notes.txt raw', command_id: 'b4', exit_code: 0,
+      output_body_ref: store(Buffer.from(`\u001b[1m${opts.chainedBodies.text}\u001b[0m`, 'utf8'), 'base64') })
     if (opts.chainedBodies.binary) {
       ins('browser', { subtype: 'network_response', url: `https://${DELIVERED_TARGET}/logo.png`, status: 200, response_body_ref: store(opts.chainedBodies.binary, 'base64') })
     }

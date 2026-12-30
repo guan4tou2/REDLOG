@@ -396,7 +396,12 @@ describeDB('re-exporting a bundle view: bodies in the body store (B2d-3)', () =>
   let bodiesView = ''
   const manifestOf = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as { files: Array<{ path: string; sha256: string }>; unredactable: string[] }
   /** The carried rows whose data once referenced the text body, by command or url. */
-  const bodyRows = (dir: string) => lines(dir).filter((r) => typeof r.data === 'string' && /cat notes\.txt|\/notes$/.test(String(dataOf(r).command ?? dataOf(r).url ?? '')))
+  const bodyRows = (dir: string) => lines(dir).filter((r) => typeof r.data === 'string' && /^cat notes\.txt(?: again)?$|\/notes$/.test(String(dataOf(r).command ?? dataOf(r).url ?? '')))
+  const rowOf = (dir: string, command: string) => dataOf(lines(dir).find((r) => typeof r.data === 'string' && dataOf(r).command === command)!)
+  const rawFile = `http-bodies/${sha(`\u001b[1m${TEXT}\u001b[0m`)}.body`
+  const provenanceOf = (dir: string) => dataOf(lines(dir).find((r) => typeof r.data === 'string' && dataOf(r).subtype === REEXPORT_SUBTYPE)!)
+  /** A copy of the view, to change. */
+  const copyView = (name: string) => { const dir = path.join(root, name); fs.cpSync(bodiesView, dir, { recursive: true }); return dir }
   const bothVerify = (dir: string) => {
     const v = verifyBundleDir(dir)
     expect(v.problems).toEqual([])
@@ -447,7 +452,49 @@ describeDB('re-exporting a bundle view: bodies in the body store (B2d-3)', () =>
       expect(delivered).toContain('user=admin')
       expect(delivered).not.toContain(WORD)
     }
-    expect(done.remasked).toBeGreaterThanOrEqual(3)
+    // Those three, the row with text beside its ref, and the raw terminal row.
+    expect(done.remasked).toBe(5)
+  })
+
+  it('a row holding its own text beside a ref to a body the mask replaces in: the text stays, the ref is removed', () => {
+    const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
+    const d = rowOf(done.outDir, 'cat notes.txt inline')
+    expect(d.stdout).toBe('see the saved copy\n')
+    expect(d.stdout_ref).toBeUndefined()
+  })
+
+  it('raw terminal output kept as bytes: its ref is removed when its text holds a mask word, otherwise it is carried and listed unredactable', () => {
+    const plain = reexport({ viewDir: bodiesView })
+    expect(rowOf(plain.outDir, 'cat notes.txt raw').output_body_ref).toBeDefined()
+    expect(manifestOf(plain.outDir).unredactable).toContain(rawFile)
+    const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
+    expect(rowOf(done.outDir, 'cat notes.txt raw').output_body_ref).toBeUndefined()
+    expect(fs.existsSync(path.join(done.outDir, rawFile))).toBe(false)
+    expect(manifestOf(done.outDir).files.map((f) => f.path)).not.toContain(rawFile)
+    bothVerify(done.outDir)
+  })
+
+  it('a body file that is not the bytes its ref names, a link, or under a linked folder, is refused as view-changed; nothing is made', () => {
+    const before = fs.readdirSync(out)
+    const swapped = copyView('swapped-body')
+    fs.writeFileSync(path.join(swapped, 'bundle', textFile), TEXT.replace(WORD, 'x'.repeat(WORD.length)))
+    const linked = copyView('linked-body')
+    const target = path.join(root, 'linked-target.body')
+    fs.copyFileSync(path.join(linked, 'bundle', textFile), target)
+    fs.rmSync(path.join(linked, 'bundle', textFile))
+    fs.symlinkSync(target, path.join(linked, 'bundle', textFile))
+    // The folder a link: the file under it is a plain file, reached through the link.
+    const linkedDir = copyView('linked-dir')
+    const dirTarget = path.join(root, 'linked-dir-target')
+    fs.cpSync(path.join(linkedDir, 'bundle', 'http-bodies'), dirTarget, { recursive: true })
+    fs.rmSync(path.join(linkedDir, 'bundle', 'http-bodies'), { recursive: true })
+    fs.symlinkSync(dirTarget, path.join(linkedDir, 'bundle', 'http-bodies'), 'dir')
+    for (const view of [swapped, linked, linkedDir]) {
+      let thrown: unknown
+      try { reexport({ viewDir: view, denylist: [WORD] }) } catch (e) { thrown = e }
+      expect((thrown as ReexportRefused | undefined)?.code, view).toBe('view-changed')
+    }
+    expect(fs.readdirSync(out)).toEqual(before)
   })
 
   it('the redaction row declares each replaced body: the sha256 of the text the row carries, and the reference removed', () => {
@@ -481,9 +528,17 @@ describeDB('re-exporting a bundle view: bodies in the body store (B2d-3)', () =>
     expect(fs.readFileSync(path.join(done.outDir, 'events.jsonl'), 'utf8').split('\n')).toContain(srcLine)
   })
 
-  it('the README and the provenance row say which attachments the mask read', () => {
+  it('the README and the provenance row say which attachments the mask read; a text body no row references any more is counted uncarried', () => {
+    const plain = provenanceOf(reexport({ viewDir: bodiesView }).outDir)
     const done = reexport({ viewDir: bodiesView, denylist: [WORD] })
-    expect(fs.readFileSync(path.join(done.outDir, 'README.md'), 'utf8')).not.toContain('mask rules added since the import apply to rows,\nnot to attachments')
-    expect(REEXPORT_NOTE).toContain('text bodies')
+    const readme = fs.readFileSync(path.join(done.outDir, 'README.md'), 'utf8')
+    expect(readme).not.toContain('not to attachments')
+    expect(readme).toContain('Text bodies (HTTP bodies, command output kept as a file) are masked')
+    const prov = provenanceOf(done.outDir)
+    expect(prov.reexportVersion).toBe(2)
+    expect(prov.description).toBe(REEXPORT_NOTE)
+    expect(String(prov.description)).toContain('A text body in the body store is masked as a live export masks it')
+    // The text body and the raw terminal copy: carried without the word, left out with it.
+    expect((prov.source as { uncarriedFiles: number }).uncarriedFiles).toBe((plain.source as { uncarriedFiles: number }).uncarriedFiles + 2)
   })
 })
