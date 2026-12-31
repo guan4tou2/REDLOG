@@ -1,6 +1,7 @@
 // The Day-0 screen of an empty project's Feed (UI v2 §11): the state of each
 // source. Only a real event says a source records; setting it up is "waiting
 // for data". Pure, so each source and state is tested on its own.
+import { sourceHoldsAgentType } from '../../../core/event-source'
 import type { RedLogEvent } from '../../../core/db/events'
 import type { HttpStepProgress } from '../components/HttpCaptureStep'
 
@@ -57,7 +58,7 @@ export function aiState(s: { verified: boolean; readFailed: boolean; configured?
 /** A shell row that holds output: inline, or saved beside the project. A
  *  command row alone says nothing about its output. */
 export function carriesOutput(e: Pick<RedLogEvent, 'agentType' | 'data'>): boolean {
-  if (e.agentType !== 'shell') return false
+  if (!sourceHoldsAgentType('command', e.agentType)) return false
   const d = e.data as Record<string, unknown>
   const held = (key: 'stdout' | 'stderr'): boolean => {
     const inline = d[key]

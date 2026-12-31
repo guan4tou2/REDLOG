@@ -69,7 +69,7 @@ function SetupRow({ id, title, note, open, onToggle, keep = false, testId, child
         className="flex min-h-10 w-full items-center gap-2 px-3 text-left text-sm text-redlog-text hover:bg-redlog-elevated focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-redlog-accent">
         <CaretRight size={14} aria-hidden className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
         <span className="shrink-0">{title}</span>
-        {note && <span className="ms-auto min-w-0 truncate text-xs text-redlog-text-dim">{note}</span>}
+        {note && <span title={note} className="ms-auto min-w-0 truncate text-xs text-redlog-text-dim">{note}</span>}
       </button>
       <div id={`day0-row-panel-${id}`} hidden={!open} className="space-y-2 px-3 pb-3 text-xs">{(open || keep) && children}</div>
     </li>
@@ -480,7 +480,7 @@ export function FirstRunView({ onNavigate, renderCaptureCard, onDone, aiConfigur
             <Button level="secondary" size="compact" className="ms-auto" data-testid="first-run-ai-connect" onClick={() => onNavigate(settingsTarget('agents'))}>{t('firstRun.ai.connect')}</Button>
           </li>
           {/* C2.1: what this machine already has. Read-only, scanned when opened. */}
-          <SetupRow id="environment" title={t('environmentScan.title')} open={openRow === 'environment'} onToggle={toggleRow('environment')}>
+          <SetupRow id="environment" title={t('day0.row.environment')} open={openRow === 'environment'} onToggle={toggleRow('environment')}>
             <div data-testid="first-run-environment"><EnvironmentScanList t={t} onOpen={onNavigate} /></div>
           </SetupRow>
           <SetupRow id="sources" testId="first-run-more-sources" title={t('firstRun.moreSources')} open={openRow === 'sources'} onToggle={toggleRow('sources')}>
