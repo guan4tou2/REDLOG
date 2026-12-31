@@ -409,8 +409,11 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
       {counts.unanswered > 0 ? (
         <>
           <Button size="compact" level="quiet" type="button" data-testid="export-unanswered" aria-expanded={questionsOpen} onClick={onToggleQuestions}
-            className="w-full justify-between !border-transparent !px-3 !py-0.5 !font-normal">
-            <span className="text-redlog-warn">{t('export.inclusion.unanswered')}</span>
+            className="w-full !justify-between !border-transparent !px-3 !py-0.5 !font-normal">
+            <span className="inline-flex items-center gap-1.5 text-redlog-warn">
+              {t('export.inclusion.unanswered')}
+              <CaretDown size={14} aria-hidden className={questionsOpen ? 'rotate-180' : ''} />
+            </span>
             <span data-testid="export-inclusion-unanswered" className="font-mono tabular-nums text-redlog-warn">{counts.unanswered}</span>
           </Button>
           {questionsOpen && (

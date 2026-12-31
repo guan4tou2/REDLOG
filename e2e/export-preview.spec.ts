@@ -41,6 +41,10 @@ test.describe.serial('approved export plan', () => {
     }
     await expect(page.getByTestId('export-preview-included')).toBeVisible()
     await expect(page.getByTestId('export-unanswered')).toBeVisible()
+    // The numbers are one column: Unanswered ends where Included does.
+    const ends = await page.evaluate(() => ['export-preview-included', 'export-inclusion-unanswered']
+      .map((id) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().right))
+    expect(Math.abs(ends[0] - ends[1])).toBeLessThan(3)
     await expect(page.getByText('Plan fingerprint')).toBeHidden()
     await shot('closed.png')
     await openExportDetails(page)
