@@ -16,7 +16,6 @@ import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../src/renderer/src/lib/exportScope'
 import { DEFAULT_ORDER, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
 import { targetsPlaceFor } from '../src/renderer/src/lib/targetsRoute'
-import { appShortcuts } from '../src/renderer/src/lib/shortcuts'
 import { _resetIssues } from '../src/renderer/src/lib/issues'
 import { noteOpenProject, setLastVerifyResult } from '../src/renderer/src/lib/verifyResultCache'
 
@@ -204,20 +203,19 @@ describe('the export dialog opens on the page\'s request', () => {
 describe('where verification and the two views are reached', () => {
   const read = (p: string): string => fs.readFileSync(path.join(__dirname, '..', p), 'utf-8')
 
-  it('takes slot 6, and screenshots and loot both belong to it', () => {
-    expect(DEFAULT_ORDER[5]).toBe('evidence')
+  it('is reached inside Targets with no number of its own, and screenshots and loot both belong to it', () => {
+    expect(DEFAULT_ORDER).toContain('evidence')
     expect(DEFAULT_ORDER).not.toContain('screenshots')
-    expect(shortcutNumberFor('evidence')).toBe(6)
+    expect(shortcutNumberFor('evidence')).toBeNull()
     // UI v2 PR 3a: all three are Targets' Facts & Loot tab, at their section.
     for (const v of ['evidence', 'screenshots', 'loot']) expect(targetsPlaceFor(v)).toMatchObject({ row: 'all', tab: 'facts' })
     expect(primaryLabelKey('evidence')).toBe('sidebar.evidence')
-    expect(appShortcuts(DEFAULT_ORDER, true).find((s) => s.id === 'nav:evidence')?.keys).toBe('⌘6')
   })
 
   it('sends every integrity prompt to the evidence view', () => {
     expect(read('src/renderer/src/lib/chainActions.ts')).toMatch(/const VERIFY_VIEW = 'evidence'/)
-    expect(read('src/renderer/src/components/StatusBar.tsx')).toMatch(/view: 'evidence',/)
-    expect(read('src/renderer/src/components/StatusBar.tsx')).not.toMatch(/view: 'screenshots'/)
+    expect(read('src/renderer/src/components/IssueMonitor.tsx')).toMatch(/view: 'evidence',/)
+    expect(read('src/renderer/src/components/IssueMonitor.tsx')).not.toMatch(/view: 'screenshots'/)
   })
 
   it('renders the page for the evidence view, inside the Targets view, beside its two sections', () => {

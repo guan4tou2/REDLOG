@@ -209,7 +209,7 @@ export async function launchWithTempHome(executablePath?: string, { showHud = fa
 
 /**
  * Create and open a fresh RedLog project via the preload bridge, then wait
- * for the dashboard view to mount. Returns the new project's id + name.
+ * for the Feed to mount. Returns the new project's id + name.
  */
 export async function openTestProject(
   page: Page,
@@ -220,7 +220,7 @@ export async function openTestProject(
   /** UI v2 §11: an empty project's Feed shows the Day-0 cards, and the
    *  project opens on the Feed. Most specs are about something else, so the
    *  cards start put off (as an operator pressing 稍後處理 on all three) and
-   *  the project opens on the dashboard as before. `day0: true` keeps them. */
+   *  the Feed shows its list. `day0: true` keeps them. */
   { day0 = false }: { day0?: boolean } = {}
 ): Promise<{ id: string; name: string }> {
   const project = await page.evaluate(async ([n, cfg, keepDay0]) => {
@@ -234,9 +234,7 @@ export async function openTestProject(
   // main shell without needing to click through the picker UI.
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForSelector(`[data-testid="view-root"][data-view="${day0 ? 'search' : 'dashboard'}"]`, {
-    timeout: 10_000
-  })
+  await page.waitForSelector('[data-testid="view-root"][data-view="search"]', { timeout: 10_000 })
   return project
 }
 

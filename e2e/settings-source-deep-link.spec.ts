@@ -66,11 +66,9 @@ test('dashboard warning opens the source row; repairing it brings a new event', 
 
 // The empty Screenshots view used to carry this link; ruling 7 removed timed
 // capture and the link with it. What still asks for the screenshot row is a
-// failing screenshot source: its status-bar issue routes through
-// captureIssueView (lib/captureIssue.ts) to this target and is dispatched on
-// `redlog:navigate`, the app's one router (StatusBar.tsx). Making the screen
-// grab fail on the CI runner is not reliable, so the step sends that route on
-// the same channel the issue button uses.
+// failing screenshot source: its issue is given this target by captureIssueView
+// (lib/captureIssue.ts). Making the screen grab fail on the CI runner is not
+// reliable, so the step asks for the same target by event.
 test('a link to the screenshot source opens its group, scrolled to and focused', async () => {
   const { app, page } = await launchWithTempHome()
   try {

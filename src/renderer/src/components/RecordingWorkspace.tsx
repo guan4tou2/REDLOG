@@ -27,9 +27,9 @@ import { formatDateTime } from '../lib/time'
 const SOURCE_AGENT_TYPE: Record<string, string> = { terminal: 'shell', mitmproxy: 'http', screenshot: 'screenshot' }
 
 /** A capture source that reports a failure, beside the title: the one thing
- *  about capture this page says that the status bar does not, because it can
+ *  about capture this page says that the recording status does not, because it can
  *  narrow the list to that source. Recording state and the project's event
- *  count are the status bar's, on every page. */
+ *  count are the recording status's, on every page. */
 function SourceAlert({ onFilter, knownAgentTypes }: { onFilter: (agentType: string) => void; knownAgentTypes: string[] }): JSX.Element | null {
   const { t } = useI18n()
   const { health, status } = useCaptureHealthState()

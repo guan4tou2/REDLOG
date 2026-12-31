@@ -97,19 +97,17 @@ export function appShortcuts(order: readonly string[], isMac: boolean): Shortcut
   const nav: ShortcutRow[] = order.map((view, i) => ({
     id: `nav:${view}`,
     keys: `${m}${i + 1}`,
-    // UI v2 §12.2: ⌘1 opens the recording status (the overview's job), ⌘7
-    // the terminal drawer; the rest name the view they open.
-    label: view === 'dashboard' ? 'shell.captureStatus' : view === 'terminal' ? 'shell.toggleTerminal' : primaryLabelKey(view),
+    label: primaryLabelKey(view),
     scope: 'nav',
     match: (e) => plainMod(e) && e.key === String(i + 1)
   }))
   nav.push({
-    // Settings is ⌘, as in every macOS app (Ctrl+, elsewhere), and still ⌘9.
+    // Settings is ⌘, as in every macOS app (Ctrl+, elsewhere).
     id: 'nav:settings',
-    keys: isMac ? '⌘, ⌘9' : 'Ctrl+, Ctrl+9',
+    keys: isMac ? '⌘,' : 'Ctrl+,',
     label: 'sidebar.settings',
     scope: 'nav',
-    match: (e) => plainMod(e) && (e.key === ',' || e.key === '9')
+    match: (e) => plainMod(e) && e.key === ','
   }, {
     // Handled in App.tsx: the way back through the trail first, then the
     // views visited. Documentation only here.

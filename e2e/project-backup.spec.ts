@@ -114,7 +114,7 @@ test('backup and restore: snapshot with manifest, restore as a new project, refu
 
     // The restored project opens, records, and its chain verifies with one more row.
     await row.getByRole('button', { name: 'Backup Lab', exact: true }).click()
-    await expect(page.getByTestId('status-bar-recording')).toBeVisible()
+    await expect(page.getByTestId('recording-status')).toBeVisible()
     const restored = (await page.evaluate(() => window.redlog.chain.verify())) as { ok: boolean; walked: number }
     expect(restored.ok).toBe(true)
     expect(restored.walked).toBeGreaterThanOrEqual(walkedBefore.walked)
@@ -178,7 +178,7 @@ test('restore on another computer: the new key\'s fingerprint is shown, and Evid
 
     // The restored project's Evidence page: the change, named, with the rows after it.
     await row.getByRole('button', { name: 'Key Lab', exact: true }).click()
-    await expect(page.getByTestId('status-bar-recording')).toBeVisible()
+    await expect(page.getByTestId('recording-status')).toBeVisible()
     expect((await post('uname -a')).ok).toBe(true)
     await openView(page, 'evidence')
     for (const locale of ['en', 'zh-TW'] as const) {
@@ -239,7 +239,7 @@ test('a restored project whose key change cannot be written is not opened, and s
       await row.getByRole('button', { name: 'Refuse Lab', exact: true }).click()
       await expect(page.getByText(locale === 'en' ? 'Could not open the project' : '無法開啟專案')).toBeVisible({ timeout: 30_000 })
       await expect(page.getByText(locale === 'en' ? 'nothing was signed' : '也沒有簽任何紀錄', { exact: false })).toBeVisible()
-      await expect(page.getByTestId('status-bar-recording')).toHaveCount(0)
+      await expect(page.getByTestId('recording-status')).toHaveCount(0)
       expect(events()).toBe(0)
       await shoot(page, app, `open-refused-key-change-${locale}`, (n) => testInfo.outputPath(n))
     }
@@ -248,7 +248,7 @@ test('a restored project whose key change cannot be written is not opened, and s
     renameSync(join(redlog, 'keys-away'), join(redlog, 'keys'))
     await page.reload()
     await row.getByRole('button', { name: 'Refuse Lab', exact: true }).click()
-    await expect(page.getByTestId('status-bar-recording')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('recording-status')).toBeVisible({ timeout: 30_000 })
     expect(events()).toBe(1)
   } finally {
     await app.close()

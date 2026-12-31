@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // A link made from inside a page — Targets' "Open in Activity", a page's link to
-// a Settings page, the palette's settings hit, a status-bar link — gives the way
+// a Settings page, the palette's settings hit — gives the way
 // back, as the jumps to the Timeline always did: the bar names the page left, back
 // returns to the same page (kept origin, scroll restored), and the key does the
 // same. The sidebar, the palette's page moves and ⌘-number still end the trail.
@@ -15,7 +15,7 @@ import { render, cleanup, screen, fireEvent, within, act } from '@testing-librar
 import { I18nProvider } from '../src/renderer/src/i18n'
 import App from '../src/renderer/src/App'
 import { isTargetsView } from '../src/renderer/src/lib/targetsRoute'
-import { requestJump, settingsTarget } from '../src/renderer/src/lib/navigation'
+import { settingsTarget } from '../src/renderer/src/lib/navigation'
 import { trailTo } from '../src/renderer/src/lib/returnTrail'
 
 const h = vi.hoisted(() => {
@@ -81,14 +81,7 @@ vi.mock('../src/renderer/src/components/CommandPalette', () => ({
 vi.mock('../src/renderer/src/components/ProjectPicker', () => ({ default: () => null }))
 // The scope question reads the shared counts this harness does not provide.
 vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
-vi.mock('../src/renderer/src/components/StatusBar', () => ({
-  default: () => (
-    <>
-      <button data-testid="status-jump" onClick={() => requestJump(settingsTarget('scope'))}>jump</button>
-      <button data-testid="status-plain" onClick={() => window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'scope' }))}>plain</button>
-    </>
-  )
-}))
+vi.mock('../src/renderer/src/components/IssueMonitor', () => ({ IssueMonitor: () => null }))
 vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayPanel: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/ExportMenu', () => ({ ExportMenu: () => null }))
@@ -212,22 +205,13 @@ describe('a link inside a page keeps the way back', () => {
     noBar()
   })
 
-  it('a status-bar link and the top bar\'s Settings control open the sheet; neither moves the view or shows a bar', async () => {
+  it('the top bar\'s Settings control opens the sheet and moves no view or bar', async () => {
     await mountApp()
     click('nav-targets')
     await screen.findByTestId('targets-input')
-    click('status-jump')
-    await screen.findByTestId('settings-standin')
-    expect(h.seen.settingsPage).toBe('scope')
-    expect(viewOf()).toBe('targets')
-    noBar()
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    click('status-plain')
-    expect(viewOf()).toBe('scope')
-    noBar()
     click('nav-settings')
     await screen.findByTestId('settings-standin')
-    expect(viewOf()).toBe('scope')
+    expect(viewOf()).toBe('targets')
     noBar()
   })
 
@@ -259,7 +243,7 @@ describe('a link inside a page keeps the way back', () => {
     click('targets-jump')
     click('timeline-to-activity')
     expect(steps('activity-return')).toEqual(['targets', 'timeline', 'search'])
-    act(() => requestJump(settingsTarget('hooks')))
+    click('palette-setting')
     await screen.findByTestId('settings-standin')
     expect(viewOf()).toBe('search')
     expect(steps('activity-return')).toEqual(['targets', 'timeline', 'search'])

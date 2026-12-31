@@ -81,9 +81,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
       await expect(page.getByRole('searchbox',{name:'Find in content'})).toBeVisible()
       await expect.poll(()=>page.evaluate(()=>{
         const root=document.getElementById('root')!.getBoundingClientRect()
-        const status=document.querySelector('[data-testid="status-bar"]')!.getBoundingClientRect()
         return Math.abs(root.right-innerWidth)<=2 && Math.abs(root.bottom-innerHeight)<=2
-          && Math.abs(status.right-innerWidth)<=2 && Math.abs(status.bottom-innerHeight)<=2
           && document.documentElement.scrollWidth<=document.documentElement.clientWidth
       })).toBe(true)
       await captureWindow(app,testInfo.outputPath(`activity-${name}.png`))

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 //
-// The landing is decided before the dashboard paints. An empty project used to
-// render its dashboard until visibility.signals() answered, then jump to the
-// Feed's Day-0 cards, and e2e/project-startup.spec.ts raced that frame. A probe
-// that fails, or has not answered within the bound, lands on the dashboard, so
-// its own loading and error states stay visible (UI v2 §11, §14).
+// A project opens on the Feed. An empty one shows the Day-0 cards there, and
+// the body waits for visibility.signals() rather than paint the list first and
+// swap it. A probe that fails, or has not answered within the bound, shows the
+// list, so its own loading and error states stay visible (UI v2 §11, §14).
 
 import { useState } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -13,7 +12,7 @@ import { I18nProvider } from '../src/renderer/src/i18n'
 import App from '../src/renderer/src/App'
 
 const h = vi.hoisted(() => {
-  const state = { dashboardRenders: 0 }
+  const state = { feedRenders: 0 }
   const page = (name: string) => function StandIn(): JSX.Element {
     const [n] = useState(0)
     return <div data-testid={`${name}-page`} data-n={n} />
@@ -50,15 +49,15 @@ vi.mock('../src/renderer/src/components/ProjectPicker', () => ({
 }))
 // The scope question reads the shared counts this harness does not provide.
 vi.mock('../src/renderer/src/components/ScopeBurstBar', () => ({ ScopeBurstBar: () => null }))
-vi.mock('../src/renderer/src/components/StatusBar', () => ({ default: () => null }))
+vi.mock('../src/renderer/src/components/IssueMonitor', () => ({ IssueMonitor: () => null }))
 vi.mock('../src/renderer/src/components/ReplayDrawer', () => ({ ReplayPanel: () => null }))
 vi.mock('../src/renderer/src/components/EventMarker', () => ({ default: () => null }))
-vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({ default: () => null }))
+vi.mock('../src/renderer/src/components/RecordingWorkspace', () => ({ default: () => { h.feedRenders++; return <div data-testid="feed-standin" /> } }))
 vi.mock('../src/renderer/src/components/ExportMenu', () => ({ ExportMenu: () => null }))
 vi.mock('../src/renderer/src/components/TargetsScopeHeader', () => ({ TargetsScopeHeader: () => null }))
 vi.mock('../src/renderer/src/components/EvidenceHeader', () => ({ EvidenceHeader: () => null }))
 vi.mock('../src/renderer/src/components/FilterBar', () => ({ FilterBar: () => null }))
-vi.mock('../src/renderer/src/components/DashboardView', () => ({ DashboardView: () => { h.dashboardRenders++; return <div data-testid="dashboard-standin" /> }, LaunchBrowserButton: () => null }))
+vi.mock('../src/renderer/src/components/DashboardView', () => ({ DashboardView: () => <div data-testid="dashboard-standin" />, LaunchBrowserButton: () => null }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/components/Settings', () => ({ default: () => null }))
 vi.mock('../src/renderer/src/lib/FilterContext', () => ({ FilterProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> }))
@@ -89,71 +88,73 @@ async function mountApp(): Promise<void> {
   await screen.findByTestId('view-root')
 }
 
-describe('App decides the landing before the dashboard paints', () => {
-  beforeEach(() => { window.localStorage.clear(); h.dashboardRenders = 0 })
+const step = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
+
+describe('App opens a project on the Feed', () => {
+  beforeEach(() => { window.localStorage.clear(); h.feedRenders = 0 })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
-  it('an empty project never renders the dashboard before the signals resolve', async () => {
-    // Fake timers, as the bound's own test below: on the real clock a loaded
-    // runner could pass LANDING_HOLD_MS (2 s) before the answer, and the app
-    // would rightly land on the dashboard. The answer is given only once the
-    // signals were asked; given before, it resolves nothing.
+  it('an empty project never renders the list before its Day-0 cards', async () => {
+    // Fake timers: on the real clock a loaded runner could pass
+    // LANDING_HOLD_MS (2 s) before the answer. The answer is given only once
+    // the signals were asked; given before, it resolves nothing.
     vi.useFakeTimers()
-    const step = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
     let answer: ((s: unknown) => void) | null = null
     installBridge(() => new Promise((resolve) => { answer = resolve }))
     render(<I18nProvider><App /></I18nProvider>)
     await step(0)
     expect(answer).not.toBeNull()
-    expect(view()).toBe('dashboard')
+    expect(view()).toBe('search')
     expect(screen.getByTestId('landing-held').getAttribute('aria-busy')).toBe('true')
-    expect(h.dashboardRenders).toBe(0)
     await act(async () => { answer?.(EMPTY) })
     await step(0)
     expect(screen.getByTestId('day0-standin')).toBeTruthy()
-    expect(view()).toBe('search')
-    expect(h.dashboardRenders).toBe(0)
+    expect(screen.queryByTestId('landing-held')).toBeNull()
+    expect(h.feedRenders).toBe(0)
   })
 
-  it('a signals rejection lands on the dashboard', async () => {
+  it('a project with records opens on its list, not the overview', async () => {
+    installBridge(async () => SEEN)
+    await mountApp()
+    await screen.findByTestId('feed-standin')
+    expect(view()).toBe('search')
+    expect(screen.queryByTestId('day0-standin')).toBeNull()
+    expect(screen.queryByTestId('dashboard-standin')).toBeNull()
+  })
+
+  it('a signals rejection shows the list', async () => {
     installBridge(() => Promise.reject(new Error('probe failed')))
     await mountApp()
-    await screen.findByTestId('dashboard-standin')
-    expect(view()).toBe('dashboard')
+    await screen.findByTestId('feed-standin')
+    expect(view()).toBe('search')
     expect(screen.queryByTestId('landing-held')).toBeNull()
   })
 
-  it('a signals call slower than the bound lands on the dashboard, and stays there when it answers', async () => {
-    // Fake timers only, no real clock: each step advances the fake clock and
-    // flushes the promises and effects it releases.
+  it('a signals call slower than the bound shows the list; a late answer still brings an empty project its cards', async () => {
     vi.useFakeTimers()
-    const step = async (ms: number): Promise<void> => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
     let answer: (s: unknown) => void = () => {}
     installBridge(() => new Promise((resolve) => { answer = resolve }))
     render(<I18nProvider><App /></I18nProvider>)
     await step(0)
-    expect(view()).toBe('dashboard')
-    expect(screen.getByTestId('landing-held')).toBeTruthy()
     // LANDING_HOLD_MS in App.tsx.
     await step(1999)
     expect(screen.getByTestId('landing-held')).toBeTruthy()
-    expect(h.dashboardRenders).toBe(0)
+    expect(h.feedRenders).toBe(0)
     await step(1)
     expect(screen.queryByTestId('landing-held')).toBeNull()
-    expect(screen.getByTestId('dashboard-standin')).toBeTruthy()
-    // The late answer does not move the operator off the page they now see.
+    expect(screen.getByTestId('feed-standin')).toBeTruthy()
     await act(async () => { answer(EMPTY) })
     await step(0)
-    expect(view()).toBe('dashboard')
-    expect(screen.getByTestId('dashboard-standin')).toBeTruthy()
-    expect(screen.queryByTestId('day0-standin')).toBeNull()
+    expect(screen.getByTestId('day0-standin')).toBeTruthy()
   })
 
-  it('a project with evidence lands on the dashboard', async () => {
+  it('the overview stays reachable, and another project opens on the Feed again', async () => {
     installBridge(async () => SEEN)
     await mountApp()
-    await screen.findByTestId('dashboard-standin')
+    await act(async () => { screen.getByTestId('nav-dashboard').click() })
     expect(view()).toBe('dashboard')
-    expect(screen.queryByTestId('day0-standin')).toBeNull()
+    await act(async () => { screen.getByTestId('palette-close-project').click() })
+    await act(async () => { screen.getByTestId('picker-open-p2').click() })
+    expect(view()).toBe('search')
   })
 })

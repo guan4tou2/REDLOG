@@ -57,7 +57,7 @@ let stallTimer: ReturnType<typeof setTimeout> | null = null
  *  that could have replaced it. */
 const STALL_INTERVALS = 2
 /** The interval to count in when no mounted reader polls (they read on arrival
- *  and on refresh only): the status bar's, the slowest cadence in use. */
+ *  and on refresh only): the issue monitor's, the slowest cadence in use. */
 const NO_POLL_STALL_BASE_MS = 30_000
 
 function set(next: CaptureHealthState): void {

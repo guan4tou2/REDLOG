@@ -130,7 +130,7 @@ export function openTerminalDrawer(): void {
 /** Closes the dock. The terminal's shells keep running in main; a loaded
  *  replay keeps its place, hidden, until its own close. */
 export function closeTerminalDrawer(): void { if (state.drawerOpen) set({ drawerOpen: false, terminalLive: false }) }
-/** ⌘7 and ⌃`: the terminal on or off. On the Replay tab they show the
+/** ⌃`: the terminal on or off. On the Replay tab they show the
  *  terminal rather than close the dock. */
 export function toggleTerminalDrawer(): void {
   if (state.drawerOpen && state.dockTab === 'terminal') closeTerminalDrawer()
@@ -163,5 +163,5 @@ export function _resetShellState(): void {
   for (const listener of listeners) listener()
 }
 
-/** Window event that opens the recording status popover (⌘1, the palette). */
+/** Window event that opens the recording status popover (the palette, the banner). */
 export const OPEN_RECORDING_STATUS = 'redlog:open-recording-status'

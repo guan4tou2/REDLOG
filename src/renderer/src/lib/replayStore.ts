@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { replayTabClosed, showReplayTab } from './shellStore'
 
-// A session replay that should play above the status bar, not inside the
+// A session replay that should play in the bottom dock, not inside the
 // Timeline Inspector — so it survives a view switch (§14: "切畫面不中斷播放").
 // A tiny external store instead of prop-drilling through the ~4700-line
 // Timeline: the Inspector's replay button opens one, the app-level drawer

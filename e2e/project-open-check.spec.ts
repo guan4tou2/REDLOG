@@ -78,7 +78,7 @@ test('the picker shows the database check, Cancel stops it, and a rebuild opens 
       await expect(panel).toContainText(locale === 'en' ? 'This step cannot be cancelled.' : '這個步驟無法取消。')
       await expect(panel.getByRole('button')).toHaveCount(0)
       await shoot(page, app, `open-repairing-${locale}`, (n) => testInfo.outputPath(n))
-      await expect(page.getByTestId('status-bar-recording')).toBeVisible({ timeout: HOLD_MS + 20_000 })
+      await expect(page.getByTestId('recording-status')).toBeVisible({ timeout: HOLD_MS + 20_000 })
       const log = readFileSync(join(project.path, 'integrity-log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { ok: boolean; indexes: string[] })
       expect(log).toHaveLength(i + 1)
       expect(log[i]).toMatchObject({ ok: true, indexes: ['idx_events_ts'] })

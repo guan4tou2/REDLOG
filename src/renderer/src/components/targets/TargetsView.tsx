@@ -22,7 +22,7 @@ import { TargetsFixedRows } from './TargetsMaster'
 // the two fixed rows and the targets; the right one shows what the selected
 // row has. The old pages are places in it (lib/targetsRoute.ts): the view id
 // App holds says which, and choosing a fixed row or a tab moves App to that
-// id, so the palette, ⌘4 to ⌘6 and a kept origin go on naming them. A target
+// id, so the palette and a kept origin go on naming them. A target
 // is chosen here and named by no id: choosing one moves App to `targets`.
 
 const TAB_LABEL: Record<TargetsTab, string> = { activity: 'targetsView.tabActivity', http: 'sidebar.httpHistory', facts: 'targetsView.tabFacts' }

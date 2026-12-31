@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.localStorage.clear() })
 
 function AppShortcuts(): null {
-  useAppShortcuts({ id: 'p', name: 'P' }, 'feed' as never, () => {}, () => {}, (k) => k, () => {})
+  useAppShortcuts({ id: 'p', name: 'P' }, 'feed' as never, () => {}, () => {}, (k) => k)
   return null
 }
 

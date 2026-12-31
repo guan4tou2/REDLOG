@@ -137,9 +137,9 @@ test.beforeAll(async () => {
   await post('shell', { subtype: 'command_end', command: 'smbclient -L //10.0.0.9 -U guest', exit_code: 1, duration_sec: 3, source_timestamp: at(2) })
 
   // First run is decided from the signals read at project open; reload so the
-  // dashboard is the working one, not onboarding.
+  // Feed is the working one, not onboarding.
   await page.reload()
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', { timeout: 15_000 })
+  await page.waitForSelector('[data-testid="view-root"][data-view="search"]', { timeout: 15_000 })
 })
 
 test.afterAll(async () => { if (app) await app.close() })

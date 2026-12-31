@@ -15,7 +15,7 @@ import {
   formatAccelerator,
   timelineShortcuts
 } from '../src/renderer/src/lib/shortcuts'
-import { DEFAULT_ORDER, NUMBERED_SLOTS, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
+import { DEFAULT_ORDER, NUMBERED_SLOTS, TOP_VIEWS, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
 import en from '../src/renderer/src/i18n/en.json'
 import zhTW from '../src/renderer/src/i18n/zh-TW.json'
 
@@ -56,14 +56,13 @@ describe('shortcut accelerators', () => {
 })
 
 describe('the cheatsheet table', () => {
-  it('covers every navigable view plus Settings', () => {
+  it('covers the three top-bar views plus Settings', () => {
     const rows = appShortcuts(SIDEBAR_ORDER, true)
     const nav = rows.filter((r) => r.scope === 'nav')
-    // UI v2 keeps each number's meaning (spec §12.2); Settings is ⌘, and ⌘9,
-    // and back and forward are documented here and handled in App.tsx.
-    expect(nav.map((r) => r.keys)).toEqual(['⌘1', '⌘2', '⌘3', '⌘4', '⌘5', '⌘6', '⌘7', '⌘, ⌘9', '⌘[', '⌘]'])
-    expect(nav[0].label).toBe('shell.captureStatus')
-    expect(nav[6].label).toBe('shell.toggleTerminal')
+    // The numbers are the top bar's views, left to right; back and forward are
+    // documented here and handled in App.tsx.
+    expect(nav.map((r) => r.keys)).toEqual(['⌘1', '⌘2', '⌘3', '⌘,', '⌘[', '⌘]'])
+    expect(nav.slice(0, 3).map((r) => r.id)).toEqual(['nav:search', 'nav:targets', 'nav:timeline'])
     expect(nav.find((r) => r.id === 'nav:settings')?.label).toBe('sidebar.settings')
     expect(nav.slice(-2).every((r) => !r.match)).toBe(true)
   })
@@ -71,8 +70,7 @@ describe('the cheatsheet table', () => {
   it('follows a reordered sidebar', () => {
     const rows = appShortcuts(['timeline', 'dashboard'], true)
     expect(rows[0]).toMatchObject({ keys: '⌘1', label: 'sidebar.timeline' })
-    // ⌘1's view opens the recording status in UI v2 (spec §12.2).
-    expect(rows[1]).toMatchObject({ keys: '⌘2', label: 'shell.captureStatus' })
+    expect(rows[1]).toMatchObject({ keys: '⌘2', label: 'sidebar.dashboard' })
   })
 
   it('quotes the same quick-mark chord the main process registers', () => {
@@ -115,7 +113,6 @@ describe('the table drives the handler, not just the cheatsheet', () => {
     // order-dependent and then mysteriously stops working.
     for (const e of [
       { key: '1', metaKey: true },
-      { key: '9', metaKey: true },
       { key: ',', metaKey: true },
       { key: '`', code: 'Backquote', ctrlKey: true },
       { key: 'k', metaKey: true },
@@ -127,6 +124,10 @@ describe('the table drives the handler, not just the cheatsheet', () => {
     ]) {
       expect(fire(e), JSON.stringify(e)).toHaveLength(1)
     }
+  })
+
+  it('leaves the numbers past the three views unbound', () => {
+    for (const key of ['4', '5', '6', '7', '8', '9', '0']) expect(fire({ key, metaKey: true }), key).toEqual([])
   })
 
   it('`m` is the quick marker alone: ⌘⇧M stays the global chord (spec §13.6)', () => {
@@ -251,13 +252,10 @@ describe('every nav label resolves, in both languages', () => {
 
 describe('the number a view wears', () => {
   it('comes from the fixed order, not from where it is rendered', () => {
-    expect(shortcutNumberFor('dashboard')).toBe(1)
-    expect(shortcutNumberFor('terminal')).toBe(NUMBERED_SLOTS)
+    expect(TOP_VIEWS.map(shortcutNumberFor)).toEqual([1, 2, 3])
   })
 
   it('is null for the views past the numbered run', () => {
-    // Three rows used to print 9, 10 and 11 — chords that open nothing, next to
-    // a Settings row that prints its own 9.
     for (const view of DEFAULT_ORDER.slice(NUMBERED_SLOTS)) {
       expect(shortcutNumberFor(view), `${view} should carry no chord`).toBeNull()
     }

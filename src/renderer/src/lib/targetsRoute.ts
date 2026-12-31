@@ -1,6 +1,6 @@
 // UI v2 spec PR 3a: Targets is one master-detail view. The pages it replaces
-// keep their view ids, so a return trail, a kept origin, the command palette
-// and ⌘4–⌘6 still reach the same content; each id now names a place in the
+// keep their view ids, so a return trail, a kept origin and the command
+// palette still reach the same content; each id now names a place in the
 // one view: which left-column row is chosen, which tab of the detail, and
 // for Facts & Loot which section.
 

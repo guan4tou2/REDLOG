@@ -18,7 +18,7 @@ import TimelinePanel from '../src/renderer/src/components/Timeline'
 import Settings from '../src/renderer/src/components/Settings'
 import ProjectPicker from '../src/renderer/src/components/ProjectPicker'
 import { ViewTabs } from '../src/renderer/src/components/shell/ViewNav'
-import StatusBar from '../src/renderer/src/components/StatusBar'
+import { IssueMonitor } from '../src/renderer/src/components/IssueMonitor'
 import IPStatusCard from '../src/renderer/src/components/IPStatusCard'
 import { TargetView } from '../src/renderer/src/components/TargetView'
 import { ScopeStatus } from '../src/renderer/src/components/ScopeStatus'
@@ -263,7 +263,7 @@ describe('renderer views render without throwing', () => {
     ['Settings', () => <Settings />],
     ['ProjectPicker', () => <ProjectPicker onProjectOpen={() => {}} />],
     ['ViewTabs', () => <ViewTabs view="search" projectId="p1" onNavigate={() => {}} />],
-    ['StatusBar', () => <StatusBar />],
+    ['IssueMonitor', () => <IssueMonitor />],
     ['IPStatusCard', () => <IPStatusCard />],
     ['TargetView', () => <TargetView />],
     ['ScopeStatus', () => <ScopeStatus />],
@@ -398,6 +398,8 @@ describe('renderer views render without throwing', () => {
   // compact problems view. Renders the actual UI I shipped, not just the mock.
   it('capture card shows an informational plugin producer in the manage inventory', async () => {
     renderView(<App />)
+    await screen.findByTestId('view-root')
+    act(() => { window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'dashboard' })) })
     // Open the full inventory ("all sources (N)").
     const manageBtn = await screen.findByText(/Other capture sources/i)
     fireEvent.click(manageBtn)
@@ -410,93 +412,6 @@ describe('renderer views render without throwing', () => {
   // #47: the artifact-rotation eviction budgets must be reachable from the
   // sidebar. Spec 049 moved them off the capture page and under Scope and
   // evidence — retention is a deletion policy, not a capture source.
-  it('StatusBar says its clock runs from the project\'s creation, not this session', async () => {
-    renderView(<StatusBar />)
-    const clock = await screen.findByTestId('statusbar-uptime')
-    await waitFor(() => expect(clock.getAttribute('title')).toMatch(/since this project was created .*not this session/))
-  })
-
-  // An errored external-IP lookup is a condition of its own (unknown, not bad),
-  // and it clears when a later read comes back without the error.
-  it('StatusBar raises a pending issue while the external IP lookup is erroring, and clears it after', async () => {
-    _resetIssues()
-    const redlog = (window as unknown as { redlog: { ip: { getStatus: () => Promise<unknown>; onStatus: (cb: (s: unknown) => void) => () => void } } }).redlog
-    let push: (s: unknown) => void = () => {}
-    redlog.ip.getStatus = async () => ({ externalIP: null, internalIP: '10.0.0.2', ipSafety: 'unknown', lastCheck: Date.now(), error: 'timeout' })
-    redlog.ip.onStatus = (cb) => { push = cb; return () => {} }
-    renderView(<StatusBar />)
-    await waitFor(() => expect(snapshotIssues().find((i) => i.id === 'ip')?.tier).toBe('pending'))
-    act(() => push({ externalIP: '203.0.113.7', internalIP: '10.0.0.2', ipSafety: 'unknown', lastCheck: Date.now(), error: null }))
-    await waitFor(() => expect(snapshotIssues().some((i) => i.id === 'ip')).toBe(false))
-  })
-
-  // #323: below the narrow threshold the bar stays on one line by giving up its
-  // least important parts — the uptime, the event count, the IP number, the
-  // overlay's label — and keeps the recording state and the IP-safety and scope
-  // words, which are the OPSEC state and must stay readable at every width.
-  it('StatusBar keeps one line when narrow by dropping the uptime, the count, the IP number and the overlay label', async () => {
-    const before = window.innerWidth
-    try {
-      Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true })
-      renderView(<StatusBar />)
-      const bar = await screen.findByTestId('status-bar')
-      await waitFor(() => expect(bar.getAttribute('data-narrow')).toBe('true'))
-      expect(bar.className).toContain('whitespace-nowrap')
-      expect(screen.queryByTestId('statusbar-event-count')).toBeNull()
-      expect(screen.queryByTestId('statusbar-uptime')).toBeNull()
-      expect(screen.getByTestId('status-bar-recording')).toBeTruthy()
-      // The two state words are painted, not moved to the accessible name.
-      for (const id of ['status-bar-ip-state', 'status-bar-scope-state']) {
-        const word = await screen.findByTestId(id)
-        expect(word.closest('.sr-only'), id).toBeNull()
-        expect((word.textContent ?? '').trim(), id).not.toBe('')
-      }
-      // The address is still in the accessible name, but takes no width.
-      await waitFor(() => expect(bar.textContent).toContain('203.0.113.7'))
-      for (const el of [...bar.querySelectorAll('span')].filter((s) => s.textContent === '203.0.113.7')) {
-        expect(el.className).toContain('sr-only')
-      }
-      // The overlay toggle stays reachable by its dot, and still says what it is.
-      const overlay = screen.getByTestId('status-bar-overlay')
-      expect(overlay.getAttribute('aria-label')).toBeTruthy()
-      expect(overlay.textContent).toBe('')
-      Object.defineProperty(window, 'innerWidth', { value: 1600, configurable: true })
-      window.dispatchEvent(new Event('resize'))
-      await waitFor(() => expect(bar.getAttribute('data-narrow')).toBe('false'))
-      expect(screen.getByTestId('statusbar-event-count')).toBeTruthy()
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { value: before, configurable: true })
-    }
-  })
-
-  // #298: at 800×600 with the shell at 200% the bar is 400 layout pixels wide.
-  // The IP-safety and scope words pushed the HUD toggle past the right edge,
-  // where the bar's own `overflow-hidden` made it unclickable — a control that
-  // exists and cannot be reached. Narrow, those two keep their dots and move
-  // their words to the accessible name.
-  it('StatusBar narrow keeps the HUD toggle inside the bar and the words available to a screen reader', async () => {
-    const before = window.innerWidth
-    try {
-      Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true })
-      renderView(<StatusBar />)
-      const bar = await screen.findByTestId('status-bar')
-      await waitFor(() => expect(bar.getAttribute('data-narrow')).toBe('true'))
-      // The words are still rendered — inside sr-only spans — so the bar keeps
-      // saying "IP safe" and "scope not configured" to anything reading it.
-      const srOnly = [...bar.querySelectorAll('.sr-only')].map((el) => (el.textContent ?? '').trim()).filter(Boolean)
-      expect(srOnly.length).toBeGreaterThan(0)
-      // …and they are not painted, so they take no width.
-      const painted = [...bar.querySelectorAll('span')].filter((el) => {
-        const r = el.getBoundingClientRect()
-        return r.width > 4 && /安全|範圍|SAFE|Scope|scope/.test(el.textContent ?? '')
-      })
-      expect(painted).toEqual([])
-      expect(screen.getByTestId('status-bar-overlay')).toBeTruthy()
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { value: before, configurable: true })
-    }
-  })
-
   it('Settings search finds a field and opens the page that holds it', async () => {
     renderView(<Settings />)
     const box = await screen.findByPlaceholderText('Search settings…')

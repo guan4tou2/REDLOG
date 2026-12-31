@@ -6,7 +6,7 @@ import '@ui/styles/index.css'
 import { Button, TITLEBAR_CONTROL } from '@ui/components/Button'
 import ProjectPicker, { type PickerPosition } from '@ui/components/ProjectPicker'
 import { ToastContainer } from '@ui/components/Toast'
-import StatusBar from '@ui/components/StatusBar'
+import { RecordingStatus } from '@ui/components/shell/RecordingStatus'
 import { DashboardIssues } from '@ui/components/DashboardIssues'
 import { raiseIssue } from '@ui/lib/issues'
 import { IconButton } from '@ui/components/IconButton'
@@ -147,17 +147,14 @@ function Preview() {
     <ViewTabs view="search" projectId="preview" onNavigate={() => {}} />
   </main>
   if (view === 'issues') return <main className="flex h-full flex-col">
+    <header className="flex h-11 shrink-0 items-center justify-end px-pad"><RecordingStatus recording={false} readOnly={false} compact={innerWidth < 800} onNavigate={() => {}} /></header>
     <div className="flex-1 min-h-0 overflow-auto p-pad"><DashboardIssues onNavigate={() => {}} /></div>
-    <StatusBar onDashboard />
   </main>
   if (view === 'frame') return <main className="flex h-full flex-col">
     <header className="h-10 flex items-center px-4">
       <button type="button" className={TITLEBAR_CONTROL}>Close</button>
     </header>
     <details className="flex-1 p-pad"><summary>Details</summary></details>
-    <footer className="rl-status-bar h-7 border-t border-redlog-border px-3 flex items-center overflow-hidden">
-      <button type="button" className="min-h-6 min-w-6 px-1.5 py-0.5 text-xs rounded">Status</button>
-    </footer>
   </main>
   const label = zh ? '字型' : 'Typeface'
   const remove = async () => {

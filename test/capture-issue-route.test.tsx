@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import StatusBar from '../src/renderer/src/components/StatusBar'
+import { IssueMonitor } from '../src/renderer/src/components/IssueMonitor'
 import { DashboardIssues } from '../src/renderer/src/components/DashboardIssues'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { _resetCaptureHealth } from '../src/renderer/src/lib/captureHealthStore'
@@ -83,28 +83,22 @@ function installBridge(sources: Src[]): void {
   ;(window as unknown as { redlog: unknown }).redlog = new Proxy({}, { get: (_t, name: string) => area(name) })
 }
 
-describe('the capture issue the status bar raises', () => {
+describe('the capture issue the monitor raises', () => {
   beforeEach(() => {
     window.localStorage.clear(); window.localStorage.setItem('redlog-locale', 'en')
     _resetCaptureHealth(); _resetIssues()
   })
   afterEach(() => { cleanup() })
 
-  it('names the failing source\'s settings row, and the bar\'s counter goes there', async () => {
+  it('names the failing source\'s settings row', async () => {
     installBridge([ready('terminal'), failed('screenshot')])
-    const heard = vi.fn()
-    const listen = (e: Event): void => heard((e as CustomEvent<{ target: string; jump: boolean }>).detail)
-    window.addEventListener('redlog:navigate', listen)
-    render(<I18nProvider><StatusBar /></I18nProvider>)
+    render(<I18nProvider><IssueMonitor /></I18nProvider>)
     await waitFor(() => expect(snapshotIssues().find((i) => i.id === 'capture')?.view).toBe('settings/captureControl?source=screenshot'))
-    fireEvent.click(await screen.findByTestId('status-bar-attention'))
-    expect(heard).toHaveBeenCalledWith({ target: 'settings/captureControl?source=screenshot', jump: true })
-    window.removeEventListener('redlog:navigate', listen)
   })
 
   it('still leads somewhere when two sources are failing', async () => {
     installBridge([failed('file-watcher'), failed('screenshot')])
-    render(<I18nProvider><StatusBar /></I18nProvider>)
+    render(<I18nProvider><IssueMonitor /></I18nProvider>)
     await waitFor(() => expect(snapshotIssues().find((i) => i.id === 'capture')?.view).toBe('settings/captureControl?source=file-watcher'))
   })
 })

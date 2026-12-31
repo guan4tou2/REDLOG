@@ -1,44 +1,21 @@
-// The navigation order (docs/UIUX-STANDARD.md §5.3).
+// The navigation order (docs/UIUX-STANDARD.md §5.3, §28.2).
 //
-// This used to be a user-reorderable list persisted to localStorage, with
-// load/save/subscribe machinery and a drag gesture in the sidebar. §5.3 fixes
-// it instead: ⌘1..7 and ⌘9 always mean the same view, and the number is printed on
-// the row.
-//
-// Those two facts depend on each other. While rows could be dragged, the
-// number was a property of the operator's current arrangement rather than of
-// the view, so printing it would have taught the wrong thing — and ⌘2 had in
-// fact already drifted off the sidebar once, which is why the shared order
-// module was created in the first place. Fixing the order is what lets the
-// number be shown, and showing the number is what makes the shortcut
-// learnable without the ? panel.
-//
-// Settings is not in this list: it is ⌘, and ⌘9, and not part of the
-// numbered run.
+// The order is fixed: ⌘1..3 are the top bar's three views, left to right, so
+// the number can be read off the screen. Every other page is reached from
+// inside a view or from the palette and carries no number. Settings is ⌘, and
+// the terminal drawer ⌃` (lib/shortcuts.ts).
 
 export type SidebarViewId =
   | 'dashboard' | 'timeline' | 'transcript' | 'terminal' | 'evidence' | 'screenshots'
   | 'targets' | 'scope' | 'loot' | 'search' | 'http_history'
 
-// The numbered run. UI v2 keeps what each number meant (UI-V2-REDESIGN-SPEC
-// §12.2), so a key already learned still reaches the same content; this is
-// the one table, and the spec says it may still change:
-//   ⌘1 dashboard     opens the recording status popover (the overview's job)
-//   ⌘2 search        Feed
-//   ⌘3 timeline      Timeline
-//   ⌘4 http_history  Targets, All targets, HTTP tab
-//   ⌘5 targets       Targets
-//   ⌘6 evidence      Targets, All targets, Facts & Loot tab
-//   ⌘7 terminal      opens or closes the terminal drawer
-// ⌘9 and ⌘, are Settings (lib/shortcuts.ts).
-export const DEFAULT_ORDER: SidebarViewId[] = [
-  'dashboard', 'search', 'timeline', 'http_history', 'targets', 'evidence', 'terminal'
-]
-export const NUMBERED_SLOTS = 7
-
-/** The three views on the top bar (UI v2 §28.2), in the order drawn. Their
- *  chords come from DEFAULT_ORDER: Feed ⌘2, Targets ⌘5, Timeline ⌘3. */
+/** The three views on the top bar (UI v2 §28.2), in the order drawn. */
 export const TOP_VIEWS: SidebarViewId[] = ['search', 'targets', 'timeline']
+
+/** The palette's page order: the three views first. The first NUMBERED_SLOTS
+ *  are ⌘1..3. */
+export const DEFAULT_ORDER: SidebarViewId[] = [...TOP_VIEWS, 'http_history', 'evidence', 'dashboard', 'terminal']
+export const NUMBERED_SLOTS = TOP_VIEWS.length
 
 /** Pages reached from inside a view, the palette or a link, not from the top
  *  bar: the palette lists them after the three views. */

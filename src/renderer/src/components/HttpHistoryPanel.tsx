@@ -601,7 +601,7 @@ export function HttpHistoryPanel({ onOpenInTimeline, onOpenSettings, active = tr
                       <span className="flex min-w-0 items-baseline gap-2">
                         <span className={`block min-w-0 truncate${columns.hostApart ? '' : ' basis-1/2'}`} title={f.host}>{f.host}</span>
                         {/* No scope at all is a fact about the project, not the row: the
-                            status bar's scope chip says it on every page. */}
+                            recording status says it on every page. */}
                         {scopeState !== 'in-scope' && scopeState !== 'no-scope' && <span data-testid="http-scope-state" data-scope={scopeState} className={`block shrink-0 text-xs ${scopeState === 'out-of-scope' ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}>{t(`httpScope.${scopeState}`)}</span>}
                         {!columns.hostApart && <span className={`flex-1 ${listRow.primary}`} title={f.url}>{urlPath}</span>}
                       </span>

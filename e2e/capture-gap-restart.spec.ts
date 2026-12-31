@@ -38,7 +38,7 @@ const pendingFiles = (home: string): string[] => {
 async function openProject(page: Page, id: string): Promise<void> {
   await page.evaluate(projectId => window.redlog.project.open(projectId), id)
   await page.reload()
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', { timeout: 15_000 })
+  await page.waitForSelector('[data-testid="view-root"][data-view="search"]', { timeout: 15_000 })
 }
 
 test('#4 R12 a capture gap on the record, and one spooled while the app was down, are both there after a restart', async () => {

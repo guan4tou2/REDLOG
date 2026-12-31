@@ -52,7 +52,7 @@ test('a live shell survives picker and project switches with separate verifiable
     // Open B through the real picker card; the shared main lifecycle performs
     // the rotation. The injected enrollment must not stop this owned shell.
     await page.getByText('rotation-B', { exact: true }).click()
-    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'dashboard')
+    await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
     await openView(page, 'terminal')
     expect(await page.evaluate(async () => (await window.redlog.terminal.list())[0].pid)).toBe(pane.pid)
     await page.evaluate(id => window.redlog.terminal.write(id, "printf 'B-only:%s\\n' \"$PWD\"\r"), pane.id)

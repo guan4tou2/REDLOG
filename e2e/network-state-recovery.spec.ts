@@ -18,18 +18,21 @@ test('a current HTTP start failure and retry outrank saved traffic on the dashbo
       }, state)
       await page.reload()
     }
+    // A reload opens the project on the Feed; the row is on the overview.
+    const showProxy = async (state: 'failed' | 'starting' | 'running'): Promise<void> => { await setProxy(state); await openView(page, 'dashboard') }
     await setProxy('stopped')
     await openTestProject(page, 'http-state-recovery')
+    await openView(page, 'dashboard')
     const row = page.getByTestId('capture-core-http')
     await expect(row).toHaveAttribute('data-state', 'recorded')
     await expect(row).toContainText('current proxy state is unconfirmed')
     await expect(row).not.toContainText('6661')
-    await setProxy('failed')
+    await showProxy('failed')
     await expect(row).toHaveAttribute('data-state', 'failed')
     await expect(row).toContainText('Current proxy start failed')
-    await setProxy('starting')
+    await showProxy('starting')
     await expect(row).toHaveAttribute('data-state', 'starting')
-    await setProxy('running')
+    await showProxy('running')
     await expect(row).toHaveAttribute('data-state', 'ready')
     await expect(row).not.toContainText('Current proxy start failed')
   } finally { await app.close() }
@@ -53,6 +56,7 @@ test('an IP read can recover with the Pivot list still visible, and a CDP retry 
       ;(globalThis as unknown as IpcOverride).redlogOverrideIpc('cdp:getTab', () => ({ connected: false, timedOut: true }))
     })
     await openTestProject(page, 'network-recovery')
+    await openView(page, 'dashboard')
     const ip = page.getByTestId('ip-status-card')
     await expect(ip).toContainText('Could not read the IP status.')
     await expect(page.getByText('audit-pivot', { exact: true })).toBeVisible()

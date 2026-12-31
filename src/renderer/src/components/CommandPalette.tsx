@@ -264,9 +264,7 @@ export function CommandPalette({
       if (readOnly && view === 'terminal') continue
       add({
         id: `nav:${view}`, kind: 'nav', label: t(primaryLabelKey(view)),
-        // ⌘1 opens the recording status rather than the overview (UI v2
-        // §12.2), so the overview row does not advertise it.
-        hint: i < NUMBERED_SLOTS && view !== 'dashboard' ? `${MOD}${i + 1}` : undefined,
+        hint: i < NUMBERED_SLOTS ? `${MOD}${i + 1}` : undefined,
         run: () => onNavigate(view)
       })
     }
@@ -291,7 +289,7 @@ export function CommandPalette({
       run: () => { void toggleRecordingWithFeedback(t) }
     })
 
-    add({ id: 'action:captureStatus', kind: 'action', label: t('shell.captureStatus'), hint: `${MOD}1`, run: () => { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)) } })
+    add({ id: 'action:captureStatus', kind: 'action', label: t('shell.captureStatus'), run: () => { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)) } })
     add({ id: 'action:quit', kind: 'action', label: t('palette.quit'), hint: isMac ? '⌘Q' : 'Ctrl+Shift+Q', run: () => { window.redlog.app.quit() } })
 
     // At large scales the automatic density is already tight. Toggle what
