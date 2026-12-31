@@ -470,7 +470,7 @@ test.describe.serial('view-reachability', () => {
     }
   })
 
-  test('the transcript is reached through the Feed's View menu', async () => {
+  test('the transcript is reached through the View menu', async () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await chooseFeedView(page, 'io')
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
