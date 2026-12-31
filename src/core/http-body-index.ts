@@ -1052,7 +1052,9 @@ function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link
   })()
   const local = new Map<string, Local>()
   for (const l of latest) if (!held.has(l.id) && l.r <= upTo[TIERS.indexOf(l.tier)]) local.set(l.id, l)
-  for (const c of changed) local.set(c.id, c)
+  // Not a transcript prefix a newer one replaced: its file grew, so its
+  // signature changed too, and the newer one answers for the file.
+  for (const c of changed) if (!held.has(c.id) || wanted.has(c.id)) local.set(c.id, c)
   let tail = 0
   for (const [i, table] of TIERS.entries()) {
     if (bounds[i] <= Math.max(upTo[i], 0)) continue
