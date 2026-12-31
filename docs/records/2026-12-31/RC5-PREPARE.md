@@ -28,7 +28,7 @@
 
 Windows 的 run [52942920244](https://github.com/guan4tou2/REDLOG/actions/runs/52942920244) 失敗過一次：「Silent uninstall」等了 90 秒，`RedLog.exe` 還在；登錄項與捷徑已移除。檔案內容相同的前一個 commit 通過了（[52940811282](https://github.com/guan4tou2/REDLOG/actions/runs/52940811282)）。這條 workflow 在這個 repository 有 532 次成功、29 次失敗，這是 29 次裡唯一一次停在解除安裝。
 
-解除安裝程式先跑 `RedLog.exe --remove-hooks`，再刪除安裝資料夾一次，刪不掉的檔案不報錯也不重試。極可能是刪除當下檔案仍被占用；占用它的程序沒有查到。修正留給後續的 PR。
+解除安裝程式先跑 `RedLog.exe --remove-hooks`，再刪除安裝資料夾一次，刪不掉的檔案不報錯也不重試。極可能是刪除當下檔案仍被占用；占用它的程序沒有查到。修正在 rc.5 之後合併，不在 rc.5 裡。
 
 兩條 install smoke 都用 GitHub 的乾淨 runner、smoke 變體的安裝包與靜默安裝。它們不是發行用的 release 變體，也不是人在桌面上的操作。
 

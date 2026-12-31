@@ -17,6 +17,7 @@ on:
       - '.github/workflows/windows-install-smoke.yml'
       - '.gitignore'
       - 'electron-builder.yml'
+      - 'resources/installer.nsh'
       - 'electron.vite.config.ts'
       - 'electron.worker.config.ts'
       - 'scripts/build-export-worker.mjs'
@@ -212,7 +213,23 @@ jobs:
           $uninstaller = '${{ steps.install.outputs.uninstaller }}'
           $dir = '${{ steps.install.outputs.dir }}'
           Get-Process -Name RedLog -ErrorAction SilentlyContinue | Stop-Process -Force
-          $p = Start-Process -FilePath $uninstaller -ArgumentList '/currentuser', '/S' -Wait -PassThru
+
+          # Hold RedLog.exe open while the uninstaller runs, the way a process
+          # that is still closing, or a scanner, does. Sharing read lets the
+          # uninstaller still run it with --remove-hooks; not sharing delete
+          # makes the delete fail until the handle closes. The uninstaller has
+          # to try again: it once left RedLog.exe behind here (run 52942920244).
+          $exe = Join-Path $dir 'RedLog.exe'
+          $held = [IO.File]::Open($exe, 'Open', 'Read', 'Read')
+          try {
+            $p = Start-Process -FilePath $uninstaller -ArgumentList '/currentuser', '/S' -PassThru
+            $null = $p.Handle # keeps ExitCode readable without -Wait
+            Start-Sleep -Seconds 10
+            if (-not (Test-Path $exe)) { throw 'RedLog.exe went while it was held open: this step no longer tests a busy file' }
+          } finally {
+            $held.Dispose()
+          }
+          if (-not $p.WaitForExit(90000)) { throw 'uninstaller still running after 90 s' }
           if ($p.ExitCode -ne 0) { throw "uninstaller exited $($p.ExitCode)" }
 
           # The uninstaller can hand off to a temp copy of itself and return

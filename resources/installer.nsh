@@ -21,5 +21,25 @@
   ${ifNot} ${isUpdated}
     DetailPrint "Removing RedLog shell hooks"
     ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --remove-hooks'
+
+    ; The template removes the install directory once, and skips a file that is
+    ; in use without saying so. A RedLog process still closing, or a scanner,
+    ; can hold the executable at that moment, and it stayed behind with its
+    ; registry entry gone. Take it out here first, trying for up to 20 s.
+    Push $R0
+    StrCpy $R0 0
+    ${Do}
+      Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        ${ExitDo}
+      ${EndIf}
+      IntOp $R0 $R0 + 1
+      Sleep 500
+    ${LoopUntil} $R0 >= 40
+    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      DetailPrint "Still in use, not removed: $INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${EndIf}
+    ClearErrors
+    Pop $R0
   ${endIf}
 !macroend

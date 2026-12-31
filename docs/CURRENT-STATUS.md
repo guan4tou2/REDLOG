@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-31，`main@1a74ea7c`。這次核對了 GitHub 的發行頁、開放 issue、規格統計、`main` 的 CI，以及 #345–#487 之間合併的 PR。表的內容取自各 PR 標題與說明，沒有在 app 裡重做。rc.3 以前的幾張表沒有重新核對。
+> **最後核對**：2026-12-31，版本、tag 與主線依 `main@f4a0659e`，其餘依 `main@1a74ea7c`。這次核對了 GitHub 的發行頁、開放 issue、規格統計、`main` 的 CI，以及 #345–#487 之間合併的 PR。表的內容取自各 PR 標題與說明，沒有在 app 裡重做。rc.3 以前的幾張表沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -15,16 +15,16 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 基準 | 核對結果 |
 |---|---|
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
-| 候選版 | `v0.20.0-rc.4`，2026-12-28（臺北時間）發行，標為 pre-release。tag 指向 `main@1b5f6595`。安裝包沒有簽章也沒有公證。**沒有任何平台的實機驗收紀錄**：[rc.4 清單](records/2026-12-26/RC4-SMOKE.md)每一項都還沒有結果。步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.4.md) · [準備紀錄](records/2026-12-27/RC4-PREPARE.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
-| 之前的候選版 | `v0.20.0-rc.3`（2026-12-11，`main@69ed4e59`）與 rc.2 只差更新檢查，沒有安裝紀錄。[rc.3 說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md)。`v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；見[實測紀錄](records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md)。修正在 12 月 22 日才合併，rc.4 是第一個帶著它的候選版。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。rc.1 與 rc.2 都不會自己檢查更新，也不會被提示下一個候選版。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
-| 開發主線 | `1a74ea7c`，2026-12-31 合併 [#487](https://github.com/guan4tou2/REDLOG/pull/487)。這個 commit 的 CI 在核對時還在跑。rc.4 之後的 10 個合併 commit 中，前 9 個的 push CI 有 8 個通過；`aede907b` 沒有通過，失敗的是 `test/renderer-smoke.test.tsx`「an issue that names a Settings page opens it」，[#484](https://github.com/guan4tou2/REDLOG/pull/484) 修正了原因。 |
+| 候選版 | `v0.20.0-rc.5`，2026-12-31 發行，標為 pre-release。tag 指向 `main@f4a0659e`。安裝包沒有簽章也沒有公證。四個安裝檔已下載，SHA-256 與 `SHA256SUMS.txt` 一致。**沒有任何平台的實機驗收紀錄**：[rc.5 清單](records/2026-12-31/RC5-SMOKE.md)每一項都還沒有結果。步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.5.md) · [準備紀錄](records/2026-12-31/RC5-PREPARE.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
+| 之前的候選版 | `v0.20.0-rc.4`（2026-12-28，`main@1b5f6595`）沒有實機驗收紀錄，由 rc.5 取代。[rc.4 說明](RELEASE-v0.20.0-rc.4.md)。`v0.20.0-rc.3`（2026-12-11，`main@69ed4e59`）與 rc.2 只差更新檢查，沒有安裝紀錄。[rc.3 說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md)。`v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；見[實測紀錄](records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md)。修正在 12 月 22 日才合併，rc.4 是第一個帶著它的候選版。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。rc.1 與 rc.2 都不會自己檢查更新，也不會被提示下一個候選版。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
+| 開發主線 | `f4a0659e`，2026-12-31 合併 [#490](https://github.com/guan4tou2/REDLOG/pull/490)，push CI 通過。rc.5 就從這個 commit 建置。 |
 | 規格 | 共 81 份。44 份 Verified、7 份 Implemented、28 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
 12 月 31 日有 41 張開放 issue，沒有開放的 PR。12 月 26 日核對之後關閉的有 #37、#133、#177、#275、#328、#360、#369、#387；同一天新開而仍開著的是 #350、#351、#370。12 月 26 日有 44 張開放 issue。12 月 25 日關閉了 [#4](https://github.com/guan4tou2/REDLOG/issues/4)（[#298](https://github.com/guan4tou2/REDLOG/pull/298)）；12 月 25–26 日新開的是 #293、#294、#297、#302、#306、#315、#328、#350。12 月 25 日有 37 張開放 issue。12 月 22–24 日關閉了 #94–#96、#98–#100、#108、#109、#128–#132、#134–#138、#153、#154、#175、#196；12 月 24–25 日新開的是 #176、#177、#179、#265、#275。12 月 23 日有 41 張開放 issue。12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
 
-## rc.4 之後合併的工作
+## rc.5 帶的工作（rc.4 之後）
 
-這些**不在**任何候選版裡。下一個候選版 `v0.20.0-rc.5` 會帶著它們：版本號、[發布說明](RELEASE-v0.20.0-rc.5.md)與[驗收清單](records/2026-12-31/RC5-SMOKE.md)在 2026-12-31 準備好（[準備紀錄](records/2026-12-31/RC5-PREPARE.md)）。測試使用合成資料；沒有一項在安裝版上操作過。
+這些從 `v0.20.0-rc.5` 起在候選版裡。測試使用合成資料；沒有一項在安裝版上由人操作過。
 
 | 工作 | 操作者會看到什麼 | 來源 |
 |---|---|---|
