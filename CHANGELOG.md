@@ -47,10 +47,16 @@ for full commit body + generated notes.
   re-export is bundle version 6; every other export is still version 5, and a
   verifier from before this stops at the version without checking anything.
   (#482)
+- **The bundle view says how many logged rows were withheld.** The banner
+  shows the count apart from the rows withheld from the chain. A bundle
+  imported before this shows no count. (#477)
+- **Search indexing no longer runs on the main process.** The background query
+  worker writes the index of saved content, including the catch-up after a
+  project opens. (#410)
 - **The icons are Phosphor's.** Every icon in the app is drawn from Phosphor
   at its regular weight; Lucide is removed. A few icons that used a heavier
   or lighter stroke now draw at the regular weight. (#447, #456)
-- **Settings opens as a sheet over the view.** ⌘, and ⌘9, the top bar's
+- **Settings opens as a sheet over the view.** ⌘, and the top bar's
   control and every link to a settings group open one sheet of five
   numbered sections (project and scope; network; capture and terminal;
   plugins and AI; this machine, HUD and about). Closing it leaves the view
@@ -66,9 +72,7 @@ for full commit body + generated notes.
   time. (#433, #457)
 - **The Feed.** Source chips (All, Commands, Browser, AI, Markers, Other)
   filter the list, and the reading controls sit in the context row. A bare
-  `m` opens the marker form, which can also write a cleanup to-do. An empty
-  project's Feed shows three setup cards (Commands, Browser, AI), each in one
-  of six states, with "Later" per card. A row can be pinned to the evidence
+  `m` opens the marker form, which can also write a cleanup to-do. A row can be pinned to the evidence
   basket, and "Pinned N" filters the Feed to the basket. Right-click a row
   for the full menu: copy as Markdown, copy command, copy raw request or
   curl, events around this one, pin, and do not deliver. Cmd-click (Ctrl-click
@@ -88,8 +92,9 @@ for full commit body + generated notes.
   banner and on its row in the bundle views list, writes a new bundle into a
   folder you pick. It carries the source's rows with their own signatures,
   masked again with the mask words of a project you choose, and adds a signed
-  record of where it came from. A bundle with redacted rows cannot be
-  re-exported yet, and logged rows are not carried. (#315)
+  record of where it came from. Saved text, such as HTTP bodies and command
+  output kept as a file, is masked too. Screenshots, recordings and attached
+  files are copied as they were imported. (#315, #478)
 - **Imported bundle views are listed on the project picker.** Each shows the
   verdict reached at import, its date and its row count, and opens read-only
   from the list. Delete removes RedLog's imported copy after a confirmation;
@@ -184,8 +189,8 @@ for full commit body + generated notes.
   tabs.** Opening a replay shows its tab. Switching tabs keeps the replay's
   position and the terminal's tabs. A view switch does not interrupt either.
   The Replay tab appears only while a replay is loaded, and only its close
-  button unloads it: Escape no longer throws a replay away. ⌘7 and ⌃` still
-  open and close the terminal; on the Replay tab they switch to the terminal.
+  button unloads it: Escape no longer throws a replay away. ⌃` still
+  opens and closes the terminal; on the Replay tab it switches to the terminal.
   A panel opened only for a replay starts no shell. In an archived project the
   Terminal tab is shown disabled with the reason, and replays still play. The
   replay player now fills the panel's height. (UI v2 P1-6)
@@ -325,7 +330,7 @@ for full commit body + generated notes.
   readable as the rest of the project folder. A capture profile made before
   this version loses its cookies and saved logins once. Your own browser
   profile is not changed.
-- **Escape always closes the recording status.** When ⌘1 opened it on a busy
+- **Escape always closes the recording status.** When it was opened on a busy
   renderer, an Escape pressed before focus reached the popover was lost and
   the popover stayed open. Focus now moves in the same render that opens it,
   and Escape closes the popover wherever focus is.

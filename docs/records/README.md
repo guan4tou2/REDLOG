@@ -241,6 +241,13 @@
 |---|---|
 | [rc.4 的準備與安裝包證據](2026-12-27/RC4-PREPARE.md) | `v0.20.0-rc.4` 照發行檢查表做到哪裡：changelog 收合（#475）、版本號與發布說明；Windows NSIS 與 Ubuntu DEB 的 CI install smoke run；README 截圖與 wiki 沒有核對；macOS、Windows 11、WSL、Kali 桌面、第一次安裝計時與從 rc.3 升級都還沒有結果。不打 tag |
 
+## 2026-12-31
+
+| 紀錄 | 用途 |
+|---|---|
+| [rc.5 的準備與安裝包證據](2026-12-31/RC5-PREPARE.md) | `v0.20.0-rc.5` 照發行檢查表做到哪裡，以及 Windows NSIS 與 Ubuntu DEB 的 CI install smoke |
+| [rc.5 安裝版人工驗收清單](2026-12-31/RC5-SMOKE.md) | 三平台實機逐項操作的清單，尚無結果：rc.4 之後改變的 15 項，以及沿用 rc.4 清單的項目與新的畫面位置 |
+
 ## 放置與維護
 
 新紀錄先標日期、測試對象／commit、平台與結果。相同實驗的截圖或大產物放既有測試輸出／artifact，文件只連結必要證據；不把暫存 HOME、私密資料或產物副本塞進 docs。
