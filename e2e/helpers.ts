@@ -328,6 +328,14 @@ export async function resetTimelineZoom(page: Page): Promise<void> {
   else await closeTimelineMore(page)
 }
 
+/** Chooses one of the Feed's views from its View menu. */
+export async function chooseFeedView(page: Page, view: 'activities' | 'events' | 'io'): Promise<void> {
+  const button = page.getByTestId('feed-view')
+  await button.click()
+  await page.getByTestId(`feed-view-${view}`).click()
+  await expect(button).toHaveAttribute('data-view-mode', view)
+}
+
 /** Waits for the Day-0 screen, and opens the line whose controls a spec uses.
  *  Each line's flow runs closed too; only its controls are hidden. */
 export async function openCaptureProof(page: Page, row?: 'terminal' | 'browser' | 'environment'): Promise<void> {

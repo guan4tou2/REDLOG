@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView, resizeMainWindow } from './helpers'
+import { launchWithTempHome, openTestProject, openView, resizeMainWindow, chooseFeedView } from './helpers'
 
 // #15: Operator / Verified / Reported only in the built app. Synthetic rows
 // posted to the local ingest API: an AI Bash call whose command a shell
@@ -51,7 +51,7 @@ test('the transcript says who ran a command and whether RedLog captured it', asy
 
         // UI v2 §9.2: leave the AI chip to reach the presentation toggle.
         await page.locator('#reading-tab-ai').click()
-        await page.locator('#reading-tab-io').click()
+        await chooseFeedView(page, 'io')
         const io = page.locator('#reading-panel-io')
         const shell = (text: string) => io.locator('[data-block-id]').filter({ hasText: text })
         await expect(shell('$ whoami').getByTestId('transcript-provenance')).toHaveAttribute('data-provenance', 'operator')

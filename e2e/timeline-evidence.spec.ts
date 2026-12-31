@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, openSwimLanes, setTimelineMode, timelineMode, REPO_ROOT } from './helpers'
+import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, openSwimLanes, setTimelineMode, timelineMode, REPO_ROOT, chooseFeedView } from './helpers'
 
 // What the timeline shows about events and their relationships, from a seeded
 // project. One Electron launch for the file; each describe keeps its old spec's
@@ -450,7 +450,7 @@ test.describe.serial('marker-amend: amending a marker', () => {
 
   test('searching the old title still finds the finding, reading as it does now', async () => {
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.fill('[data-testid="search-input"]', 'original title')
     await page.waitForTimeout(1200)
     const rows = page.locator('[data-testid="marker-amend-count"]')

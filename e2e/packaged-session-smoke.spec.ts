@@ -2,7 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
-import { makeTempHome, openTestProject, openView } from './helpers'
+import { makeTempHome, openTestProject, openView, chooseFeedView } from './helpers'
 import { findShellTarget, runZsh } from '../test/helpers/zsh-pty'
 
 // Opt-in so ordinary source E2E never mistakes a stale package for this build.
@@ -54,7 +54,7 @@ done`], {
       expect(boundary.find(e => e.data.subtype === 'session_end')?.data.outputBytes).toBeGreaterThan(0)
     }
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill('packaged-pty-canary')
     // Hidden visited readers keep the same title mounted; match the raw event row.
     const results=page.getByTestId('search-results')

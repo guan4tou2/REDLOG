@@ -53,6 +53,13 @@ export function SearchCoverage({ coverage, behind }: { coverage?: BodySearchCove
   </>
 }
 
+/** What a content search reads, said where it matters: a query that found
+ *  nothing. */
+export function SearchScopeNote(): JSX.Element {
+  const { t } = useI18n()
+  return <p data-testid="search-scope-note" className="mt-2 text-xs text-redlog-text-dim">{t('workspace.coverageBoundary')}</p>
+}
+
 /** Same parsed query and EventFilter as raw Search; grouping happens in SQL. */
 /** What the list is told about an arrival and about the filter bar. */
 interface ActivityListHooks {
@@ -546,12 +553,13 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
         // Three different empties: the filter bar's conditions emptied it, a
         // typed query matched nothing, or there is nothing recorded to match.
         const narrowed = narrowsEvents(request.filter)
-        return <p data-testid="activity-empty" className="text-sm text-redlog-text-faint">
+        return <div data-testid="activity-empty" className="text-sm text-redlog-text-faint">
           {t(narrowed ? 'activity.noMatchesFiltered' : filtering ? 'activity.noMatches' : 'activity.empty')}
           {narrowed && onClearConditions && <button type="button" data-testid="activity-clear-conditions" onClick={onClearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
           {/* UI v2 §11: the setup the operator put off is one step away. */}
           {!narrowed && !filtering && request.projectId && !readOnly && <Button size="compact" level="quiet" data-testid="day0-reopen" className="ml-2" onClick={() => reopenDay0(request.projectId)}>{t('day0.reopen')}</Button>}
-        </p>
+          {filtering && <SearchScopeNote />}
+        </div>
       })()}
       <div hidden={reading}>
       <div data-testid="activity-list" className="@container flex flex-col" {...listNav.containerProps}

@@ -1,4 +1,5 @@
 import { streamedCommandId, mergedOutput, capturedContentIsPartial, commandOutputState, responseBodyState, type CommandOutputState } from '../../../core/content-contract'
+import { SearchScopeNote } from './ActivityResults'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { commandReaderProps, OUTPUT_NOTE_KEY } from '../lib/commandOutputNote'
 
@@ -1138,10 +1139,11 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             )
             : narrowedHere
             ? (
-              <p data-testid="transcript-empty-filtered" role="status" className="text-sm text-redlog-text-faint">
+              <div data-testid="transcript-empty-filtered" role="status" className="text-sm text-redlog-text-faint">
                 {t('search.noEventsFiltered')}
                 {clearable && <Button size="compact" level="quiet" data-testid="transcript-clear-conditions" className="ml-2" onClick={clearConditions}>{t('filter.clearAll')}</Button>}
-              </p>
+                {activeQuery.trim() && <SearchScopeNote />}
+              </div>
             )
             : (
               <EmptyState

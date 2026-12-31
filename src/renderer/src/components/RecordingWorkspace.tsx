@@ -2,6 +2,7 @@ import type { MarkEventAnchor } from '../lib/markAnchor'
 import { EVENT_SOURCES } from '../../../core/event-source'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { TabBar } from './TabBar'
+import { FeedViewMenu } from './FeedViewMenu'
 import { SearchInput } from './SearchInput'
 import SourceSessionPicker from './SourceSessionPicker'
 import type { SourceSession } from '../../../core/source-sessions'
@@ -58,7 +59,6 @@ const ALL_SESSIONS = 'all'
 /** A session's tab id: its token, kept to what an element id holds. */
 const sessionKey = (session: SourceSession | null): string => session ? `s-${session.token.replace(/[^A-Za-z0-9_-]/g, '_')}` : ALL_SESSIONS
 type Reading = 'activities' | 'io' | 'ai' | 'events'
-const LIST_READINGS = ['activities', 'events'] as const
 
 const selectPinStatus = (s: { status: string }): string => s.status
 const selectPinProject = (s: { projectId: string | null }): string | null => s.projectId
@@ -92,8 +92,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   const pinProject = usePinBasket(selectPinProject)
   useEffect(() => { setPinnedOnly(false) }, [pinProject])
   const clearPinned = useCallback(() => setPinnedOnly(false), [])
-  // The list reading to return to when the AI chip or the input/output
-  // presentation is left (UI v2 §9.2).
+  // The list to return to when the AI chip is left (UI v2 §9.2).
   const [listReading, setListReading] = useState<'activities' | 'events'>('activities')
   const feedSlot = useShell((s) => s.feedSlot)
   // A short window (800x500 at 200%) has no room for them in the context
@@ -185,15 +184,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   }, [active])
   const searching = reading === 'activities' || reading === 'events'
   const readingControls = <div data-testid="feed-reading" className={`flex items-center gap-x-3 gap-y-1 ${short ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}>
-    {reading !== 'ai' && <>
-      {/* Short, the tabs are compact: py-2 made them 38px, and the one-line
-          row's 42px less its 6px scrollbar cut the selected underline (#398). */}
-      <TabBar label={t('activity.view')} idPrefix="reading-tab" wrap={!short} className={short ? '[&>button]:py-1' : ''} selected={reading === 'io' ? listReading : reading} onSelect={choose}
-        tabs={LIST_READINGS.map((mode) => ({ id: mode, label: t(`workspace.reading.${mode}`), controls: 'reading-panel-search' }))} />
-      {/* 呈現: the commands' input and output, each command with what it printed. */}
-      <Button id="reading-tab-io" level="quiet" size="compact" aria-pressed={reading === 'io'} aria-controls="reading-panel-io"
-        onClick={() => choose(reading === 'io' ? listReading : 'io')}>{t('workspace.presentation', { mode: t('workspace.reading.io') })}</Button>
-    </>}
+    {reading !== 'ai' && <FeedViewMenu value={reading} onChange={choose} />}
     {reading === 'ai' && <select aria-label={t('workspace.provider')} value={provider} onChange={e=>{setProvider(e.target.value);setSessions(prev=>({...prev,ai:null}))}} className="rounded border border-redlog-border bg-redlog-elevated px-2 py-1 text-xs">
       <option value="">{t('workspace.allProviders')}</option>{providerOptions.map(id=><option key={id} value={id}>{agentSourceName(id)}</option>)}
     </select>}
@@ -231,7 +222,8 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   // The evidence basket, inline in the context row (§9.3): its count is the
   // filter, and its export opens the export dialog on the pinned rows. The
   // lists read it; the AI and input/output readings do not.
-  const basketGroup = searching ? <div role="group" data-testid="pin-basket" aria-label={t('pins.export')} className="flex shrink-0 items-center gap-1">
+  // Nothing pinned, it is not drawn: two disabled buttons said nothing.
+  const basketGroup = searching && (pinCount > 0 || pinnedOnly || pinStatus === 'error') ? <div role="group" data-testid="pin-basket" aria-label={t('pins.export')} className="flex shrink-0 items-center gap-1">
     <PinnedCount count={pinCount} active={pinnedOnly} loading={pinStatus === 'loading'} error={pinStatus === 'error'} onToggle={() => setPinnedOnly((on) => !on)} />
     <ExportPinned count={pinCount} />
   </div> : null
@@ -289,13 +281,12 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     {/* The results below keep a scrollbar gutter; this keeps the same one. */}
     <span aria-hidden data-scroll-gutter className={HEADER_GUTTER} />
     </div>
-    <div role="tabpanel" id="reading-panel-search" aria-labelledby={`reading-tab-${reading === 'events' ? 'events' : 'activities'}`}
+    <div role="region" id="reading-panel-search" aria-label={t(`workspace.reading.${reading === 'events' ? 'events' : 'activities'}`)}
       hidden={!searching} className={searching ? 'flex-1 min-h-0' : undefined}>
       <SearchPanel browse pinnedOnly={pinnedOnly} onClearPinned={clearPinned} statsSlot={statsSlot} batchSlot={batchSlot} onBatch={setBatchCount} controlledQuery={query} viewMode={reading === 'events' ? 'events' : 'activities'} onClearQuery={() => { setLocating(null); setQuery('') }} locateEventId={locating?.eventId} onLocateEnd={endLocating} onSelectEvent={onSelectEvent} active={active && searching} onOpenInTimeline={onOpenInTimeline} />
     </div>
-    {query.trim() && <details className="shrink-0 px-pad pb-2 text-xs text-redlog-text-dim"><summary>{t('workspace.searchCoverage')}</summary><p className="pt-1">{t('workspace.coverageBoundary')}</p></details>}
-    {(['io', 'ai'] as const).filter(mode => visited.has(mode)).map(mode => <div key={mode} role="tabpanel"
-      id={`reading-panel-${mode}`} aria-labelledby={`reading-tab-${mode}`} hidden={reading !== mode}
+    {(['io', 'ai'] as const).filter(mode => visited.has(mode)).map(mode => <div key={mode} role="region"
+      id={`reading-panel-${mode}`} aria-label={t(`workspace.reading.${mode}`)} hidden={reading !== mode}
       className={reading === mode ? 'flex-1 min-h-0' : undefined}>
       <Suspense fallback={<div role="status" className="p-4 text-xs text-redlog-text-dim">{t('search.loading')}</div>}>
         {mode==='ai'

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog } from './helpers'
+import { captureWindow, launchWithTempHome, openTestProject, openView, resizeMainWindow, expectAppBuild, pickSourceSession, answerPendingInDialog, chooseFeedView } from './helpers'
 
 test('Search opens indexed Activity output and returns from original evidence without losing the query', async ({}, testInfo) => {
   test.setTimeout(120_000)
@@ -35,12 +35,12 @@ test('Search opens indexed Activity output and returns from original evidence wi
     expect(response.ok).toBe(true)
 
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill(marker)
     await expect(page.getByRole('option').filter({hasText:'body-search.test'})).toBeVisible()
     await expect(page.getByRole('option').getByText('Network', { exact: true })).toBeVisible()
     await expect(page.getByTestId('search-error')).toHaveCount(0)
-    await page.getByRole('tab', { name: 'Standard', exact: true }).click()
+    await chooseFeedView(page, 'activities')
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
     await page.getByTestId('activity-row').click()
     // An operation is read in the Reader (Spec 069 T019).
@@ -167,9 +167,9 @@ test('Search opens indexed Activity output and returns from original evidence wi
 
     // The same workspace owns all reading modes and the query. Switching modes
     // must preserve a visited reader instead of reopening the application.
-    await page.getByRole('button', { name: 'Presentation: Input / output', exact: true }).click()
+    await chooseFeedView(page, 'io')
     await expect(page.locator('[data-block-id]')).toContainText(['shell-e2e-input'])
-    const ioBlock = page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]').first()
+    const ioBlock = page.locator('#reading-panel-io [data-block-id]').first()
     await expect(ioBlock.getByTestId('transcript-meta')).toContainText('exit 7')
     await page.getByRole('button',{name:'Saved content',exact:true}).first().click()
     await expect(page.getByRole('searchbox',{name:'Find in content'})).toBeVisible()
@@ -184,9 +184,9 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(ioBlock.locator('pre').filter({ hasText: shellMarker })).toHaveCount(1)
     await ioBlock.getByRole('button', { name: 'Saved content', exact: true }).click()
     await page.getByRole('searchbox',{name:'Find in content'}).fill('saved-reader-position')
-    await page.getByRole('tab', { name: 'Full forensic', exact: true }).click()
+    await chooseFeedView(page, 'events')
     await expect(page.getByTestId('search-input')).toHaveValue('shell-e2e-input')
-    await page.getByRole('button', { name: 'Presentation: Input / output', exact: true }).click()
+    await chooseFeedView(page, 'io')
     await expect(page.getByRole('searchbox',{name:'Find in content'})).toHaveValue('saved-reader-position')
     await page.getByRole('button',{name:'Expand reader',exact:true}).click()
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -208,23 +208,23 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByPlaceholder('What happened?').press('Enter')
     await expect(page.getByTestId('mark-line')).toHaveCount(0)
     await pickSourceSession(page,1)
-    await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]')).toHaveCount(1)
+    await expect(page.locator('[data-testid="ai-session-panel"]:visible [data-block-id]')).toHaveCount(1)
     await page.locator('#reading-tab-ai').click()
     await page.getByTestId('search-input').fill(aiMarker)
-    await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]')).toContainText([aiMarker])
+    await expect(page.locator('[data-testid="ai-session-panel"]:visible [data-block-id]')).toContainText([aiMarker])
     await page.getByLabel('AI source',{exact:true}).selectOption('claude-code')
     await pickSourceSession(page,1)
     await page.getByTestId('search-input').fill('')
-    await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"])) [data-block-id]')).toContainText([aiMarker])
+    await expect(page.locator('[data-testid="ai-session-panel"]:visible [data-block-id]')).toContainText([aiMarker])
     const late='LATE-SESSION-MESSAGE-793'
     expect((await fetch(`${base}/api/events/seed`,{
       method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${token}`},
       body:JSON.stringify({agent_type:'agent',data:{subtype:'assistant_message',agent:'claude-code',session_id:'activity-ai',full:late}})
     })).ok).toBe(true)
     await expect(page.getByRole('button',{name:'Refresh sessions',exact:true})).toBeVisible()
-    await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"]))')).not.toContainText(late)
+    await expect(page.locator('[data-testid="ai-session-panel"]:visible')).not.toContainText(late)
     await page.getByRole('button',{name:'Refresh sessions',exact:true}).click()
-    await expect(page.locator('[role="tabpanel"]:visible:not(:has([role="tabpanel"]))')).toContainText(late)
+    await expect(page.locator('[data-testid="ai-session-panel"]:visible')).toContainText(late)
     await page.getByRole('button',{name:'Export',exact:true}).click()
     await page.getByLabel('Export range', { exact: true }).selectOption('current')
     await expect(page.getByTestId('export-preview-subset')).toContainText('Entire source session')
@@ -240,7 +240,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     // UI v2 §9.2: the AI chip holds the context row; pressing it again gives
     // the list readings back.
     await page.locator('#reading-tab-ai').click()
-    await page.getByRole('tab', { name: 'Full forensic', exact: true }).click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill('Exact saved output fragment')
     await page.getByRole('option').filter({hasText:'Exact saved output fragment'}).click()
     await page.getByRole('button',{name:'Open source fragment',exact:true}).click()
@@ -254,7 +254,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await expect(page.getByTestId('targets-row-observations')).toHaveAttribute('aria-current','true')
     await openView(page,'search')
     await expect(page.getByTestId('search-input')).toHaveValue('Exact saved output fragment')
-    await page.getByRole('tab', { name: 'Standard', exact: true }).click()
+    await chooseFeedView(page, 'activities')
     await page.getByTestId('search-input').fill('')
     await expect.poll(()=>page.getByTestId('activity-row').count()).toBeGreaterThanOrEqual(3)
     await page.screenshot({path:testInfo.outputPath('workspace-desktop.png')})
@@ -278,7 +278,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await openView(page,'evidence')
     await page.getByTestId('evidence-add-file').click()
     await openView(page,'search')
-    await page.getByRole('tab', { name: 'Standard', exact: true }).click()
+    await chooseFeedView(page, 'activities')
     await page.getByTestId('search-input').fill('ATTACHMENT-CONTENT-694')
     await expect(page.getByTestId('activity-row')).toHaveCount(1)
     await page.getByTestId('activity-row').click()
@@ -307,8 +307,11 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.keyboard.press('Escape')
     await expect(page.getByText(/Saved AI source.*Pending source indexes/)).toBeVisible()
     await page.screenshot({path:testInfo.outputPath('search-saved-raw-coverage.png')})
-    await page.locator('summary').filter({hasText:'Search coverage'}).click()
-    await expect(page.getByText('Content search covers verified saved text, confirmed AI prefixes and complete recording frames. Binary content and unconfirmed tails are excluded; filters can further restrict coverage.',{exact:true})).toBeVisible()
+    // What a content search reads is said once, where a query found nothing.
+    await expect(page.getByTestId('search-scope-note')).toHaveCount(0)
+    await page.getByTestId('search-input').fill('UNCONFIRMED-CONTENT-696')
+    await expect(page.getByTestId('activity-row')).toHaveCount(0)
+    await expect(page.getByTestId('search-scope-note').getByText('Content search covers verified saved text, confirmed AI prefixes and complete recording frames. Binary content and unconfirmed tails are excluded; filters can further restrict coverage.',{exact:true})).toBeVisible()
     await resizeMainWindow(app,800,700)
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
     await page.screenshot({path:testInfo.outputPath('search-saved-coverage-narrow.png')})

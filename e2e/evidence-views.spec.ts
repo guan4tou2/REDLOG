@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { captureWindow, launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, pickSourceSession, answerPendingInDialog } from './helpers'
+import { captureWindow, launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, resizeMainWindow, pickSourceSession, answerPendingInDialog, chooseFeedView } from './helpers'
 
 // The evidence readers (HTTP history, Search/Activity, Transcript, filtered
 // export, scope) driven from seeded projects. One Electron launch for the file;
@@ -110,7 +110,7 @@ test.describe.serial('personal-traffic-visibility: personal traffic visibility',
       expect(response.status).toBe(201)
     }
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
   })
 
   test('hides personal targets by default and reveals them with one filter control', async () => {
@@ -287,7 +287,7 @@ test.describe('search-query-contract', () => {
     })
 
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill('session:session-e2e contract')
     await expect(page.getByTestId('search-query-parse')).toContainText('session:session-e2e')
     await expect(page.getByTestId('search-results')).toHaveAttribute('aria-busy','false')
@@ -556,7 +556,7 @@ test.describe('filtered-export', () => {
       expect(result.ok).toBe(true)
      }
      await openView(page,'search')
-      await page.locator('#reading-tab-events').click()
+      await chooseFeedView(page, 'events')
      await page.getByTestId('search-input').fill('needle')
      await expect(page.getByRole('option').filter({hasText:'needle paginated 104'}).first()).toBeVisible()
      const win=await app.browserWindow(page); await win.evaluate(w=>w.setSize(800,850))

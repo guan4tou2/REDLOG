@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { launchWithTempHome, openTestProject, openView, REPO_ROOT } from './helpers'
+import { launchWithTempHome, openTestProject, openView, REPO_ROOT, chooseFeedView } from './helpers'
 
 test('external PTY output remains searchable and exportable while paused', async () => {
   test.setTimeout(90_000)
@@ -27,7 +27,7 @@ test('external PTY output remains searchable and exportable while paused', async
     await expect(page.locator('#reading-panel-io')).toBeVisible()
     await expect(page.locator('#reading-panel-io')).toContainText('external-pty-canary')
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill('external-pty-canary')
     // Visited readers stay mounted while hidden, so the same title also exists
     // in the Activity tab; the raw event row is the one this tab shows.
