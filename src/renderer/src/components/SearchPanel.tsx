@@ -507,7 +507,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
               {t('search.noEventsFiltered')}
               {clearConditions && <button type="button" onClick={clearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
             </> : t('search.noResults', { query })}
-            {query.trim() && <SearchScopeNote />}
+            {mode === 'events' && query.trim() && <SearchScopeNote />}
             {castPending > 0 && (
               <p className="text-xs text-redlog-warn/80 mt-2" role="status">
                 {t('castSearch.stillIndexing', { pending: castPending })}

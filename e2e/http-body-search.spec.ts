@@ -208,7 +208,7 @@ test('Search opens indexed Activity output and returns from original evidence wi
     await page.getByPlaceholder('What happened?').press('Enter')
     await expect(page.getByTestId('mark-line')).toHaveCount(0)
     await pickSourceSession(page,1)
-    await expect(page.locator('[data-testid="ai-session-panel"]:visible [data-block-id]')).toHaveCount(1)
+    await expect(page.locator('#reading-panel-io [data-block-id]')).toHaveCount(1)
     await page.locator('#reading-tab-ai').click()
     await page.getByTestId('search-input').fill(aiMarker)
     await expect(page.locator('[data-testid="ai-session-panel"]:visible [data-block-id]')).toContainText([aiMarker])

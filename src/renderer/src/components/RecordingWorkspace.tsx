@@ -198,7 +198,8 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
     </div>}
   </div>
   // Short, and the shell's context row is there: the header goes into it.
-  const folded = short && active && !!feedSlot
+  const inShell = active && !!feedSlot
+  const folded = short && inShell
   const searchField = <SearchInput ref={field} size={folded ? 'compact' : 'normal'} data-testid="search-input"
     className={folded ? 'w-48 shrink-0' : short ? 'min-w-32 flex-1 basis-40' : 'flex-1 basis-60'} label={t('search.placeholder')}
     value={query} onChange={(v) => { setLocating(null); setQuery(v) }} placeholder={t('search.placeholder')} />
@@ -234,7 +235,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
   // The activity count lands in the slot (ActivityResults portals it in),
   // beside the way to the Timeline, rather than on a row of its own.
   const statsAndTimeline = <>
-    <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ms-auto self-center flex shrink-0 items-center" />
+    <div ref={setStatsSlot} data-testid="activity-stats-slot" className="ms-auto self-center flex min-w-24 shrink-0 items-center justify-end" />
     {onOpenTimeline && (
       <button type="button" onClick={onOpenTimeline} data-testid="workspace-open-timeline"
         className="shrink-0 ps-3 py-2 text-xs text-redlog-text-dim hover:text-redlog-text"
@@ -258,7 +259,7 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
           assistive technology only (the Feed tab names the page). With the
           shell the rest joins the context row; without it (a test, a
           detached page) it shares one row that scrolls sideways. */}
-      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${folded ? '' : short ? 'flex-nowrap border-b border-redlog-border' : 'flex-wrap'}`}>
+      <div data-testid="activity-title-row" data-one-line={short ? 'true' : undefined} className={`flex items-center gap-2 ${folded ? '' : short ? 'flex-nowrap border-b border-redlog-border' : `flex-wrap ${inShell ? 'border-b border-redlog-border pb-2' : ''}`}`}>
         <h1 data-testid="activity-title" className={short ? 'sr-only' : 'text-lg font-semibold text-redlog-text'}>{t('activity.pageTitle')}</h1>
         {!folded && searchField}
         {folded ? null : short
@@ -268,13 +269,15 @@ export default function RecordingWorkspace({ active = true, onOpenInTimeline, on
               {basket}
               {statsAndTimeline}
             </div>
-          : sourceChips}
+          : <>{sourceChips}{inShell && statsAndTimeline}</>}
         <SourceAlert knownAgentTypes={knownAgentTypes} onFilter={(at) => { setAgentType(at); choose('activities') }} />
       </div>
-      {!short && <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
-        {/* The reading controls live in the context row (UI v2 §9.2); without
-            the shell (a test, a detached page) they stay here. */}
-        {active && feedSlot ? createPortal(<>{batchingNow ? null : readingControls}{basket}</>, feedSlot) : <>{batchingNow ? null : readingControls}{basket}</>}
+      {/* The reading controls live in the context row (UI v2 §9.2), and the
+          count then shares the title's row; without the shell (a test, a
+          detached page) both get a row here. */}
+      {!short && inShell && createPortal(<>{batchingNow ? null : readingControls}{basket}</>, feedSlot!)}
+      {!short && !inShell && <div data-testid="activity-tab-row" className="flex flex-wrap items-center gap-x-2 border-b border-redlog-border">
+        {batchingNow ? null : readingControls}{basket}
         {statsAndTimeline}
       </div>}
     </div>

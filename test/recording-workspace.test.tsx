@@ -176,6 +176,9 @@ describe('recording workspace reading controls in the context row (UI v2 §9.2)'
       render(<I18nProvider><RecordingWorkspace onOpenInTimeline={vi.fn()} /></I18nProvider>)
       expect(within(slot).getByTestId('feed-view').textContent).toBe('View')
       expect(within(slot).queryByRole('tablist')).toBeNull()
+      // The count shares the title's row: no row of its own for one number.
+      expect(screen.queryByTestId('activity-tab-row')).toBeNull()
+      expect(screen.getByTestId('activity-title-row').contains(screen.getByTestId('activity-stats'))).toBe(true)
       fireEvent.click(screen.getByRole('button', { name: 'AI' }))
       expect(within(slot).queryByTestId('feed-view')).toBeNull()
       expect(within(slot).getByRole('combobox', { name: 'AI source' })).toBeTruthy()
