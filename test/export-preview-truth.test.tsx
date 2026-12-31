@@ -93,11 +93,39 @@ describe('the export preview shows only what the plan measured', () => {
     }))
     const row = screen.getByTestId(`export-attachment-${id}`)
     expect(row.textContent).toContain('Cannot be masked')
-    expect(screen.getByText(/Cannot be masked \(1\)/)).toBeTruthy()
+    expect(screen.getByTestId('export-unredactable').textContent).toBe('1')
+    expect(screen.getByTestId('export-details').contains(screen.getByTestId('export-unredactable'))).toBe(false)
+    fireEvent.click(screen.getByTestId('export-details-toggle'))
     fireEvent.click(screen.getByRole('checkbox', { name: id }))
     await waitFor(() => expect(window.redlog.data.resolveExportPlan).toHaveBeenLastCalledWith(
       expect.objectContaining({ excludeAttachments: [id] }), expect.anything()
     ))
+  })
+
+  // The dialog opens on the format, the numbers and the button. What asks for
+  // a look is never folded away, whatever else is.
+  it('folds the plan facts, and never a warning', async () => {
+    await draw(plan({
+      scopeFile: '/p/scope.json', scopeFileState: 'unreadable',
+      scopeSnapshot: { targets: [], excludeTargets: [], personalDomains: [] },
+      capabilities: { ...plan().capabilities, attachments: true },
+      counts: { ...plan().counts, cleared: 4, reclassified: 1, attachmentsIncluded: 9, attachmentsMissing: 2, attachmentsUnattributed: 3, unsupported: 6, truncatedOutputs: 7,
+        pauseWindows: 8, interruptedRecordings: 1, interruptedCommands: 1, partialHttpFlows: 1, partialHttpFlowsOutside: 1,
+        captureGaps: [{ reason: 'source-unreadable', gaps: 1, skippedUnits: 0, unknownAmount: 0 }] }
+    } as Partial<ResolvedExportPlan>))
+    const details = screen.getByTestId('export-details')
+    expect(details.hidden).toBe(true)
+    expect(screen.getByTestId('export-details-toggle').getAttribute('aria-expanded')).toBe('false')
+    for (const fact of [/Plan fingerprint/, /Data snapshot/, /Save to/, /Total events/, /In scope/, /Entire approved snapshot/]) expect(details.textContent).toMatch(fact)
+    // Everything drawn in the warning colour is outside the details.
+    expect(details.querySelector('.text-redlog-warn')).toBeNull()
+    const dialog = screen.getByRole('dialog').cloneNode(true) as HTMLElement
+    dialog.querySelector('[data-testid="export-details"]')!.remove()
+    for (const notice of [/Included\s*100/, /Unanswered\s*3/, /Out of scope.*5/, /Excluded\s*12/, /Cleared\s*4/, /Reclassified\s*1/, /scope\.json/,
+      /Attachments missing\s*2/, /not linked to a target\s*3/, /Referenced attachments not included\s*6/, /cut short at capture\s*7/,
+      /Recording pauses in this export\s*8/, /AI transcript could not be read/, /cut off by a crash\s*1/, /without a result\s*1/]) expect(dialog.textContent).toMatch(notice)
+    fireEvent.click(screen.getByTestId('export-details-toggle'))
+    expect(details.hidden).toBe(false)
   })
 
   it('shows the executed counts when export completes', async () => {
@@ -206,11 +234,11 @@ describe('the export preview shows only what the plan measured', () => {
 
   // FR-031: one section replaces the rows per withholding mechanism and the
   // masking policy line. Each row comes from plan.counts and shows only when
-  // it has rows, except "In scope", which is always there.
-  it('shows each inclusion row only when it has rows, In scope always', async () => {
+  // it has rows, except "Included", which is always there.
+  it('shows each inclusion row only when it has rows, Included always', async () => {
     await draw(plan({ counts: { ...plan().counts, outOfScope: 0, unanswered: 0, operatorExcluded: 0 } }))
     const section = screen.getByTestId('export-inclusion').textContent ?? ''
-    expect(section).toMatch(/In scope\s*100/)
+    expect(section).toMatch(/Included\s*100/)
     expect(section).not.toMatch(/Out of scope|Unanswered|Excluded|Cleared|Reclassified/)
     cleanup()
     await draw(plan({ counts: { ...plan().counts, outOfScope: 5, unanswered: 3, operatorExcluded: 12, cleared: 4, reclassified: 1 } }))
@@ -226,10 +254,10 @@ describe('the export preview shows only what the plan measured', () => {
   // In scope, and the rows still add up to what was examined.
   it('shows the Deliver row with its number when it has rows, after In scope, and not at 0', async () => {
     await draw(plan({ counts: { ...plan().counts, examined: 120, included: 100, inScope: 92, deliveredByDecision: 8, outOfScope: 5, unanswered: 3, operatorExcluded: 12 } }))
-    const section = screen.getByTestId('export-inclusion').textContent ?? ''
+    const details = screen.getByTestId('export-details').textContent ?? ''
     expect(screen.getByTestId('export-inclusion-byDecision').textContent).toBe('8')
     expect(screen.getByTestId('export-inclusion-inScope').textContent).toBe('92')
-    expect(section).toMatch(/In scope\s*92\s*Deliver\s*8/)
+    expect(details).toMatch(/In scope\s*92\s*Deliver\s*8/)
     // The rows that are counted add up to what was examined: in scope + deliver + out of scope + unanswered + excluded.
     const total = ['inScope', 'byDecision', 'outOfScope', 'unanswered', 'operatorExcluded']
       .map((key) => Number(screen.getByTestId(`export-inclusion-${key}`).textContent)).reduce((a, b) => a + b, 0)
@@ -237,7 +265,7 @@ describe('the export preview shows only what the plan measured', () => {
     cleanup()
     await draw(plan({ counts: { ...plan().counts, deliveredByDecision: 0 } }))
     expect(screen.queryByTestId('export-inclusion-byDecision')).toBeNull()
-    expect(screen.getByTestId('export-inclusion').textContent).not.toMatch(/Deliver/)
+    expect(screen.getByTestId('export-details').textContent).not.toMatch(/Deliver/)
   })
 
   // Owner ruling 2026-12-25 §3: periodic screenshots are left out unless
@@ -246,7 +274,7 @@ describe('the export preview shows only what the plan measured', () => {
   it('shows how many periodic screenshots were left out, only when there are some', async () => {
     await draw(plan({ counts: { ...plan().counts, operatorExcluded: 7, automaticScreenshots: 5 } }))
     expect(screen.getByTestId('export-inclusion-automatic').textContent).toBe('5')
-    expect(screen.getByTestId('export-inclusion').textContent).toMatch(/Automatic screenshots left out\s*5/)
+    expect(screen.getByTestId('export-details').textContent).toMatch(/Automatic screenshots left out\s*5/)
     cleanup()
     await draw(plan())
     expect(screen.queryByTestId('export-inclusion-automatic')).toBeNull()

@@ -213,7 +213,7 @@ describe('ExportMenu: the unanswered row opens into question groups', () => {
     render(<I18nProvider><ExportMenu /></I18nProvider>)
     open()
     const inclusion = await screen.findByTestId('export-inclusion')
-    expect(inclusion.textContent).toMatch(/In scope/)
+    expect(inclusion.textContent).toMatch(/Included/)
     expect(inclusion.textContent).not.toMatch(/Unanswered/)
     expect(within(inclusion).queryByRole('button')).toBeNull()
   })

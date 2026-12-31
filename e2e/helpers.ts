@@ -544,6 +544,13 @@ export async function answerPendingInDialog(page: Page): Promise<number> {
   throw new Error(`answerPendingInDialog: still pending after ${answered} answers in 40 rounds`)
 }
 
+/** Opens the export dialog's details: the plan's facts and the attachment list. */
+export async function openExportDetails(page: Page): Promise<void> {
+  const toggle = page.getByTestId('export-details-toggle')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+  await expect(page.getByTestId('export-details')).toBeVisible()
+}
+
 /**
  * The bridge form of the same step, for a spec that resolves and executes a
  * plan itself: answer every pending group 交付, then resolve again until

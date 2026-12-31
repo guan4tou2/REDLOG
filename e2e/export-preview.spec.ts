@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { mkdirSync, writeFileSync, readFileSync, chmodSync, statSync, readdirSync, renameSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkSourceRecovery } from './source-recovery'
-import { launchWithTempHome, openTestProject, answerPendingInDialog } from './helpers'
+import { launchWithTempHome, openTestProject, answerPendingInDialog, openExportDetails } from './helpers'
 
 test.describe.serial('approved export plan', () => {
   let app: ElectronApplication
@@ -32,7 +32,24 @@ test.describe.serial('approved export plan', () => {
   test('previews and executes the same approved JSON plan', async () => {
     await page.getByRole('button', { name: 'Export', exact: true }).click()
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
+    // Closed: the format, the numbers and the button. CI uploads
+    // test-results/visual/ on every run (e2e-visual-<n>).
+    const shot = async (name: string): Promise<void> => {
+      const png = await (await app.browserWindow(page)).evaluate(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64'))
+      mkdirSync(join('test-results', 'visual', 'export'), { recursive: true })
+      writeFileSync(join('test-results', 'visual', 'export', name), Buffer.from(png, 'base64'))
+    }
+    await expect(page.getByTestId('export-preview-included')).toBeVisible()
+    await expect(page.getByTestId('export-unanswered')).toBeVisible()
+    // The numbers are one column: Unanswered ends where Included does.
+    const ends = await page.evaluate(() => ['export-preview-included', 'export-inclusion-unanswered']
+      .map((id) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().right))
+    expect(Math.abs(ends[0] - ends[1])).toBeLessThan(3)
+    await expect(page.getByText('Plan fingerprint')).toBeHidden()
+    await shot('closed.png')
+    await openExportDetails(page)
     await expect(page.getByText('Plan fingerprint')).toBeVisible()
+    await shot('details.png')
     await expect(page.getByTestId('export-preview-subset')).toHaveText('Entire approved snapshot')
     await expect(page.getByTestId('export-format-bundle')).toHaveAttribute('aria-pressed', 'true')
     await page.getByLabel('Other formats', { exact: true }).selectOption('json')
@@ -112,6 +129,7 @@ test.describe.serial('approved export plan', () => {
     // FR-027: the artifact's row has no target, so its file is listed only
     // once the operator has answered for it.
     await answerPendingInDialog(page)
+    await openExportDetails(page)
     const checkbox = page.getByLabel('artifacts/focus.txt', { exact: true })
     await checkbox.focus()
     await page.keyboard.press('Space')
@@ -184,6 +202,7 @@ test.describe.serial('approved export plan', () => {
     await page.getByLabel('Export', { exact: true }).click()
     await page.getByTestId('export-format-bundle').click()
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
+    await openExportDetails(page)
     const checkbox = page.getByLabel('artifacts/focus.txt', { exact: true })
     await checkbox.check()
     await expect(page.getByTestId('export-confirm')).toBeEnabled()

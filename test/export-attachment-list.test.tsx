@@ -59,6 +59,12 @@ describe('bundle preview: per-attachment selection (#222)', () => {
     // A missing file cannot be chosen.
     expect((within(list).getByLabelText('screenshots/x.jpg') as HTMLInputElement).disabled).toBe(true)
 
+    // The list is in the details; what it warns about is not.
+    expect(screen.getByTestId('export-details').hidden).toBe(true)
+    expect(screen.getByTestId('export-details').contains(list)).toBe(true)
+    expect(screen.getByTestId('export-cross-target').textContent).toBe('1')
+    expect(screen.getByTestId('export-details').contains(screen.getByTestId('export-cross-target'))).toBe(false)
+    fireEvent.click(screen.getByTestId('export-details-toggle'))
     const checkbox = within(list).getByLabelText('casts/term-1.cast')
     checkbox.focus()
     fireEvent.click(checkbox)
@@ -69,6 +75,9 @@ describe('bundle preview: per-attachment selection (#222)', () => {
     expect(excluded.checked).toBe(false)
     expect(unfocusedCommits).toEqual([])
     expect(document.activeElement).toBe(excluded)
+    // The new plan did not fold what the operator opened, and the warning went.
+    expect(screen.getByTestId('export-details').hidden).toBe(false)
+    expect(screen.queryByTestId('export-cross-target')).toBeNull()
 
     // Ticking it again puts it back.
     fireEvent.click(within(after).getByLabelText('casts/term-1.cast'))

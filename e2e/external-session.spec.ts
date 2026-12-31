@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { spawn } from 'node:child_process'
-import { launchWithTempHome, openTestProject, openView, REPO_ROOT, chooseFeedView } from './helpers'
+import { launchWithTempHome, openTestProject, openView, REPO_ROOT, chooseFeedView, openExportDetails } from './helpers'
 
 test('external PTY output remains searchable and exportable while paused', async () => {
   test.setTimeout(90_000)
@@ -34,6 +34,7 @@ test('external PTY output remains searchable and exportable while paused', async
     await expect(page.getByTestId('search-results').getByRole('option').getByText(/PTY #1: external-pty-canary/)).toBeVisible()
     await page.getByLabel('Export', { exact: true }).click()
     await expect(page.getByLabel('Export range', { exact: true })).toHaveValue('all')
+    await openExportDetails(page)
     await expect(page.getByText('Plan fingerprint')).toBeVisible()
     await page.getByTestId('export-confirm').click()
     await expect(page.getByTestId('export-completed')).toBeVisible()
