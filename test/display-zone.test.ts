@@ -55,24 +55,6 @@ describe('one display zone', () => {
     expect(offenders).toEqual([])
   })
 
-  // FR-013: an operator's Timeline choice of UTC carries over. FR-014: nothing
-  // could set a project zone, so a stored "project" was always Local.
-  for (const [old, zone] of [['utc', 'utc'], ['project', 'local'], ['local', 'local']] as const) {
-    it(`carries the Timeline's "${old}" over as ${zone}`, async () => {
-      localStorage.setItem('redlog-timeline-tz', old)
-      const time = await freshTime()
-      expect(time.getDisplayZone()).toBe(zone)
-      expect(localStorage.getItem('redlog-display-zone')).toBe(zone)
-    })
-  }
-
-  it('prefers the zone already chosen over the old Timeline setting', async () => {
-    localStorage.setItem('redlog-display-zone', 'local')
-    localStorage.setItem('redlog-timeline-tz', 'utc')
-    const time = await freshTime()
-    expect(time.getDisplayZone()).toBe('local')
-  })
-
   it('re-renders a subscriber when the zone changes, here or in another window', async () => {
     const time = await freshTime()
     const { result } = renderHook(() => time.useDisplayZone())

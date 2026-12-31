@@ -21,11 +21,18 @@ import {
   openHudPrefs, applyHudPrefs, hudPrefs, isOverlayPassThrough, stopOverlayMouseTracking, syncReleaseShortcut
 } from '../src/main/ipc/overlay'
 import { loadConfig, saveConfig } from '../src/core/config'
-import { readHudPrefs } from '../src/main/services/hud-prefs'
+import { readHudPrefs, writeHudPrefs } from '../src/main/services/hud-prefs'
+import { DEFAULT_HUD_PREFS, mergeHudPrefs, type HudPrefs } from '../src/core/hud-prefs'
 import type { IpcContext } from '../src/main/ipc/types'
 
 /** The stored setting: the machine-wide HUD prefs file, not the project. */
 const storedPassThrough = (prefsDir: string): boolean => readHudPrefs(prefsDir).passThrough
+
+/** A project opened with these settings stored on this computer. */
+const openStored = (prefsDir: string, stored: unknown): HudPrefs => {
+  writeHudPrefs(prefsDir, mergeHudPrefs(DEFAULT_HUD_PREFS, stored))
+  return openHudPrefs()
+}
 
 describe('HUD pass-through', () => {
   let dir: string
@@ -155,7 +162,7 @@ describe('HUD pass-through', () => {
     // runtime value, saw nothing to do, and left "on" in the file.
     it('stores off a setting of "on" that arrives while exposed', () => {
       handleIpExposedChange(true)
-      openHudPrefs({ passThrough: true }) // first project ever, old `overlay:` block
+      openStored(prefsDir, { passThrough: true })
       expect(hudPrefs().passThrough).toBe(true)
       setOverlayPassThrough(false)
       expect(storedPassThrough(prefsDir)).toBe(false)
@@ -163,7 +170,7 @@ describe('HUD pass-through', () => {
 
     it('a project open while exposed does not bring it back', () => {
       handleIpExposedChange(true)
-      openHudPrefs({ passThrough: true })
+      openStored(prefsDir, { passThrough: true })
       applyHudPrefs()
       expect(isOverlayPassThrough()).toBe(false)
       expect(storedPassThrough(prefsDir)).toBe(false)
@@ -273,24 +280,15 @@ describe('HUD prefs are the operator\'s, not the project\'s', () => {
     warn.mockRestore()
   })
 
-  it('seeds once from the first project opened, and a second project does not change them', () => {
-    expect(fs.existsSync(path.join(prefsDir, 'hud-prefs.json'))).toBe(false)
-    const first = openHudPrefs({ scale: 1.5, showMarkButton: false, autoShow: false, passThroughOpacity: 0.6 })
-    expect(first).toMatchObject({ scale: 1.5, showMarkButton: false, autoShow: false, passThroughOpacity: 0.6 })
-    const second = openHudPrefs({ scale: 0.75, showMarkButton: true, autoShow: true, passThroughOpacity: 0.2 })
-    expect(second).toEqual(first)
-    expect(readHudPrefs(prefsDir)).toEqual(first)
-  })
-
-  it('takes the defaults when the first project has no overlay block, and ignores junk', () => {
-    expect(openHudPrefs(undefined)).toMatchObject({ autoShow: true, scale: 1, passThrough: false })
-    fs.rmSync(path.join(prefsDir, 'hud-prefs.json'))
-    expect(openHudPrefs({ scale: 'huge', passThrough: 'yes', passThroughOpacity: 7 }))
-      .toMatchObject({ scale: 1, passThrough: false, passThroughOpacity: 0.4 })
+  it('opens with what is stored on this computer, and the defaults when nothing is or it is junk', () => {
+    expect(openHudPrefs()).toMatchObject({ autoShow: true, scale: 1, passThrough: false })
+    expect(openStored(prefsDir, { scale: 1.5, showMarkButton: false })).toMatchObject({ scale: 1.5, showMarkButton: false })
+    fs.writeFileSync(path.join(prefsDir, 'hud-prefs.json'), JSON.stringify({ scale: 'huge', passThrough: 'yes', passThroughOpacity: 7 }))
+    expect(openHudPrefs()).toMatchObject({ scale: 1, passThrough: false, passThroughOpacity: 0.4 })
   })
 
   it('writes the file owner-only and reads a broken one as the defaults', () => {
-    openHudPrefs({ scale: 1.25 })
+    openStored(prefsDir, { scale: 1.25 })
     const file = path.join(prefsDir, 'hud-prefs.json')
     if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     fs.writeFileSync(file, '{ truncated')
@@ -298,7 +296,7 @@ describe('HUD prefs are the operator\'s, not the project\'s', () => {
   })
 
   it('pushes every setting to the HUD window and hands the rest to main on apply', () => {
-    openHudPrefs({ showMarkButton: false, flashOnExposed: false, scale: 1.25, emphasizeExternalIp: true, showInDock: false })
+    openStored(prefsDir, { showMarkButton: false, flashOnExposed: false, scale: 1.25, emphasizeExternalIp: true, showInDock: false })
     send.mockClear()
     applyHudPrefs()
     const pushed = Object.fromEntries(send.mock.calls.filter(([w]) => w === hud).map(([, ch, ...rest]) => [ch, rest]))
@@ -311,7 +309,7 @@ describe('HUD prefs are the operator\'s, not the project\'s', () => {
   })
 
   it('announces a change so Settings mirrors the HUD button, ⌘⇧P and the menu bar', () => {
-    openHudPrefs(undefined)
+    openHudPrefs()
     setOverlayPassThrough(true)
     expect(send).toHaveBeenCalledWith(null, 'hudPrefs:changed', expect.objectContaining({ passThrough: true }))
     expect(hudPrefs().passThrough).toBe(true)
@@ -321,7 +319,7 @@ describe('HUD prefs are the operator\'s, not the project\'s', () => {
   // §8: the exposure alarm was only an opacity change, so a HUD the operator
   // had closed, or never had open, said nothing while their address was out.
   it('shows a hidden HUD, without focus, when the IP becomes exposed, and leaves it shown', () => {
-    openHudPrefs({ autoShow: false })
+    openStored(prefsDir, { autoShow: false })
     handleIpExposedChange(true)
     expect(hud.showInactive).toHaveBeenCalledTimes(1)
     expect(send).toHaveBeenCalledWith(null, 'overlay:visibilityChanged', true)

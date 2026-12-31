@@ -28,13 +28,3 @@ export function writeHudPrefs(dir: string, prefs: HudPrefs): void {
   fs.writeFileSync(tmp, JSON.stringify(prefs, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, file)
 }
-
-/** The one migration: with no file yet, the first project opened gives its
- *  old `overlay:` block (or nothing, for the defaults). After that the file is
- *  the only source and project files are never consulted again. */
-export function seedHudPrefs(dir: string, legacyOverlay: unknown): HudPrefs {
-  if (hasHudPrefs(dir)) return readHudPrefs(dir)
-  const prefs = mergeHudPrefs(DEFAULT_HUD_PREFS, legacyOverlay)
-  writeHudPrefs(dir, prefs)
-  return prefs
-}
