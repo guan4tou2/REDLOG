@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, removeOfficialAgentOnPlugins, answerPendingInDialog } from './helpers'
+import { launchWithTempHome, openTestProject, openView, openSettingsPage, installOfficialAgentOnPlugins, removeOfficialAgentOnPlugins, answerPendingInDialog, chooseFeedView } from './helpers'
 
 type AgentKind = 'claude-code' | 'codex'
 
@@ -132,7 +132,7 @@ for (const kind of ['claude-code', 'codex'] as const) test(`${kind}: new authori
     expect(toolResult.data.output).toBe(output)
 
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill('AI_OUTPUT_TAIL_SENTINEL')
     await expect(page.getByTestId('search-results').getByRole('option')).toHaveCount(1)
     await expect(page.getByTestId('search-results').getByRole('option')).toContainText('AI_OUTPUT_SENTINEL')

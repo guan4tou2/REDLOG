@@ -1,7 +1,7 @@
 import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
 import { useShortViewport } from '../hooks/useNarrowViewport'
 import type { MarkEventAnchor } from '../lib/markAnchor'
-import { ActivityResults, SearchCoverage } from './ActivityResults'
+import { ActivityResults, SearchCoverage, SearchScopeNote } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { eventTitle, type Translate } from '../lib/eventTitle'
@@ -507,6 +507,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
               {t('search.noEventsFiltered')}
               {clearConditions && <button type="button" onClick={clearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
             </> : t('search.noResults', { query })}
+            {mode === 'events' && query.trim() && <SearchScopeNote />}
             {castPending > 0 && (
               <p className="text-xs text-redlog-warn/80 mt-2" role="status">
                 {t('castSearch.stillIndexing', { pending: castPending })}

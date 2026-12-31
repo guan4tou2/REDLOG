@@ -38,7 +38,7 @@ const FIRST_RUN: PageSpec = { name: 'first run', open: p => openView(p, 'dashboa
 
 const PAGES: PageSpec[] = [
   { name: 'dashboard', open: p => openView(p, 'dashboard'), first: '[data-testid="dashboard-header"] h1', body: '[data-testid="dashboard-header"]' },
-  { name: 'activity', open: p => openView(p, 'search'), first: '[data-testid="activity-title"]', body: '[data-testid="activity-tab-row"]' },
+  { name: 'activity', open: p => openView(p, 'search'), first: '[data-testid="activity-title"]', body: '[data-testid="activity-title-row"]' },
   // UI v2 PR 3a: Targets is master-detail. Its left column starts at the
   // edge; its detail, here HTTP or Facts & Loot, reaches the right padding.
   { name: 'targets', open: p => openView(p, 'targets'), first: '[data-testid="targets-fixed-rows"]', body: '[data-testid="targets-detail"] [role="tablist"]' },

@@ -32,8 +32,8 @@ test('pins three rows from the Reader, filters the Feed to them, and keeps them 
     const before = await chain()
 
     const count = page.getByTestId('pinned-count')
-    await expect(count).toHaveText('Pinned 0')
-    await expect(count).toBeDisabled()
+    // Nothing pinned, no basket.
+    await expect(count).toHaveCount(0)
     for (const word of ['pinalpha', 'pincharlie', 'pinecho']) {
       await results.getByTestId('activity-row').filter({ hasText: word }).click()
       await page.getByTestId('activity-read').click()

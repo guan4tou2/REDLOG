@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { measureFocus } from '../visual/focus'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, closeSettings, resizeMainWindow, type RedLogBridge } from './helpers'
+import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, closeSettings, resizeMainWindow, type RedLogBridge, chooseFeedView } from './helpers'
 
 // The app's frame and first-hour flows: the project picker, workspace
 // navigation, chrome, status bar, rename and scope entry. One Electron launch
@@ -360,8 +360,8 @@ test.describe.serial('view-reachability', () => {
       // whole rows at 800 x 500 and 200%; the row now scrolls the control
       // that takes the focus whole into view (lib/rowScroll), which is what
       // the cut was about. So the contract is: in the row, and whole when focused.
-      const io = page.getByTestId('context-row').locator('#reading-tab-io')
-      await expect(io, 'the presentation toggle is in the context row').toHaveCount(1)
+      const io = page.getByTestId('context-row').getByTestId('feed-view')
+      await expect(io, 'the View menu is in the context row').toHaveCount(1)
       await io.focus()
       const whole = await io.evaluate((el) => {
         const row = el.closest<HTMLElement>('[data-testid="context-row"]')!
@@ -370,7 +370,7 @@ test.describe.serial('view-reachability', () => {
         const r = el.getBoundingClientRect()
         return r.left >= b.left - 0.5 && r.right <= b.left + row.clientWidth * z + 0.5
       })
-      expect(whole, 'the focused presentation toggle is whole inside the row').toBe(true)
+      expect(whole, 'the focused View button is whole inside the row').toBe(true)
     } finally {
       await win.evaluate((w) => w.webContents.setZoomFactor(1))
       await resizeMainWindow(app, ...initialSize)
@@ -470,11 +470,11 @@ test.describe.serial('view-reachability', () => {
     }
   })
 
-  test('the transcript is reached through the Activity input/output tab', async () => {
+  test('the transcript is reached through the View menu', async () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
-    await page.locator('#reading-tab-io').click()
+    await chooseFeedView(page, 'io')
     await expect(viewRoot()).toHaveAttribute('data-view', 'search')
-    await expect(page.locator('#reading-tab-io')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('feed-view')).toHaveAttribute('data-view-mode', 'io')
     await expect(page.locator('#reading-panel-io')).toBeVisible()
   })
 

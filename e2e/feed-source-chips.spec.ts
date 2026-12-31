@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, openView } from './helpers'
+import { launchWithTempHome, openTestProject, openView, chooseFeedView, resizeMainWindow } from './helpers'
 
 // UI v2 source chips (#346 review). Each chip, pressed with nothing else
 // changed, re-reads the Feed: a chip that only changed the filter state and
@@ -23,9 +23,36 @@ test('each source chip alone filters the Feed to its types, and All leaves the A
     await seed('file_transfer', { subtype: 'artifact_added', stored: 'artifacts/chipother.txt' })
 
     await openView(page, 'search')
-    // Full forensic: one row per event, so each chip's rows are named by
+    // One list, and one button for its other views. CI uploads
+    // test-results/visual/ on every run (e2e-visual-<n>).
+    const shot = async (name: string): Promise<void> => {
+      const png = await (await app.browserWindow(page)).evaluate(async (w) => (await w.webContents.capturePage()).toPNG().toString('base64'))
+      mkdirSync(join('test-results', 'visual', 'feed'), { recursive: true })
+      writeFileSync(join('test-results', 'visual', 'feed', name), Buffer.from(png, 'base64'))
+    }
+    await resizeMainWindow(app, 1440, 900)
+    await expect(page.getByTestId('activity-row').first()).toBeVisible()
+    await expect(page.getByTestId('feed-view')).toHaveText('View')
+    await expect(page.getByTestId('pin-basket')).toHaveCount(0)
+    await shot('list-1440x900.png')
+    await page.getByTestId('feed-view').click()
+    const menu = page.getByTestId('feed-view-menu')
+    await expect(menu.getByRole('menuitemradio')).toHaveText(['Activity list', 'All events', 'Command input and output'])
+    const inside = await menu.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight })
+    expect(inside, 'the menu is whole inside the window').toBe(true)
+    await shot('view-menu-1440x900.png')
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(page.getByTestId('feed-view')).toBeFocused()
+    await page.getByTestId('search-input').fill('nothing-is-called-this')
+    await expect(page.getByTestId('search-scope-note')).toBeVisible()
+    await shot('no-results-1440x900.png')
+    await page.getByTestId('search-input').fill('')
+    await expect(page.getByTestId('search-scope-note')).toHaveCount(0)
+
+    // All events: one row per event, so each chip's rows are named by
     // their own text.
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     const results = page.getByTestId('search-results')
     const chips = page.getByTestId('activity-source')
     const shows = async (expected: string[]): Promise<void> => {
@@ -46,7 +73,7 @@ test('each source chip alone filters the Feed to its types, and All leaves the A
     await chips.getByRole('button', { name: 'All', exact: true }).click()
     await shows(['chipcmd', 'chipmark', 'chipother'])
 
-    // AI opens the AI reading; All leaves it, back to Full forensic.
+    // AI opens the AI reading; All leaves it, back to All events.
     await page.locator('#reading-tab-ai').click()
     await expect(page.locator('#reading-tab-ai')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#reading-panel-ai')).toContainText('No AI conversations in this project.')
@@ -56,7 +83,7 @@ test('each source chip alone filters the Feed to its types, and All leaves the A
     await expect(page.getByTestId('mark-line')).toHaveCount(0)
     await chips.getByRole('button', { name: 'All', exact: true }).click()
     await expect(page.locator('#reading-tab-ai')).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.getByRole('tab', { name: 'Full forensic', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('feed-view')).toHaveText('View: All events')
     await shows(['chipcmd', 'chipmark', 'chipother'])
 
     // #346 review: the Feed's rows are a listbox, and `m` on a row reached by

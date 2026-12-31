@@ -3202,15 +3202,15 @@
   "workspace.noSessions.shell": "還沒有錄到終端機 Session",
   "workspace.openSessions": "已開啟的 AI Session",
   "workspace.openTimeline": "開啟時間軸",
-  "workspace.presentation": "呈現：{{mode}}",
   "workspace.provider": "AI 來源",
-  "workspace.reading.activities": "標準",
+  "workspace.reading.activities": "活動清單",
   "workspace.reading.ai": "AI 對話",
-  "workspace.reading.events": "完整取證",
-  "workspace.reading.io": "輸入／輸出",
+  "workspace.reading.events": "所有事件",
+  "workspace.reading.io": "指令輸入與輸出",
   "workspace.refreshSessions": "重新整理 Session",
-  "workspace.searchCoverage": "搜尋範圍",
   "workspace.session": "來源 Session",
   "workspace.sessionSearch": "依時間、來源或 ID 搜尋",
-  "workspace.sessionTab": "{{source}} {{time}} {{id}}"
+  "workspace.sessionTab": "{{source}} {{time}} {{id}}",
+  "workspace.view": "檢視",
+  "workspace.viewNamed": "檢視：{{view}}"
 }

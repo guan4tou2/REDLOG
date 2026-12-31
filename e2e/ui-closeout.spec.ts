@@ -1,5 +1,5 @@
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { launchWithTempHome, openSettingsPage, openView, resizeMainWindow, type IpcOverride } from './helpers'
+import { launchWithTempHome, openSettingsPage, openView, resizeMainWindow, type IpcOverride, chooseFeedView } from './helpers'
 
 // #298, on the real app. The unit tests hold each state with a mocked bridge;
 // what they cannot show is that a rejection made in the MAIN process survives
@@ -67,7 +67,7 @@ test.describe.serial('read failures and a small window (#298)', () => {
 
     await failChannel('casts:status', 'casts db locked')
     await openView(page, 'search')
-    await page.locator('#reading-tab-events').click()
+    await chooseFeedView(page, 'events')
     await page.getByTestId('search-input').fill('nothing-matches-this')
 
     const index = page.getByTestId('search-index-status')
