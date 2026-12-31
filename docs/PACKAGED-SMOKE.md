@@ -52,6 +52,7 @@ under `docs/records/YYYY-MM-DD/`, listed in the [records index](records/README.m
 | 2026-10-16 | [Blocked release and macOS PTY correction](records/2026-10-16/PACKAGED-SMOKE-RESULTS.md) |
 | 2026-10-31 | [v0.18.5 prerelease (closed-beta candidate) and real installs](records/2026-10-31/PACKAGED-SMOKE-RESULTS.md) |
 | 2026-12-27 | [v0.20.0-rc.4 preparation: CI install smoke runs and the manual items still open](records/2026-12-27/RC4-PREPARE.md) |
+| 2026-12-31 | [v0.20.0-rc.5 preparation: CI install smoke runs and the manual items still open](records/2026-12-31/RC5-PREPARE.md) |
 
 These were sections of this page until 2026-12-10. A document that says "see
 `docs/PACKAGED-SMOKE.md`" for a result from one of those dates means the record
