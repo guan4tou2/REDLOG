@@ -14,7 +14,7 @@ import {
 // poll.
 
 /** Everything the store knows, for a reader that has to say what it cannot
- *  confirm — the status bar and the dashboard card. */
+ *  confirm — the issue monitor and the dashboard card. */
 export function useCaptureHealthState(pollMs = 0, signature?: string): CaptureHealthState & { refresh: () => void } {
   useEffect(() => acquireCaptureHealth(pollMs), [pollMs])
   const first = useRef(true)

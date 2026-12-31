@@ -88,7 +88,7 @@ for (const locale of ['en', 'zh-TW'] as const) {
           if (zoom === 2) {
             expect(geo.oneLine, at).toBe(true)
             expect(geo.row, at).toBeLessThanOrEqual(43)
-            // The top bar, this row and the status bar take a fixed share; the
+            // The top bar and this row take a fixed share; the
             // page keeps the rest, at least half the window.
             expect(geo.root, at).toBeGreaterThanOrEqual(geo.window / 2)
           } else {

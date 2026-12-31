@@ -63,7 +63,7 @@ describe('the `?` key', () => {
     const { renderHook } = await import('@testing-library/react')
     const { useAppShortcuts } = await import('../src/renderer/src/hooks/useAppShortcuts')
     const toggle = { calls: 0 }
-    const on = (view: 'evidence' | 'timeline') => renderHook(() => useAppShortcuts({ id: 'p', name: 'P' }, view, () => {}, () => {}, (k) => k, () => {}, () => { toggle.calls++ }))
+    const on = (view: 'evidence' | 'timeline') => renderHook(() => useAppShortcuts({ id: 'p', name: 'P' }, view, () => {}, () => {}, (k) => k, () => { toggle.calls++ }))
     const a = on('evidence'); press(document.body, '?'); a.unmount()
     expect(toggle.calls).toBe(1)
     const b = on('timeline'); press(document.body, '?'); b.unmount()
@@ -74,7 +74,7 @@ describe('the `?` key', () => {
     const { renderHook } = await import('@testing-library/react')
     const { useAppShortcuts } = await import('../src/renderer/src/hooks/useAppShortcuts')
     let calls = 0
-    const h = renderHook(() => useAppShortcuts({ id: 'p', name: 'P' }, 'terminal', () => {}, () => {}, (k) => k, () => {}, () => { calls++ }))
+    const h = renderHook(() => useAppShortcuts({ id: 'p', name: 'P' }, 'terminal', () => {}, () => {}, (k) => k, () => { calls++ }))
     for (const cls of ['', 'xterm-helper-textarea']) {
       const field = document.createElement('textarea'); field.className = cls; document.body.appendChild(field)
       press(field, '?'); field.remove()

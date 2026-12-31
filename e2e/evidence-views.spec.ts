@@ -618,10 +618,14 @@ test.describe('uiux-convergence (HTTP scope, violation details)', () => {
     const response = await fetch(`${base}/api/events/seed`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ agent_type: 'scanner', data: { subtype: 'http_request_start', flow_id: 'scope-proof', url: 'https://outside.test/path', host: 'outside.test', method: 'GET' } }) })
     expect(response.ok).toBe(true)
     await openView(page, 'http_history')
-    // No scope at all is said once, by the status bar's scope chip — not on every row.
-    await expect(page.getByTitle('outside.test').first()).toBeVisible()
+    // No scope at all is said once, by the recording status — not on every row.
+    // The kept Feed names the same host; only the page on screen counts.
+    await expect(page.getByTitle('outside.test').filter({ visible: true }).first()).toBeVisible()
     await expect(page.getByTestId('http-scope-state')).toHaveCount(0)
-    await expect(page.getByTestId('status-bar-scope')).toContainText('SCOPE —')
+    await page.getByTestId('recording-status').click()
+    await expect(page.getByTestId('dashboard-issue-scope')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('recording-popover')).toHaveCount(0)
     await page.evaluate(async () => { const c = await window.redlog.config.get(); await window.redlog.config.save({ ...c!, scope: { ...c!.scope, targets: ['inside.test'] } }) })
     await expect(page.getByTestId('http-scope-state')).toHaveAttribute('data-scope', 'out-of-scope')
     await resizeMainWindow(app, 800, 500)

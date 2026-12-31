@@ -126,7 +126,7 @@ test('every page starts at one left edge and fills the pane to its right padding
   await post('scanner', { subtype: 'http_response', flow_id: 'w1', method: 'GET', url: 'https://app.example/a', status: 200, content_length: 4, duration_ms: 9, response_preview: 'ok', source_timestamp: at(8) })
   await post('marker', { title: 'width check', severity: 'important', source_timestamp: at(7) })
   await page.reload()
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', { timeout: 15_000 })
+  await page.waitForSelector('[data-testid="view-root"][data-view="search"]', { timeout: 15_000 })
   await expect(page.getByTestId('first-run-strip'), 'seeded project still shows first run; the seed did not count as capture').toHaveCount(0)
 
   for (const spec of PAGES) await checkPage(page, spec, lefts)

@@ -29,7 +29,7 @@ export function ReplayCommand({ eventId, mode = 'command' }: { eventId: string; 
       if (!r) { setError('unsupported'); return }
       if (!r.ok) { setError(r.error ?? 'failed'); return }
       const evs = (r as { events?: Array<[number, 'o', string]> }).events
-      // A session with real frames goes to the drawer above the status bar, so
+      // A session with real frames goes to the bottom dock, so
       // playback keeps running when the operator leaves the Timeline (§14).
       if (mode === 'session' && evs && evs.length > 0) {
         replayStore.open({ events: evs, truncated: Boolean((r as { truncated?: boolean }).truncated) })

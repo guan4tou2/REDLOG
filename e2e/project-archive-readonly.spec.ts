@@ -74,8 +74,8 @@ test('archive: read-only open refuses API, settings and handoff writes, bytes un
     writeFileSync(handoff, JSON.stringify({ agent_type: 'shell', data: { subtype: 'command_start', command: 'cat /etc/passwd', terminalId: 'spool-t', pid: 2 }, _identity: { engagementId, operatorId } }))
 
     await row.getByRole('button', { name: 'Archive Lab', exact: true }).click()
-    await expect(page.getByTestId('status-bar-read-only')).toHaveText('Read-only')
-    await expect(page.getByTestId('status-bar-recording')).toHaveCount(0)
+    await expect(page.getByTestId('recording-status-readonly')).toHaveText('Read-only')
+    await openView(page, 'dashboard')
     await expect(page.getByTestId('capture-read-only')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Launch capture browser' })).toHaveCount(0)
     expect(await page.evaluate(() => window.redlog.project.active())).toMatchObject({ id: project.id, readOnly: true })
@@ -122,7 +122,7 @@ test('archive: read-only open refuses API, settings and handoff writes, bytes un
     for (const locale of ['en', 'zh-TW'] as const) {
       await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
       await page.reload()
-      await expect(page.getByTestId('status-bar-read-only')).toHaveText(locale === 'en' ? 'Read-only' : '唯讀')
+      await expect(page.getByTestId('recording-status-readonly')).toHaveText(locale === 'en' ? 'Read-only' : '唯讀')
       await shoot(page, app, `archive-session-${locale}`, (n) => testInfo.outputPath(n))
     }
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
@@ -140,8 +140,8 @@ test('archive: read-only open refuses API, settings and handoff writes, bytes un
     const log = readFileSync(join(project.path, 'archive-log.jsonl'), 'utf8').trim().split('\n').map((l) => (JSON.parse(l) as { action: string }).action)
     expect(log).toEqual(['archived', 'unarchived'])
     await row.getByRole('button', { name: 'Archive Lab', exact: true }).click()
-    await expect(page.getByTestId('status-bar-recording')).toBeVisible()
-    await expect(page.getByTestId('status-bar-read-only')).toHaveCount(0)
+    await expect(page.getByTestId('recording-status')).toHaveAttribute('data-recording', 'on')
+    await expect(page.getByTestId('recording-status-readonly')).toHaveCount(0)
     expect((await post('nmap 10.0.0.2')).ok).toBe(true)
     await expect.poll(() => existsSync(handoff), { timeout: 45_000 }).toBe(false)
   } catch (e) {

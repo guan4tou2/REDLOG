@@ -9,7 +9,7 @@ import { InspectorColumn } from './components/shell/Inspector'
 import { BottomDock } from './components/shell/BottomDock'
 import { isProjectReadOnly, openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
 import { Wordmark } from './components/Wordmark'
-import StatusBar from './components/StatusBar'
+import { IssueMonitor } from './components/IssueMonitor'
 import TimelinePanel, { type TimelineFilterRequest } from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
@@ -79,7 +79,7 @@ function PaneLoading(): JSX.Element {
   return <div className="h-full w-full bg-redlog-surface/30" aria-hidden />
 }
 
-/** ⌘7, ⌃` and a page's link to the terminal. An archived project spawns no
+/** ⌃` and a page's link to the terminal. An archived project spawns no
  *  shell (UI v2 §10.2): it says why rather than doing nothing. */
 function openTerminalOrSayWhy(t: (key: string) => string): void {
   if (isProjectReadOnly()) { toast(t('shell.readOnlyBlocked'), 'info'); return }
@@ -94,7 +94,7 @@ export default function App(): JSX.Element {
   // project — a flash of the project list on every launch for anyone who had
   // one open. Hold the mark until the answer is in (#542 startup).
   const [restoring, setRestoring] = useState(true)
-  const [view, setView] = useState<View>('dashboard')
+  const [view, setView] = useState<View>('search')
   // Before any page reads the verification cache: whose record is open now.
   noteOpenProject(project?.id ?? null)
 
@@ -276,7 +276,7 @@ export default function App(): JSX.Element {
   }
 
   // A link inside the page on screen to another page (Targets → Activity, a
-  // page's link to a Settings page, the status bar): the way back is kept, as
+  // page's link to a Settings page, an issue): the way back is kept, as
   // for the jumps to the Timeline, and so is the page it was made from.
   const jump = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
@@ -414,33 +414,23 @@ export default function App(): JSX.Element {
   // operator asks to see the setup again; an archived one records nothing.
   const [day0Choices] = useDay0Choices(project?.id ?? null)
   const day0Active = !!project && !project.readOnly && (firstRunActive || day0Choices.reopened) && !day0Choices.done
-  // Lands there once per project open; the dashboard stays reachable after.
-  const day0LandedFor = useRef<string | null>(null)
-  useEffect(() => {
-    if (!project) { day0LandedFor.current = null; return }
-    if (day0LandedFor.current === project.id) return
-    if (day0Active && view === 'dashboard') { day0LandedFor.current = project.id; setView('search') }
-  }, [day0Active, view, project])
-  // The landing is decided before the dashboard paints: an empty project's
-  // dashboard used to show until visibility.signals() answered, then jump to
-  // the Feed. The body keeps its height while held. A probe that fails lands
-  // on the dashboard (useVisibility reads a rejection as "seen"), and so does
-  // one that has not answered within LANDING_HOLD_MS, so its loading and
-  // error states stay visible (§14) instead of a blank page.
+  // A project opens on the Feed. An empty one shows the Day-0 cards there, so
+  // the body waits for the answer rather than paint the list and swap it for
+  // the cards. A probe that fails shows the list (useVisibility reads a
+  // rejection as "seen"), and so does one that has not answered within
+  // LANDING_HOLD_MS, so the page's own loading and error states stay visible
+  // (§14); a late answer still brings an empty project its cards.
   const [landingTimedOutFor, setLandingTimedOutFor] = useState<string | null>(null)
-  const landingCandidate = !!project && !project.readOnly && !day0Choices.done && !day0Choices.reopened
-    && view === 'dashboard' && day0LandedFor.current !== project.id && landingTimedOutFor !== project.id
-  // Waiting for the answer, or holding it: the latch and the landing run in
-  // effects, after the render that brought the signals.
-  const landingHeld = landingCandidate && (visSignals === null || visibility.firstRun || day0Active)
-  const landingWaiting = landingCandidate && visSignals === null
+  const landingWaiting = visSignals === null && landingTimedOutFor !== project?.id
+  // The first-run latch is set in an effect, one render after the answer.
+  const landingHeld = !!project && !project.readOnly && !day0Choices.done && !day0Choices.reopened && view === 'search'
+    && (landingWaiting || (visSignals !== null && visibility.firstRun && !firstRunActive))
   // Keyed by the id, so a rename during the hold does not restart the bound.
   useEffect(() => {
-    if (!landingWaiting || !projectId) return
-    const id = projectId
-    const timer = setTimeout(() => { day0LandedFor.current = id; setLandingTimedOutFor(id) }, LANDING_HOLD_MS)
+    if (!landingHeld || !landingWaiting || !projectId) return
+    const timer = setTimeout(() => setLandingTimedOutFor(projectId), LANDING_HOLD_MS)
     return () => clearTimeout(timer)
-  }, [landingWaiting, projectId])
+  }, [landingHeld, landingWaiting, projectId])
   // The last card put off (or verified) swaps the cards for the list; the
   // control that had the focus is gone, so it goes to the Feed's search
   // rather than to <body> (#397 review). After the list has mounted.
@@ -529,7 +519,7 @@ export default function App(): JSX.Element {
   // Cmd/Ctrl+1..3 open the top bar's three views, Cmd/Ctrl+, Settings.
   // Also handles app-wide shortcuts (palette, find-in-page, recording toggle,
   // HUD corner). Extracted to hooks/useAppShortcuts.ts.
-  useAppShortcuts(project, view, navigate, setPaletteOpen, t, jump, toggleShortcuts)
+  useAppShortcuts(project, view, navigate, setPaletteOpen, t, toggleShortcuts)
 
   if (restoring) {
     return (
@@ -546,7 +536,7 @@ export default function App(): JSX.Element {
     return (
       <>
         <div className="h-full flex flex-col">
-          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject({ id: p.id, name: p.name, readOnly: p.readOnly }); setView(p.bundleView ? 'timeline' : 'dashboard') }} /></div>
+          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject({ id: p.id, name: p.name, readOnly: p.readOnly }); setView(p.bundleView ? 'timeline' : 'search') }} /></div>
           <PickerTerminals />
         </div>
         <ToastContainer />
@@ -562,7 +552,7 @@ export default function App(): JSX.Element {
   // it. A hidden page still takes live batches — for one trail, that is the price.
   const origin = (id: View, page: JSX.Element, mounted = false): JSX.Element | null => (view === id || keep === id || mounted)
     ? <div key={`${id}:${project.id}`} ref={(el) => { originRoots.current[id] = el }} data-origin={id} hidden={view !== id} inert={view !== id} className="h-full min-h-0">
-        <ErrorBoundary label={id} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
+        <ErrorBoundary label={id} onGoHome={() => setView('search')}>{page}</ErrorBoundary>
       </div>
     : null
   const targetsShown = isTargetsView(view) ? view : keep && isTargetsView(keep) ? keep : null
@@ -623,14 +613,13 @@ export default function App(): JSX.Element {
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && !project.readOnly && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
           <div className="flex-1 min-h-0">
-          <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && (landingHeld
-              ? <div data-testid="landing-held" aria-busy="true" className="h-full" />
-              : <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />)}
+          <ErrorBoundary label={view} onGoHome={view === 'search' ? undefined : () => setView('search')}>
+            {landingHeld && <div data-testid="landing-held" aria-busy="true" className="h-full" />}
+            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
             {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
             {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}
-            {!day0Active && (view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
+            {!day0Active && !landingHeld && (view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
           </ErrorBoundary>
           {/* key on project.id: a project switch (e.g. project:open) must
               remount TimelinePanel — otherwise eventsMapRef keeps the prior
@@ -642,7 +631,7 @@ export default function App(): JSX.Element {
           {/* UI v2 PR 3a: the six old Targets pages are places in one view,
               so it is one origin whichever of their ids is on screen or kept. */}
           {targetsShown && <div key={`targets:${project.id}`} ref={(el) => { for (const id of TARGETS_VIEW_IDS) originRoots.current[id] = el }} data-origin="targets" hidden={!isTargetsView(view)} inert={!isTargetsView(view)} className="h-full min-h-0">
-            <ErrorBoundary label={targetsShown} onGoHome={() => setView('dashboard')}>
+            <ErrorBoundary label={targetsShown} onGoHome={() => setView('search')}>
               <InBundleView view={<TargetsNotInView />}>
               <TargetsView view={targetsShown} active={isTargetsView(view)} projectId={project.id} onNavigate={navigate}
                 onOpenInTimeline={openInTimeline} onOpenActivity={() => jump('search')} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow}
@@ -656,13 +645,13 @@ export default function App(): JSX.Element {
         <InspectorColumn />
       </div>
 
-      {/* Above the status bar and outside the view-root: the terminal and a
+      {/* Outside the view-root: the terminal and a
           session replay keep running here when the operator switches views
           (§14, UI v2 P1-6). An archived project spawns no shell (P0-5): the
           dock draws its Terminal tab disabled and opens only for a replay. */}
       <BottomDock />
       <ProjectStorageStatus />
-      <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard'} />
+      <IssueMonitor dashboardIssuesVisible={view === 'dashboard'} />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

@@ -48,7 +48,7 @@ interface Site { id: string; file: string; anchor: RegExp; what: string }
 const SITES: Site[] = [
   { id: 'J1', file: 'src/core/capture-health.ts', anchor: /let verdict: CaptureHealth\['verdict'\]/, what: 'everFed / anyWired / producerStalled / verdict' },
   { id: 'J5', file: 'src/renderer/src/lib/captureIssue.ts', anchor: /export function captureIssueView\(/, what: 'captureIssueView + sourceTarget' },
-  { id: 'J3', file: 'src/renderer/src/components/StatusBar.tsx', anchor: /prevVerdict\.current === 'healthy' && verdict !== 'healthy'/, what: 'status bar issue, toast, dot, label' },
+  { id: 'J3', file: 'src/renderer/src/components/IssueMonitor.tsx', anchor: /prevVerdict\.current === 'healthy' && h\.verdict !== 'healthy'/, what: 'capture issue and toast' },
   { id: 'J4', file: 'src/renderer/src/components/RecordingWorkspace.tsx', anchor: /s\.state === 'error' && !s\.informational/, what: 'failing-source set' },
   { id: 'J6', file: 'cli/redlog-cli.js', anchor: /RECORDING NOTHING/, what: 'dark/partial -> words' },
   { id: 'J2', file: 'src/renderer/src/components/CaptureHealth.tsx', anchor: /const dark = unknown === undefined && \(capture\.verdict === 'dark'/, what: 'dark / partial / coreGap / healthyGap' },
@@ -123,7 +123,7 @@ const READ_BASELINE: Record<string, number> = {
   'src/renderer/src/components/CaptureHealth.tsx': 24,
   'src/renderer/src/components/ProjectPicker.tsx': 2,
   'src/renderer/src/components/RecordingWorkspace.tsx': 1,
-  'src/renderer/src/components/StatusBar.tsx': 2,
+  'src/renderer/src/components/IssueMonitor.tsx': 2,
   'src/renderer/src/lib/captureIssue.ts': 4,
   'src/renderer/src/lib/captureReadiness.ts': 2,
   'src/renderer/src/lib/captureUnknown.ts': 1,

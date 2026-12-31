@@ -6,7 +6,7 @@
 // has to walk to — the dashboard's stat tile, and the Verify button in
 // the Evidence page's verification block. So a twelve-hour engagement could run with a drifted
 // chain, a dead anchor loop or a broken sample and show nothing at all,
-// unless somebody happened to visit ⌘1 or ⌘9.
+// unless somebody happened to open the overview or the Evidence page.
 //
 // That is the wrong shape for this class of fault. A capture outage costs the
 // events it drops; a chain fault costs the defensibility of everything already
@@ -14,7 +14,7 @@
 // screen keeps looking normal. The longer it goes unnoticed the more of the
 // engagement is inside the doubt.
 //
-// Pure, so the same reading can drive the status bar and the dashboard and
+// Pure, so the same reading can drive the issue monitor and the dashboard and
 // the two cannot disagree.
 
 export type IntegrityFaultKind = 'chain-drift' | 'sample-broken' | 'anchor-failed' | 'anchor-stale'

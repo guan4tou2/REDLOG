@@ -65,7 +65,7 @@ test('a damaged project is not opened, and is recovered into a copy with a repor
       await page.reload()
       await row.getByRole('button', { name: 'Damage Lab', exact: true }).click()
       await expect(page.getByText(locale === 'en' ? 'The project database is damaged' : '專案資料庫已損壞', { exact: false })).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByTestId('status-bar-recording')).toHaveCount(0)
+      await expect(page.getByTestId('recording-status')).toHaveCount(0)
       expect(sha(dbPath)).toBe(before)
       await shoot(page, app, `open-refused-damaged-${locale}`, (n) => testInfo.outputPath(n))
     }

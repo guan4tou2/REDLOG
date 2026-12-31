@@ -69,44 +69,31 @@ test.describe.serial('project-flow: project flow', () => {
     await page.screenshot({ path: test.info().outputPath('project-opened.png') })
   })
 
-  test('the number shortcuts keep their meaning, and ⌘, ⌘9 and the drawer chord work', async () => {
+  test('⌘1 to ⌘3 open the three views left to right, and ⌘, and the drawer chord work', async () => {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     const viewRoot = page.locator('[data-testid="view-root"]')
 
-    // UI-V2-REDESIGN-SPEC §12.2: each number still reaches what it did.
-    // Settings (⌘9 and ⌘,) is a sheet over the view on screen (§3.3f): the
-    // view stays, and Escape closes the sheet (§12.3).
+    // The numbers follow the top bar's order. Settings (⌘,) is a sheet over the
+    // view on screen (§3.3f): the view stays, and Escape closes the sheet (§12.3).
     const sheet = page.getByTestId('settings-sheet')
     for (const [key, expected] of [
-      ['2', 'search'],
       ['3', 'timeline'],
-      ['4', 'http_history'],
-      ['5', 'targets'],
-      ['6', 'evidence'],
-      ['9', 'evidence'],
-      ['2', 'search'],
+      ['2', 'targets'],
+      ['1', 'search'],
       [',', 'search']
     ] as const) {
       await page.keyboard.press(`${mod}+${key}`)
       await expect(viewRoot).toHaveAttribute('data-view', expected, { timeout: 2_000 })
-      if (key === '9' || key === ',') {
+      if (key === ',') {
         await expect(sheet).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(sheet).toHaveCount(0)
       }
     }
-    // ⌘1 opens the recording status, where the overview was.
-    await page.keyboard.press(`${mod}+1`)
-    await expect(page.getByTestId('recording-popover')).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('recording-popover')).toHaveCount(0)
-    // ⌘7 and ⌃` open and close the terminal drawer over the page on screen.
-    await page.keyboard.press(`${mod}+7`)
-    await expect(page.getByTestId('terminal-drawer')).toBeVisible()
-    await expect(viewRoot).toHaveAttribute('data-view', 'search')
-    await page.getByTestId('terminal-drawer-close').click()
+    // ⌃` opens and closes the terminal drawer over the page on screen.
     await page.keyboard.press('Control+Backquote')
     await expect(page.getByTestId('terminal-drawer')).toBeVisible()
+    await expect(viewRoot).toHaveAttribute('data-view', 'search')
     await page.getByTestId('terminal-drawer-close').click()
     await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
@@ -257,11 +244,13 @@ test.describe.serial('view-reachability', () => {
     await expect(viewRoot()).toHaveAttribute('data-view', 'timeline')
   })
 
-  test('the activity page names itself, offers source kinds, and the status bar names the time zone', async () => {
+  test('the activity page names itself, offers source kinds, and the recording status names the time zone', async () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await expect(page.getByTestId('activity-title')).toHaveText('Activity')
-    // 2026-11-18: the zone left the page header for the status bar (wide only).
-    await expect(page.getByTestId('statusbar-zone')).toHaveText(/^(UTC|local \(UTC[+-]\d)/)
+    await page.getByTestId('recording-status').click()
+    await expect(page.getByTestId('recording-popover-zone')).toHaveText(/(UTC|local \(UTC[+-]\d.*\))$/)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('recording-popover')).toHaveCount(0)
     await expect(page.getByTestId('activity-source').getByRole('button')).toHaveText(['All', 'Commands', 'Browser', 'AI', 'Markers', 'Other'])
     await expect(page.getByTestId('activity-source').locator('[aria-pressed="true"]')).toHaveText('All')
     // The collapsed "more filters" entrance is the existing shared FilterBar.
@@ -441,7 +430,7 @@ test.describe.serial('view-reachability', () => {
     })
     expect(seeded.ok).toBe(true)
     await page.reload()
-    await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]')
+    await openView(page, 'dashboard')
     const header = page.getByTestId('dashboard-header')
     await expect(header.getByRole('heading', { level: 1 })).toHaveText('Dashboard')
     const shortcuts = page.getByTestId('dashboard-shortcuts')
@@ -476,7 +465,6 @@ test.describe.serial('view-reachability', () => {
       expect(steps.some(step => step.name === 'recording-status')).toBe(true)
       expect(steps.some(step => step.name === 'settings')).toBe(true)
       expect(steps.some(step => step.name === 'SUMMARY')).toBe(true)
-      expect(steps.some(step => step.name === 'status-bar-scope')).toBe(true)
     } finally {
       await resizeMainWindow(app, ...initialSize)
     }
@@ -493,8 +481,8 @@ test.describe.serial('view-reachability', () => {
 })
 
 // The "native desktop feel" work (PR #17) made the app's chrome behave like a
-// desktop app rather than a web page: dragging across the sidebar, the status
-// bar or the tab strip no longer paints everything blue, while content an
+// desktop app rather than a web page: dragging across the main row
+// or the tab strip no longer paints everything blue, while content an
 // operator needs to copy stays selectable.
 //
 // It shipped with the rule written down and never checked in a running app —
@@ -612,30 +600,20 @@ test.describe('chrome-selection', () => {
 test.describe('shared-frame', () => {
   test.beforeEach(async () => { await resetShared() })
 
-  // Spec 069 US5 (shared frame): the title bar, sidebar and status bar are the
-  // frame every page sits in. Their sizes are pinned here, in CSS px (offset*,
-  // not getBoundingClientRect — the body renders at zoom 0.9, CLAUDE.md).
-  //
-  //   title bar   44  UI v2's main row (§28.1); there is no sidebar
-  //   status bar  28  the prototype's h-7; was 32. Its controls keep WCAG 2.5.8's
-  //                   24px floor, so 28 is the smallest the bar can be.
-  test('shared frame keeps its sizes and the status bar controls keep a 24px target', async () => {
+  // Spec 069 US5 (shared frame): the main row every page sits under. Its size
+  // is pinned here, in CSS px (offset*, not getBoundingClientRect — the body
+  // renders at zoom 0.9, CLAUDE.md). There is no sidebar and no status bar
+  // (UI v2 §28.1), so the page reaches the bottom of the window.
+  test('shared frame: a 44px main row, and the page fills the window under it', async () => {
     test.setTimeout(60_000)
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(page, 'Frame')
-    const m = await page.evaluate(() => {
-      const bar = document.querySelector('[data-testid="status-bar"]') as HTMLElement
-      const title = document.querySelector('[data-testid="titlebar"]') as HTMLElement
-      return {
-        title: title.offsetHeight,
-        status: bar.offsetHeight,
-        smallestControl: Math.min(...[...bar.querySelectorAll('button')].filter((b) => b.offsetWidth > 0).map((b) => b.offsetHeight))
-      }
-    })
-    expect(m.title, 'title bar').toBe(44)
-    expect(m.status, 'status bar').toBe(28)
-    expect(m.smallestControl, 'smallest status-bar control').toBeGreaterThanOrEqual(24)
-    expect(m.smallestControl, 'and it fits inside the bar').toBeLessThanOrEqual(m.status)
+    expect(await page.evaluate(() => (document.querySelector('[data-testid="titlebar"]') as HTMLElement).offsetHeight)).toBe(44)
+    await expect.poll(() => page.evaluate(() => {
+      const view = document.querySelector('[data-testid="view-root"]')!.getBoundingClientRect()
+      const root = document.getElementById('root')!.getBoundingClientRect()
+      return Math.abs(view.bottom - root.bottom)
+    })).toBeLessThanOrEqual(1)
   })
 
 })
@@ -663,25 +641,12 @@ test.describe.serial('recording-flow: recording pause / resume', () => {
     })
     expect(initial).toBe(true)
 
-    // Status bar reflects the same state. The attribute is the recording
-    // state and stays 'on' — but the LABEL is not "REC" here, and that is the
-    // point of the test's own premise: on a fresh project nothing has been
-    // captured yet, and the status bar now says so rather than claiming to be
-    // recording something.
-    //
-    //   !recording                         → PAUSED
-    //   recording && no event ever         → "Waiting for events…"
-    //   recording && capture flowing       → REC
-    //
-    // "REC" on an engagement that has captured nothing is exactly the
-    // reassuring lie the capture-health work exists to remove, so the
-    // assertion follows the product rather than the other way round.
-    const rec = page.locator('[data-testid="status-bar-recording"]')
+    // The recording status on the main row reflects the same state.
+    const rec = page.locator('[data-testid="recording-status"]')
     await expect(rec).toHaveAttribute('data-recording', 'on', { timeout: 2_000 })
-    await expect(rec).toContainText('Waiting for events')
   })
 
-  test('recording.toggle flips state and the status bar', async () => {
+  test('recording.toggle flips state and the recording status', async () => {
     const next = await page.evaluate(async () => {
       const api = (window as unknown as { redlog: { recording: RecordingBridge } }).redlog.recording
       return api.toggle()
@@ -695,12 +660,10 @@ test.describe.serial('recording-flow: recording pause / resume', () => {
     })
     expect(confirmed).toBe(false)
 
-    // StatusBar subscribes to recording.onChange in its useEffect, so the
-    // data-recording attribute + label flip on the next tick. No sleep —
-    // let toHaveAttribute poll.
-    const rec = page.locator('[data-testid="status-bar-recording"]')
-    await expect(rec).toHaveAttribute('data-recording', 'off', { timeout: 2_000 })
-    await expect(rec).toContainText('PAUSED')
+    // The attribute flips on the next tick. No sleep: let toHaveAttribute poll.
+    const rec = page.locator('[data-testid="recording-status"]')
+    await expect(rec).toHaveAttribute('data-recording', 'paused', { timeout: 2_000 })
+    await expect(page.getByTestId('titlebar-resume')).toBeVisible()
   })
 
   test('⌘. (Ctrl+. on non-mac) flips recording back on', async () => {
@@ -709,12 +672,8 @@ test.describe.serial('recording-flow: recording pause / resume', () => {
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     await page.keyboard.press(`${mod}+.`)
 
-    const rec = page.locator('[data-testid="status-bar-recording"]')
+    const rec = page.locator('[data-testid="recording-status"]')
     await expect(rec).toHaveAttribute('data-recording', 'on', { timeout: 2_000 })
-    // Same project, still nothing captured — so "Waiting for events…", not
-    // "REC". What this test is about is the attribute flipping back to 'on';
-    // see the first test for why the label reads the way it does.
-    await expect(rec).toContainText('Waiting for events')
 
     // Double-check via IPC in case the DOM update raced somehow.
     const finalState = await page.evaluate(async () => {

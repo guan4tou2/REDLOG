@@ -6,6 +6,8 @@ import { useCaptureHealthState } from '../../lib/useCaptureHealth'
 import { toggleRecordingWithFeedback } from '../../lib/recordingToggle'
 import { captureScreenshotWithFeedback } from '../../lib/captureScreenshot'
 import { formatSeen } from '../../lib/seenTime'
+import { useDisplayZone, zoneLabel } from '../../lib/time'
+import { useAppCounts } from '../../lib/useAppCounts'
 import { useEscapeLayer } from '../../lib/escapeStack'
 import { OPEN_RECORDING_STATUS, openTerminalDrawer } from '../../lib/shellStore'
 import { settingsTarget } from '../../lib/navigation'
@@ -98,7 +100,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
   // count is on the pill so a problem is not one click away (UI v2 P0-2).
   const issues = useIssues()
   const issueCount = issues.length
-  // The pill names the tier as the status bar and the popover do: attention
+  // The pill names the tier as the popover does: attention
   // when any condition needs it, otherwise pending.
   const attention = issues.filter((i) => i.tier === 'attention').length
   const issueText = attention > 0 ? t('issues.attention', { count: attention }) : t('issues.pending', { count: issueCount })
@@ -116,7 +118,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
 
   // Focus moves into the panel in the commit that opens it, before the next
   // key can arrive. And Escape closes it wherever focus is (the Escape stack
-  // listens on the window): ⌘1 opens it from the keyboard, and an Escape that
+  // listens on the window): the palette opens it, and an Escape that
   // lands before focus has moved (a busy renderer) was once lost (app-shell
   // e2e, "the number shortcuts keep their meaning").
   useEscapeLayer(3, open, close)
@@ -141,7 +143,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
     >
       {/* Pausing takes two steps: the popover, then its pause button. A
           first-time operator who only wanted to see the state once stopped
-          capture with one click (StatusBar.tsx, UI v2 P0-6). Paused, the
+          capture with one click (UI v2 P0-6). Paused, the
           status word becomes this button: resuming is one click, because
           nothing is lost by it. ⌘. does either. */}
       {paused && (
@@ -232,6 +234,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             </div>
           )}
           {readOnly && <p data-testid="recording-popover-readonly" className="border-t border-redlog-border-subtle px-3 py-2 text-xs text-redlog-text-dim">{t('capture.readOnly')}</p>}
+          <RecordFacts t={t} />
           <div className="flex flex-wrap gap-2 border-t border-redlog-border-subtle p-3">
             {!readOnly && recording === true && (
               <Button size="compact" data-testid="titlebar-pause" aria-keyshortcuts={isMac ? 'Meta+.' : 'Control+.'}
@@ -270,6 +273,19 @@ function IpSection({ open, onToggle, t }: { open: boolean; onToggle: () => void;
         </Button>
       </div>
       {open && <div className="px-3 pb-3"><IPStatusCard /></div>}
+    </div>
+  )
+}
+
+/** How much the project has recorded, and the zone every time in the app is
+ *  printed in. */
+function RecordFacts({ t }: { t: Translate }): JSX.Element {
+  const zone = useDisplayZone()
+  const { eventCount, loggedCount, countsUnknown } = useAppCounts()
+  return (
+    <div className="flex flex-wrap justify-between gap-x-3 border-t border-redlog-border-subtle px-3 py-2 text-xs text-redlog-text-dim">
+      <span data-testid="recording-popover-count" className="tabular-nums">{countsUnknown ? t('evidence.readFailed') : t('statusBar.events', { count: eventCount + loggedCount })}</span>
+      <span data-testid="recording-popover-zone">{t('shell.timesShownIn', { zone: zoneLabel(zone, t) })}</span>
     </div>
   )
 }
@@ -330,7 +346,7 @@ function CoreList({ rows, unknown, loading, lastOkAt, onRetry, t }: {
 }
 
 /** Shows or hides the floating HUD (`overlay.toggle()`). The HUD itself is
- *  unchanged; this is the same switch the status bar has. */
+ *  unchanged; it is also in Settings. */
 function HudToggle({ t }: { t: Translate }): JSX.Element {
   const [visible, setVisible] = useState<boolean | null>(null)
   useEffect(() => {

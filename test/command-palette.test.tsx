@@ -141,10 +141,10 @@ describe('command palette', () => {
       .map((o) => o.querySelector('.font-mono')?.textContent ?? '')
       .filter(Boolean)
     expect(hints.filter((h) => /(?:⌘|Ctrl\+)1$/.test(h))).toHaveLength(1)
-    // UI v2: Settings is ⌘, (⌘9 still works and is not advertised twice);
-    // ⌘1 is the recording status, so the overview row does not claim it.
+    // Only the three top-bar views are numbered; Settings is ⌘,.
     expect(hints.filter((h) => /(?:⌘|Ctrl\+),$/.test(h))).toHaveLength(1)
-    expect(screen.getByText('Capture status').closest('[role="option"]')?.textContent).toMatch(/(?:⌘|Ctrl\+)1/)
+    expect(screen.getByText('Feed').closest('[role="option"]')?.textContent).toMatch(/(?:⌘|Ctrl\+)1/)
+    expect(hints.filter((h) => /(?:⌘|Ctrl\+)[4-9]$/.test(h))).toEqual([])
     const loot = screen.getByText('Loot').closest('[role="option"]')
     expect(loot?.textContent).not.toMatch(/(?:⌘|Ctrl\+)\d/)
   })

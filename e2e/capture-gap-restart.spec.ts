@@ -38,7 +38,7 @@ const pendingFiles = (home: string): string[] => {
 async function openProject(page: Page, id: string): Promise<void> {
   await page.evaluate(projectId => window.redlog.project.open(projectId), id)
   await page.reload()
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', { timeout: 15_000 })
+  await page.waitForSelector('[data-testid="view-root"][data-view="search"]', { timeout: 15_000 })
 }
 
 test('#4 R12 a capture gap on the record, and one spooled while the app was down, are both there after a restart', async () => {
@@ -80,10 +80,11 @@ test('#4 R12 a capture gap on the record, and one spooled while the app was down
     const chain = await page.evaluate(() => window.redlog.chain.verify())
     expect(chain.ok, JSON.stringify(chain)).toBe(true)
 
+    // The Feed stays mounted behind it and has the same words, hence `visible`.
     // The Timeline shows both, in the words the operator reads.
     await openView(page, 'timeline')
-    await expect(page.getByText('[gap] 3 HTTP events refused at a full proxy queue').first()).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByText('[gap] 2 HTTP events not sent: the proxy stopped first').first()).toBeVisible()
+    await expect(page.getByText('[gap] 3 HTTP events refused at a full proxy queue').filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('[gap] 2 HTTP events not sent: the proxy stopped first').filter({ visible: true }).first()).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('gap-restart-timeline.png') })
 
     // And an export made after the restart discloses both, with their counts.

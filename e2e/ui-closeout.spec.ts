@@ -201,23 +201,6 @@ test.describe.serial('read failures and a small window (#298)', () => {
       }
       expect(cut, 'controls cut by the window edge').toEqual([])
 
-      // The status bar is outside the view root and outside every view's
-      // scroll container, so the loop above never measured it. At 800×600 with
-      // the shell at 200% its HUD toggle sat at 405..421 in a 400px bar and was
-      // swallowed by the bar's own `overflow-hidden`.
-      const barCut = await page.evaluate(() => {
-        const vw = document.documentElement.clientWidth
-        const bar = document.querySelector('[data-testid="status-bar"]')
-        if (!bar) return [`status bar missing`]
-        return [...bar.querySelectorAll('button')]
-          .filter((el) => {
-            const r = el.getBoundingClientRect()
-            return r.width > 0 && (r.left < -1 || r.right > vw + 1)
-          })
-          .map((el) => `${el.dataset.testid ?? el.getAttribute('aria-label') ?? 'button'} @${Math.round(el.getBoundingClientRect().right)} of ${vw}`)
-      })
-      expect(barCut, 'status-bar controls cut by the window edge').toEqual([])
-
       // Hit areas. The audit found 141 of 861 interactive elements under
       // WCAG 2.5.8's 24x24 floor — including every checkbox in Settings, whose
       // label row was 20px tall, and the terminal's tab-close button at 16px.

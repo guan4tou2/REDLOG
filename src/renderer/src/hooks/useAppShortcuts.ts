@@ -1,10 +1,8 @@
 import { useEffect } from 'react'
 import { appShortcuts } from '../lib/shortcuts'
 import { DEFAULT_ORDER, type SidebarViewId, NUMBERED_SLOTS } from '../lib/sidebarOrder'
-import { OPEN_RECORDING_STATUS } from '../lib/shellStore'
 import { isMac } from '../lib/platform'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
-import { readNavigateRequest } from '../lib/navigation'
 import { toggleTerminalDrawer } from '../lib/shellStore'
 
 type View = SidebarViewId | 'settings'
@@ -22,11 +20,6 @@ function isPopupListbox(el: HTMLElement | null | undefined): boolean {
 
 export function currentShortcutOrder(): View[] {
   return DEFAULT_ORDER.slice(0, NUMBERED_SLOTS) as View[]
-}
-
-export function viewForShortcut(num: number): View | null {
-  const order = currentShortcutOrder()
-  return num >= 1 && num <= order.length ? order[num - 1] : null
 }
 
 /**
@@ -51,7 +44,6 @@ export function useAppShortcuts(
   setView: (v: View) => void,
   setPaletteOpen: (open: boolean) => void,
   t: (key: string, params?: Record<string, string | number>) => string,
-  jump: (target: string) => void,
   toggleShortcuts: () => void = () => {}
 ): void {
   // Cmd/Ctrl+1..3 open the three top-bar views (lib/sidebarOrder.ts).
@@ -88,13 +80,8 @@ export function useAppShortcuts(
       }
 
       if (hit.scope === 'nav') {
-        const target = hit.id === 'nav:settings' ? ('settings' as View) : viewForShortcut(parseInt(hit.keys.slice(-1)))
-        if (!target) return
         e.preventDefault()
-        // UI v2 §12.2: ⌘1 opens the recording status, ⌘7 toggles the drawer.
-        if (target === 'dashboard') { window.dispatchEvent(new Event(OPEN_RECORDING_STATUS)); return }
-        if (target === 'terminal') { if (!project?.readOnly) toggleTerminalDrawer(); return }
-        setView(target)
+        setView(hit.id.slice('nav:'.length) as View)
         return
       }
 
@@ -168,14 +155,12 @@ export function useAppShortcuts(
         }
       }
     }
-    // The status bar's fault counters live below the view switcher and cannot
-    // reach `setView` directly, so they ask by event (§9 — an issue names the
-    // view where it can be dealt with).
+    // A page move asked for by target, as an issue's button makes it. Nothing
+    // in the app sends this now; the e2e specs use it to follow a link whose
+    // condition a CI runner cannot be made to raise.
     const onNavigate = (e: Event): void => {
-      const request = readNavigateRequest((e as CustomEvent<unknown>).detail)
-      if (!request) return
-      if (request.jump) jump(request.target)
-      else setView(request.target as View)
+      const target = (e as CustomEvent<unknown>).detail
+      if (typeof target === 'string' && target) setView(target as View)
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('redlog:navigate', onNavigate)
@@ -185,5 +170,5 @@ export function useAppShortcuts(
     }
     // `view` is read inside the handler to route Cmd+K in Timeline to the local
     // palette rather than the Search sidebar (v0.6.91 W3).
-  }, [project, t, view, setView, setPaletteOpen, jump, toggleShortcuts])
+  }, [project, t, view, setView, setPaletteOpen, toggleShortcuts])
 }

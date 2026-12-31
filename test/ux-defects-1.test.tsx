@@ -36,11 +36,9 @@ it.each(['TargetView', 'SearchPanel', 'CastResults', 'CommandPalette', 'HttpHist
   expect(s).not.toMatch(/formatTime\((?:e\.timestamp|f\.timestamp|hit\.tMs|atTimestamp)/)
 })
 
-it('5: the status bar and app start recording as unknown', () => {
-  for (const name of ['components/StatusBar.tsx', 'App.tsx']) {
-    expect(source(`renderer/src/${name}`)).toMatch(/useState<boolean \| null>\(null\)/)
-  }
-  expect(source('renderer/src/components/StatusBar.tsx')).toContain("t('overlay.recUnknown')")
+it('5: the app starts recording as unknown, and the recording status says so', () => {
+  expect(source('renderer/src/App.tsx')).toMatch(/useState<boolean \| null>\(null\)/)
+  expect(source('renderer/src/components/shell/RecordingStatus.tsx')).toContain("t('overlay.recUnknown')")
 })
 
 function Counts(): JSX.Element {

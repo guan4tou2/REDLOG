@@ -10,7 +10,7 @@ import type { IssueTier, IssueFix } from './issues'
 // to the page that opens it. The other two are conditions, and conditions go
 // to the issue store.
 //
-// Pure, for the reason integrityPulse is: the status bar raises it and the
+// Pure, for the reason integrityPulse is: the issue monitor raises it and the
 // dashboard renders it, and a policy written twice is a policy that is about
 // to be two policies.
 

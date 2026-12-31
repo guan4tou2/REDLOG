@@ -19,10 +19,10 @@ test('external PTY output remains searchable and exportable while paused', async
       child.once('close', resolve)
     })
     expect(code, diagnostics).toBe(0)
-    // Pausing is two steps: the item opens the state, its button pauses.
-    await page.getByTestId('status-bar-recording').click()
-    await page.getByTestId('status-bar-pause').click()
-    await expect(page.getByTestId('status-bar-recording')).toHaveAttribute('data-recording', 'off')
+    // Pausing is two steps: the recording status opens, its button pauses.
+    await page.getByTestId('recording-status').click()
+    await page.getByTestId('titlebar-pause').click()
+    await expect(page.getByTestId('recording-status')).toHaveAttribute('data-recording', 'paused')
     await openView(page,'transcript')
     await expect(page.locator('#reading-panel-io')).toBeVisible()
     await expect(page.locator('#reading-panel-io')).toContainText('external-pty-canary')

@@ -71,7 +71,7 @@ it('counts activities once, not activities and source events', async () => {
 })
 
 it('offers new events as a quiet link, not a bordered button', async () => {
-  mount([summary('a')])
+  mount([summary('a')], { hasMore: true, nextCursor: 'c' })
   await screen.findByTestId('activity-row')
   act(() => { push([{}, {}, {}]) })
   const link = screen.getByTestId('activity-new-events')

@@ -285,7 +285,7 @@ RedLog's scope monitor uses root-domain matching for smart violation detection:
 - Per-project isolation (config, database, screenshots, terminal recordings)
 - Advanced setup at creation: scope targets and exclusions, or import a profile or a Burp/Caido scope file
 - Config profile export/import (YAML or JSON) for team synchronization
-- **Archive** a closed project from its menu; an archived project opens read-only (status bar shows Read-only, nothing is captured or written)
+- **Archive** a closed project from its menu; an archived project opens read-only (the top bar shows Read-only, nothing is captured or written)
 - **Back up…** a closed project into a folder with a SHA-256 manifest (no signing keys or API token); **Restore from backup** checks every hash and the free space, restores into a new folder and never overwrites a project. Restored on another computer, new rows are signed with that computer's key and the key change is a row on the chain
 - **Integrity check on every open** — `PRAGMA quick_check` runs in a worker before anything reads or writes the project, with a Cancel button. Damage only inside indexes is repaired with REINDEX and logged in `integrity-log.jsonl`; any other damage refuses the open. **Recover into a copy…** writes the readable rows to a new folder with `recovery-report.json`, opened with Restore from backup
 - Hot-reload on config save — no restart needed

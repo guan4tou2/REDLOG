@@ -12,7 +12,8 @@ import { I18nProvider } from '../src/renderer/src/i18n'
 import en from '../src/renderer/src/i18n/en.json'
 import zh from '../src/renderer/src/i18n/zh-TW.json'
 
-import StatusBar from '../src/renderer/src/components/StatusBar'
+import { IpStatus } from '../src/renderer/src/components/shell/IpStatus'
+import { IssueMonitor } from '../src/renderer/src/components/IssueMonitor'
 import IPStatusCard from '../src/renderer/src/components/IPStatusCard'
 import OverlayApp from '../src/renderer/src/OverlayApp'
 import { _resetCaptureHealth } from '../src/renderer/src/lib/captureHealthStore'
@@ -47,10 +48,10 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); current = null; anchorStatus = null })
 
-const statusBarWord = async (): Promise<string> => {
-  render(<I18nProvider><StatusBar /></I18nProvider>)
+const topBarWord = async (): Promise<string> => {
+  render(<I18nProvider><IpStatus /><IssueMonitor /></I18nProvider>)
   await act(async () => {})
-  return screen.getByTestId('status-bar-ip-state').textContent ?? ''
+  return screen.getByTestId('titlebar-ip').firstElementChild?.textContent ?? ''
 }
 const cardTag = async (): Promise<string> => {
   render(<I18nProvider><IPStatusCard /></I18nProvider>)
@@ -88,7 +89,7 @@ const cases: Array<[string, unknown]> = [
 
 describe.each(cases)('safe with %s is shown as unknown', (_name, status) => {
   beforeEach(() => { current = status })
-  it('in the status bar', async () => { expect(await statusBarWord()).toBe('IP?') })
+  it('on the top bar', async () => { expect(await topBarWord()).toBe('IP unknown') })
   it('on the dashboard card', async () => { expect(await cardTag()).toBe('Unknown IP') })
   it('on the HUD', async () => {
     const text = await hudText()
@@ -101,7 +102,7 @@ describe.each(cases)('safe with %s is shown as unknown', (_name, status) => {
 // with an address and no error (the verdict is still presumed_safe there).
 describe('an address that matched no safe list is shown as unknown', () => {
   beforeEach(() => { current = { ipSafety: 'unknown', externalIP: '198.51.100.7', internalIP: '10.0.0.2', lastCheck: Date.now(), error: null } })
-  it('in the status bar', async () => { expect(await statusBarWord()).toBe('IP?') })
+  it('on the top bar', async () => { expect(await topBarWord()).toBe('IP unknown') })
   it('on the dashboard card', async () => { expect(await cardTag()).toBe('Unknown IP') })
   it('on the HUD', async () => {
     const text = await hudText()
@@ -112,7 +113,7 @@ describe('an address that matched no safe list is shown as unknown', () => {
 
 describe('safe with a failed read is not shown as safe', () => {
   beforeEach(() => { current = { ipSafety: 'safe', externalIP: '198.51.100.7', internalIP: '10.0.0.2', lastCheck: Date.now(), error: 'All IP providers failed' } })
-  it('in the status bar', async () => { expect(await statusBarWord()).toBe('IP?') })
+  it('on the top bar', async () => { expect(await topBarWord()).toBe('IP unknown') })
   it('on the HUD', async () => {
     const text = await hudText()
     expect(text).not.toContain('SAFE')
@@ -121,7 +122,7 @@ describe('safe with a failed read is not shown as safe', () => {
 
 describe('safe with a read address stays safe', () => {
   beforeEach(() => { current = { ipSafety: 'safe', externalIP: '198.51.100.7', internalIP: '10.0.0.2', lastCheck: Date.now(), error: null } })
-  it('in the status bar', async () => { expect(await statusBarWord()).toBe('SAFE') })
+  it('on the top bar', async () => { expect(await topBarWord()).toBe('IP safe') })
   it('on the dashboard card', async () => { expect(await cardTag()).toBe('Matches your safe-IP list') })
   it('on the HUD', async () => { expect(await hudText()).toContain('SAFE') })
 })
@@ -135,20 +136,20 @@ describe('external IP lookups disabled by Settings', () => {
     expect(screen.queryByText('offline (air-gap)')).toBeNull()
     expect(screen.queryByText('198.51.100.7')).toBeNull()
   })
-  it('shows the setting on the status bar without raising a lookup issue', async () => {
-    expect(await statusBarWord()).toBe('IP lookup off')
-    expect(screen.getByTestId('status-bar-ip-state').classList).toContain('text-redlog-text-dim')
+  it('shows the setting on the top bar without raising a lookup issue', async () => {
+    expect(await topBarWord()).toBe('Offline mode')
+    expect(screen.getByTestId('titlebar-ip').classList).toContain('text-redlog-text-dim')
     expect(snapshotIssues().some(({ id }) => id === 'ip')).toBe(false)
   })
-  it('clears active anchor warnings from the status bar and dashboard issue store', async () => {
+  it('clears active anchor warnings from the issue store', async () => {
     raiseIssue({ id: 'integrity', tier: 'attention', title: 'The last anchor failed', fix: 'anchor-now' })
     raiseIssue({ id: 'anchor', tier: 'attention', title: 'Manual anchor failed' })
-    await statusBarWord()
+    await topBarWord()
     expect(snapshotIssues().filter(({ id }) => id === 'anchor' || id === 'integrity')).toEqual([])
   })
   it('does not raise an anchor failure when the capture probe returns an old failure', async () => {
     anchorStatus = { status: 'failed', createdAt: Date.now() }
-    await statusBarWord()
+    await topBarWord()
     expect(snapshotIssues().find(({ id }) => id === 'integrity')).toBeUndefined()
   })
 })

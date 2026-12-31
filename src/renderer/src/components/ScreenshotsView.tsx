@@ -159,7 +159,7 @@ function ShotCard({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
  *  it, every screenshot in the project. */
 export function ScreenshotsView({ targetId = null }: { targetId?: string | null } = {}): JSX.Element {
   const readOnly = useProjectReadOnly()
-  // Re-render when the display zone changes; the status bar names the zone.
+  // Re-render when the display zone changes; the recording status names the zone.
   useDisplayZone()
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState<string | null>(null)

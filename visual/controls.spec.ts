@@ -632,12 +632,11 @@ for (const [width, height, scale] of [[800, 720, 1], [390, 310, 1.4]]) {
 test('Tab focus contrast · frame and native disclosure', async ({ page }, info) => {
   await page.setViewportSize({ width: 800, height: 720 })
   await open(page, 'view=frame&lang=en')
-  expect(await page.locator('footer').evaluate(node => (node as HTMLElement).offsetHeight)).toBe(28)
   const steps = await measureFocus(page, info)
-  expect(steps.map(step => step.inset)).toEqual([false, false, true])
+  expect(steps.map(step => step.inset)).toEqual([false, false])
 })
 
-test('dashboard and status bar use the same issue labels and counts (#40)', async ({ page }) => {
+test('the overview and the recording status use the same issue labels and counts (#40)', async ({ page }) => {
   for (const [lang, attention, pending] of [
     ['zh-TW', '需要注意', '待處理'],
     ['en', 'Needs attention', 'Pending']
@@ -649,9 +648,9 @@ test('dashboard and status bar use the same issue labels and counts (#40)', asyn
     ] as const) {
       await page.setViewportSize({ width, height })
       await open(page, 'view=issues&lang=' + lang + '&scale=' + scale + '&' + state)
-      await expect(page.getByTestId('status-bar-recording')).toHaveAttribute('data-recording', 'off')
-      const bar = page.getByTestId('status-bar')
-      if (width >= 800 && scale === 1) expect(await bar.evaluate(el => (el as HTMLElement).offsetHeight)).toBe(28)
+      const pill = page.getByTestId('recording-status')
+      await expect(pill).toHaveAttribute('data-recording', 'paused')
+      const bar = page.locator('header')
       const clipped = await bar.getByRole('button').evaluateAll(buttons => buttons.filter(button => {
         const rect = button.getBoundingClientRect()
         return rect.left < 0 || rect.right > innerWidth + 1 || rect.width < 1 || rect.height < 1 ||
@@ -660,18 +659,21 @@ test('dashboard and status bar use the same issue labels and counts (#40)', asyn
       expect(clipped, lang + ' at ' + width).toEqual([])
       for (const [tier, text] of [['attention', attention], ['pending', pending]]) {
         const group = page.getByTestId('dashboard-issues-' + tier)
-        const counter = page.getByTestId('status-bar-' + tier)
         if (state === 'empty') {
           await expect(group).toHaveCount(0)
-          await expect(counter).toHaveCount(0)
           continue
         }
         const count = tier === 'pending' && state === 'extra' ? 2 : 1
         const label = text + ' ' + count
         await expect(group.locator('[data-tier]')).toHaveCount(count)
         await expect(group.locator('> :first-child')).toHaveText(label)
-        await expect(counter).toHaveText(label)
-        await expect(counter).toHaveAccessibleName(label)
+      }
+      // One pill, so it names the higher tier: attention whenever there is any.
+      // Compact, it prints the number of conditions alone.
+      const counter = page.getByTestId('recording-status-issues')
+      if (state === 'empty') await expect(counter).toHaveCount(0)
+      else {
+        await expect(counter).toHaveText(width < 800 ? '2' : attention + ' 1')
         await expect(counter).toBeInViewport({ ratio: 1 })
       }
     }

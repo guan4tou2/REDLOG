@@ -22,7 +22,7 @@
 //
 // Surfaces (the plan's nine), each rendered for real in jsdom:
 //   1 dashboard card    CaptureHealthCard
-//   2 status bar        StatusBar
+//   2 recording status  RecordingStatus, with the issue IssueMonitor raises
 //   3 commands & terminal  HooksPanel (Settings)
 //   4 HTTP              HttpCaptureStep
 //   5 capture control   CaptureControlPage (screenshot row), AgentsPanel (AI row)
@@ -35,7 +35,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import en from '../src/renderer/src/i18n/en.json'
-import StatusBar from '../src/renderer/src/components/StatusBar'
+import { RecordingStatus } from '../src/renderer/src/components/shell/RecordingStatus'
+import { IssueMonitor } from '../src/renderer/src/components/IssueMonitor'
 import { CaptureHealthCard } from '../src/renderer/src/components/CaptureHealth'
 import CaptureControlPage from '../src/renderer/src/components/settings/CaptureControlPage'
 import AgentsPanel from '../src/renderer/src/components/settings/AgentsPanel'
@@ -143,16 +144,11 @@ async function card(): Promise<void> {
   said['card.claudeCodeRow'] = screen.queryByTestId('capture-row-agent-claude-code') ? 'listed' : 'not listed'
 }
 
-async function statusBar(): Promise<void> {
-  wrap(<StatusBar />)
-  const bar = await waitFor(() => {
-    const el = screen.getByTestId('status-bar-recording')
-    expect(el.getAttribute('data-capture')).toBe('partial')
-    return el
-  })
-  said['statusBar.dot'] = bar.getAttribute('data-capture') ?? ''
-  said['statusBar.label'] = text(bar)
-  said['statusBar.aria'] = bar.getAttribute('aria-label') ?? ''
+async function recordingStatus(): Promise<void> {
+  wrap(<><IssueMonitor /><RecordingStatus recording readOnly={false} onNavigate={noop} /></>)
+  said['recordingStatus.issues'] = text(await screen.findByTestId('recording-status-issues'))
+  fireEvent.click(screen.getByTestId('recording-status'))
+  said['recordingStatus.capture'] = text(await screen.findByTestId('dashboard-issue-capture'))
 }
 
 async function controlPage(): Promise<void> {
@@ -231,11 +227,10 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
     expect(said['card.claudeCodeRow']).toBe('not listed')
   })
 
-  it('2 status bar: dot partial, label still "Waiting for events…", tooltip names a failing source', async () => {
-    await statusBar()
-    expect(said['statusBar.dot']).toBe('partial')
-    expect(said['statusBar.label']).toMatch(/^Waiting for events…1:\d\d$/)
-    expect(said['statusBar.aria']).toBe('A capture source is failing — the dashboard says which\nNo events received yet')
+  it('2 recording status: counts the condition on the pill and names the failing source in the popover', async () => {
+    await recordingStatus()
+    expect(said['recordingStatus.issues']).toBe('Needs attention 1')
+    expect(said['recordingStatus.capture']).toContain('Capture failed for Screenshots')
   })
 
   it('3 commands & terminal (hooks page): the zsh adapter is "Installed"', async () => {
@@ -282,7 +277,7 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
 })
 
 // Where surfaces that speak about the same source agree today, and where they
-// do not. The three `it.fails` are the disagreements; each names what the
+// do not. The two `it.fails` are the disagreements; each names what the
 // correct reading is, and which phase makes it so.
 describe('do the surfaces agree about the same source? (Spec 075 T005, US2)', () => {
   it('the commands source is unfinished everywhere it is named', async () => {
@@ -313,14 +308,5 @@ describe('do the surfaces agree about the same source? (Spec 075 T005, US2)', ()
     await controlPage(); cleanup(); await pluginDetail()
     expect(said['control.claudeCode.folder']).toBe('Transcript folder not found')
     expect(said['plugin.project']).not.toMatch(/enabled for this project/i)
-  })
-
-  // The dot is "partial" and the tooltip says a source is failing; the label
-  // beside the dot reads as if nothing were wrong yet. Phase 3 (T031): dot,
-  // label and tooltip read one overall state.
-  it.fails('the status bar label does not say "waiting" while a source is failing', async () => {
-    await statusBar()
-    expect(said['statusBar.aria']).toContain('failing')
-    expect(said['statusBar.label']).not.toMatch(/waiting/i)
   })
 })

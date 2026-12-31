@@ -58,7 +58,7 @@ test('nothing the app draws sits under the OS window buttons', async ({ app, pag
     await everySize(app, page, 'project picker')
 
     await openTestProject(page, 'caption-geometry')
-    await everySize(app, page, 'dashboard (project open)')
+    await everySize(app, page, 'Feed (project open)')
 
     // The Activity reader: drawn in the list's column under the title strip, with the way back at its top.
     const base = `http://127.0.0.1:${readFileSync(join(tmpHome, '.redlog', 'api-port'), 'utf8').trim()}`
