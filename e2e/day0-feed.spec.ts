@@ -1,6 +1,6 @@
-// UI v2 §11 (P0-8): an empty project's Feed shows three Day-0 cards, one per
-// source, each in one of six states. Verified means a real event arrived; a
-// source that is only set up waits. Every card put off gives the Feed its list.
+// UI v2 §11 (P0-8): an empty project's Feed shows the Day-0 screen: two
+// actions, then one line per other way in. Verified means a real event arrived;
+// a source that is only set up waits. Leaving the screen gives the Feed its list.
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,16 +33,16 @@ const seedCommand = async (command: string): Promise<void> => {
   expect(res.status, await res.text()).toBeLessThan(300)
 }
 
-/** Every card's box stays inside the window horizontally, and nothing overlaps. */
-const cardsFit = async (): Promise<{ inside: boolean; overlap: boolean; n: number }> => page.evaluate(() => {
-  const boxes = ['commands', 'browser', 'ai'].map((c) => document.querySelector(`[data-testid="day0-${c}"]`)!.getBoundingClientRect())
+/** Both tiles and the list stay inside the window horizontally, and nothing overlaps. */
+const partsFit = async (): Promise<{ inside: boolean; overlap: boolean; n: number }> => page.evaluate(() => {
+  const boxes = ['first-run-commands', 'day0-browser-card', 'day0-other'].map((c) => document.querySelector(`[data-testid="${c}"]`)!.getBoundingClientRect())
   const inside = boxes.every((b) => b.left >= -0.5 && b.right <= innerWidth + 0.5 && b.width > 0)
   const overlap = boxes.some((a, i) => boxes.some((b, j) => i < j && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5 && a.left < b.right - 0.5 && b.left < a.right - 0.5))
   return { inside, overlap, n: boxes.length }
 })
 
 for (const locale of ['en', 'zh-TW'] as const) {
-  test.describe.serial(`Day-0 cards on the Feed (${locale})`, () => {
+  test.describe.serial(`Day-0 on the Feed (${locale})`, () => {
     test.beforeAll(async () => {
       tmpHome = makeTempHome('redlog-day0-')
       app = await electron.launch({
@@ -57,16 +57,15 @@ for (const locale of ['en', 'zh-TW'] as const) {
     })
     test.afterAll(async () => { if (app) await app.close() })
 
-    test('an empty project opens on the Feed with three cards, none verified', async () => {
+    test('an empty project opens on the Feed with two actions, nothing verified', async () => {
       await expect(page.getByTestId('view-root')).toHaveAttribute('data-view', 'search')
       await expect(page.getByTestId('day0-feed')).toBeVisible()
       for (const card of ['commands', 'browser', 'ai']) {
-        const el = page.getByTestId(`day0-${card}`)
-        await expect(el).toHaveAttribute('data-later', 'false')
-        await expect(el).not.toHaveAttribute('data-state', 'verified')
+        await expect(page.getByTestId(`day0-${card}`)).not.toHaveAttribute('data-state', 'verified')
       }
-      // The browser and AI cards have no signal yet: not set up.
-      await expect(page.getByTestId('day0-browser')).toHaveAttribute('data-state', 'unset')
+      await expect(page.getByTestId('day0-open-terminal')).toBeVisible()
+      await expect(page.getByTestId('day0-row-browser')).toHaveAttribute('aria-expanded', 'false')
+      // The AI line has no signal yet: not set up.
       await expect(page.getByTestId('day0-ai')).toHaveAttribute('data-state', 'unset')
       await expect(page.getByTestId('day0-commands-proof')).toHaveCount(0)
     })
@@ -88,7 +87,7 @@ for (const locale of ['en', 'zh-TW'] as const) {
     test('no card is cut or overlapped at 1440 × 900, or sideways at 800 × 500 with 200% zoom', async () => {
       const win = await app.browserWindow(page)
       await resizeMainWindow(app, 1440, 900)
-      expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
+      expect(await partsFit()).toEqual({ inside: true, overlap: false, n: 3 })
       await shot(`${locale}-1440x900.png`)
       try {
         await resizeMainWindow(app, 800, 500)
@@ -99,28 +98,28 @@ for (const locale of ['en', 'zh-TW'] as const) {
         await expect(page.getByTestId('context-row')).toHaveAttribute('data-one-line', 'true')
         // No card is cut sideways and the window never scrolls sideways. The
         // page's vertical room at this size is the shell's (#360), not the cards'.
-        expect(await cardsFit()).toEqual({ inside: true, overlap: false, n: 3 })
+        expect(await partsFit()).toEqual({ inside: true, overlap: false, n: 3 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
-        // The cards come before the inventory: the first one is on the first
+        // The two actions come first: the first one is on the first
         // screen, the page as it opens, scrolled to its top. The page is put
         // back to its top so this does not depend on the tests before it
         // (CI logged scrollTop 0 after the keys test, so that was not it).
         await page.evaluate(() => {
           ;(document.activeElement as HTMLElement | null)?.blur()
-          for (let el = document.querySelector('[data-testid="day0-commands"]')?.parentElement ?? null; el; el = el.parentElement) el.scrollTop = 0
+          for (let el = document.querySelector('[data-testid="day0-open-terminal"]')?.parentElement ?? null; el; el = el.parentElement) el.scrollTop = 0
           document.scrollingElement?.scrollTo(0, 0)
         })
-        // By geometry, like cardsFit: toBeInViewport's IntersectionObserver
+        // By geometry, like partsFit: toBeInViewport's IntersectionObserver
         // read ratio 0 after setZoomFactor(2) in CI while the shot showed the
         // card at about y 200. Rects and innerHeight are both device pixels.
         const top = await page.evaluate(() => {
-          const r = document.querySelector('[data-testid="day0-commands"]')!.getBoundingClientRect()
+          const r = document.querySelector('[data-testid="day0-open-terminal"]')!.getBoundingClientRect()
           return { top: r.top, bottom: r.bottom, height: innerHeight }
         })
         // With room to spare, not by rounding: CI saw 250.375 against 250 on
         // some runners and a pass on others while main sat at the edge.
-        expect(top.top, `the first card starts on the first screen, 24px clear of the fold (${JSON.stringify(top)})`).toBeLessThan(top.height - 24)
-        expect(top.bottom, 'the first card is below the top of the window').toBeGreaterThan(0)
+        expect(top.top, `the first action starts on the first screen, 24px clear of the fold (${JSON.stringify(top)})`).toBeLessThan(top.height - 24)
+        expect(top.bottom, 'the first action is below the top of the window').toBeGreaterThan(0)
         await shot(`${locale}-800x500-200.png`)
       } finally {
         await win.evaluate((w) => w.webContents.setZoomFactor(1))
@@ -128,37 +127,45 @@ for (const locale of ['en', 'zh-TW'] as const) {
       }
     })
 
-    test('a real command verifies the commands card and names it', async () => {
+    test('a real command is named, and its missing output is said apart', async () => {
       await seedCommand('day0-canary')
       const commands = page.getByTestId('day0-commands')
       await expect(commands).toHaveAttribute('data-state', 'verified', { timeout: 15_000 })
       await expect(page.getByTestId('day0-commands-proof')).toContainText('day0-canary')
       await expect(page.getByTestId('day0-commands-proof')).toContainText(/\d{2}:\d{2}:\d{2}/)
+      await expect(page.getByTestId('day0-commands-output')).toHaveAttribute('data-ok', 'false')
+      await shot(`${locale}-recorded.png`)
       // The other two are still not verified: one source does not light them.
       await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
       await expect(page.getByTestId('day0-ai')).not.toHaveAttribute('data-state', 'verified')
       await expect(page.getByTestId('day0-feed')).toBeVisible()
     })
 
-    test('putting the other two off gives the Feed its list, and the commands card stays verified', async () => {
-      await page.getByTestId('day0-browser-later').click()
-      await expect(page.getByTestId('day0-browser')).toHaveAttribute('data-later', 'true')
-      await expect(page.getByTestId('day0-feed')).toBeVisible()
-      await page.getByTestId('day0-ai-later').click()
+    test('every other way in opens from its line', async () => {
+      await page.getByTestId('day0-row-browser').click()
+      await expect(page.getByTestId('first-run-http')).toBeVisible()
+      await page.getByTestId('day0-row-environment').click()
+      await expect(page.getByTestId('first-run-environment')).toBeVisible()
+      await expect(page.getByTestId('first-run-http')).toBeHidden()
+      await shot(`${locale}-row-open.png`)
+      await page.getByTestId('day0-row-environment').click()
+      await expect(page.getByTestId('first-run-environment')).toBeHidden()
+    })
+
+    test('View records gives the Feed its list', async () => {
+      await page.getByTestId('first-run-start-work').click()
       await expect(page.getByTestId('day0-feed')).toHaveCount(0)
       await expect(page.getByTestId('search-input')).toBeVisible()
-      // The button that had the focus went with the cards: the search has it, not <body>.
+      // The button that had the focus went with the setup: the search has it, not <body>.
       await expect(page.getByTestId('search-input')).toBeFocused()
       await expect(page.getByText('day0-canary').first()).toBeVisible()
     })
 
-    test('Show setup again brings the cards back, put-offs cleared', async () => {
+    test('Show setup again brings the screen back', async () => {
       await page.getByTestId('omnibar').click()
       await page.locator('[data-command-id="action:showSetup"]').click()
       await expect(page.getByTestId('day0-feed')).toBeVisible()
       await expect(page.getByTestId('day0-commands')).toHaveAttribute('data-state', 'verified')
-      await expect(page.getByTestId('day0-browser')).toHaveAttribute('data-later', 'false')
-      await expect(page.getByTestId('day0-ai')).toHaveAttribute('data-later', 'false')
       // A reload keeps the reopened setup.
       await page.reload()
       await page.locator('[data-view-btn="search"]:visible').first().click()

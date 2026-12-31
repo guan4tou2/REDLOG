@@ -2,7 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import { existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { makeTempHome, openTestProject } from './helpers'
+import { makeTempHome, openCaptureProof, openTestProject } from './helpers'
 import { INSTALL_TIMEOUT_MS } from '../src/core/dependency-install'
 
 // Opt-in: downloads public mitmproxy packages into this test's private uv
@@ -35,7 +35,7 @@ test('packaged setup installs missing HTTP tools and reaches real capture', asyn
     await app.evaluate((_electron, bin) => { process.env.PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` }, bin)
     await openTestProject(page, 'real-dependency-install', undefined, { day0: true })
     expect((await page.evaluate(() => window.redlog.runtime.preflight())).checks.find(c => c.id === 'mitmdump')?.found).toBe(false)
-    await page.getByTestId('first-run-http-prepare').click()
+    await page.getByTestId('day0-browser-prepare').click()
     await expect(page.getByTestId('prepare-dependency-mitmdump')).toBeVisible()
     const installStarted = Date.now()
     console.log('Cold dependency installation started:', { home })
@@ -46,6 +46,7 @@ test('packaged setup installs missing HTTP tools and reaches real capture', asyn
     expect(existsSync(join(bin, 'mitmdump'))).toBe(true)
     expect((await page.evaluate(() => window.redlog.runtime.preflight())).checks.find(c => c.id === 'mitmdump')?.found).toBe(true)
     await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
+    await openCaptureProof(page, 'browser')
     await page.getByTestId('first-run-http-restart').click()
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()), { timeout: 30_000 }).toMatchObject({ state: 'running' })
     const card = page.getByTestId('first-run-http')

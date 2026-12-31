@@ -472,6 +472,24 @@ describe('renderer views render without throwing', () => {
     expect(await screen.findByText('Retention and disk budgets')).toBeTruthy()
   })
 
+  // The sheet of the last project was closed in a passive effect, which runs
+  // after the new project is on screen: Settings opened in between was closed
+  // again. It failed CI now and then as the test above. A mutation observer
+  // answers in that gap every time.
+  it('Settings opened the moment a project is on screen stays open', async () => {
+    const seen = new MutationObserver(() => {
+      if (!document.querySelector('[data-testid="view-root"]')) return
+      seen.disconnect()
+      window.dispatchEvent(new CustomEvent('redlog:navigate', { detail: 'settings/retention' }))
+    })
+    seen.observe(document.body, { childList: true, subtree: true })
+    try {
+      renderView(<App />)
+      await screen.findByTestId('view-root')
+      expect(await screen.findByText('Retention and disk budgets')).toBeTruthy()
+    } finally { seen.disconnect() }
+  })
+
   // Ruling 6: the chain issues point at the Evidence page, whose verification
   // block is above every tab.
   it('the chain issues\' target opens the verification block', async () => {

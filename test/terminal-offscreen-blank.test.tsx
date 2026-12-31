@@ -6,7 +6,8 @@
 // `.xterm` whose text was 33 spaces.
 //
 // The page was the first-run screen in the runner's 1024x720 window, where the
-// terminal opens under both setup steps and below the fold. xterm draws no row
+// terminal then opened below the fold (it opens in the drawer now, always in
+// view). xterm draws no row
 // while its screen is outside the viewport: RenderService pauses on its own
 // IntersectionObserver and repaints when the screen comes back. So the prompt
 // was in xterm's buffer and in the recording, and not in the DOM the smoke
@@ -16,13 +17,8 @@
 // element is in view once something has scrolled to it or to an ancestor, and
 // an observer hears about it on the next frame, as in a browser.
 
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Terminal } from '@xterm/xterm'
-import { I18nProvider } from '../src/renderer/src/i18n'
-import { FirstRunView } from '../src/renderer/src/components/FirstRunView'
-
-vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
 
 const PROMPT = 'PS C:\\Users\\op> '
 
@@ -54,41 +50,13 @@ const frames = async (n = 3): Promise<void> => {
 }
 const drawn = (): string => document.querySelector('.xterm-rows')?.textContent ?? ''
 
-let ptyData: ((data: string) => void) | null = null
-const never = (): (() => void) => () => {}
-
-function installBridge(): void {
-  ;(window as unknown as { redlog: unknown }).redlog = {
-    platform: 'darwin',
-    events: { query: async () => [], commandEvidence: async () => ({ builtin: false, external: false }), onNewBatch: never },
-    runtime: {
-      preflight: async () => ({
-        platform: 'darwin', shell: { name: 'zsh', hookId: 'shell-zsh' },
-        checks: ['python3', 'curl', 'zsh', 'bash', 'mitmdump'].map((id) => ({ id, found: true, neededFor: [] }))
-      })
-    },
-    hooks: { detect: async () => [] },
-    httpCapture: { status: async () => ({ state: 'stopped', url: null }), onVerify: never },
-    config: { get: async () => ({}) },
-    wsl: { listDistros: async () => [] },
-    terminal: {
-      list: async () => [], shells: async () => [],
-      spawn: async () => ({ pid: 8368, shell: 'powershell.exe', shellLabel: 'powershell.exe', hookSourced: true, recording: true, castTruncated: false, paused: false }),
-      onData: (_id: string, cb: (data: string) => void) => { ptyData = cb; return () => { ptyData = null } },
-      onExit: never, onCastState: never,
-      write() {}, resize() {}, ack() {}, kill() {}
-    }
-  }
-}
-
 // jsdom's own window is what xterm reads (`ownerDocument.defaultView`); the
 // test's globals are what the app's components read.
 const realms = (): Array<Record<string, unknown>> =>
   [globalThis as unknown as Record<string, unknown>, document.defaultView as unknown as Record<string, unknown>]
 
 beforeEach(() => {
-  localStorage.setItem('redlog-locale', 'en')
-  scrolledTo.clear(); observers.clear(); ptyData = null
+  scrolledTo.clear(); observers.clear()
   for (const realm of realms()) {
     realm.IntersectionObserver = ViewportObserver
     realm.ResizeObserver = class { observe(): void {} unobserve(): void {} disconnect(): void {} }
@@ -101,10 +69,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  cleanup()
   for (const realm of realms()) { delete realm.IntersectionObserver; delete realm.ResizeObserver; delete realm.matchMedia }
   delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
-  localStorage.clear()
 })
 
 it('a terminal outside the viewport keeps its output and draws none of it until it is in view', async () => {
@@ -131,21 +97,4 @@ it('a terminal outside the viewport keeps its output and draws none of it until 
     term.dispose()
     host.remove()
   }
-})
-
-it('opening the built-in terminal on the first-run page brings it into view, so its prompt is drawn', async () => {
-  installBridge()
-  render(<I18nProvider><FirstRunView onNavigate={() => {}} renderCaptureCard={() => <div />} /></I18nProvider>)
-
-  fireEvent.click(await screen.findByTestId('first-run-builtin-toggle'))
-  await waitFor(() => expect(document.querySelector('.xterm-rows')).not.toBeNull())
-  await waitFor(() => expect(ptyData).not.toBeNull())
-  // The viewport has answered long before a shell prints anything.
-  await act(async () => { await frames() })
-
-  // A hooked pane's first output ends RedLog's setup line with a clear, and a
-  // fresh pane draws from that clear on (lib/terminalSetupHold.ts). The prompt
-  // comes after it, as it does from a real shell.
-  await act(async () => { ptyData!('\x1b[H\x1b[2J' + PROMPT) })
-  await waitFor(() => expect(drawn()).toContain(PROMPT.trimEnd()))
 })

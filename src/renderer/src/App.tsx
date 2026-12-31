@@ -172,8 +172,10 @@ export default function App(): JSX.Element {
     setSettingsRequest(page ? { page, scopeCandidate, sourceId } : null)
     setSettingsOpen(true)
   }, [])
-  // A sheet left open belongs to the project it was opened in.
-  useEffect(() => { setSettingsOpen(false) }, [project?.id])
+  // A sheet left open belongs to the project it was opened in. Before paint: a
+  // passive effect ran after the project was on screen and closed Settings again
+  // when it was opened in between.
+  useLayoutEffect(() => { setSettingsOpen(false) }, [project?.id])
   const { t } = useI18n()
   // Read by the stable callbacks below, which keep no deps.
   const tRef = useRef(t)
@@ -617,7 +619,7 @@ export default function App(): JSX.Element {
             {landingHeld && <div data-testid="landing-held" aria-busy="true" className="h-full" />}
             {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
-            {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
+            {view === 'search' && day0Active && <Day0Feed key={project.id} projectId={project.id} onNavigate={link} />}
             {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}
             {!day0Active && !landingHeld && (view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
           </ErrorBoundary>

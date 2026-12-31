@@ -29,7 +29,7 @@ test('the environment scan lists what this machine has and opens the flow that s
       await page.evaluate((l) => localStorage.setItem('redlog-locale', l), locale)
       await page.reload()
       if (locale === 'en') await openTestProject(page, 'environment-scan', undefined, { day0: true })
-      await openCaptureProof(page)
+      await openCaptureProof(page, 'environment')
       const list = page.getByTestId('first-run-environment').getByTestId('environment-scan-items')
       await expect(list).toBeVisible()
       await expect(list.locator('li')).toHaveCount(5)

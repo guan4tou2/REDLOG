@@ -19,7 +19,7 @@
 // without HTTP the card names the reasons that apply and keeps listening, so a
 // late request still verifies.
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useI18n } from '../i18n'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
@@ -123,11 +123,13 @@ function VerifyRow({ label, report, caveat, rejected, testId, t }: {
   )
 }
 
-/** Where this card's check is, for the Day-0 card that holds it (UI v2 §11). */
+/** Where this check is, for the Day-0 tile that says its state (UI v2 §11). */
 export interface HttpStepProgress {
   proxy: ManagedProxyStatus['state']
   /** Why the proxy could not start, or that mitmdump is missing. */
   error: string | null
+  /** mitmdump is not installed, whatever the proxy itself last said. */
+  missing: boolean
   busy: boolean
   /** The operator started a verification (opened the verify page or a command). */
   started: boolean
@@ -137,17 +139,15 @@ export interface HttpStepProgress {
   trustVerified: boolean
 }
 
-export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = false, status: cardStatus }: {
+export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = false, plain = false }: {
   /** HTTPS capture reached this attempt; CA trust is reported separately by the card. */
   onVerified?: (verified: boolean) => void
   onProgress?: (progress: HttpStepProgress) => void
   onPrepare: () => void
   /** Recording is paused right now: no check can pass, so a timed-out check says so. */
   paused?: boolean
-  /** UI v2 §11: the Day-0 state line, under the card's header. */
-  /** The Day-0 status line, drawn from this render's progress so it never
-   *  lags the card it sits on by a commit. */
-  status?: (progress: HttpStepProgress) => ReactNode
+  /** Inside a row that already names it and says its state: no card, no title. */
+  plain?: boolean
 }): JSX.Element {
   const { t } = useI18n()
   const [status, setStatus] = useState<ManagedProxyStatus>({ state: 'stopped', url: null })
@@ -286,8 +286,8 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
   // "verified" while the caveat below it says the trust was not shown.
   const trustVerified = verified && !httpsCaveat
   const progressError = status.error ?? (missingTool ? 'mitmdump' : null)
-  const progress = useMemo<HttpStepProgress>(() => ({ proxy: status.state, error: progressError, busy, started: verificationStarted > 0, timedOut, verified, trustVerified }),
-    [status.state, progressError, busy, verificationStarted, timedOut, verified, trustVerified])
+  const progress = useMemo<HttpStepProgress>(() => ({ proxy: status.state, error: progressError, missing: missingTool, busy, started: verificationStarted > 0, timedOut, verified, trustVerified }),
+    [status.state, progressError, missingTool, busy, verificationStarted, timedOut, verified, trustVerified])
   useEffect(() => { onProgress?.(progress) }, [onProgress, progress])
   const os = thisOs()
   // A check belongs to its endpoint, CA and client policy. Historical success
@@ -309,15 +309,14 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
   // shown after a check has not landed; nothing reads it off the screen in
   // normal use, because the browser check carries it.
   return (
-    <section data-testid="first-run-http" data-nonce={attempt.nonce} className="bg-redlog-surface border border-redlog-border rounded-lg p-pad text-xs space-y-2 shadow-card">
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="font-semibold text-redlog-text"><span className="mr-2 font-mono text-redlog-text-faint">02</span>{t('firstRun.http.title')}</p>
+    <section data-testid="first-run-http" data-nonce={attempt.nonce} className={`space-y-2 text-xs ${plain ? '' : 'rounded-lg border border-redlog-border bg-redlog-surface p-pad shadow-card'}`}>
+      {!plain && <div className="flex items-baseline justify-between gap-2">
+        <p className="font-semibold text-redlog-text">{t('firstRun.http.title')}</p>
         {/* While the proxy runs there is one client, and its row below already
             says "not verified" — the badge would be the same word twice. It
             speaks when it adds something: no proxy yet, or verified (with or
             without proof of CA trust). */}
-        {/* On the Day-0 card the status line below says it once (§11). */}
-        {cardStatus === undefined && (!running || verified) && <span
+        {(!running || verified) && <span
           data-testid="first-run-http-status"
           data-ca-trust={verified ? (trustVerified ? 'proven' : 'unproven') : 'none'}
           className={verified ? (trustVerified ? 'text-redlog-safe' : 'text-redlog-warn') : 'text-redlog-text-faint'}
@@ -326,8 +325,7 @@ export function HttpCaptureStep({ onVerified, onProgress, onPrepare, paused = fa
             ? (trustVerified ? t('firstRun.core.verified') : t('firstRun.core.capturedTrustUnproven'))
             : t('firstRun.core.pending')}
         </span>}
-      </div>
-      {cardStatus?.(progress)}
+      </div>}
       {/* Not "verify again" beside this check's own fresh pass: RedLog cannot
           tie a later request to the same client, so a stored pass always
           reads as previous, and right after one it read as a failure (#97). */}

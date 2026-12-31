@@ -115,12 +115,11 @@ function DependencyRow({ check, onRecheck, onInstalling }: {
   )
 }
 
-export function CapturePreparation({ preflight, failed, onRecheck, onSkip, onLeave, source = 'all', onInstalling }: {
+export function CapturePreparation({ preflight, failed, onRecheck, onSkip, source = 'all', onInstalling }: {
   preflight: RuntimePreflight | null
   failed: boolean
   onRecheck: () => void
   onSkip: () => void
-  onLeave: () => void
   source?: PreparationSource
   onInstalling?: (id: string, pending: boolean) => void
 }): JSX.Element {
@@ -147,10 +146,8 @@ export function CapturePreparation({ preflight, failed, onRecheck, onSkip, onLea
         </>
       )}
       <div className="flex flex-wrap gap-3 pt-2">
-        <Button level="secondary" data-testid="capture-prepare-skip" onClick={onSkip}>{onlyWeb ? t('captureSetup.skipWeb') : t('captureSetup.skip')}</Button>
-        <Button level="quiet" data-testid="first-run-later" onClick={onLeave}>{t('firstRun.core.later')}</Button>
+        <Button level="secondary" data-testid="capture-prepare-skip" onClick={onSkip}>{t('captureSetup.back')}</Button>
       </div>
-      <p data-testid="capture-prepare-exits" className="text-xs text-redlog-text-faint">{t('captureSetup.exitsExplained')}</p>
     </section>
   )
 }

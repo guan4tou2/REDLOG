@@ -15,9 +15,9 @@ const preflight = (missing = true): RuntimePreflight => ({
   ]
 })
 const draw = (pf: RuntimePreflight | null = preflight(), failed = false) => {
-  const recheck = vi.fn(), skip = vi.fn(), leave = vi.fn()
-  const view = render(<I18nProvider><CapturePreparation preflight={pf} failed={failed} onRecheck={recheck} onSkip={skip} onLeave={leave} /></I18nProvider>)
-  return { recheck, skip, leave, unmount: view.unmount }
+  const recheck = vi.fn(), skip = vi.fn()
+  const view = render(<I18nProvider><CapturePreparation preflight={pf} failed={failed} onRecheck={recheck} onSkip={skip} /></I18nProvider>)
+  return { recheck, skip, unmount: view.unmount }
 }
 beforeEach(() => {
   localStorage.setItem('redlog-locale', 'en')
@@ -87,35 +87,23 @@ describe('capture preparation', () => {
     await waitFor(() => expect(recheck).toHaveBeenCalledOnce())
     expect(screen.getByTestId('prepare-dependency-mitmdump')).toBeTruthy()
   })
-  it('keeps a rejected IPC visible and leaves an escape to recording or the app', async () => {
+  it('keeps a rejected IPC visible and leaves a way back', async () => {
     vi.mocked(window.redlog.runtime.install).mockRejectedValue(new Error('installer offline'))
-    const { skip, leave } = draw()
+    const { skip } = draw()
     fireEvent.click(screen.getByTestId('prepare-install-mitmdump'))
     expect((await screen.findByTestId('prepare-error-mitmdump')).textContent).toContain('installer offline')
     fireEvent.click(screen.getByTestId('capture-prepare-skip'))
-    fireEvent.click(screen.getByTestId('first-run-later'))
     expect(skip).toHaveBeenCalledOnce()
-    expect(leave).toHaveBeenCalledOnce()
   })
   it('says commands can be recorded when only the web tool is missing', () => {
     draw()
     expect(screen.getByTestId('capture-prepare-web-only').textContent).toContain('record commands now')
-    // #135: offline, the way on is named for what it does.
-    expect(screen.getByTestId('capture-prepare-skip').textContent).toBe('Record commands, set up HTTP later')
   })
   it('does not claim commands are unaffected when a shell dependency is missing too', () => {
     const pf = preflight()
     pf.checks = pf.checks.map(c => c.id === 'python3' ? { ...c, found: false } : c)
     draw(pf)
     expect(screen.queryByTestId('capture-prepare-web-only')).toBeNull()
-  })
-  it('explains what each way out does, so the two are not guessed apart', () => {
-    draw()
-    const text = screen.getByTestId('capture-prepare-exits').textContent ?? ''
-    expect(text).toContain('Continue without installing')
-    expect(text).toContain('web traffic stays off')
-    expect(text).toContain('Finish later')
-    expect(text).toContain('nothing is lost')
   })
   it('offers the prerequisite on the first screen when preflight already says it is needed', () => {
     const pf = preflight()

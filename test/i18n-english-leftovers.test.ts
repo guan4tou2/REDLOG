@@ -41,6 +41,8 @@ const SAME_IN_BOTH = new Set([
   'shell.inspectorPosition',
   // C2.1: a tool name.
   'environmentScan.item.tmux',
+  // Day-0: a protocol name, beside whether it is verified.
+  'day0.fact.https',
   // Path B: two extension names, and the field as Firefox's zh-TW settings print it.
   'settings.ownBrowser.client.foxyproxy', 'settings.ownBrowser.client.switchyomega', 'settings.ownBrowser.field.httpProxy'
 ])
