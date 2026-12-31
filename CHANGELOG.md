@@ -5,6 +5,48 @@ for full commit body + generated notes.
 
 ## Unreleased
 
+- **Three finished migrations are gone.** RedLog no longer looks for the
+  Timeline's own time-zone choice, a project file's old `overlay:` block, or
+  links to the settings pages HUD and Loot rules used to have. v0.19.0 already
+  carried the first two over, so nothing set there or later is lost. Older
+  projects and evidence bundles open and verify as before.
+- **The export dialog opens on what matters.** It shows the range, the format,
+  how much leaves and the Export button. The plan fingerprint, snapshot,
+  destination, attachment list and AI transcripts are under Details. Anything
+  that needs a look is always shown: unanswered and out-of-scope rows, files
+  that cannot be masked or are missing, capture gaps. Attachments that cover
+  several targets now have their own count.
+- **The Feed is one list.** All events, and command input and output, moved
+  into one View menu beside the filter. The button names a view only when it is
+  not the list. The pin controls appear once something is pinned, and what a
+  search reads is explained when a search finds nothing. Unfinished or
+  unreadable saved content is still always reported.
+- **A new project starts with two buttons.** Open terminal, or launch the
+  capture browser: either one records, with nothing to set up or paste first.
+  Your own terminal, your own browser, AI agents, what this machine already
+  has and the other sources are one line each, opened when you want them. The
+  screen says "command recorded" and "output recorded" apart, and browser
+  traffic apart from verified HTTPS. It stays until you press View records or
+  Skip setup.
+- **Settings opened right as a project loads stays open.** It could close
+  itself again.
+- **One bar, one order.** The bottom status bar is gone. The top bar already
+  showed recording, the outward IP and open issues; the event count and the
+  time zone are now in the recording status. A project always opens on the
+  Feed. ⌘1, ⌘2 and ⌘3 (Ctrl on Windows and Linux) open Feed, Targets and
+  Timeline, in the order the tabs are drawn. ⌘4 to ⌘7 and ⌘9 no longer do
+  anything: Settings is ⌘, and the terminal is ⌃`.
+- **The first commands show up by themselves.** While a project's Feed still
+  fits one page and nothing in it is open, picked or filtered, new records
+  appear without pressing "new events". A longer list still waits for the
+  press.
+- **A bundle with redacted rows can be re-exported.** A re-export now carries
+  its source's export as it was sealed, logged rows included, and both
+  verifiers check that part with the source's key. They print the source's
+  signer, redaction policy and counts apart from the re-export's own. Such a
+  re-export is bundle version 6; every other export is still version 5, and a
+  verifier from before this stops at the version without checking anything.
+  (#482)
 - **The icons are Phosphor's.** Every icon in the app is drawn from Phosphor
   at its regular weight; Lucide is removed. A few icons that used a heavier
   or lighter stroke now draw at the regular weight. (#447, #456)
