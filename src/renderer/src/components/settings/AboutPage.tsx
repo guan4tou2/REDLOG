@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FieldGroup } from './SettingsShared'
 import { CheckRow } from './CheckRow'
+import { LocalApiGroup } from './LocalApiGroup'
 import { Button, FIELD_FOCUS_RING } from '../Button'
 import { StagedLoading } from '../Feedback'
 import { LocalPath } from '../LocalPath'
@@ -216,7 +217,7 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
     <div className="space-y-1.5" data-testid="update-block">
       <p className="text-xs text-redlog-text-dim" data-testid="update-method">
         {methodText(status, window.redlog.platform, t)}
-        {status.packaged ? '' : ` · ${t('update.devBuild')}`}
+        {status.packaged ? '' : `, ${t('update.devBuild')}`}
       </p>
       <p className="text-sm text-redlog-text" role="status" data-testid="update-state">{text}</p>
       {showAirgap && (
@@ -246,9 +247,10 @@ function UpdateBlock({ t }: { t: T }): JSX.Element {
 
 /** The command-line client that ships beside the app. An installed RedLog
  *  cannot run it — its RunAsNode fuse is off — so the line names the
- *  operator's own `node`. The call starts inside a promise: a window whose
- *  preload predates it draws nothing instead of throwing. */
-function CliGroup({ t }: { t: T }): JSX.Element | null {
+ *  operator's own `node`. It shares a group with the local API it talks to
+ *  (LocalApiGroup). The call starts inside a promise: a window whose preload
+ *  predates it draws no line instead of throwing. */
+function useCliPath(): string | null {
   const [cliPath, setCliPath] = useState<string | null>(null)
   useEffect(() => {
     let live = true
@@ -256,13 +258,7 @@ function CliGroup({ t }: { t: T }): JSX.Element | null {
       .then((found) => { if (live) setCliPath(found) }).catch(() => {})
     return () => { live = false }
   }, [])
-  if (!cliPath) return null
-  return (
-    <FieldGroup title={t('settings.cli')}>
-      <p className="text-xs text-redlog-text font-mono break-all select-text cursor-text" data-testid="cli-command">{`node "${cliPath}" help`}</p>
-      <p className="text-xs text-redlog-text-faint">{t('settings.cliHint')}</p>
-    </FieldGroup>
-  )
+  return cliPath
 }
 
 type DebugPreference = Awaited<ReturnType<Window['redlog']['debug']['status']>>
@@ -291,6 +287,7 @@ function RevealLogFolder({ t }: { t: T }): JSX.Element {
 }
 
 export default function AboutPage({ t }: { t: T }): JSX.Element {
+  const cliPath = useCliPath()
   // The switch is machine-wide and lives in main (a flag file the zsh helper
   // also reads), so it is read from there rather than from project config.
   const { state, retry, update } = useReadState(async () => validPreference(await window.redlog.debug.status()))
@@ -317,7 +314,7 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
     <div className="space-y-4">
       <FieldGroup title={t('settings.aboutVersion')}>
         <p className="font-mono text-sm text-redlog-text select-text cursor-text">
-          RedLog v{__APP_VERSION__} · {__APP_BUILD__}
+          RedLog v{__APP_VERSION__} ({__APP_BUILD__})
         </p>
         {/* Reserve a method line, a status line and the action while the
             status is pending. Longer translations can still grow. */}
@@ -326,7 +323,7 @@ export default function AboutPage({ t }: { t: T }): JSX.Element {
         </div>
         <SigningKeyBlock t={t} />
       </FieldGroup>
-      <CliGroup t={t} />
+      <LocalApiGroup t={t} cliPath={cliPath} />
       <FieldGroup title={t('settings.debugLog')}>
         {state.phase === 'failed' ? (
           <>

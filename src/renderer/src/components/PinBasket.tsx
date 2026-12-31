@@ -1,6 +1,6 @@
-import { FileDown, Pin, PinOff } from 'lucide-react'
+import { FileArrowDown, PushPin, PushPinSlash } from '@phosphor-icons/react'
 import { Button } from './Button'
-import { useI18n } from '../i18n/I18nContext'
+import { useI18n } from '../i18n'
 import { OPEN_EXPORT_EVENT } from '../lib/exportScope'
 import { pinDisplay, PINNED_EXPORT_SOURCE } from '../lib/pinBasket'
 
@@ -23,7 +23,7 @@ export function PinToggle({ pinned, doNotDeliver = false, readOnly = false, busy
       aria-pressed={pinned} disabled={readOnly || busy}
       title={readOnly ? t('shell.readOnlyBlocked') : shown === 'pinned-not-delivered' ? t('pins.notDeliveredHint') : label}
       onClick={onToggle}>
-      {pinned ? <PinOff size={14} aria-hidden className="mr-1 inline" /> : <Pin size={14} aria-hidden className="mr-1 inline" />}
+      {pinned ? <PushPinSlash size={14} aria-hidden className="mr-1 inline" /> : <PushPin size={14} aria-hidden className="mr-1 inline" />}
       {shown === 'pinned-not-delivered' ? t('pins.notDelivered') : label}
     </Button>
   )
@@ -39,7 +39,7 @@ export function PinnedCount({ count, active, loading = false, error = false, onT
   return (
     <Button size="compact" level="quiet" type="button" data-testid="pinned-count" aria-pressed={active}
       disabled={loading || error || (count === 0 && !active)} title={t('pins.countHint')} onClick={onToggle}>
-      <Pin size={14} aria-hidden className="mr-1 inline" />{text}
+      <PushPin size={14} aria-hidden className="mr-1 inline" />{text}
     </Button>
   )
 }
@@ -52,7 +52,7 @@ export function ExportPinned({ count, disabled = false }: { count: number; disab
     <Button size="compact" level="quiet" type="button" data-testid="export-pinned" disabled={disabled || count === 0}
       title={t(count === 0 ? 'pins.exportEmpty' : 'pins.exportHint')}
       onClick={() => window.dispatchEvent(new CustomEvent(OPEN_EXPORT_EVENT, { detail: { source: PINNED_EXPORT_SOURCE } }))}>
-      <FileDown size={14} aria-hidden className="mr-1 inline" />{t('pins.export')}
+      <FileArrowDown size={14} aria-hidden className="mr-1 inline" />{t('pins.export')}
     </Button>
   )
 }

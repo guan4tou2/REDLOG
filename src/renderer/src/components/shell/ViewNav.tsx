@@ -1,27 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../../i18n'
 import { isMac } from '../../lib/platform'
-import { TOP_VIEWS, primaryLabelKey, primaryViewFor, shellViewFor, shortcutNumberFor } from '../../lib/sidebarOrder'
+import { TOP_VIEWS, primaryLabelKey, shellViewFor, shortcutNumberFor } from '../../lib/sidebarOrder'
 import { useAppCounts } from '../../lib/useAppCounts'
-import { TabBar } from '../TabBar'
 import { FilterBar } from '../FilterBar'
 import { FIELD_FOCUS_RING } from '../Button'
-import { useCompactShell } from '../../hooks/useNarrowViewport'
-import { setFeedSlot } from '../../lib/shellStore'
+import { useCompactShell, useShortViewport } from '../../hooks/useNarrowViewport'
+import { watchFocusInRow } from '../../lib/rowScroll'
+import { setFeedSlot, setShellCompact, setTimelineSlot } from '../../lib/shellStore'
 
 // The three views of UI v2 (docs/UIUX-STANDARD.md §28.2): Feed, Targets and
 // Timeline in the top bar's main row, ⌘1..3, and the context row under it.
-
-/** The pages Targets holds until PR 3 turns it into one master-detail view.
- *  Each keeps its own header and tabs (scope; screenshots and loot). */
-const TARGETS_PAGES = ['targets', 'http_history', 'evidence'] as const
-type TargetsPage = typeof TARGETS_PAGES[number]
-
-const TARGETS_LABEL: Record<TargetsPage, string> = {
-  targets: 'sidebar.targetsScope',
-  http_history: 'sidebar.httpHistory',
-  evidence: 'sidebar.evidence'
-}
 
 /** Feed | Targets | Timeline, in the top bar's main row. */
 export function ViewTabs({ view, projectId, onNavigate, compact = false }: {
@@ -91,7 +80,7 @@ export function ViewTabs({ view, projectId, onNavigate, compact = false }: {
 const FILTER_VIEWS = new Set(['search', 'transcript', 'timeline', 'http_history', 'loot', 'targets'])
 
 /** The 34px row under the main row: what the view on screen offers — the
- *  Targets pages, the shared filter and its chips, and narrow, the views.
+ *  shared filter and its chips, and narrow, the views.
  *  It grows a line when the chips wrap rather than hide one. Not drawn for a
  *  view with nothing to put in it, so no empty strip takes the reading space. */
 export function ContextRow({ view, projectId, onNavigate, status }: {
@@ -105,10 +94,14 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
   const { t } = useI18n()
   // Narrow, the main row has no room for the views: they lead this row.
   const narrow = useCompactShell()
-  const targets = shellViewFor(view) === 'targets'
+  useEffect(() => { setShellCompact(narrow) }, [narrow])
+  // Short (800x500 at 200%): one line that scrolls sideways (#360).
+  const oneLine = useShortViewport()
+  // The Feed's header is portalled in (#360), so this listens on the DOM node.
+  const rowRef = useRef<HTMLDivElement>(null)
+  useEffect(() => (oneLine && rowRef.current ? watchFocusInRow(rowRef.current) : undefined), [oneLine, view])
   const filter = FILTER_VIEWS.has(view)
-  if (!targets && !narrow && !filter && !status) return null
-  const page = primaryViewFor(view)
+  if (!narrow && !filter && !status) return null
   return (
     // The wrapper is the filter panel's containing block, so the row's own
     // scroll (a very small window) does not clip the panel that opens below it.
@@ -118,27 +111,21 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
     <div className="relative flex shrink-0 items-start border-b border-redlog-border bg-redlog-bg">
     {/* Half the window at most: at 800x500 and 200% the status column beside
         the row narrows it, and 40% cut the filter's second line. */}
-    <div data-testid="context-row" className="flex max-h-[50vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad">
+    <div ref={rowRef} data-testid="context-row" data-one-line={oneLine ? 'true' : undefined} className={oneLine
+      ? 'rl-row-scroll flex min-w-0 flex-1 flex-nowrap items-center gap-x-4 whitespace-nowrap px-pad'
+      : 'flex max-h-[50vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad'}>
       {/* Grows rather than scrolls: a scroll box this short clipped the tabs'
           tops and drew a scrollbar over them. Sideways it clips (not a scroll
           container), and pr-3 holds the last tab's widened hit area. */}
-      {(narrow || targets) && <div data-testid="context-tabs" className="flex min-h-[34px] min-w-0 max-w-full shrink-0 flex-wrap items-end gap-x-5 overflow-x-clip pr-3">
-        {narrow && <ViewTabs view={view} projectId={projectId} onNavigate={onNavigate} compact />}
-        {targets && <TabBar<TargetsPage>
-          label={t('shell.targets')}
-          idPrefix="targets-page"
-          viewButtons
-          selected={(TARGETS_PAGES as readonly string[]).includes(page) ? page as TargetsPage : 'targets'}
-          onSelect={onNavigate}
-          tabs={TARGETS_PAGES.map((id) => ({ id, label: t(TARGETS_LABEL[id]) }))}
-          className="[&>button]:py-1.5"
-        />}
+      {narrow && <div data-testid="context-tabs" className={`flex min-h-[34px] shrink-0 items-end gap-x-5 pe-3 ${oneLine ? 'flex-nowrap' : 'min-w-0 max-w-full flex-wrap overflow-x-clip'}`}>
+        <ViewTabs view={view} projectId={projectId} onNavigate={onNavigate} compact />
       </div>}
       {/* The Feed's reading controls (UI v2 §9.2) are portalled in here. */}
-      {view === 'search' && <div ref={setFeedSlot} data-testid="context-row-feed" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 empty:hidden" />}
-      {filter ? <FilterBar inline /> : <div className="flex-1" />}
+      {view === 'search' && <div ref={setFeedSlot} data-testid="context-row-feed" className={`flex items-center gap-x-3 gap-y-1 empty:hidden ${oneLine ? 'shrink-0 flex-nowrap' : 'min-w-0 flex-wrap'}`} />}
+      {view === 'timeline' && <div ref={setTimelineSlot} data-testid="context-row-timeline" className={`flex items-center gap-x-3 gap-y-1 empty:hidden ${oneLine ? 'shrink-0 flex-nowrap' : 'min-w-0 flex-wrap'}`} />}
+      {filter ? <FilterBar inline oneLine={oneLine} /> : <div className="flex-1" />}
     </div>
-    {status && <div data-testid="context-row-status" className="flex min-h-[34px] shrink-0 flex-wrap items-center justify-end gap-1.5 pr-pad">{status}</div>}
+    {status && <div data-testid="context-row-status" className={`flex shrink-0 items-center justify-end gap-1.5 pe-pad ${oneLine ? 'h-[42px] flex-nowrap' : 'min-h-[34px] flex-wrap'}`}>{status}</div>}
     </div>
   )
 }

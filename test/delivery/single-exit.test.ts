@@ -262,10 +262,10 @@ const BARREL = 'src/core/db/events.ts'
 const HANDLE_MODULES: Record<string, { reads: string[]; notReads: string[] }> = {
   'src/core/db/index.ts': {
     reads: ['getDB', 'getReadonlyDB', 'openReadOnlyDB', 'openReadonlyProjectDB', 'openFrozenProjectDB', 'openArchivedProjectDB'],
-    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'ensureOperatorKeys', 'initDB', 'closeDB', 'getProjectDir']
+    notReads: ['bindDBEngagement', 'dbEngagement', 'dbGeneration', 'dbOpenedAt', 'dbReadOnly', 'ensureOperatorKeys', 'initDB', 'closeDB', 'getProjectDir', 'viewFiles']
   },
   'src/core/http-body-store.ts': {
-    reads: ['readBody', 'readBodyForDelivery'],
+    reads: ['readBody', 'readBodyForDelivery', 'readViewBody'],
     notReads: ['BODY_REF_FIELDS', 'resetBodiesDirCache', 'storeBody', 'shouldExternalize', 'extractTextToSidecar', 'extractBodyToSidecar']
   },
   'src/core/db/event-write.ts': {
@@ -287,7 +287,9 @@ const NOT_EVIDENCE_STORES: Record<string, string> = {
   'src/core/db/operators.ts': 'the operator table, not the event log',
   'src/core/db/event-notes.ts': 'annotations kept outside the event rows, keyed by event id',
   'src/core/db/retired-manual-replacements.ts': 'copies the retired sanitize table into delivery_replacements on open; reads no event row',
-  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row'
+  'src/core/db/integrity.ts': 'quick_check, the schema\'s root pages and REINDEX on open (Spec 073 FR-039a); reads no event row',
+  'src/core/db/sqlite-uri-env.ts': 'turns on SQLite URI filenames before better-sqlite3 loads (Spec 073 FR-032); opens nothing',
+  'src/core/db/sqlite-uri.ts': 'the immutable `file:` URI of an archived project\'s read-only open (Spec 073 FR-032); reads no row'
 }
 
 /** Every read primitive, by the module that defines it. */
@@ -519,6 +521,22 @@ const READERS: Record<string, ReaderEntry> = {
     role: 'integrity',
     why: 'copies every readable row of a closed, damaged project into a new local folder and walks the kept chain for its report (Spec 073 FR-039a); nothing leaves the computer'
   },
+  'src/core/bundle-import/build.ts': {
+    role: 'integrity',
+    why: 'C3.2(a): reads back the rows it just built into a bundle view\'s own database, to prove they reproduce the verified bundle files byte for byte; never a project\'s database, and hands nothing out'
+  },
+  'src/main/ipc/bundle-view.ts': {
+    role: 'operator',
+    why: 'C3.2(a) B2b: reads the open bundle view\'s own stub and flagged-value tables for its Feed and Timeline marks; read-only, and no row content'
+  },
+  'src/main/services/bundle-reexport-worker.ts': {
+    role: 'exit',
+    why: 'C3.2(a) B2d-2: the worker thread that re-exports a finished bundle view. It opens the view\'s own read-only database (never a project\'s) for its loot values, and reexportView re-masks the view\'s rows with redactForDelivery into a new bundle folder'
+  },
+  'src/core/bundle-import/view-engagement.ts': {
+    role: 'integrity',
+    why: 'C3.2(a) B2b: reads the distinct engagement ids of a bundle view\'s own read-only database, to open the view as the one engagement its rows carry; no row content, and hands out only that id'
+  },
   'src/core/signing-key-change.ts': {
     role: 'integrity',
     why: 'reads the last chained row\'s hash, which the previous signing key\'s endorsement of a key change covers (Spec 073 FR-039); no row content'
@@ -602,8 +620,11 @@ const READERS: Record<string, ReaderEntry> = {
 }
 
 /** The number of `exit` entries. A ratchet: it may only fall.
- *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055). */
-const EXIT_BASELINE = 10
+ *  11 -> 10: sanitize.ts and POST /api/sanitize removed (Spec 077 T055).
+ *  10 -> 11: C3.2(a) B2d-2's bundle-reexport-worker.ts, which reads a bundle
+ *  view's own database (no project's) and writes a re-masked bundle; flagged
+ *  for review in its PR. */
+const EXIT_BASELINE = 11
 
 describe('single exit (Spec 077 FR-090, T001): who reads the evidence stores directly', () => {
   it('every value export of db/index.ts, http-body-store.ts and event-write.ts is placed as a read or not a read', () => {
@@ -1408,6 +1429,23 @@ const CHANNELS: Record<string, IpcLabel> = {
   'clipboard:writeText': 'no-event-content:writes the clipboard; the response is a boolean',
   'config:exportProfile': 'no-event-content:the project profile — scope, hooks and settings — never event rows (FR-113 names the profile export here)',
   'config:get': 'no-event-content:the loaded config, not the record',
+  'bundleView:cancel': 'no-event-content:stops the running bundle import; the response is whether one was running',
+  'bundleView:close': 'no-event-content:closes the open bundle view; the response is whether one was open, or a fixed error and an errno-style code',
+  'bundleView:delete': 'no-event-content:removes a finished bundle view\'s folder by its id; the response is ok, or a fixed error and an errno-style code',
+  'bundleView:list': 'no-event-content:the finished bundle views\' ids and what each view-complete.json says (verdict category, import date, key fingerprints, the operator ids the bundle claims, sanitized, and counts); no row content',
+  'bundleView:info': 'no-event-content:the open view\'s verdict category, import date, key fingerprints, the operator ids the bundle claims (sanitized) and counts, from RedLog\'s own view-complete.json; no row content',
+  'bundleView:inexact': 'no-event-content:the ids of the given rows that hold an integer beyond 2^53 or a lone surrogate, with those two fixed reasons; read from the open view\'s own tables',
+  'bundleView:withheld': 'no-event-content:the open view\'s stubs: line, sanitized id, the row before and the exporter\'s sanitized reason; no row content',
+  'bundleView:open': 'no-event-content:opens a finished bundle view by its id; the response is the id, or a fixed error, an errno-style code and the gate audit\'s sanitized problem lines',
+  // C3.2(a) B2d-2. The re-export writes a bundle that leaves the app, but its
+  // rows are another exporter's bundle, already delivered once, read from the
+  // view's own database; no project's evidence store is read. The response is
+  // the output folder, whether it was signed and how many rows the mask
+  // changed, or a fixed refusal code.
+  'bundleView:reexport': 'no-event-content:re-exports a finished bundle view to a folder chosen in a dialog, in its worker; the response is the output folder, whether it was signed and a count, or a fixed refusal code',
+  'bundleView:reexportCancel': 'no-event-content:stops the running re-export; the response is whether one was running',
+  'bundleView:reexportSigners': 'no-event-content:this machine\'s signing keys (operator ids and public keys), the live projects\' ids and names, a default for each, and whether the view can be re-exported; no row content',
+  'bundleView:pickAndImport': 'no-event-content:a folder chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
   'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
   'config:patch': 'no-event-content:writes config.yaml and logs a system:config_changed row; the response is the new config and its revision',
   'config:save': 'no-event-content:writes the whole config and logs a system:config_changed row; the response is the save result',
@@ -1451,6 +1489,9 @@ const CHANNELS: Record<string, IpcLabel> = {
   'local:caRemove': 'no-event-content:removes the system CA install RedLog recorded; the response is the entry or why not',
   'local:caExport': 'no-event-content:saves the capture CA as a .pem; the response is the path or why not',
   'local:restore': 'no-event-content:removes every hook line and logs a system:config_changed row for each; the response is what was removed and what is left',
+  'localApi:rotateToken': 'no-event-content:replaces the open project\'s operator token and revokes its legacy one; the response names the files, never the token',
+  'localApi:setPort': 'no-event-content:moves the local API to another port on 127.0.0.1; the response is where it listens',
+  'localApi:status': 'no-event-content:the local API\'s address, its port and the port it asks for at start',
   'httpCapture:start': 'no-event-content:starts the proxy; the response is its state',
   'httpCapture:status': 'no-event-content:the proxy\'s state, port and whether it is running',
   'httpCapture:stop': 'no-event-content:stops the proxy; the response is its state and stale terminal count',
@@ -1510,6 +1551,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'scope:isConfigured': 'no-event-content:a boolean: whether a scope is set',
   'scope:policy': 'no-event-content:the scope target and exclude lists from the config, no rows',
   'screenshot:deleteFile': 'no-event-content:deletes a screenshot file and logs a system:screenshot_deleted row with its pre-delete hash; the response is ok or an error',
+  'screenshot:discardPaste': 'no-event-content:drops a pasted image still in its Undo window from main\'s memory; nothing was written; the response is ok or unknown',
   'targetContext:get': 'no-event-content:the operator\'s selected target from the open project, no rows',
   'targetContext:set': 'no-event-content:writes the active target and logs a system:active_target_changed row; the response is ok and the target',
   'terminal:shells': 'no-event-content:the shells installed on this machine, no rows',
@@ -1534,6 +1576,9 @@ const CHANNELS: Record<string, IpcLabel> = {
  *  stale when its block names no primitive, when the channel is `operator` or
  *  `deliver`, or when the channel is gone. */
 const IPC_READS_WITHOUT_CONTENT: Record<string, string> = {
+  // C3.2(a) B2b: a bundle view's own tables, which the import wrote.
+  'bundleView:inexact': 'reads the open view\'s bundle_inexact and bundle_lines tables through getReadonlyDB (inexactRows); the response is, for the given row ids, one of two fixed reason names each, no rows',
+  'bundleView:withheld': 'reads the open view\'s bundle_lines and bundle_stubs tables through getReadonlyDB (withheldStubs); the response is each stub\'s line, id, the id before it and the exporter\'s sanitized reason, no row content',
   // A count, a boolean, an id list or a span taken from the stores.
   'events:cleanupTodoIds': 'reads the event tables (cleanupTodoIds); the response is the ids, among those named, of cleanup to-dos, no rows',
   'events:commandEvidence': 'reads the event tables (commandEvidence); the response is two booleans, whether builtin and external shell evidence exist',

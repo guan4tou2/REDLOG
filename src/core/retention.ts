@@ -22,7 +22,7 @@ import { readDeliveryMarks } from './delivery/marks'
 import { getPinnedIds } from './db/event-pins'
 import { isAutomaticScreenshot, isAutomaticShotFile, resolveMarks } from './delivery/state'
 import { pruneBody, pruneSavedFile } from './derived-ops'
-import type { RedLogConfig } from './config'
+import { periodicBudgetBytes, type RedLogConfig } from './config'
 
 // v0.6.89 `_causes`: cast_pruned and screenshot_pruned should reference the
 // upstream event so focus chain walks light up the "originally recorded here
@@ -489,13 +489,24 @@ function pickedAutomaticFiles(): Set<string> | null {
 
 export function sweepArtifactStore(
   kind: 'cast' | 'screenshot',
-  config: Pick<RedLogConfig, 'retention'> & { scope?: { targets?: string[] } },
+  config: Pick<RedLogConfig, 'retention'> & {
+    scope?: { targets?: string[] }
+    /** After a periodic frame: the value config-apply read. */
+    periodicMaxBytes?: number
+    /** At project open: the whole config, read here when the above is absent. */
+    screenshot?: { periodic?: { maxBytes?: number } }
+  },
   opts: { engagementId: string; operatorId: string }
 ): { evicted: number; freedBytes: number; shortfallBytes: number } {
   const none = { evicted: 0, freedBytes: 0, shortfallBytes: 0 }
   if (!opts.operatorId || dbReadOnly()) return none
   const budget = (kind === 'cast' ? config.retention?.casts : config.retention?.screenshots)?.maxBytes ?? 0
-  if (budget <= 0) return none  // unbounded is the default; opt in to bound it
+  // C3.4: the unpicked periodic frames have a budget of their own (1 GiB by
+  // default), applied first, whatever the store's cap. It applies at project
+  // open as well as after each frame, and a value that is not a usable size
+  // means the default, never unbounded.
+  const periodicBudget = kind === 'screenshot' ? periodicBudgetBytes(config.periodicMaxBytes ?? config.screenshot?.periodic?.maxBytes) : 0
+  if (budget <= 0 && periodicBudget <= 0) return none  // unbounded is the default; opt in to bound it
 
   let projectDir: string
   try { projectDir = getProjectDir() } catch { return none }
@@ -529,24 +540,31 @@ export function sweepArtifactStore(
     entries.push({ file, sizeBytes: s.sizeBytes, mtimeMs: s.mtimeMs, pinned: !automatic && pinned.has(file), ...(automatic ? { evictFirst: true } : {}) })
   }
 
-  const plan = planEviction(entries, budget)
-  if (plan.evict.length === 0 && plan.shortfallBytes === 0) return none
-
-  let evicted = 0
-  let freedBytes = 0
-  for (const file of plan.evict) {
+  // The periodic budget first: unpicked periodic frames only, oldest first.
+  // Nothing else is a candidate in it, and nothing else counts against it.
+  const own = periodicBudget > 0 ? entries.filter((e) => e.evictFirst === true && isPeriodicShotFile(e.file)) : []
+  const ownPlan = planEviction(own, periodicBudget)
+  const ownGone = evictArtifacts(kind, dir, ownPlan.evict, stat)
+  if (ownPlan.evict.length > 0) {
     try {
-      fs.unlinkSync(path.join(dir, file))
-      evicted++
-      freedBytes += stat.get(file)?.sizeBytes ?? 0
-      // A cast's transcript lives in a second place (the search index). Drop it
-      // with the file — the same "an index that outlives its file is a lie"
-      // rule the age-based sweepDir follows.
-      if (kind === 'cast') {
-        try { pruneCast(file) } catch (e) { noteDbError('artifact-evict-cast-index', e) }
-      }
-    } catch { /* already gone — fine */ }
+      ingestEvent('system', {
+        subtype: 'screenshot_evicted',
+        count: ownGone.evicted,
+        freed_bytes: ownGone.freedBytes,
+        total_bytes: ownPlan.totalBytes,
+        budget_bytes: periodicBudget,
+        shortfall_bytes: 0,
+        budget: 'periodic',
+        description: `Evicted ${ownGone.evicted} unpicked periodic screenshot(s) over their own ${periodicBudget} byte budget (freed ${ownGone.freedBytes} bytes; no other screenshot was touched).`
+      }, opts)
+    } catch (e) { noteDbError('artifact-eviction', e) }
   }
+
+  const gone = new Set(ownPlan.evict)
+  const plan = planEviction(entries.filter((e) => !gone.has(e.file)), budget)
+  if (plan.evict.length === 0 && plan.shortfallBytes === 0) return ownGone.evicted > 0 ? { ...ownGone, shortfallBytes: 0 } : none
+
+  const { evicted, freedBytes } = evictArtifacts(kind, dir, plan.evict, stat)
 
   const subtype = kind === 'cast' ? 'cast_evicted' : 'screenshot_evicted'
   try {
@@ -563,7 +581,31 @@ export function sweepArtifactStore(
     }, opts)
   } catch (e) { noteDbError('artifact-eviction', e) }
 
-  return { evicted, freedBytes, shortfallBytes: plan.shortfallBytes }
+  return { evicted: evicted + ownGone.evicted, freedBytes: freedBytes + ownGone.freedBytes, shortfallBytes: plan.shortfallBytes }
+}
+
+/** A periodic frame by its name: the agent writes `<ts>_periodic[-n].jpg`. */
+function isPeriodicShotFile(name: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_periodic(-\d+)?\.jpg$/.test(name)
+}
+
+/** Remove the planned files of one store. A cast's transcript lives in a
+ *  second place (the search index) and goes with its file — the same "an
+ *  index that outlives its file is a lie" rule the age-based sweepDir follows. */
+function evictArtifacts(kind: 'cast' | 'screenshot', dir: string, files: string[], stat: Map<string, { sizeBytes: number }>): { evicted: number; freedBytes: number } {
+  let evicted = 0
+  let freedBytes = 0
+  for (const file of files) {
+    try {
+      fs.unlinkSync(path.join(dir, file))
+      evicted++
+      freedBytes += stat.get(file)?.sizeBytes ?? 0
+      if (kind === 'cast') {
+        try { pruneCast(file) } catch (e) { noteDbError('artifact-evict-cast-index', e) }
+      }
+    } catch { /* already gone — fine */ }
+  }
+  return { evicted, freedBytes }
 }
 
 // ── Storage breakdown and the operator's large-file cleanup (A4) ────────────

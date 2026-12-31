@@ -398,6 +398,27 @@ sqlite.describe('a chain signed by two keys of one operator', () => {
     }
   })
 
+  sqlite.it('B2d-1: a re-export of an unendorsed bundle, signed by a local key, still reads as an unendorsed key change', async () => {
+    moveToSecondComputer()
+    write(3, 'second computer')
+    const dir = exportNow()
+    expect(verify.verifyBundleDir(dir).category).toBe('keyChangeUnendorsed')
+    db.closeDB()
+    const { importBundleFolder } = await import('../src/core/bundle-import/import')
+    const { reexportView } = await import('../src/core/bundle-import/reexport')
+    const views = path.join(out, 'views'), projects = path.join(out, 'projects'), dest = path.join(out, 'dest')
+    fs.mkdirSync(projects); fs.mkdirSync(dest)
+    const view = importBundleFolder(dir, views, { projectsRoot: projects })
+    useKeys(keysC)
+    signing.generateOperatorKeyPair('local-op')
+    const done = reexportView({ viewDir: path.join(views, view.id), outRoot: dest, forbidden: [views, projects], signer: { operatorId: 'local-op', operatorName: 'Local' }, denylist: [], lootValues: [], verifierPath: VERIFIER })
+    expect(done.signed).toBe(true)
+    const again = verify.verifyBundleDir(done.outDir)
+    expect(again.category).toBe('keyChangeUnendorsed')
+    if (python.ok) expect(py(done.outDir).status).toBe(6)
+    db.initDB(project) // afterEach closes it
+  })
+
   sqlite.it('a masking string inside the new key and a do-not-export mark on the change both leave the row as written', async () => {
     const { b, eventId } = moveToSecondComputer()
     // A string that matches inside the new public key, also in a command, so

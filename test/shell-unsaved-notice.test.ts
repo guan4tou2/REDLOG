@@ -19,6 +19,11 @@ import { findShellTarget, runInShell, type ShellTarget } from './helpers/zsh-pty
 //
 // REDLOG_TEST_HOOK_DIR points the shells at another copy of the hooks, which is
 // how these were checked against the adapters before the notice existed.
+//
+// Only a terminal that has recorded is told it stopped (owner, 2026-12-27): a
+// terminal opened while RedLog was never started, or never had a project open,
+// says nothing. A scenario with `recorded` delivers its first command and then
+// sets the fake curl (and the files) the way the case starts.
 
 const target: ShellTarget | null = findShellTarget()
 const describeShell = target ? describe : describe.skip
@@ -35,6 +40,8 @@ interface Scenario {
   identity: boolean
   /** Write api-port / api-token. */
   files?: boolean
+  /** Deliver a first command before `curl` and `files` take effect. */
+  recorded?: boolean
   commands: string[]
 }
 
@@ -46,9 +53,12 @@ function script(s: Scenario): string {
   const ident = s.identity
     ? `printf '%s' '{"engagementId":"eng-1","operatorId":"op-1"}' > "$HOME/.redlog/active-identity.json"`
     : ''
-  const files = s.files === false
+  const files = s.files === false && !s.recorded
     ? ''
     : `printf 6660 > "$HOME/.redlog/api-port"; printf tok > "$HOME/.redlog/api-token"`
+  const commands = s.recorded
+    ? [`printf ${s.curl} > "$RCF"${s.files === false ? '; rm -f "$HOME/.redlog/api-port" "$HOME/.redlog/api-token"' : ''}; echo live-first`, ...s.commands]
+    : s.commands
   // The relay would try to open ptys for a relayed `echo`; this is about the
   // sender, so the commands used here are classed native in the overlay.
   const shellRun = s.shell === 'zsh'
@@ -57,12 +67,12 @@ function script(s: Scenario): string {
   return `set -u
 work=$(mktemp -d "\${TMPDIR:-/tmp}/redlog-unsaved.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-export HOME="$work/home" ZDOTDIR="$work/zdot" RCF="$work/rc"
+export HOME="$work/home" ZDOTDIR="$work/zdot" RCF="$work/rc" BRC="$work/bashrc"
 mkdir -p "$HOME/.redlog" "$ZDOTDIR" "$work/bin"
 ${files}
 ${ident}
 printf '%s' '{"native":["echo","printf","redlog"]}' > "$HOME/.redlog/command-class.json"
-printf '%s' '${s.curl}' > "$RCF"
+printf '%s' '${s.recorded ? 0 : s.curl}' > "$RCF"
 cat > "$work/bin/curl" <<'FAKE'
 #!/bin/sh
 cat > /dev/null 2>&1
@@ -78,7 +88,7 @@ export REDLOG_SENDER=off
 printf '%s\\n' 'unsetopt BG_NICE 2>/dev/null' 'PS1=' 'source "${hookDir()}/shell-zsh-hook.zsh"' > "$ZDOTDIR/.zshrc"
 printf '%s\\n' 'PS1=' 'source "${hookDir()}/shell-bash-hook.sh"' > "$work/bashrc"
 cat > "$work/cmds" <<'CMDS'
-${s.commands.join('\n')}
+${commands.join('\n')}
 CMDS
 ${shellRun}
 echo '@@OUT'; cat "$work/out"
@@ -108,8 +118,37 @@ const count = (text: string, needle: string): number => text.split(needle).lengt
 describeShell('a terminal says when its commands are being dropped', () => {
   for (const shell of ['zsh', 'bash'] as const) {
     describe(shell, () => {
-      it('RedLog not running, no project: one notice across two commands, nothing spooled', async () => {
+      // The owner's case: RedLog was never started, or never opened a project,
+      // while this terminal was open. Nothing was being recorded, so nothing
+      // stopped, and the terminal says nothing at all.
+      it('never recorded, RedLog not running, no project: no notice, nothing spooled', async () => {
         const o = await run({ shell, curl: 7, identity: false, commands: ['echo first-cmd', 'echo second-cmd'] })
+        expect(o.transcript).toContain('second-cmd')
+        expect(o.calls, 'the sender never tried').toBeGreaterThan(0)
+        expect(o.transcript, o.raw).not.toContain('[redlog]')
+        expect(o.spooled).toBe(0)
+      }, 90_000)
+
+      it('never recorded, RedLog answering with no project open: no notice', async () => {
+        const o = await run({ shell, curl: 22, identity: false, commands: ['echo first-cmd', 'echo second-cmd'] })
+        expect(o.transcript).toContain('second-cmd')
+        expect(o.transcript, o.raw).not.toContain('[redlog]')
+      }, 90_000)
+
+      it('never recorded, without the port and token files: no notice', async () => {
+        const o = await run({ shell, curl: 7, identity: false, files: false, commands: ['echo first-cmd', 'echo second-cmd'] })
+        expect(o.transcript).toContain('second-cmd')
+        expect(o.transcript, o.raw).not.toContain('[redlog]')
+      }, 90_000)
+
+      it('never recorded, with a project and RedLog closed: spooled, no notice', async () => {
+        const o = await run({ shell, curl: 7, identity: true, files: false, commands: ['echo first-cmd', 'echo second-cmd'] })
+        expect(o.spooled, o.raw).toBeGreaterThan(0)
+        expect(o.transcript, o.raw).not.toContain('[redlog]')
+      }, 90_000)
+
+      it('recorded, then RedLog not running, no project: one notice across two commands, nothing spooled', async () => {
+        const o = await run({ shell, recorded: true, curl: 7, identity: false, commands: ['echo first-cmd', 'echo second-cmd'] })
         expect(o.transcript).toContain('first-cmd')
         expect(o.transcript).toContain('second-cmd')
         expect(o.calls, 'the sender never tried').toBeGreaterThan(0)
@@ -118,8 +157,8 @@ describeShell('a terminal says when its commands are being dropped', () => {
         expect(o.spooled).toBe(0)
       }, 90_000)
 
-      it('RedLog answering with no project open: says that instead', async () => {
-        const o = await run({ shell, curl: 22, identity: false, commands: ['echo first-cmd', 'echo second-cmd'] })
+      it('recorded, then RedLog answering with no project open: says that instead', async () => {
+        const o = await run({ shell, recorded: true, curl: 22, identity: false, commands: ['echo first-cmd', 'echo second-cmd'] })
         expect(count(o.transcript, NOT_RECORDED), o.raw).toBe(1)
         expect(o.transcript).toContain('[redlog] no project is open in RedLog; this terminal is not being recorded')
         expect(o.spooled).toBe(0)
@@ -132,7 +171,7 @@ describeShell('a terminal says when its commands are being dropped', () => {
 
       it('not reachable, then the app is up with no project open: the new reason is said once', async () => {
         const o = await run({
-          shell, curl: 7, identity: false,
+          shell, recorded: true, curl: 7, identity: false,
           commands: ['echo down-1', 'echo down-2', 'printf 22 > "$RCF"; echo up-1', 'echo up-2', 'echo up-3']
         })
         expect(count(o.transcript, NOT_REACHABLE), o.raw).toBe(1)
@@ -143,7 +182,7 @@ describeShell('a terminal says when its commands are being dropped', () => {
 
       it('no project open, then the app goes away: the new reason is said once', async () => {
         const o = await run({
-          shell, curl: 22, identity: false,
+          shell, recorded: true, curl: 22, identity: false,
           commands: ['echo up-1', 'echo up-2', 'printf 7 > "$RCF"; echo down-1', 'echo down-2', 'echo down-3']
         })
         expect(count(o.transcript, NO_PROJECT), o.raw).toBe(1)
@@ -156,7 +195,7 @@ describeShell('a terminal says when its commands are being dropped', () => {
       it('no project, then a spooled event, then no project again: said again', async () => {
         const IDENT = `printf '%s' '{"engagementId":"eng-1","operatorId":"op-1"}' > "$HOME/.redlog/active-identity.json"`
         const o = await run({
-          shell, curl: 22, identity: false,
+          shell, recorded: true, curl: 22, identity: false,
           commands: ['echo lost-1', 'echo lost-2', `${IDENT}; echo kept-1`, 'echo kept-2', 'rm "$HOME/.redlog/active-identity.json"; echo lost-3', 'echo lost-4']
         })
         expect(o.spooled, o.raw).toBeGreaterThan(0)
@@ -168,7 +207,7 @@ describeShell('a terminal says when its commands are being dropped', () => {
       // time this loss is said, so the dead port that follows is not a news.
       it('files missing, then back with nothing listening: the loss is not said a second time', async () => {
         const o = await run({
-          shell, curl: 7, identity: false, files: false,
+          shell, recorded: true, curl: 7, identity: false, files: false,
           commands: ['echo lost-1', 'printf 6660 > "$HOME/.redlog/api-port"; printf tok > "$HOME/.redlog/api-token"; echo lost-2', 'echo lost-3']
         })
         expect(count(o.transcript, 'not reachable'), o.raw).toBe(1)
@@ -193,7 +232,7 @@ describeShell('a terminal says when its commands are being dropped', () => {
 
       it('a send that succeeds re-arms the notice, so a later loss is announced again', async () => {
         const o = await run({
-          shell, curl: 22, identity: false,
+          shell, recorded: true, curl: 22, identity: false,
           commands: [
             'echo lost-one',
             // command_start of this line is dropped, its command_end delivered.
@@ -211,8 +250,42 @@ describeShell('a terminal says when its commands are being dropped', () => {
         expect(o.spooled).toBe(0)
       }, 90_000)
 
+      // `exec` is the same terminal: what it recorded before still counts,
+      // here on the prompt path, where no outbox file carries it over.
+      // Loaded while RedLog was running with a project open (port, token and
+      // identity all there): recording from the start (coordinator decision,
+      // 2026-12-27). A loss before its first delivered command is still said.
+      const ID_GONE = 'rm -f "$HOME/.redlog/active-identity.json"'
+      it('loaded with RedLog running and a project open, lost before any delivery: told once', async () => {
+        const o = await run({ shell, curl: 7, identity: true, commands: [`${ID_GONE}; echo gone-1`, 'echo gone-2', 'echo gone-3'] })
+        expect(o.transcript).toContain('gone-3')
+        expect(count(o.transcript, '[redlog] RedLog is not reachable; this terminal is not being recorded'), o.raw).toBe(1)
+      }, 90_000)
+
+      it('loaded with a project open, then the port and token files go before any delivery: told once', async () => {
+        const o = await run({ shell, curl: 7, identity: true, commands: ['rm -f "$HOME/.redlog/api-port" "$HOME/.redlog/api-token"; echo gone-1', 'echo gone-2'] })
+        expect(o.transcript).toContain('gone-2')
+        expect(count(o.transcript, 'not reachable'), o.raw).toBe(1)
+        expect(o.transcript).toContain('commands are running without live recording')
+      }, 90_000)
+
+      it('loaded with a project open, `redlog stop`, then lost: nothing said', async () => {
+        const o = await run({ shell, curl: 7, identity: true, commands: ['redlog stop', `${ID_GONE}; echo gone-1`, 'echo gone-2'] })
+        expect(o.transcript).toContain('gone-2')
+        expect(count(o.transcript, NOT_RECORDED), o.raw).toBe(0)
+        expect(o.transcript).not.toContain('not reachable')
+      }, 90_000)
+
+      it('recorded, then `exec` of the same shell, then RedLog goes: told once', async () => {
+        // RedLog goes as the shell is replaced: the new shell delivers nothing.
+        const again = shell === 'zsh' ? 'printf 7 > "$RCF"; exec zsh -d -i' : 'printf 7 > "$RCF"; exec bash --rcfile "$BRC" -i'
+        const o = await run({ shell, curl: 0, identity: false, commands: ['echo live', again, 'echo after-exec', 'echo after-2'] })
+        expect(o.transcript).toContain('after-2')
+        expect(count(o.transcript, '[redlog] RedLog is not reachable; this terminal is not being recorded'), o.raw).toBe(1)
+      }, 90_000)
+
       it('a terminal stopped with `redlog stop` is not told it is losing anything', async () => {
-        const o = await run({ shell, curl: 7, identity: false, commands: ['redlog stop', 'echo while-stopped', 'echo still-stopped'] })
+        const o = await run({ shell, curl: 0, identity: false, commands: ['echo live', 'redlog stop', 'printf 7 > "$RCF"; echo while-stopped', 'echo still-stopped'] })
         expect(o.transcript).toContain('recording stopped in this terminal')
         expect(o.transcript).toContain('still-stopped')
         expect(count(o.transcript, NOT_RECORDED), o.raw).toBe(0)
@@ -225,8 +298,8 @@ describeShell('a terminal says when its commands are being dropped', () => {
         expect(o.transcript).not.toContain('not reachable')
       }, 90_000)
 
-      it('without the port and token files: the existing notice, once, and not a second line', async () => {
-        const o = await run({ shell, curl: 7, identity: false, files: false, commands: ['echo first-cmd', 'echo second-cmd'] })
+      it('recorded, then the port and token files go: the existing notice, once, and not a second line', async () => {
+        const o = await run({ shell, recorded: true, curl: 7, identity: false, files: false, commands: ['echo first-cmd', 'echo second-cmd'] })
         expect(count(o.transcript, 'not reachable'), o.raw).toBe(1)
         expect(o.transcript).toContain('no project is open; commands and output are not being saved')
         expect(count(o.transcript, NOT_RECORDED)).toBe(0)

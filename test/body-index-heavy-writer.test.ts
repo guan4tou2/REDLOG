@@ -31,7 +31,7 @@ const search = (text: string) => ({ ...EVENT_QUERY, generation, params: { parsed
 function startService(): ProjectQueryService {
   const started = service = new ProjectQueryService()
   setDerivedOpSink(op => started.derivedOp(op))
-  started.start({ projectDir: dir, engagementId: 'project', generation }, new AbortController().signal)
+  started.start({ projectDir: dir, engagementId: 'project', generation, archived: false }, new AbortController().signal)
   return started
 }
 /** What the walk leaves behind, row by row. */
@@ -113,7 +113,7 @@ requires('better-sqlite3').describe('the heavy worker as the body index writer',
     started.derivedOp({ op: 'prune-body', projectDir: dir, sha256: ref.sha256 })
     const answers = await Promise.all(reads)
     expect(answers.map(a => a.ok)).toEqual(Array(17).fill(true))
-    await until(() => caughtUp(dir) && !refStatuses(dir, ref.sha256).includes('indexed'), 30_000, 'the prune')
+    await until(() => refStatuses(dir, ref.sha256).join() === 'missing', 30_000, 'the prune')
     expect(refStatuses(dir, ref.sha256)).toEqual(['missing'])
   }, 60_000)
 
@@ -131,7 +131,7 @@ requires('better-sqlite3').describe('the heavy worker as the body index writer',
     started.derivedOp({ op: 'prune-body', projectDir: dir, sha256: ref.sha256 })
     // Read the file, not a search: a search's recheck would find the missing
     // file by itself and hide a lost op.
-    await until(() => !heavyRestarting(started) && caughtUp(dir) && !refStatuses(dir, ref.sha256).includes('indexed'), 30_000, 'the prune after restart')
+    await until(() => !heavyRestarting(started) && refStatuses(dir, ref.sha256).join() === 'missing', 30_000, 'the prune after restart')
     expect(refStatuses(dir, ref.sha256)).toEqual(['missing'])
   }, 60_000)
 })

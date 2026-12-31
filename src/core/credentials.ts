@@ -172,6 +172,14 @@ function ensureDir(acl: 'always' | 'once' = 'always'): string {
   return dir
 }
 
+/** ~/.redlog/credentials, made and narrowed as ensureDir('once') does: on
+ *  Windows owner-only and inheritable, once per process. Throws when it could
+ *  not be. The API writes ~/.redlog/api-token through a temp file made here,
+ *  which inherits that ACL and keeps it across the rename. */
+export function ensureCredentialsDir(): string {
+  return ensureDir('once')
+}
+
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
@@ -384,6 +392,30 @@ export function revokeCredential(producer: string, now = Date.now()): boolean {
     writeRegistry(after)
     try { fs.rmSync(credentialFilePath(producer), { force: true }) } catch { /* the registry already refuses it */ }
     return true
+  })
+}
+
+/** C3.2 token rotation: a project's demoted token from before the upgrade
+ *  (registerLegacyToken) stops being accepted, from the next request on. A
+ *  rotation is for a token that may have leaked, and the legacy value is an
+ *  older copy of the same secret, so it goes too (owner, 2026-12-26, option A).
+ *  This is the only step of a rotation that touches it. The entry stays, as a
+ *  revoked one, so the project is not upgraded again. Returns how many were
+ *  revoked; 0 when the project has none. Throws when the registry cannot be
+ *  read or written. */
+export function revokeProjectLegacy(project: string, now = Date.now()): number {
+  if (!PROJECT_RE.test(project)) throw new Error('not a project id')
+  return withRegistryLock(() => {
+    const before = readRegistry()
+    const after = structuredClone(before)
+    let revoked = 0
+    for (const e of after.credentials) {
+      if (e.class !== 'legacy' || e.project !== project || e.revoked_at !== undefined) continue
+      e.revoked_at = now
+      revoked++
+    }
+    if (revoked) writeRegistry(after)
+    return revoked
   })
 }
 

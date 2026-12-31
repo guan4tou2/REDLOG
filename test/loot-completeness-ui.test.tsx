@@ -123,7 +123,7 @@ describe('Loot completeness UI', () => {
     installBridge(vi.fn().mockResolvedValue({ items: [capped, lootEvent('whole', 'whole one', 1)], hasMore: false, nextCursor: null }))
     render(<LootPanel />)
     await screen.findByText('first kept')
-    expect(screen.getAllByTestId('loot-items').map((el) => el.textContent)).toEqual([' · loot.itemsOfTotal', ' · loot.items'])
+    expect(screen.getAllByTestId('loot-items').map((el) => el.textContent)).toEqual([', loot.itemsOfTotal', ', loot.items'])
     expect(screen.getByTestId('loot-completeness').textContent).toBe('loot.partialEvents')
   })
 

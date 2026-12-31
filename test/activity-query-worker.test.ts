@@ -49,7 +49,7 @@ requires('better-sqlite3').describe('Activity reads in the query worker', () => 
     bindDBEngagement('project')
     seedBodySearchProject(SHAPE)
     service = new ProjectQueryService()
-    service.start({ projectDir: dir, engagementId: 'project', generation: 1 }, new AbortController().signal)
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
   })
   afterEach(async () => {
     await service.stop()

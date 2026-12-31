@@ -21,7 +21,8 @@ function run(exe: 'bash' | 'zsh', hook: string, body: string): string {
   try {
     return spawnSync(exe, ['-c', body], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '', HOME: home, _REDLOG_DIR: path.join(home, '.redlog'), HOOK: path.resolve(hook), EXE: exe }
+      // `-c` is not interactive: the hook loads there only when asked.
+      env: { PATH: process.env.PATH ?? '', HOME: home, _REDLOG_DIR: path.join(home, '.redlog'), HOOK: path.resolve(hook), EXE: exe, REDLOG_HOOK_NONINTERACTIVE: '1' }
     }).stdout
   } finally { fs.rmSync(home, { recursive: true, force: true }) }
 }

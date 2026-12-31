@@ -6,28 +6,30 @@ import { ProjectSwitcher } from './components/shell/ProjectSwitcher'
 import { ContextRow } from './components/shell/ViewNav'
 import { ShellBanner } from './components/shell/IpStatus'
 import { InspectorColumn } from './components/shell/Inspector'
-import { TerminalDrawer } from './components/shell/TerminalDrawer'
-import { openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
+import { BottomDock } from './components/shell/BottomDock'
+import { isProjectReadOnly, openTerminalDrawer, setProjectReadOnly, useShell } from './lib/shellStore'
 import { Wordmark } from './components/Wordmark'
 import StatusBar from './components/StatusBar'
-import { ReplayDrawer } from './components/ReplayDrawer'
 import TimelinePanel, { type TimelineFilterRequest } from './components/Timeline'
 import EventMarker, { type MarkerDraft } from './components/EventMarker'
 import type { MarkEventAnchor } from './lib/markAnchor'
 import ProjectPicker, { type PickerPosition } from './components/ProjectPicker'
 import { ProjectStorageStatus } from './components/ProjectStorageStatus'
-import { TargetView } from './components/TargetView'
-import { ScopeStatus } from './components/ScopeStatus'
-import { LootPanel } from './components/LootPanel'
+import { TargetsView } from './components/targets/TargetsView'
+import { TARGETS_VIEW_IDS, isTargetsView } from './lib/targetsRoute'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ToastContainer } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
 import { EvidenceDropOverlay, draggedFileCount } from './components/EvidenceDropOverlay'
 import { ShortcutsHelpModal, pageShortcutGroups } from './components/ShortcutsHelpModal'
 import RecordingWorkspace from './components/RecordingWorkspace'
+import { Day0Feed } from './components/Day0Feed'
+import { reopenDay0, useDay0Choices } from './lib/day0Store'
 import { ConfirmDialogContainer } from './components/ConfirmDialog'
 import { toast } from './components/Toast'
 import { installRejectionToast } from './lib/unhandledRejection'
+import { BundleViewProvider, InBundleView } from './lib/bundleView'
+import { BundleViewBanner, GateBreachedBanner, TargetsNotInView } from './components/BundleViewBanner'
 
 // Heavy views loaded lazily — keeps the initial bundle small.
 // These are lazy so the first paint does not carry xterm and the settings
@@ -37,18 +39,17 @@ import { installRejectionToast } from './lib/unhandledRejection'
 // pane renders nothing while it waits, which against a #121214 window is a
 // black screen with no explanation.
 const TerminalView = lazy(() => import('./components/TerminalView'))
-const Settings = lazy(() => import('./components/Settings'))
 const HttpHistoryPanel = lazy(() => import('./components/HttpHistoryPanel').then(m => ({ default: m.HttpHistoryPanel })))
+// How long an open waits for visibility.signals() before it lands on the dashboard.
+const LANDING_HOLD_MS = 2000
 
 import { useI18n } from './i18n'
 import type { SidebarViewId } from './lib/sidebarOrder'
 import { parseTarget, settingsTarget } from './lib/navigation'
 import { useDisplayZone } from './lib/time'
 import { noteOpenProject } from './lib/verifyResultCache'
-import { TargetsScopeHeader } from './components/TargetsScopeHeader'
-import { EvidenceHeader } from './components/EvidenceHeader'
-import { EvidencePage } from './components/EvidencePage'
 import type { SettingsPage } from './components/Settings'
+import { SettingsSheet } from './components/settings/SettingsSheet'
 import { isMac } from './lib/platform'
 import { FilterProvider } from './lib/FilterContext'
 import { onRunInTerminal, onNewTerminalTab } from './lib/terminalRunner'
@@ -62,7 +63,6 @@ import { ReturnTrail } from './components/ReturnTrail'
 
 // Extracted components
 import { DashboardView } from './components/DashboardView'
-import { ScreenshotsView } from './components/ScreenshotsView'
 
 // Extracted hooks
 import { useVisibility } from './hooks/useVisibility'
@@ -76,7 +76,14 @@ type View = SidebarViewId | 'settings'
  *  is a few hundred milliseconds in a packaged build, and a spinner that
  *  flashes is worse than a surface that is simply not filled in yet. */
 function PaneLoading(): JSX.Element {
-  return <div className="h-full w-full bg-redlog-surface/30 animate-pulse" aria-hidden />
+  return <div className="h-full w-full bg-redlog-surface/30" aria-hidden />
+}
+
+/** ⌘7, ⌃` and a page's link to the terminal. An archived project spawns no
+ *  shell (UI v2 §10.2): it says why rather than doing nothing. */
+function openTerminalOrSayWhy(t: (key: string) => string): void {
+  if (isProjectReadOnly()) { toast(t('shell.readOnlyBlocked'), 'info'); return }
+  openTerminalDrawer()
 }
 
 export default function App(): JSX.Element {
@@ -157,13 +164,24 @@ export default function App(): JSX.Element {
   // items during dragover, not their names); 0 when it does not. False when
   // nothing is being dragged.
   const [dropping, setDropping] = useState<number | false>(false)
-  // The Settings page a link asked for; see lib/navigation.ts.
+  // The Settings group a link asked for; see lib/navigation.ts. Settings is a
+  // sheet over the view (UI v2 spec §3.3f): opening it moves no view.
   const [settingsRequest, setSettingsRequest] = useState<{ page: SettingsPage; scopeCandidate?: string; sourceId?: string } | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const openSettings = useCallback((page?: SettingsPage, scopeCandidate?: string, sourceId?: string): void => {
+    setSettingsRequest(page ? { page, scopeCandidate, sourceId } : null)
+    setSettingsOpen(true)
+  }, [])
+  // A sheet left open belongs to the project it was opened in.
+  useEffect(() => { setSettingsOpen(false) }, [project?.id])
   const { t } = useI18n()
+  // Read by the stable callbacks below, which keep no deps.
+  const tRef = useRef(t)
+  tRef.current = t
   // Installed here rather than in main.tsx: the toast needs `t` and this
   // component's ToastContainer. The overlay has no toast surface, so there an
   // unhandled rejection stays a devtools log.
-  useEffect(() => installRejectionToast(() => t('common.unexpectedError')), [t])
+  useEffect(() => installRejectionToast(() => t('common.unexpectedError'), () => t('bundleView.notInView')), [t])
 
   // What the first launch after an update found, said once. It is taken (and so
   // cleared) in main; asked at mount for an outcome that was ready before this
@@ -187,9 +205,9 @@ export default function App(): JSX.Element {
   const [kindRequest, setKindRequest] = useState<{ agentType: string; at: number } | null>(null)
   const navigate = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
-    // The terminal opens over the page on screen; nothing else moves.
-    if (next === 'terminal') { openTerminalDrawer(); return }
-    setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
+    // The terminal and Settings open over the page on screen; nothing else moves.
+    if (next === 'terminal') { openTerminalOrSayWhy(tRef.current); return }
+    if (next === 'settings') { openSettings(settingsPage, scopeCandidate, sourceId); return }
     // A page move names no event: one left over from an earlier jump would be an
     // arrival for a Timeline opened or re-created later.
     setFocusEvent(null)
@@ -198,7 +216,7 @@ export default function App(): JSX.Element {
     setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
     setKindRequest(null)
     setView((next === 'transcript' ? 'search' : next) as View)
-  }, [])
+  }, [openSettings])
   // A count on the Evidence page opens Activity with that source chosen. The
   // filter lives below FilterProvider, so RecordingWorkspace applies the request.
   const openActivityKind = useCallback((agentType: string): void => {
@@ -230,8 +248,21 @@ export default function App(): JSX.Element {
   useLayoutEffect(() => { openInTimelineRef.current = openInTimeline })
   const openInTimelineNow = useCallback((id: string, ts: number): void => openInTimelineRef.current(id, ts), [])
   // The title bar's project button and the scope question's "switch project".
+  // C3.2(a): a bundle view closes through bundleView:close. It writes nothing
+  // and stops no recording (the live project stopped when the view opened),
+  // so the live project's leave question is not asked.
+  /** Closes the view; false (with an error toast) when it stayed open, so
+   *  the banner can offer Close view again. */
+  const closeView = async (): Promise<boolean> => {
+    const closed = await window.redlog.bundleView.close().catch(() => null)
+    if (closed?.ok || (await window.redlog.project.active().catch(() => undefined)) === null) { flushSync(() => setProject(null)); return true }
+    toast(t('app.closeFailed'), 'error')
+    return false
+  }
+
   const closeProject = async (): Promise<void> => {
     if (!project) return
+    if (project.readOnly && await window.redlog.bundleView?.info?.().catch(() => null)) { await closeView(); return }
     // Asked before anything is written or stopped: the dialog has to
     // be cancellable without having already flushed settings to a
     // project the operator is staying in. See lib/leaveProject.ts
@@ -249,9 +280,9 @@ export default function App(): JSX.Element {
   // for the jumps to the Timeline, and so is the page it was made from.
   const jump = useCallback((target: string): void => {
     const { view: next, settingsPage, scopeCandidate, sourceId } = parseTarget(target)
-    if (next === 'terminal') { openTerminalDrawer(); return }
+    if (next === 'terminal') { openTerminalOrSayWhy(tRef.current); return }
+    if (next === 'settings') { openSettings(settingsPage, scopeCandidate, sourceId); return }
     const destination = next === 'transcript' ? 'search' : next
-    setSettingsRequest(settingsPage ? { page: settingsPage, scopeCandidate, sourceId } : null)
     if (destination === view) return
     const base = currentTrail(trail, view)
     const nextTrail = trailTo(trail, view, destination)
@@ -262,7 +293,7 @@ export default function App(): JSX.Element {
     setFocusEvent(null)
     setReadingRequest(next === 'transcript' ? { mode: 'io', at: Date.now() } : null)
     setView(destination as View)
-  }, [view, trail, projectId])
+  }, [view, trail, projectId, openSettings])
   // The Dashboard mixes page moves with links to Settings: only the links keep
   // the way back.
   const link = useCallback((target: string): void => (parseTarget(target).settingsPage ? jump(target) : navigate(target)), [jump, navigate])
@@ -377,7 +408,53 @@ export default function App(): JSX.Element {
   }, [backFrom, view, goBack, navigate])
 
   // Visibility / first-run state is fully managed by the extracted hook.
-  const { visibility, firstRunActive } = useVisibility(project, view)
+  const { visibility, firstRunActive, visSignals } = useVisibility(project, view)
+  // UI v2 §11: an empty project's Feed shows the Day-0 cards until every card
+  // is verified or put off. A project with data shows them only when the
+  // operator asks to see the setup again; an archived one records nothing.
+  const [day0Choices] = useDay0Choices(project?.id ?? null)
+  const day0Active = !!project && !project.readOnly && (firstRunActive || day0Choices.reopened) && !day0Choices.done
+  // Lands there once per project open; the dashboard stays reachable after.
+  const day0LandedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!project) { day0LandedFor.current = null; return }
+    if (day0LandedFor.current === project.id) return
+    if (day0Active && view === 'dashboard') { day0LandedFor.current = project.id; setView('search') }
+  }, [day0Active, view, project])
+  // The landing is decided before the dashboard paints: an empty project's
+  // dashboard used to show until visibility.signals() answered, then jump to
+  // the Feed. The body keeps its height while held. A probe that fails lands
+  // on the dashboard (useVisibility reads a rejection as "seen"), and so does
+  // one that has not answered within LANDING_HOLD_MS, so its loading and
+  // error states stay visible (§14) instead of a blank page.
+  const [landingTimedOutFor, setLandingTimedOutFor] = useState<string | null>(null)
+  const landingCandidate = !!project && !project.readOnly && !day0Choices.done && !day0Choices.reopened
+    && view === 'dashboard' && day0LandedFor.current !== project.id && landingTimedOutFor !== project.id
+  // Waiting for the answer, or holding it: the latch and the landing run in
+  // effects, after the render that brought the signals.
+  const landingHeld = landingCandidate && (visSignals === null || visibility.firstRun || day0Active)
+  const landingWaiting = landingCandidate && visSignals === null
+  // Keyed by the id, so a rename during the hold does not restart the bound.
+  useEffect(() => {
+    if (!landingWaiting || !projectId) return
+    const id = projectId
+    const timer = setTimeout(() => { day0LandedFor.current = id; setLandingTimedOutFor(id) }, LANDING_HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [landingWaiting, projectId])
+  // The last card put off (or verified) swaps the cards for the list; the
+  // control that had the focus is gone, so it goes to the Feed's search
+  // rather than to <body> (#397 review). After the list has mounted.
+  const wasDay0 = useRef(day0Active)
+  useEffect(() => {
+    const ended = wasDay0.current && !day0Active
+    wasDay0.current = day0Active
+    if (!ended || view !== 'search') return
+    const frame = requestAnimationFrame(() => {
+      const lost = document.activeElement === null || document.activeElement === document.body
+      if (lost) document.querySelector<HTMLElement>('[data-testid="search-input"]')?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [day0Active, view])
 
   // The evidence basket belongs to the open project: read on open, and
   // forgotten when no project is open, so another project never shows it.
@@ -437,6 +514,8 @@ export default function App(): JSX.Element {
   useEffect(() => {
     return window.redlog.screenshot.onShortcutResult?.((r) => r.ok
       ? toast(t('palette.screenshotTaken'), 'success')
+      // An archived project takes none (UI v2 §10.2): say that, not a failure.
+      : isProjectReadOnly() ? toast(t('shell.readOnlyBlocked'), 'info')
       : toast(t('palette.screenshotNotSaved'), { type: 'error', why: t('palette.screenshotNotSavedWhy') }))
   },[t])
 
@@ -467,7 +546,7 @@ export default function App(): JSX.Element {
     return (
       <>
         <div className="h-full flex flex-col">
-          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject(p); setView('dashboard') }} /></div>
+          <div className="flex-1 min-h-0 overflow-auto"><ProjectPicker position={pickerPosition} onProjectOpen={(p) => { setProject({ id: p.id, name: p.name, readOnly: p.readOnly }); setView(p.bundleView ? 'timeline' : 'dashboard') }} /></div>
           <PickerTerminals />
         </div>
         <ToastContainer />
@@ -486,9 +565,11 @@ export default function App(): JSX.Element {
         <ErrorBoundary label={id} onGoHome={() => setView('dashboard')}>{page}</ErrorBoundary>
       </div>
     : null
+  const targetsShown = isTargetsView(view) ? view : keep && isTargetsView(keep) ? keep : null
 
   return (
     <FilterProvider>
+    <BundleViewProvider projectId={project.id}>
     <div
       className="h-full flex flex-col relative"
       // Files dropped anywhere on the window are offered as evidence; the
@@ -515,6 +596,7 @@ export default function App(): JSX.Element {
       <TopBar
         project={project}
         view={view}
+        settingsOpen={settingsOpen}
         recording={recordingOn}
         exportableCount={exportableCount}
         onCloseProject={() => { void closeProject() }}
@@ -523,6 +605,8 @@ export default function App(): JSX.Element {
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenScopeSettings={() => jump(settingsTarget('scope'))}
       />
+      <GateBreachedBanner />
+      <BundleViewBanner onClose={closeView} />
       <ShellBanner onOpenNetwork={() => jump(settingsTarget('network'))} onNavigate={link} />
       <ContextRow view={view} projectId={project.id} onNavigate={navigate}
         status={tinyShell ? <ShellStatus recording={recordingOn} readOnly={!!project.readOnly} compact onNavigate={link} /> : undefined} />
@@ -538,14 +622,15 @@ export default function App(): JSX.Element {
           onCloseProject={() => { void closeProject() }} onProjectClosed={() => setProject(null)} />}
         <div className="flex-1 min-w-0 select-text flex flex-col" data-testid="view-root" data-view={view}>
           {showMarker && !project.readOnly && <EventMarker onClose={() => { setShowMarker(false); setContentAnchor(undefined); setMarkerAtTs(undefined); setMarkerHeldFrame(undefined) }} anchor={view === 'timeline' ? timelineSelection : view === 'search' ? activitySelection : null} atTimestamp={markerAtTs} heldFrame={markerHeldFrame} contentAnchor={contentAnchor} draft={markerDraft} onDraftChange={setMarkerDraft} />}
-          {(view==='targets'||view==='scope') && <TargetsScopeHeader page={view} onNavigate={navigate} onOpenSettings={() => jump(settingsTarget('scope'))} />}
-          {(view==='evidence'||view==='screenshots'||view==='loot') && <EvidenceHeader page={view} onNavigate={navigate} />}
           <div className="flex-1 min-h-0">
           <ErrorBoundary label={view} onGoHome={() => setView('dashboard')}>
-            {view === 'dashboard' && <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} firstRun={firstRunActive} projectName={project.name} />}
+            {view === 'dashboard' && (landingHeld
+              ? <div data-testid="landing-held" aria-busy="true" className="h-full" />
+              : <DashboardView onNavigate={link} onOpenEvent={openInTimelineNow} projectName={project.name} />)}
             {backFrom && <ReturnTrail testId={view === 'search' ? 'activity-return' : `${view}-return`} steps={steps} onGoTo={goTo} />}
-            {(view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
-            {view === 'settings' && <Suspense fallback={<PaneLoading />}><Settings key={project.id} request={settingsRequest} /></Suspense>}
+            {view === 'search' && day0Active && <Day0Feed projectId={project.id} onNavigate={link} />}
+            {/* Not mounted under the Day-0 cards: the list mounts when they go, so it reads what arrived meanwhile. */}
+            {!day0Active && (view === 'search' || workspaceProject === project.id) && <div hidden={view !== 'search'} className={view === 'search' ? 'h-full min-h-0' : undefined}><RecordingWorkspace key={project.id} externalQuery={activityQuery} requestedReading={readingRequest} requestedKind={kindRequest} active={view === 'search'} onOpenInTimeline={openInTimeline} onOpenTimeline={openTimeline} onSelectEvent={setActivitySelection} /></div>}
           </ErrorBoundary>
           {/* key on project.id: a project switch (e.g. project:open) must
               remount TimelinePanel — otherwise eventsMapRef keeps the prior
@@ -554,25 +639,30 @@ export default function App(): JSX.Element {
               The arrival counter: a jump in from another page opens a new Timeline
               on what it names. The display zone: see above. */}
           {origin('timeline', <TimelinePanel key={`${project.id}:${timelineArrival}:${displayZone}`} active={view === 'timeline'} onOpenInActivity={openInActivity} focusEventId={focusEvent?.id} focusTs={focusEvent?.ts} filterRequest={timelineFilterRequest} onFilterRequestApplied={timelineFilterApplied} tierChip={visibility.tierChip} onDropMarker={(ts) => { setMarkerAtTs(ts); setShowMarker(true) }} onSelectEvent={setTimelineSelection} />, timelineProject === project.id)}
-          {origin('http_history', <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={view === 'http_history'} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>)}
-          {view === 'evidence' && <EvidencePage onNavigate={navigate} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow} />}
-          {origin('screenshots', <ScreenshotsView />)}
-          {origin('targets', <TargetView onOpenInTimeline={(ts, id?: string) => openInTimeline(id ?? '', ts)} onOpenActivity={() => jump('search')} />)}
-          {origin('scope', <ScopeStatus onOpenInTimeline={openInTimeline} onOpenSettings={(candidate) => jump(settingsTarget('scope', { candidate }))} />)}
-          {origin('loot', <LootPanel projectId={project.id} active={view === 'loot'} onOpenInTimeline={openInTimeline} />)}
+          {/* UI v2 PR 3a: the six old Targets pages are places in one view,
+              so it is one origin whichever of their ids is on screen or kept. */}
+          {targetsShown && <div key={`targets:${project.id}`} ref={(el) => { for (const id of TARGETS_VIEW_IDS) originRoots.current[id] = el }} data-origin="targets" hidden={!isTargetsView(view)} inert={!isTargetsView(view)} className="h-full min-h-0">
+            <ErrorBoundary label={targetsShown} onGoHome={() => setView('dashboard')}>
+              <InBundleView view={<TargetsNotInView />}>
+              <TargetsView view={targetsShown} active={isTargetsView(view)} projectId={project.id} onNavigate={navigate}
+                onOpenInTimeline={openInTimeline} onOpenActivity={() => jump('search')} onOpenActivityKind={openActivityKind} onOpenEvent={openInTimelineNow}
+                onOpenScopeSettings={(candidate) => jump(settingsTarget('scope', { candidate }))}
+                renderHttp={(on, targetId) => <Suspense fallback={<PaneLoading />}><HttpHistoryPanel active={on} targetId={targetId} onOpenInTimeline={openInTimeline} onOpenSettings={() => jump(settingsTarget('browser'))} /></Suspense>} />
+              </InBundleView>
+            </ErrorBoundary>
+          </div>}
           </div>
         </div>
         <InspectorColumn />
       </div>
 
-      {/* An archived project spawns no shell (UI v2 P0-5): the drawer is not drawn. */}
-      {!project.readOnly && <TerminalDrawer />}
-
-      {/* Above the status bar and outside the view-root: a session replay keeps
-          playing here when the operator switches views (§14). */}
-      <ReplayDrawer />
+      {/* Above the status bar and outside the view-root: the terminal and a
+          session replay keep running here when the operator switches views
+          (§14, UI v2 P1-6). An archived project spawns no shell (P0-5): the
+          dock draws its Terminal tab disabled and opens only for a replay. */}
+      <BottomDock />
       <ProjectStorageStatus />
-      <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard' && !firstRunActive} />
+      <StatusBar onDashboard={view === 'dashboard'} dashboardIssuesVisible={view === 'dashboard'} />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -580,14 +670,17 @@ export default function App(): JSX.Element {
         onFilterTimeline={filterTimeline}
         onJump={jump}
         onOpenEvent={openInTimelineNow}
+        onShowSetup={project ? () => { reopenDay0(project.id); setView('search') } : undefined}
         recording={recordingOn}
         readOnly={!!project?.readOnly}
         onProjectClosed={() => setProject(null)}
       />
+      {project && <SettingsSheet open={settingsOpen} projectId={project.id} request={settingsRequest} onClose={() => setSettingsOpen(false)} />}
       <ShortcutsHelpModal open={shortcutsOpen && view !== 'timeline'} onClose={() => setShortcutsOpen(false)} isMac={isMac} t={t} page={pageShortcutGroups(view, isMac)} />
       <ToastContainer />
       <ConfirmDialogContainer />
     </div>
+    </BundleViewProvider>
     </FilterProvider>
   )
 }

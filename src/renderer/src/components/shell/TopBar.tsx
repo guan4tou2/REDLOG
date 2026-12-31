@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { PenLine, Search, Settings as SettingsIcon } from 'lucide-react'
+import { Gear as SettingsIcon, MagnifyingGlass, PencilLine } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { isMac } from '../../lib/platform'
 import { FIELD_FOCUS_RING } from '../Button'
@@ -23,9 +23,11 @@ import { setBarSqueeze } from '../../lib/shellStore'
 
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
-export function TopBar({ project, view, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
+export function TopBar({ project, view, settingsOpen = false, recording, exportableCount, onCloseProject, onSwitchProject, onNavigate, onOpenPalette, onOpenScopeSettings }: {
   project: { id: string; name: string; readOnly?: boolean }
   view: string
+  /** The Settings sheet is open over the view (UI v2 spec §3.3f). */
+  settingsOpen?: boolean
   recording: boolean | null
   exportableCount: number
   onCloseProject: () => void
@@ -61,6 +63,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
     <div
       ref={bar}
       data-testid="titlebar"
+      data-squeeze={level}
       data-recording={recording === null ? 'unknown' : recording ? 'on' : 'paused'}
       className={`relative flex h-11 shrink-0 select-none items-center ${tight ? 'gap-2' : 'gap-3'} whitespace-nowrap border-b border-redlog-border bg-redlog-bg px-pad overflow-x-clip`}
       style={{ WebkitAppRegion: 'drag' } as CSSProperties}
@@ -90,7 +93,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
         aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
         className={`flex h-7 min-w-[2.25rem] max-w-[28rem] ${narrow ? 'shrink-0' : 'flex-1'} items-center gap-2 overflow-hidden rounded border border-redlog-border bg-redlog-elevated px-2 text-sm text-redlog-muted hover:text-redlog-text-dim ${FIELD_FOCUS_RING}`}
       >
-        <Search size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />
+        <MagnifyingGlass size={16} aria-hidden className="shrink-0" />
         <span className={narrow ? 'sr-only' : 'min-w-0 flex-1 truncate text-left max-[1000px]:sr-only'}>{t('shell.omnibar')}</span>
         {!narrow && <kbd aria-hidden className="shrink-0 font-mono text-xs text-redlog-text-faint">{mod}K</kbd>}
       </button>
@@ -104,7 +107,7 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
             aria-keyshortcuts={isMac ? 'Meta+Shift+M' : 'Control+Shift+M'}
             className="h-7 w-7 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
             onClick={() => window.dispatchEvent(new Event('redlog:open-marker'))}>
-            <PenLine size={16} strokeWidth={1.5} aria-hidden />
+            <PencilLine size={16} aria-hidden />
           </IconButton>
         )}
         {/* §10: one export control, in the shell. Its scope is an option. */}
@@ -112,11 +115,11 @@ export function TopBar({ project, view, recording, exportableCount, onCloseProje
           <ExportMenu key={project.id} totalCount={exportableCount} onOpenScopeSettings={onOpenScopeSettings} />
         </ControlBoundary>
         <IconButton label={`${t('sidebar.settings')} ${mod},`} data-view-btn="settings"
-          aria-current={view === 'settings' ? 'page' : undefined}
+          aria-haspopup="dialog" aria-expanded={settingsOpen}
           aria-keyshortcuts={isMac ? 'Meta+,' : 'Control+,'}
-          className={`h-7 w-7 border ${view === 'settings' ? 'border-redlog-text-dim bg-redlog-elevated text-redlog-text' : 'border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text'}`}
+          className={`h-7 w-7 border ${settingsOpen ? 'border-redlog-text-dim bg-redlog-elevated text-redlog-text' : 'border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text'}`}
           onClick={() => onNavigate('settings')}>
-          <SettingsIcon size={16} strokeWidth={1.5} aria-hidden />
+          <SettingsIcon size={16} aria-hidden />
         </IconButton>
       </div>
     </div>
@@ -186,22 +189,43 @@ function useSqueeze(bar: RefObject<HTMLElement | null>, right: RefObject<HTMLEle
       setExtra(level.current)
     }
   }
-  useLayoutEffect(() => { check.current() })
+  // What is observed: the row, the right group's border box, and every item
+  // of the row and of the group. An item that grows by itself (a project
+  // name or a status that arrives later, a label that changes) moves the
+  // group without resizing the row or the group's own box, so watching only
+  // those two left the row a step short with Settings under the OS window
+  // buttons (#387). Items come and go with the step, so the set is synced
+  // after every render.
+  const observer = useRef<ResizeObserver | null>(null)
+  const watched = useRef(new Set<Element>())
+  useLayoutEffect(() => {
+    check.current()
+    const ro = observer.current
+    if (!ro) return
+    const now = new Set<Element>([...(bar.current?.children ?? []), ...(right.current?.children ?? [])])
+    for (const el of watched.current) if (!now.has(el)) ro.unobserve(el)
+    for (const el of now) if (!watched.current.has(el)) ro.observe(el, { box: 'border-box' })
+    watched.current = now
+  })
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
     // No flushSync here: with the step committed inside the observer, CI
     // (Linux, 800 wide) left the row one step short, most likely because the
     // observation after the step was not delivered. The frame between a
     // resize and the step is clipped instead.
-    const observer = new ResizeObserver(() => check.current())
-    if (bar.current) observer.observe(bar.current)
+    const ro = new ResizeObserver(() => check.current())
+    observer.current = ro
+    if (bar.current) ro.observe(bar.current)
     // The right group's border box: the OS window buttons' room is its end
     // padding (pr-caption), published a frame or two after a resize. Its
     // content box does not change when only that padding grows, so a
     // content-box observation missed it and the row kept a step too few,
     // with Settings under the buttons (caption-controls, Linux CI).
-    if (right.current) observer.observe(right.current, { box: 'border-box' })
-    return () => observer.disconnect()
+    if (right.current) ro.observe(right.current, { box: 'border-box' })
+    const items = new Set<Element>([...(bar.current?.children ?? []), ...(right.current?.children ?? [])])
+    for (const el of items) ro.observe(el, { box: 'border-box' })
+    watched.current = items
+    return () => { ro.disconnect(); observer.current = null; watched.current = new Set() }
   }, [bar, right])
   return Math.max(base, extra) as Squeeze
 }

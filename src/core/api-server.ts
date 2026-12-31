@@ -3,11 +3,12 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'crypto'
-import { restrictToOwner, restrictToOwnerOnce } from './fs-acl'
+import { isOwnWrite, markOwnWrite, restrictToOwner } from './fs-acl'
 import { appendRefusal, isExternalEventAllowed, mayWriteKind } from './external-event-policy'
 import { externalMarkerCategory } from './marker-category'
 import { mkdirPrivate, writePrivateFileAtomic } from './private-fs'
-import { looksLikeSourceBearer, registerLegacyToken, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
+import { markRestoredTokenIssued, restoredTokenPending } from './project-backup'
+import { ensureCredentialsDir, looksLikeSourceBearer, registerLegacyToken, revokeProjectLegacy, verifyBearer, verifyLegacyToken, writeOperatorMirror, type SourceClass, type SourceCredential } from './credentials'
 import type { KindTag } from './kinds/types'
 import { queryEvents, queryEventById, queryBuiltinTerminalSessionStart, queryBuiltinTerminalSessionEnd, queryCommandRowsOfRecording, queryPreviousBuiltinCommandEndAt, getEventCount, executeEventQuery, PAUSE_EXEMPT_AGENT_TYPES } from './db/events'
 import { withoutRowId } from './db/event-types'
@@ -20,6 +21,7 @@ import {
   listOperators,
   generateToken,
   getPrimaryOperator,
+  updateOperatorToken,
   type Operator
 } from './db/operators'
 import { eventBus } from './event-bus'
@@ -62,6 +64,7 @@ import { BODY_REF_FIELDS, extractBodyToSidecar, readBodyForDelivery as readHttpB
 import { parseJsonObjectBody, parseRecordingAction, parseLimitParam, parseTimeParam, API_LIMITS, LOOT_SCAN_MAX_CHARS } from './api-request'
 import { resolveContainedFile } from './contained-file'
 import { MARKER_TITLE_MAX, MARKER_NOTES_MAX, capMarkerText } from './marker-text'
+import { DEFAULT_API_PORT, isApiPort } from './api-prefs'
 
 let appVersion = 'dev'
 export function setAppVersion(v: string): void { appVersion = v }
@@ -71,7 +74,7 @@ const PORT_PATH = path.join(os.homedir(), '.redlog', 'api-port')
 
 let server: http.Server | null = null
 let primaryToken = ''
-let listeningPort = 6660
+let listeningPort = DEFAULT_API_PORT
 // Set by configureApi at every open, before onApiProjectOpen lets a request
 // through. Empty until then: a write that named it with no database bound is
 // refused as `no-project` (ingest/stamp.ts engagementForWrite).
@@ -197,9 +200,7 @@ export function setPrimaryOperator(id: string, name: string): boolean {
 
 function writePrimaryToken(): string {
   const token = generateToken()
-  mkdirPrivate(path.dirname(TOKEN_PATH))
-  fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-  try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+  writeMachineToken(token)
   mirrorOperatorToken(token)
   primaryToken = token
   return token
@@ -218,6 +219,86 @@ function newOperatorToken(): string {
  *  2026-12-25, option B), so a failure here costs nothing today. */
 function mirrorOperatorToken(token: string): void {
   try { writeOperatorMirror(token) } catch (e) { console.error('[api] the operator credential was not mirrored:', (e as Error).message) }
+}
+
+/** POSIX: an existing ~/.redlog wider than 0700, made before mkdirPrivate set
+ *  the mode or widened since, goes back to 0700. Opened without following a
+ *  link and changed through that handle, so what is checked is what is
+ *  changed; a link or a folder of another user is left alone. Windows: left
+ *  as it is. ~/.redlog holds the projects, and an inheritable owner-only ACL
+ *  on it would be re-applied to every project's files and take the access
+ *  SYSTEM-run backup and endpoint tools have. */
+function tightenMachineDir(): void {
+  const dir = path.dirname(TOKEN_PATH)
+  mkdirPrivate(dir)
+  if (process.platform === 'win32') return
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW)
+    const st = fs.fstatSync(fd)
+    const mine = typeof process.getuid !== 'function' || st.uid === process.getuid()
+    if (st.isDirectory() && mine && (st.mode & 0o077) !== 0) fs.fchmodSync(fd, 0o700)
+  } catch (e) {
+    console.error('[api] ~/.redlog was not set to 0700:', (e as Error).message)
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd) } catch { /* nothing left to do */ } }
+  }
+}
+
+/** ~/.redlog/api-token, which the hooks and the CLI read on every call.
+ *  Replaced whole on every OS (a reader sees the old token or the new one,
+ *  never part of one); on POSIX it is 0600 every time.
+ *
+ *  The temp file is made in ~/.redlog/credentials, which is owner-only and
+ *  inheritable on Windows (ensureCredentialsDir), and renamed onto the token.
+ *  A rename on one volume keeps the file's ACL, so a token this process wrote
+ *  needs no icacls and a project switch starts none
+ *  (test/acl-lifecycle-count.test.ts). The token file is narrowed itself when
+ *  that folder could not be prepared, or when the file at the path is not the
+ *  one this process last wrote: the first write of a run, or a file moved in
+ *  from elsewhere on the volume, which keeps its own ACL. */
+function writeMachineToken(token: string): void {
+  tightenMachineDir()
+  let via: string | null = null
+  try { via = ensureCredentialsDir() } catch (e) {
+    console.error('[api] ~/.redlog/credentials was not prepared; the token file is narrowed itself:', (e as Error).message)
+  }
+  let ours = via !== null && isOwnWrite(TOKEN_PATH)
+  try {
+    writePrivateFileAtomic(TOKEN_PATH, token, via !== null ? { tmpDir: via } : {})
+  } catch (e) {
+    if (via === null || (e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    // credentials is on another volume (a mount or a junction): write beside the token.
+    writePrivateFileAtomic(TOKEN_PATH, token)
+    ours = false
+  }
+  if (!ours) { try { restrictToOwner(TOKEN_PATH) } catch { /* best-effort on win32 */ } }
+  markOwnWrite(TOKEN_PATH)
+}
+
+/** `.api-token.<pid>.<ts>.tmp`, the name writePrivateFileAtomic gives the
+ *  token's temp file. */
+const TOKEN_TEMP = /^\.api-token\.\d+\.[0-9a-z]+\.tmp$/
+
+/** Temp files a write of ~/.redlog/api-token left when the app was killed
+ *  between the write and the rename, in ~/.redlog/credentials (now) or
+ *  ~/.redlog (before, and when credentials cannot be used). Each holds a
+ *  token. Older than a minute, so a write another RedLog process is making
+ *  right now is not touched. */
+function removeStaleTokenTemps(now = Date.now()): void {
+  const rc = path.dirname(TOKEN_PATH)
+  for (const dir of [rc, path.join(rc, 'credentials')]) {
+    let names: string[]
+    try { names = fs.readdirSync(dir) } catch { continue }
+    for (const name of names) {
+      if (!TOKEN_TEMP.test(name)) continue
+      const file = path.join(dir, name)
+      try {
+        const st = fs.lstatSync(file)
+        if (st.isFile() && now - st.mtimeMs > 60_000) fs.rmSync(file, { force: true })
+      } catch { /* gone already, or not ours to remove */ }
+    }
+  }
 }
 
 /** FR-078, once per project: the project's token from before the upgrade
@@ -261,8 +342,14 @@ function upgradeProjectToken(file: string, token: string): string {
   return fresh
 }
 
+/** Written beside itself and renamed over: a reader never sees half a port,
+ *  and a link planted at api-port is replaced, not followed (C3.2 review). */
 function writePort(port: number): void {
-  fs.writeFileSync(PORT_PATH, String(port), { mode: 0o600 })
+  mkdirPrivate(path.dirname(PORT_PATH))
+  // writePrivateFileAtomic checks the target it replaces, through a link; a
+  // link is not ours to check, so it goes first.
+  try { if (!fs.lstatSync(PORT_PATH).isFile()) fs.rmSync(PORT_PATH, { force: true }) } catch { /* not there */ }
+  writePrivateFileAtomic(PORT_PATH, String(port))
   try { restrictToOwner(PORT_PATH) } catch { /* best-effort on win32 */ }
 }
 
@@ -1539,17 +1626,29 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   }
 }
 
-export function startApiServer(port = 6660): Promise<number> {
+function createApiHttpServer(): http.Server {
+  return http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => internalError(res, 'request', err))
+  })
+}
+
+function boundPort(s: http.Server, fallback: number): number {
+  const addr = s.address()
+  return typeof addr === 'object' && addr ? addr.port : fallback
+}
+
+/** At start a port that is taken gives a free one instead: the hooks follow
+ *  `api-port`, so recording works wherever the API landed. The address is
+ *  127.0.0.1 and nothing else (test/api-cross-site.test.ts reads every listen). */
+export function startApiServer(port = DEFAULT_API_PORT): Promise<number> {
   return new Promise((resolve, reject) => {
+    removeStaleTokenTemps()
     writePrimaryToken()
 
-    server = http.createServer((req, res) => {
-      handleRequest(req, res).catch((err) => internalError(res, 'request', err))
-    })
+    server = createApiHttpServer()
 
     server.listen(port, '127.0.0.1', () => {
-      const addr = server!.address()
-      const actualPort = typeof addr === 'object' && addr ? addr.port : port
+      const actualPort = boundPort(server!, port)
       listeningPort = actualPort
       writePort(actualPort)
       resolve(actualPort)
@@ -1565,6 +1664,56 @@ export function startApiServer(port = 6660): Promise<number> {
   })
 }
 
+export type ApiMoveResult = { ok: true; port: number } | { ok: false; port: number; error: 'invalid-port' | 'in-use' | 'not-running' | 'failed' }
+
+/** C3.2: Settings moved the API to another port. The new listener is bound,
+ *  on 127.0.0.1 only, before the old one stops, and `api-port` names the
+ *  new port only once it answers. A port that cannot be bound leaves the API
+ *  where it was, and says why: unlike a start, a move does not fall back to a
+ *  free port the operator did not choose.
+ *
+ *  Every reader takes the port from `api-port` per event (the shell hooks,
+ *  the outbox sender, PowerShell, the CLI, the plugins), so the next event
+ *  goes to the new port. One already on its way to the old port is refused
+ *  once the old listener closes, and is spooled and replayed like any event
+ *  sent while RedLog was closed. */
+export function moveApiServer(port: number): Promise<ApiMoveResult> {
+  const from = listeningPort
+  if (!isApiPort(port)) return Promise.resolve({ ok: false, port: from, error: 'invalid-port' })
+  const old = server
+  if (!old) return Promise.resolve({ ok: false, port: from, error: 'not-running' })
+  if (port === from) return Promise.resolve({ ok: true, port })
+  return new Promise((resolve) => {
+    const next = createApiHttpServer()
+    const bindFailed = (err: NodeJS.ErrnoException): void => {
+      next.close()
+      resolve({ ok: false, port: from, error: err.code === 'EADDRINUSE' || err.code === 'EACCES' ? 'in-use' : 'failed' })
+    }
+    next.once('error', bindFailed)
+    next.listen(port, '127.0.0.1', () => {
+      // Bound: an error from here on is the live API's, not this move's, and
+      // must not close it (C3.2 review).
+      next.removeListener('error', bindFailed)
+      next.on('error', (err) => console.error('[api] server error:', err))
+      const actualPort = boundPort(next, port)
+      try {
+        writePort(actualPort)
+      } catch (e) {
+        // The hooks would keep sending to the old port: stay there.
+        console.error('[api] the new port was not written; the API stays on', from, (e as Error).message)
+        next.close()
+        resolve({ ok: false, port: from, error: 'failed' })
+        return
+      }
+      server = next
+      listeningPort = actualPort
+      old.close()
+      old.closeIdleConnections()
+      resolve({ ok: true, port: actualPort })
+    })
+  })
+}
+
 export function onApiProjectOpen(): void {
   // Per-project token isolation (docs/archive/DESIGN-OPEN-ITEMS.md §2). Each engagement
   // carries its own API secret under its project dir; it is mirrored to the
@@ -1575,10 +1724,16 @@ export function onApiProjectOpen(): void {
   // Only one project is served at a time, so this is secret hygiene, not
   // concurrent isolation. Falls back to the bootstrap token if the project dir
   // is unavailable.
+  let ownToken = false
   try {
-    const projTokenPath = path.join(getProjectDir(), 'api-token')
+    const projectDir = getProjectDir()
+    const projTokenPath = path.join(projectDir, 'api-token')
+    // A restored project never takes a token from its backup: the restore
+    // leaves token files out, and on the first open after it any file still
+    // found here (a spelling the filter missed) is replaced, not read.
+    const restoredFirstOpen = restoredTokenPending(projectDir)
     let token = ''
-    if (fs.existsSync(projTokenPath)) {
+    if (!restoredFirstOpen && fs.existsSync(projTokenPath)) {
       token = fs.readFileSync(projTokenPath, 'utf-8').trim()
     }
     if (token) {
@@ -1586,17 +1741,37 @@ export function onApiProjectOpen(): void {
     } else {
       // A new project has no token to demote; its first is of the new shape.
       token = newOperatorToken()
-      fs.writeFileSync(projTokenPath, token, { mode: 0o600 })
+      // Removed first: a backup's file may be read-only, and on APFS or NTFS
+      // `API-TOKEN` is this path. `wx` then refuses anything still in the way.
+      if (restoredFirstOpen) fs.rmSync(projTokenPath, { force: true })
+      fs.writeFileSync(projTokenPath, token, { mode: 0o600, flag: restoredFirstOpen ? 'wx' : 'w' })
       try { restrictToOwner(projTokenPath) } catch { /* best-effort on win32 */ }
+      if (restoredFirstOpen) {
+        try { markRestoredTokenIssued(projectDir) } catch (e) {
+          // The next open replaces the token once more; nothing is read from the backup.
+          console.error('[api] the restored project has a new token; marking restored-from.json failed:', e)
+        }
+      }
     }
     primaryToken = token
-    mkdirPrivate(path.dirname(TOKEN_PATH))
-    fs.writeFileSync(TOKEN_PATH, token, { mode: 0o600 })
-    // Rewritten in place on every open, which keeps the file's ACL: icacls runs
-    // again only when the file is not the one this process already restricted.
-    try { restrictToOwnerOnce(TOKEN_PATH) } catch { /* best-effort on win32 */ }
+    ownToken = true
+    writeMachineToken(token)
     mirrorOperatorToken(token)
-  } catch { /* keep the bootstrap token from startApiServer */ }
+  } catch (e) {
+    if (!ownToken) {
+      // The project's token could not be read or written (a directory named
+      // api-token, a read-only folder). What is in memory is the previous
+      // project's token, or the bootstrap one: registered for this project it
+      // would let one token into two projects. A fresh one, kept in memory
+      // only, serves this session; the next open tries the file again.
+      primaryToken = newOperatorToken()
+      console.error('[api] the project token was not read or written; this session uses a new token kept in memory only:', (e as Error).message)
+      try { writeMachineToken(primaryToken) } catch (w) { console.error('[api] ~/.redlog/api-token was not written:', (w as Error).message) }
+      mirrorOperatorToken(primaryToken)
+    } else {
+      console.error('[api] ~/.redlog/api-token was not written:', (e as Error).message)
+    }
+  }
   ensurePrimaryOperator(primaryOperatorId, primaryOperatorName, primaryToken)
   projectOpen = true
 }
@@ -1606,6 +1781,70 @@ export function onApiProjectClose(): void {
   // Before stopProject closes the database: refusals counted in this project
   // are written to it (ingest/nesting-ceiling.ts).
   try { flushNestingRefusals() } catch (e) { console.error('[api] the refusal count could not be written before close:', e) }
+}
+
+export type TokenRotation =
+  | { ok: true; revokedLegacy: number; projectFile: string; machineFile: string }
+  | { ok: false; error: 'no-project' | 'failed' | 'mirror-failed'; detail?: string }
+
+/** C3.2: Settings rotated the open project's operator token. From the moment
+ *  this returns, the old value is refused (401) and so is the project's legacy
+ *  value from before the upgrade, if it has one; no grace period. The order
+ *  keeps every failure on the safe side:
+ *
+ *  1. The legacy value is revoked. If the registry cannot be written, nothing
+ *     else changes and the rotation fails: no old value may stay accepted.
+ *  2. The new value goes into the project's api-token, the file each open
+ *     takes the operator's token from (ensurePrimaryOperator). A crash after
+ *     this step is finished by the next open.
+ *  3. The database takes the new value: the old one is refused from the next
+ *     request on (resolveOperatorByToken). On failure the project file is put
+ *     back and the old token stays in force.
+ *  4. ~/.redlog/api-token and the operator mirror take the new value. The
+ *     hooks, the outbox sender, PowerShell, the CLI and the plugins read it for
+ *     every event. An event sent with the old value between 3 and 4 gets a 401
+ *     and is spooled with its identity and replayed by RedLog itself, which
+ *     needs no token. If this step fails the old token is already refused, and
+ *     the answer says so: rotate again.
+ *
+ *  A request authenticated before step 3 finishes as the principal it was
+ *  authenticated as; none outlives its own response (the API has no streams).
+ *  Source credentials (`rlc1.`) are not touched: each has its own rotation. */
+export function rotateOperatorToken(): TokenRotation {
+  if (!projectOpen || !engagementId || !primaryOperatorId) return { ok: false, error: 'no-project' }
+  const projectFile = path.join(getProjectDir(), 'api-token')
+  const before = primaryToken
+  let revokedLegacy: number
+  try { revokedLegacy = revokeProjectLegacy(engagementId) } catch (e) {
+    return { ok: false, error: 'failed', detail: `the legacy token was not revoked: ${(e as Error).message}` }
+  }
+  const fresh = newOperatorToken()
+  try {
+    writePrivateFileAtomic(projectFile, fresh)
+    try { restrictToOwner(projectFile) } catch { /* best-effort on win32 */ }
+  } catch (e) {
+    return { ok: false, error: 'failed', detail: `the project token file was not written: ${(e as Error).message}` }
+  }
+  let stored = false
+  try { stored = updateOperatorToken(primaryOperatorId, fresh) } catch (e) {
+    console.error('[api] the rotated token was not stored:', (e as Error).message)
+  }
+  if (!stored) {
+    try { writePrivateFileAtomic(projectFile, before) } catch (e) {
+      // The next open takes the file's value: the new one, which is then
+      // finished as a rotation. The old one stays in force until then.
+      console.error('[api] the project token file was not restored:', (e as Error).message)
+    }
+    return { ok: false, error: 'failed', detail: 'the database did not take the new token; the old one is still in force' }
+  }
+  primaryToken = fresh
+  try {
+    writeMachineToken(fresh)
+  } catch (e) {
+    return { ok: false, error: 'mirror-failed', detail: (e as Error).message }
+  }
+  mirrorOperatorToken(fresh)
+  return { ok: true, revokedLegacy, projectFile, machineFile: TOKEN_PATH }
 }
 
 export function stopApiServer(): void {
@@ -1633,13 +1872,8 @@ export function stopApiServer(): void {
 function selfHealSidecarFiles(): void {
   if (!primaryToken) return
   try {
-    if (!fs.existsSync(TOKEN_PATH)) {
-      mkdirPrivate(path.dirname(TOKEN_PATH))
-      fs.writeFileSync(TOKEN_PATH, primaryToken, { mode: 0o600 })
-    }
-    if (listeningPort && !fs.existsSync(PORT_PATH)) {
-      fs.writeFileSync(PORT_PATH, String(listeningPort), { mode: 0o600 })
-    }
+    if (!fs.existsSync(TOKEN_PATH)) writeMachineToken(primaryToken)
+    if (listeningPort && !fs.existsSync(PORT_PATH)) writePort(listeningPort)
   } catch { /* best effort */ }
 }
 

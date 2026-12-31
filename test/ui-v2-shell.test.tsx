@@ -13,6 +13,7 @@ import { coreRows, otherFailing } from '../src/renderer/src/components/shell/Rec
 import { _resetShellState, claimInspector, closeInspector, _getShellState, openTerminalDrawer, toggleTerminalDrawer, setProjectReadOnly } from '../src/renderer/src/lib/shellStore'
 import { _resetIssues, raiseIssue } from '../src/renderer/src/lib/issues'
 import type { CaptureHealthInfo } from '../src/preload/api-contract'
+import en from '../src/renderer/src/i18n/en.json'
 
 let emit: (batch: unknown[]) => void = () => {}
 
@@ -253,20 +254,20 @@ describe('the recording status pill', () => {
     }
   })
 
-  it('an Escape another layer already took does not also close the popover', async () => {
+  it('a dialog over the popover takes the first Escape, the popover the next (spec §12.3)', async () => {
+    const { registerEscapeLayer } = await import('../src/renderer/src/lib/escapeStack')
     await draw(true)
     fireEvent.click(screen.getByTestId('recording-status'))
-    const outside = document.createElement('input')
-    document.body.appendChild(outside)
+    const dialog = vi.fn()
+    const off = registerEscapeLayer(2, () => { dialog(); off() })
     try {
-      outside.addEventListener('keydown', (e) => { e.preventDefault() })
-      act(() => { fireEvent.keyDown(outside, { key: 'Escape' }) })
+      act(() => { fireEvent.keyDown(screen.getByTestId('recording-popover'), { key: 'Escape' }) })
+      expect(dialog).toHaveBeenCalledTimes(1)
       expect(screen.getByTestId('recording-popover')).not.toBeNull()
-      // Inside the wrapper, its own handler still closes it.
       act(() => { fireEvent.keyDown(screen.getByTestId('recording-popover'), { key: 'Escape' }) })
       expect(screen.queryByTestId('recording-popover')).toBeNull()
     } finally {
-      outside.remove()
+      off()
     }
   })
 
@@ -315,13 +316,17 @@ describe('the recording status pill', () => {
     expect(marks).toEqual(['dot', 'paused'])
   })
 
-  it('offers an archived project no pause, screenshot, terminal or capture browser, and says why', async () => {
+  it('offers an archived project no pause, screenshot or capture browser, the terminal disabled in place, and says why', async () => {
     await draw(false, true)
     expect(screen.getByTestId('recording-status').getAttribute('data-recording')).toBe('readonly')
     expect(screen.queryByTestId('titlebar-resume')).toBeNull()
     fireEvent.click(screen.getByTestId('recording-status'))
     const pop = screen.getByTestId('recording-popover')
-    for (const id of ['titlebar-pause', 'recording-popover-screenshot', 'recording-popover-terminal']) expect(pop.querySelector(`[data-testid="${id}"]`), id).toBeNull()
+    for (const id of ['titlebar-pause', 'recording-popover-screenshot']) expect(pop.querySelector(`[data-testid="${id}"]`), id).toBeNull()
+    // §10.2: the terminal is disabled, not hidden, and says why.
+    const terminal = pop.querySelector<HTMLButtonElement>('[data-testid="recording-popover-terminal"]')!
+    expect(terminal.disabled).toBe(true)
+    expect(terminal.title).toBe(en['shell.readOnlyBlocked'])
     expect(screen.getByTestId('recording-popover-readonly')).toBeTruthy()
     // Main answers no health for an archived project: that is read-only, not a failed read.
     expect(screen.queryByText('Cannot read capture status')).toBeNull()

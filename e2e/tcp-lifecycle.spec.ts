@@ -2,7 +2,7 @@ import { type Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { createServer, type Socket } from 'node:net'
 import { request } from 'node:http'
-import { requireMitmdump } from './helpers'
+import { requireMitmdump, startManagedProxy } from './helpers'
 
 // #290: a raw TCP stream through the app's own mitmdump keeps its messages
 // and reports how it ended. Non-HTTP bytes inside a CONNECT tunnel are what
@@ -28,7 +28,7 @@ test('a raw TCP stream keeps its messages and reports a close and a reset', asyn
   const clients: Socket[] = []
   try {
     await page.evaluate(() => window.redlog.project.create('tcp-lifecycle', { network: { offline: true } }))
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state)), { timeout: 30_000 }).toBe('running')
     const proxy = new URL((await page.evaluate(() => window.redlog.httpCapture.status())).url!)
 

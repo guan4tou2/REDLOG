@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { MoreHorizontal } from 'lucide-react'
+import { DotsThree } from '@phosphor-icons/react'
 import { useI18n } from '../../i18n'
 import { Button } from '../Button'
 import { IconButton } from '../IconButton'
 import { openTerminalDrawer } from '../../lib/shellStore'
+import { useEscapeLayer } from '../../lib/escapeStack'
 
 // Narrow, mark and the terminal fold into one "More" menu on the main row
 // (UI-V2-REDESIGN-SPEC §8.5). The IP and recording status never fold. In an
@@ -22,20 +23,18 @@ export function MoreMenu({ readOnly }: { readOnly: boolean }): JSX.Element {
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
   }, [open])
+  useEscapeLayer(1, open, () => {
+    setOpen(false)
+    wrap.current?.querySelector<HTMLButtonElement>('[data-testid="titlebar-more"]')?.focus()
+  })
   const blocked = readOnly ? t('shell.readOnlyBlocked') : undefined
   const run = (fn: () => void): void => { setOpen(false); fn() }
   return (
-    <div ref={wrap} className="relative" onKeyDown={(e) => {
-      if (e.key !== 'Escape' || !open) return
-      e.preventDefault()
-      e.stopPropagation()
-      setOpen(false)
-      wrap.current?.querySelector<HTMLButtonElement>('[data-testid="titlebar-more"]')?.focus()
-    }}>
+    <div ref={wrap} className="relative">
       <IconButton label={t('shell.more')} data-testid="titlebar-more" aria-haspopup="menu" aria-expanded={open}
         className="h-7 w-7 border border-redlog-border text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text"
         onClick={() => setOpen((v) => !v)}>
-        <MoreHorizontal size={16} strokeWidth={1.5} aria-hidden />
+        <DotsThree size={16} aria-hidden />
       </IconButton>
       {open && (
         <div role="menu" data-testid="titlebar-more-menu" className="absolute right-0 top-full z-40 mt-1 flex w-44 flex-col gap-1 rounded border border-redlog-border bg-redlog-surface p-1 shadow-card">

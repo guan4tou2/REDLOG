@@ -125,9 +125,9 @@ describe('standard mode: one row per terminal (Spec 078 S1)', () => {
     await waitFor(() => expect(tracks()).toHaveLength(3))
     const labels = tracks().map((t) => t.querySelector('[data-testid="timeline-track-label"]') as HTMLElement)
     const byText = (s: string): HTMLElement => labels.find((l) => l.textContent?.startsWith(s))!
-    expect(byText('zsh 4821').textContent).toBe('zsh 4821 · ~/work/acme')
+    expect(byText('zsh 4821').textContent).toBe('zsh 4821, ~/work/acme')
     expect(byText('zsh 977').textContent).toContain('…')
-    expect(byText('zsh 977').getAttribute('title')).toBe('zsh 977 · /Users/me/work/clients/acme-corp/internal/web/app')
+    expect(byText('zsh 977').getAttribute('title')).toBe('zsh 977, /Users/me/work/clients/acme-corp/internal/web/app')
     expect(byText('zsh 55').textContent).toBe('zsh 55')
   })
 

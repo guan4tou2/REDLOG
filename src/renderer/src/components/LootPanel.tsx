@@ -4,7 +4,7 @@ import { useState, useMemo, useCallback } from 'react'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { useI18n } from '../i18n/I18nContext'
 import { LoadingSpinner } from './Feedback'
-import { Gem, ChevronDown, ChevronRight } from 'lucide-react'
+import { CaretDown, CaretRight, Diamond } from '@phosphor-icons/react'
 import { Button } from './Button'
 import { FilterChip } from './FilterChip'
 import { SearchInput } from './SearchInput'
@@ -59,8 +59,11 @@ function projectLootEvent(e: { id: string; timestamp: number; targetId?: string 
   }
 }
 
-export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
+export function LootPanel({ onOpenInTimeline, projectId, active = true, targetId = null }: {
   onOpenInTimeline?: (eventId: string, ts: number) => void
+  /** A target's own loot (UI v2 PR 3b): the place names the target, in place
+   *  of the shared filter's, and changes no filter anyone else reads. */
+  targetId?: string | null
   /** Without it a row opens to its actions only, with no source content. */
   projectId?: string
   /** False while the page is kept hidden behind another one. */
@@ -73,7 +76,8 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const toggleOpen = useCallback((id: string) => setOpen((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next }), [])
   const { t } = useI18n()
-  const { filter: sharedFilter, scopePolicyKey } = useSharedFilter()
+  const { filter: shared, scopePolicyKey } = useSharedFilter()
+  const sharedFilter = useMemo(() => (targetId ? { ...shared, targetId } : shared), [shared, targetId])
 
   // A shared-filter change must not leave rows from the previous predicate
   // visible while its replacement query is in flight. A live refresh re-reads
@@ -203,7 +207,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
         />
       ) : lootEvents.length === 0 ? (
         <EmptyState
-          icon={Gem}
+          icon={Diamond}
           title={t('loot.empty')}
           reason={t('loot.emptyReason')}
         />
@@ -219,7 +223,7 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
             // here, why it is not, and the one action that changes that. A
             // filter that hides every hit used to leave a single grey line.
             <EmptyState
-              icon={Gem}
+              icon={Diamond}
               title={t('loot.noMatches')}
               reason={t('loot.noMatchesReason')}
               action={{ label: t('loot.clearFilter'), onClick: () => { setTypeFilter(null); setQuery('') } }}
@@ -241,16 +245,16 @@ export function LootPanel({ onOpenInTimeline, projectId, active = true }: {
                       <div className="text-redlog-text-dim text-xs">
                         <span className="text-redlog-text-dim tabular-nums">{formatDateTime(le.timestamp, { seconds: true })}</span>
                         {le.source && (
-                          <span> · {t('loot.from')} <span className="text-redlog-text font-mono">{le.source}</span></span>
+                          <span>, {t('loot.from')} <span className="text-redlog-text font-mono">{le.source}</span></span>
                         )}
                         {le.targetId && (
-                          <span> · {t('loot.target')} <span className="text-redlog-text font-mono">{le.targetId}</span></span>
+                          <span>, {t('loot.target')} <span className="text-redlog-text font-mono">{le.targetId}</span></span>
                         )}
-                        <span data-testid="loot-items"> · {le.found !== null
+                        <span data-testid="loot-items">, {le.found !== null
                           ? t('loot.itemsOfTotal', { count: le.stored, total: le.found })
                           : t('loot.items', { count: le.matches.length })}</span>
                       </div>
-                      <span aria-hidden className="shrink-0 text-redlog-text-faint">{open.has(le.id) ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+                      <span aria-hidden className="shrink-0 text-redlog-text-faint">{open.has(le.id) ? <CaretDown size={16} /> : <CaretRight size={16} />}</span>
                     </div>
                     <div>{le.matches.map((m, j) => (
                       <div key={j} className="border-t border-redlog-border-subtle pt-1 mt-1 first:border-0 first:pt-0 first:mt-0">

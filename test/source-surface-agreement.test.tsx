@@ -224,8 +224,8 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
   it('1 dashboard card: a problem headline, commands "ready" but unfinished, HTTPS not verified, screenshot failing, AI row not listed', async () => {
     await card()
     expect(said['card.headline']).toBe('▲Some sources report problems')
-    expect(said['card.commands']).toBe('CommandsHook installed (shell)RunningShell hook installed · open a new terminal and run a command to finish setupready')
-    expect(said['card.ownShell']).toBe('Shell hook installed · open a new terminal and run a command to finish setup')
+    expect(said['card.commands']).toBe('CommandsHook installed (shell)RunningShell hook installed; open a new terminal and run a command to finish setupready')
+    expect(said['card.ownShell']).toBe('Shell hook installed; open a new terminal and run a command to finish setup')
     expect(said['card.https']).toBe('HTTPS not verified with a client')
     expect(said['card.screenshot']).toBe('failing')
     expect(said['card.claudeCodeRow']).toBe('not listed')
@@ -261,9 +261,9 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
     expect(said['plugin.health']).toBe('Nothing received yet')
   })
 
-  it('7 first run: commands and HTTPS both "○ Not verified"', async () => {
+  it('7 first run: commands "Not set up", HTTPS "○ Not verified"', async () => {
     await firstRun()
-    expect(said['firstRun.commands']).toBe('○ Not verified')
+    expect(said['firstRun.commands']).toBe('Not set up')
     expect(said['firstRun.http']).toBe('HTTPS○ Not verified')
   })
 
@@ -288,7 +288,7 @@ describe('do the surfaces agree about the same source? (Spec 075 T005, US2)', ()
   it('the commands source is unfinished everywhere it is named', async () => {
     await card(); cleanup(); await firstRun(); cleanup(); await paneBadge()
     expect(said['card.ownShell']).toContain('run a command to finish setup')
-    expect(said['firstRun.commands']).toBe('○ Not verified')
+    expect(said['firstRun.commands']).toBe('Not set up')
   })
 
   it('HTTPS is unverified everywhere it is named', async () => {

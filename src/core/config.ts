@@ -105,6 +105,13 @@ export interface RedLogConfig {
       /** dHash bits a frame must differ by from the last stored periodic frame;
        *  0 stores every frame whose bytes changed. */
       diffThreshold: number
+      /** C3.4: the unpicked periodic frames' own store budget, in bytes; past
+       *  it the oldest go first. Absent is `PERIODIC_DEFAULT_MAX_BYTES` (lead
+       *  decision on C3.4, the owner may change it), applied where it is read
+       *  so a saved file does not gain the key; 0 is unbounded. Picked frames and every
+       *  other screenshot are outside it; `retention.screenshots` still caps
+       *  the whole store. */
+      maxBytes?: number
     }
   }
   // `overlay` is gone: the HUD's settings are machine-wide now
@@ -249,6 +256,16 @@ export interface RedLogConfig {
       sweepIntervalHours?: number
     }
   }
+}
+
+/** `screenshot.periodic.maxBytes` when the file has none: 1 GiB (C3.4). */
+export const PERIODIC_DEFAULT_MAX_BYTES = 1024 * 1024 * 1024
+
+/** The periodic frames' budget a value stands for: 0 is unbounded, a finite
+ *  non-negative number is itself, and anything else (absent, negative, NaN,
+ *  Infinity, not a number) is the 1 GiB default, never unbounded. */
+export function periodicBudgetBytes(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : PERIODIC_DEFAULT_MAX_BYTES
 }
 
 export const DEFAULT_CONFIG: RedLogConfig = {
@@ -500,6 +517,17 @@ export function prepareOpenConfig(projectDir: string): RedLogConfig {
  *  parsed with the same refusal of an unusable file, and never saved. */
 export function prepareReadOnlyConfig(projectDir: string): RedLogConfig {
   return loadConfig(projectDir)
+}
+
+/** The config of a bundle view (#315 R5): RedLog's defaults, made here and
+ *  never read from a file, so nothing the bundle says configures anything.
+ *  The engagement id is the one the view's own rows carry (viewEngagement,
+ *  B2b), so the app's reads, which filter by it, show them; the view's
+ *  database handle is read-only, so the id is never written to a row. */
+export function viewConfig(engagementId: string): RedLogConfig {
+  const config = defaults()
+  config.engagement = { ...config.engagement, id: engagementId }
+  return config
 }
 
 /** Whose project a folder is and who writes in it, read the way an open reads

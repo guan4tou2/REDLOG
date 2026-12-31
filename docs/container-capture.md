@@ -99,9 +99,10 @@ it when the project closes.
    source /opt/redlog-hooks/shell-zsh-hook.zsh      # zsh
    ```
 
-   The first command prints `[redlog] RedLog is not reachable — commands are
-   running without live recording; their text is kept for replay, their
-   output is not`. That is expected here.
+   The hook prints nothing. A shell that has never reached RedLog's API is
+   not told RedLog is unreachable, and a container never reaches it: its
+   commands go to the spool. `redlog status` says `RedLog not reachable`
+   there, which is expected.
 
 5. Check it. In the container:
 
@@ -180,9 +181,9 @@ These checks are logged on #163.
 There is no credential to revoke: the container never had one.
 
 - Close the project in RedLog. The identity copy goes, and the container's
-  hook keeps nothing from then on. The shell prints nothing new: the hook
-  says "not reachable" once per shell, at the first prompt. Open the project
-  again and the next command is kept.
+  hook keeps nothing from then on. The shell prints nothing: it has never
+  reached RedLog's API, and only a terminal that has is told it stopped
+  recording. Open the project again and the next command is kept.
 - Pause recording. Commands that ran during a recorded pause are dropped when
   the spool is read.
 - Stop the container, or start it again without the mounts.

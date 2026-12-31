@@ -1,0 +1,64 @@
+name: Render visual baselines
+
+# Manual only. Renders visual/baselines/<platform>/*.png for a chosen branch on
+# each OS and uploads them as artefacts. The workflow never commits or pushes:
+# a maintainer views the images, then commits the ones that are expected.
+#
+# The preview (visual/preview.tsx) replaces every window.redlog bridge with
+# synthetic data (ip.getStatus returns null, the debug path is /example/...),
+# and the headless page shows no URL bar, so no runner IP or hostname can
+# appear in an image.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or SHA to render (empty = the branch this run starts on)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-baselines-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      # Same fallback as desktop-visual.yml, so the Linux images match CI's.
+      - name: Install Linux punctuation fallback
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-arphic-uming
+      - run: node node_modules/playwright/cli.js install --only-shell chromium
+      # "all" rewrites every image, including one that differs by less than
+      # the threshold (a plain --update-snapshots keeps those, which left
+      # darwin/retry.png stale after #426).
+      - run: npm run test:visual -- --update-snapshots=all
+      - name: Find the platform folder
+        id: platform
+        shell: bash
+        run: echo "name=$(node -p process.platform)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: visual-baselines-${{ steps.platform.outputs.name }}
+          path: visual/baselines/${{ steps.platform.outputs.name }}/*.png
+          if-no-files-found: error
+          retention-days: 7

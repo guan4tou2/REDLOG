@@ -823,7 +823,25 @@ describe('redactForDelivery: policyVersion', () => {
     // `name= value` and CLI tables, mask words in URL-encoded runs decoded
     // (any hex case, up to twice), and an escaped quote in a JSON string read
     // as its content: 8969ca5ae84d -> 33607fe70719.
-    expect(policyOf().policyVersion).toBe('33607fe70719')
+    // A quote that closes an outer string closes the inner ones, file-hash
+    // labels as JSON keys, real tabs and backslash parity before cracked-hash
+    // lines, AWS `name= "value"`, AWS table rows in JSON strings, with empty
+    // cells, CRLF and box drawing: 33607fe70719 -> 6e0a349f1c8d.
+    // Table quotes as row ends only in a JSON string, odd backslash runs for
+    // escaped breaks in rows, rule rows of the whole Box Drawing block, a
+    // blank or bar-less row ending a table, key-and-value rows only for a
+    // one-token value, hash-label keys limited to file hashes (or a path),
+    // labels before a tab, AWS `name= \"value\"`: 6e0a349f1c8d -> 2a8fe1e94d92.
+    // File-hash labels as listings only before a path of two or more segments
+    // (or a known root), key-and-value rows for any value of a known key, blank
+    // rows stepped over, column names not taken as values: 2a8fe1e94d92 -> d274e979a67e.
+    // An escaped quote in a JSON-string table cell is cell text, and value
+    // cells under named columns are walked once: d274e979a67e -> 7af122d0e3f5.
+    // A value row with other borders is matched by its filled cells, or masks
+    // every cell when a named column has none under it: 7af122d0e3f5 -> 7a1133ab7b1a.
+    // With as many filled cells, the cell by order and the cell under the
+    // column both go: 7a1133ab7b1a -> c37a998a1465.
+    expect(policyOf().policyVersion).toBe('c37a998a1465')
   })
 })
 
@@ -1573,7 +1591,7 @@ describe('redactForDelivery: the literal prefilter', () => {
   it('policyVersion does not depend on the number of literals', () => {
     const big = deliveryRedactionPolicy({ denylist: fillers(MIN + 50), lootValues: [] })
     expect(big.literalIndex).not.toBeNull()
-    expect(big.policyVersion).toBe('33607fe70719')
+    expect(big.policyVersion).toBe('c37a998a1465')
     expect(big.policyVersion).toBe(policyOf().policyVersion)
   })
 

@@ -115,9 +115,15 @@ export interface QueryOpen {
   projectDir: string
   engagementId: string
   generation: number
-  /** An archived project opened read-only: nothing writes its files, the
-   *  body index included, and the heavy worker only reads it. */
-  readOnly?: true
+  /** Main opened this project as an archived, read-only session (Spec 073
+   *  FR-032). With the archive marker it makes the worker's open immutable;
+   *  the marker alone does not. Nothing writes such a project's files, the
+   *  body index included: its heavy worker only reads (T045). */
+  archived: boolean
+  /** C3.2(a): the bundle view's folder, when the project is a view. The
+   *  worker opens the view's files from it, so a body it reads is found by
+   *  SHA-256 among the verified manifest's files only (#315 B3). */
+  viewDir?: string
 }
 
 export type QueryCommand =

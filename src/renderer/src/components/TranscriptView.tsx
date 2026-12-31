@@ -18,7 +18,7 @@ import { EmptyState } from './EmptyState'
 import { UnappliedFilterNotice } from './FilterNotice'
 import { parseQuery, type ParseOutcome } from '../../../core/query/contract'
 import { QueryReadout } from './QueryReadout'
-import { AlignLeft, ArrowUpRight, ChevronDown, ChevronRight, CircleDashed, Copy, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, CaretDown, CaretRight, CircleDashed, Copy, ShieldCheck, TextAlignLeft, User, type Icon } from '@phosphor-icons/react'
 import { useContributeExport } from '../lib/exportScope'
 import { SessionMarkdownExport } from './SessionMarkdownExport'
 import { toEventFilter, useSharedFilter } from '../lib/FilterContext'
@@ -176,8 +176,8 @@ const spawnedOf = (d: Record<string, unknown> | undefined): string | undefined =
  * recorded; nothing is matched by time or by command text.
  */
 type Provenance = 'operator' | 'verified' | 'reported'
-const PROVENANCE: Record<Provenance, { icon: LucideIcon; label: string; tone: string }> = {
-  operator: { icon: UserRound, label: 'transcript.provenance.operator', tone: 'text-redlog-text-dim' },
+const PROVENANCE: Record<Provenance, { icon: Icon; label: string; tone: string }> = {
+  operator: { icon: User, label: 'transcript.provenance.operator', tone: 'text-redlog-text-dim' },
   verified: { icon: ShieldCheck, label: 'transcript.provenance.verified', tone: 'text-redlog-text' },
   reported: { icon: CircleDashed, label: 'transcript.provenance.reported', tone: 'text-redlog-text-faint' }
 }
@@ -264,7 +264,7 @@ function ProvenanceMark({ provenance, t }: { provenance: Provenance; t: (k: stri
   const { icon: Icon, label, tone } = PROVENANCE[provenance]
   return (
     <span data-testid="transcript-provenance" data-provenance={provenance} className={`inline-flex items-center gap-1 text-xs shrink-0 ${tone}`}>
-      <Icon size={16} strokeWidth={1.5} aria-hidden />{t(label)}
+      <Icon size={16} aria-hidden />{t(label)}
     </span>
   )
 }
@@ -365,9 +365,9 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
       const lateSum = streamId ? late[streamId] : undefined
       const inlinePrefix = [d.stdout, d.stderr, d.output_preview].filter(x => typeof x === 'string').join('')
       const inlineOut = lateSum ? inlinePrefix + lateSum.stdout + lateSum.stderr : inlinePrefix
-      const lateNote = lateSum?.state === 'preview' ? ` · ${t('timeline.detail.outputPreview')}`
-        : lateSum?.state === 'running' ? ` · ${t('transcript.metaLateRunning')}`
-        : lateSum?.state === 'incomplete' ? ` · ${t('transcript.metaLateIncomplete')}` : ''
+      const lateNote = lateSum?.state === 'preview' ? `, ${t('timeline.detail.outputPreview')}`
+        : lateSum?.state === 'running' ? `, ${t('transcript.metaLateRunning')}`
+        : lateSum?.state === 'incomplete' ? `, ${t('transcript.metaLateIncomplete')}` : ''
       const exitRaw = d.exit_code
       const exitKnown = exitRaw != null
       const exit = exitKnown ? Number(exitRaw) : null
@@ -399,7 +399,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
         input: `$ ${String(d.command ?? '')}`,
         output, outputBytes, outputNote, stream: lateSum,
         inlinePrefix,
-        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? ` · ${d.duration_sec}s` : ''}${mergedOutput(d) ? ` · ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
+        meta: `${exitKnown ? t('transcript.metaExit', { code: String(exit) }) : t('transcript.metaExitUnknown')}${d.duration_sec != null ? `, ${d.duration_sec}s` : ''}${mergedOutput(d) ? `, ${t('transcript.metaPtyMerged')}` : ''}${lateNote}`,
         exitCode: exit,
         shell: typeof d.shell === 'string' ? d.shell : undefined,
         events: [e]
@@ -525,7 +525,7 @@ function buildBlocks(events: Ev[], names: Record<string, string>, t: (k: string,
           b.outputBytes = len
           const body = responseBodyState(d)
           b.outputNote = body === 'inline' ? undefined : body === 'not-captured' ? 'uncaptured' : body
-          b.meta = `${d.status}${d.duration_ms != null ? ` · ${d.duration_ms}ms` : ''}`
+          b.meta = `${d.status}${d.duration_ms != null ? `, ${d.duration_ms}ms` : ''}`
           b.events.push(e)
           if (flow) pendingHttp.delete(flow)
         } else {
@@ -586,7 +586,11 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
   const [events, setEvents] = useState<Ev[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
   const [query, setQuery] = useState('')
-  const [activeQuery, setActiveQuery] = useState('')
+  // The query handed in is the one to load from the start. Waiting out the
+  // typing debounce below first loaded the page without it: an AI session's
+  // tab showed every session's rows for 300 ms, then cleared and reloaded,
+  // and a place the reader had taken in between was lost.
+  const [activeQuery, setActiveQuery] = useState(externalQuery ?? '')
   const [kinds, setKinds] = useState<Set<Kind>>(new Set())
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
@@ -902,9 +906,13 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
     [ordered, hiddenEarlier, newestFirst, renderLimit]
   )
 
+  // `active` false: the panel is not shown (its session tab or reading is not
+  // the current one, and it is display:none). Its body then has no layout:
+  // scrollTop and every row's offsetTop read 0, which would record the reader
+  // at the live end. The place is left as it was last measured on screen.
   const recordPosition = useCallback((): void => {
     const body = bodyRef.current
-    if (!body) return
+    if (!body || !active) return
     followRef.current = newestFirst
       ? body.scrollTop <= LIVE_EDGE_PX
       : body.scrollHeight - body.scrollTop - body.clientHeight <= LIVE_EDGE_PX
@@ -916,7 +924,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
         break
       }
     }
-  }, [newestFirst])
+  }, [newestFirst, active])
 
   // Before paint, put the reader back: at the live end if they were there,
   // otherwise with the row they were reading at the same height. The body
@@ -931,6 +939,10 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
       if (fresh > 0) setUnseen((n) => n + fresh)
     }
     if (newest !== null && (seen === null || newest > seen)) newestSeenRef.current = newest
+    // Hidden: nothing to measure or move. Shown again (`active` is a
+    // dependency for this): put the reader back from the place last measured
+    // on screen, with any rows that changed meanwhile.
+    if (!active) return
     if (body && followRef.current) {
       body.scrollTop = newestFirst ? 0 : body.scrollHeight
     } else if (body && anchor) {
@@ -939,7 +951,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
       }
     }
     recordPosition()
-  }, [displayed, recordPosition])
+  }, [displayed, recordPosition, active])
 
   const toLiveEnd = (): void => {
     const body = bodyRef.current
@@ -1014,6 +1026,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
           </span>
         )}
         {externalQuery === undefined && <input
+          data-escape-clears=""
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('transcript.filter')}
@@ -1132,7 +1145,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             )
             : (
               <EmptyState
-                icon={AlignLeft}
+                icon={TextAlignLeft}
                 // The AI reading is empty when no agent worked here, even in a
                 // project full of other activity: say that, not "nothing yet".
                 title={t(reading === 'ai' ? 'transcript.emptyAi' : 'transcript.empty')}
@@ -1199,7 +1212,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
             return next
           })}
           className={`flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left text-xs text-redlog-text-dim hover:bg-redlog-elevated hover:text-redlog-text ${FIELD_FOCUS_RING}`}>
-          {open ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden className="shrink-0" /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden className="shrink-0" />}
+          {open ? <CaretDown size={16} aria-hidden className="shrink-0" /> : <CaretRight size={16} aria-hidden className="shrink-0" />}
           {/* Open, the prompt row below carries the time and the text; folded,
               its time and first line stand in. The label keeps the toggle named. */}
           <span className="font-mono tabular-nums shrink-0">{open ? '' : formatTime(prompt.ts, { seconds: true })}</span>
@@ -1304,7 +1317,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     aria-label={thinking ? t(revealed ? 'transcript.thinkingHide' : 'transcript.thinkingShow') : undefined}
                     aria-expanded={revealed}
                   >
-                    {revealed ? <ChevronDown size={16} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={16} strokeWidth={1.5} aria-hidden />}{b.outputBytes ? fmtBytes(b.outputBytes) : ''}
+                    {revealed ? <CaretDown size={16} aria-hidden /> : <CaretRight size={16} aria-hidden />}{b.outputBytes ? fmtBytes(b.outputBytes) : ''}
                   </button>
                 )}
                 <button
@@ -1315,7 +1328,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                   title={t('transcript.copyStep')}
                   aria-label={t('transcript.copyStep')}
                 >
-                  <Copy size={16} strokeWidth={1.5} aria-hidden />
+                  <Copy size={16} aria-hidden />
                 </button>
                 {onOpenInTimeline && (
                   <button
@@ -1325,7 +1338,7 @@ export default function TranscriptView({ onOpenInTimeline, active = true, readin
                     title={t('transcript.openInTimeline')}
                     aria-label={t('transcript.openInTimeline')}
                   >
-                    <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden />
+                    <ArrowUpRight size={16} aria-hidden />
                   </button>
                 )}
               </div>

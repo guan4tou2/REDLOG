@@ -69,7 +69,7 @@ for (const shell of ['bash', 'zsh'] as const) {
         encoding: 'utf8', timeout: 20_000,
         // Forward slashes, as Git Bash spells `$HOME`: the hook finds the home
         // above `_REDLOG_DIR` by its last `/` (see shell-status.test.ts).
-        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir), ...extraEnv }
+        env: { PATH: process.env.PATH ?? '', HOME: posix(home), _REDLOG_DIR: posix(dir), REDLOG_HOOK_NONINTERACTIVE: '1', ...extraEnv }
       }, (error, stdout, stderr) => {
         fs.rmSync(home, { recursive: true, force: true })
         if (error && (error as { killed?: boolean }).killed) { reject(error); return }
@@ -138,10 +138,12 @@ for (const shell of ['bash', 'zsh'] as const) {
     })
 
     // The notice goes by the port file alone (`_redlog_is_running`), so none here.
+    // Only a terminal that was recording is told (`_REDLOG_RECORDED`), so this
+    // one is marked as one: the wording is what is checked here.
     it('RedLog not reachable: the once-per-shell notice says the same in and out of a RedLog tab', async () => {
-      const outside = await status(null, '_redlog_warn_dropped 1')
+      const outside = await status(null, '_REDLOG_RECORDED=1; _redlog_warn_dropped 1')
       expect(outside.out).toContain('their text is kept for replay, their output is not')
-      const inside = await status(null, '_redlog_warn_dropped 1', { REDLOG_TERMINAL: '1' })
+      const inside = await status(null, '_REDLOG_RECORDED=1; _redlog_warn_dropped 1', { REDLOG_TERMINAL: '1' })
       expect(inside.out).toContain('their text is kept for replay, their output from this RedLog tab')
       expect(inside.out).not.toContain('their output is not')
     })

@@ -42,7 +42,7 @@ describe('the source: one writer of the body index', () => {
   it('only the query worker can say it is the writer; main says it is not', () => {
     const calls = sources.flatMap(file => [...text(file).matchAll(/setHttpBodyIndexWriter\(([^)]*)\)/g)].map(m => `${file}: ${m[1]}`))
     expect(calls).toEqual(['src/main/index.ts: false', 'src/main/services/query-worker.ts: writer'])
-    expect(text('src/main/services/query-worker.ts')).toContain("const writer = command.lane === 'heavy' && !command.context.readOnly")
+    expect(text('src/main/services/query-worker.ts')).toContain("const writer = command.lane === 'heavy' && !command.context.archived")
   })
 })
 
@@ -84,7 +84,7 @@ requires('better-sqlite3').describe('running: main reads, the heavy worker write
   it('the heavy worker creates the index, catches it up and answers as main does', async () => {
     service = new ProjectQueryService()
     setDerivedOpSink(op => service!.derivedOp(op))
-    service.start({ projectDir: dir, engagementId: 'project', generation: 1 }, new AbortController().signal)
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
     await until(() => caughtUp(dir), 30_000, 'the heavy worker to catch up')
     const direct = executeEventQuery({ parsed: parsed('RAREBODYWORD'), filter: {}, limit: 1000 })
     const remote = await service.query({ ...EVENT_QUERY, generation: 1, params: { parsed: parsed('RAREBODYWORD'), filter: {}, limit: 1000 }, minSeq: 0 })
@@ -96,5 +96,16 @@ requires('better-sqlite3').describe('running: main reads, the heavy worker write
     service.derivedOp({ op: 'link-body', projectDir: dir, event: { id: 'saved-2', engagementId: 'project', agentType: 'scanner', data: { subtype: 'http_response', response_body_ref: ref } } })
     await until(() => eventIdsReferencingBody(ref.sha256).length > 0, 30_000, 'the link to land')
     expect(eventIdsReferencingBody(ref.sha256)).toEqual(['saved-2'])
+  })
+
+  it('an archived project writes no index, and holds no op its worker would never acknowledge', async () => {
+    service = new ProjectQueryService()
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: true }, new AbortController().signal)
+    // The status poll sends one of these for as long as rows are waiting.
+    for (let i = 0; i < 3; i++) service.derivedOp({ op: 'wake', projectDir: dir })
+    const answer = await service.query({ ...EVENT_QUERY, generation: 1, params: { parsed: parsed('RAREBODYWORD'), filter: {}, limit: 1000 }, minSeq: 0 })
+    expect(answer.ok).toBe(true)
+    expect((service as unknown as { open: { ops: unknown[] } }).open.ops).toEqual([])
+    expect(fs.existsSync(indexFile(dir))).toBe(false)
   })
 })

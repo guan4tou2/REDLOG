@@ -54,7 +54,7 @@ requires('better-sqlite3').describe('the body index schema has one writer', () =
     setHttpBodyIndexWriter(false)
     service = new ProjectQueryService()
   })
-  const startWriter = () => service.start({ projectDir: dir, engagementId: 'project', generation: 1 }, new AbortController().signal)
+  const startWriter = () => service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
   afterEach(async () => {
     await service.stop()
     setHttpBodyIndexWriter(null)

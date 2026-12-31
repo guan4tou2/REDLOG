@@ -13,6 +13,18 @@ _REDLOG_UNSAVED=""
 # per reason, so a changed reason is said and an unchanged one is not; a
 # delivered event clears it, so a later loss is said again.
 _REDLOG_TOLD_REASON=""
+# Set once RedLog has taken one of this shell's events: delivered, not kept in
+# the spool; or at load, when RedLog was running with a project open
+# (`_redlog_mark_recording_at_load`). Until then the terminal was never
+# recording, so it is never told it stopped (owner, 2026-12-27): RedLog not
+# started, or no project open, says nothing. Kept when the file is sourced again in the same shell; not exported,
+# so a child shell starts unrecorded. See `_redlog_warn_dropped`.
+_REDLOG_RECORDED=${_REDLOG_RECORDED:-}
+# `exec bash` / `exec zsh` is the same terminal in the same process: the
+# process id it recorded under says so, exported because the new shell has
+# nothing else from the old one (with a sender, `<outbox>.live` says it too).
+# A child shell is another process and starts unrecorded.
+[[ "${_REDLOG_RECORDED_PID:-}" == "$$" ]] && _REDLOG_RECORDED=1
 # Set when a terminal that loaded with no project open first sees one; cleared
 # once the prompt has said so. See `_redlog_announce_adoption`.
 _REDLOG_ADOPTED=""
@@ -340,6 +352,17 @@ _redlog_read_text() {
   { IFS= read -r -d '' _redlog_text <"$1"; } 2>/dev/null
   [[ -r "$1" ]] || return 1
   while [[ "$_redlog_text" == *$'\n' ]]; do _redlog_text=${_redlog_text%$'\n'}; done
+  return 0
+}
+
+# A terminal that loads while RedLog is running with a project open (its port
+# and token files and a project identity are all there) is recording from the
+# start, so a loss before its first delivered command is said (coordinator
+# decision, 2026-12-27). Called once by each adapter as it loads. Files only:
+# nothing is asked of RedLog.
+_redlog_mark_recording_at_load() {
+  [[ -z "${_REDLOG_RECORDED:-}" ]] || return 0
+  _redlog_is_running && _redlog_has_project && { _REDLOG_RECORDED=1; export _REDLOG_RECORDED_PID=$$; }
   return 0
 }
 
@@ -1087,6 +1110,9 @@ _redlog_outbox_poll() {
     (( _redlog_us - start >= 5000 )) && { waited=late; break; }
   done
   _REDLOG_OUTBOX_BEHIND=$waited
+  # The sender marks its first delivery with a file of its own: `ok` counts a
+  # frame kept in pending/ as well. One test per prompt, until it is there.
+  [[ -n "$_REDLOG_RECORDED" || ! -e "$_REDLOG_OUTBOX.live" ]] || { _REDLOG_RECORDED=1; export _REDLOG_RECORDED_PID=$$; }
   [[ "$ok$drop$sseq" == *[!0-9]* ]] && return 0
   _REDLOG_OUTBOX_ACKED=$seq
   if (( drop > _REDLOG_OUTBOX_DROP_SEEN && drop > ok )); then
@@ -1395,7 +1421,7 @@ sys.stdout.write(json.dumps(d))
       _redlog_take_scope_reply "$_redlog_reply"
     fi
   fi
-  [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; }
+  [[ "$delivered" == 1 ]] && { _REDLOG_UNSAVED=""; _REDLOG_TOLD_REASON=""; _REDLOG_RECORDED=1; export _REDLOG_RECORDED_PID=$$; }
   if [[ "$delivered" != 1 ]]; then
     # Cap spool at 5000 entries — beyond that we accept loss over disk fill.
     #
@@ -1598,7 +1624,10 @@ redlog-run() {
 # that was neither delivered nor spooled left `_REDLOG_UNSAVED` set. A
 # delivered or spooled event clears it, so the next loss is said again. A
 # terminal stopped with `redlog stop`, or not selected for recording, is not
-# losing anything it was asked to keep, and is not told it is.
+# losing anything it was asked to keep, and is not told it is. Neither is a
+# terminal that has never recorded (`_REDLOG_RECORDED`): RedLog not started, or
+# started with no project open, is not a loss, and the terminal stays quiet
+# until RedLog has taken one of its events. `redlog status` still says it.
 #
 # Called once per prompt by both adapters, and the adoption notice goes with
 # it, last: a drop said here happened before the project opened.
@@ -1689,6 +1718,12 @@ _redlog_spooled_output() {
 }
 
 _redlog_warn_dropped() {
+  # Never recorded: nothing was lost, nothing is said, and nothing is marked
+  # as said, so the first loss after recording starts is still told.
+  if [[ -z "${_REDLOG_RECORDED:-}" ]]; then
+    _REDLOG_UNSAVED=""
+    return 0
+  fi
   if [[ "${1:-}" == 1 ]]; then
     if _redlog_is_running; then
       _REDLOG_WARNED_UNREACHABLE=""

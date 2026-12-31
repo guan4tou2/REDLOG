@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer as electronIpc, webUtils } from 'electron'
 import type { RedLogEvent } from '../core/db/events'
 import type { ArtifactAddResponse } from '../core/artifacts'
 import type { EventNote } from '../core/db/event-notes'
@@ -6,6 +6,10 @@ import type { HudPrefs } from '../core/hud-prefs'
 import type { ExportRequest } from '../core/export-plan'
 import type { IPStatus, RedLogAPI, TerminalCastState } from './api-contract'
 import { liveBatchHub } from './live-batch'
+import { gatedIpc } from './gated-ipc'
+
+// #315 item 9: every invoke goes through the gate's refusals (gated-ipc.ts).
+const ipcRenderer = gatedIpc(electronIpc)
 
 // One `events:new-batch` listener for every view, merged per 250 ms window.
 const liveEvents = liveBatchHub<RedLogEvent>(onBatch => {
@@ -50,12 +54,17 @@ const api: RedLogAPI = {
     set: (on: boolean) => ipcRenderer.invoke('debug:set', on),
     reveal: () => ipcRenderer.invoke('debug:reveal')
   },
+  localApi: {
+    status: () => ipcRenderer.invoke('localApi:status'),
+    setPort: (port: number) => ipcRenderer.invoke('localApi:setPort', port),
+    rotateToken: () => ipcRenderer.invoke('localApi:rotateToken')
+  },
   ui: {
     // Pops a native menu at the cursor and resolves with the clicked item's id
     // (null if dismissed). Only the renderer knows what a right-click means
     // inside xterm, so it names the entries; the main process owns the actual
     // menu and validates the payload.
-    contextMenu: (items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>) =>
+    contextMenu: (items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator'; submenu?: unknown[] }>) =>
       ipcRenderer.invoke('ui:contextMenu', items) as Promise<string | null>
   },
   // `navigator.clipboard` is denied by the renderer's permission handler —
@@ -192,7 +201,7 @@ const api: RedLogAPI = {
     distinctAgentTypes: () => ipcRenderer.invoke('events:distinctAgentTypes') as Promise<string[]>,
     aggregateTargets: () => ipcRenderer.invoke('events:aggregateTargets') as Promise<import('../core/db/events').TargetAggregate[]>,
     queryBackgroundHosts: () => ipcRenderer.invoke('http:backgroundHosts') as Promise<import('../core/http-browser-own').BackgroundHostsReply>,
-    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) =>
+    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null; targetId?: string | null }) =>
       ipcRenderer.invoke('events:queryScreenshotPage', opts) as Promise<{
         items: import('../core/db/events').RedLogEvent[]
         hasMore: boolean
@@ -271,7 +280,8 @@ const api: RedLogAPI = {
     },
     deleteFile: (eventId: string, filePath: string) => ipcRenderer.invoke('screenshot:deleteFile', eventId, filePath),
     /** A2: store the system clipboard's image as a screenshot of this project. */
-    paste: () => ipcRenderer.invoke('screenshot:paste') as Promise<import('../main/services/screenshot-agent').PasteResult>
+    paste: () => ipcRenderer.invoke('screenshot:paste') as Promise<import('../main/services/screenshot-agent').PasteResult>,
+    discardPaste: (token: string) => ipcRenderer.invoke('screenshot:discardPaste', token) as Promise<import('../main/services/screenshot-agent').DiscardPasteResult>
     // v0.6.98 B: `read` IPC dropped. v0.6.97 B moved every renderer call site
     // onto the `redlog-screenshot://` custom protocol (streamed direct from
     // disk, no base64 round-trip). Nothing in-tree references screenshot.read
@@ -284,7 +294,7 @@ const api: RedLogAPI = {
     getObservations: () => ipcRenderer.invoke('scope:getObservations'),
     getObservationCount: () => ipcRenderer.invoke('scope:getObservationCount'),
     isConfigured: () => ipcRenderer.invoke('scope:isConfigured'),
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('scope:addTarget', target, opts) as Promise<boolean | import('../core/ipc-outcome').ProjectChanged>,
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => ipcRenderer.invoke('scope:addTarget', target, opts) as Promise<boolean | import('../core/ipc-outcome').ProjectChanged | { ok: false; error: 'project-archived' }>,
     fileInForce: () => ipcRenderer.invoke('scope:fileInForce'),
     getLastRecompute: () => ipcRenderer.invoke('scope:getLastRecompute')
   },
@@ -344,6 +354,25 @@ const api: RedLogAPI = {
     exportDestination: () => ipcRenderer.invoke('data:exportDestination') as Promise<string | null>,
     pickExportDir: () => ipcRenderer.invoke('data:pickExportDir') as Promise<string | null>,
     revealExport: (target: string) => ipcRenderer.invoke('data:revealExport', target) as Promise<boolean>
+  },
+  bundleView: {
+    pickAndImport: () => ipcRenderer.invoke('bundleView:pickAndImport'),
+    cancel: () => ipcRenderer.invoke('bundleView:cancel'),
+    open: (id: string) => ipcRenderer.invoke('bundleView:open', id),
+    close: () => ipcRenderer.invoke('bundleView:close'),
+    info: () => ipcRenderer.invoke('bundleView:info'),
+    withheld: () => ipcRenderer.invoke('bundleView:withheld'),
+    inexact: (ids: string[]) => ipcRenderer.invoke('bundleView:inexact', ids),
+    list: () => ipcRenderer.invoke('bundleView:list'),
+    delete: (id: string) => ipcRenderer.invoke('bundleView:delete', id),
+    reexportSigners: (id: string) => ipcRenderer.invoke('bundleView:reexportSigners', id),
+    reexport: (id: string, choice: { operatorId: string | null; maskProjectId: string | null }) => ipcRenderer.invoke('bundleView:reexport', id, choice),
+    reexportCancel: () => ipcRenderer.invoke('bundleView:reexportCancel'),
+    onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => {
+      const handler = (_e: unknown, progress: { stage: import('../core/bundle-import/import').ImportProgress }): void => cb(progress)
+      ipcRenderer.on('bundleView:progress', handler)
+      return () => ipcRenderer.removeListener('bundleView:progress', handler)
+    }
   },
   hooks: {
     detect: () => ipcRenderer.invoke('hooks:detect'),

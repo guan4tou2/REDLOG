@@ -37,7 +37,7 @@ import { compareCodeUnits } from './code-unit-order'
 import { compareEventOrder } from './event-order'
 import { ROW_ADDITIONS_README } from './bundle-readme-rows'
 
-interface ManifestFile {
+export interface ManifestFile {
   path: string
   bytes: number
   sha256: string
@@ -212,6 +212,49 @@ function sha256File(p: string): { bytes: number; sha256: string } {
   return { bytes, sha256: hash.digest('hex') }
 }
 
+/** The verifier, from this app (never a bundle's own copy), and its two OS
+ *  wrappers, written into `bundleDir`. Their manifest entries, in order. The
+ *  re-export of a bundle view writes them too (bundle-import/reexport.ts). */
+export function writeVerifierFiles(bundleDir: string, verifierPath: string): ManifestFile[] {
+  const out: ManifestFile[] = []
+  const verifierBytes = fs.readFileSync(verifierPath)
+  const verifierDest = path.join(bundleDir, 'redlog-verify.py')
+  fs.writeFileSync(verifierDest, verifierBytes)
+  const info = sha256File(verifierDest)
+  out.push({ path: 'redlog-verify.py', ...info })
+
+  const shWrapper = [
+    '#!/usr/bin/env bash',
+    '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
+    'set -euo pipefail',
+    'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
+    'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+    'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
+    ''
+  ].join('\n')
+  const shDest = path.join(bundleDir, 'verify.sh')
+  fs.writeFileSync(shDest, shWrapper, { mode: 0o755 })
+  out.push({ path: 'verify.sh', ...sha256File(shDest) })
+
+  // A tiny cmd.exe wrapper so Windows recipients can double-click / run
+  // `verify.cmd` — same UX as `bash verify.sh`.
+  const cmdWrapper = [
+    '@echo off',
+    'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
+    'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
+    'if errorlevel 1 (',
+    '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
+    '  exit /b 2',
+    ')',
+    'python "%~dp0redlog-verify.py" "%~dp0." %*',
+    ''
+  ].join('\r\n')
+  const cmdDest = path.join(bundleDir, 'verify.cmd')
+  fs.writeFileSync(cmdDest, cmdWrapper)
+  out.push({ path: 'verify.cmd', ...sha256File(cmdDest) })
+  return out
+}
+
 /** One line of a bundle's JSON Lines file: events.jsonl, events_logged.jsonl
  *  and (v5) intervals.jsonl are all written through it. */
 const jsonLine = (value: unknown): Buffer => Buffer.from(JSON.stringify(value) + '\n')
@@ -354,7 +397,7 @@ export function v5Blockers(opts: ExportBundleOpts): string[] {
  *  of its reference), and every member of the stored row that is gone (a
  *  reference whose bytes were replaced). Pointers are RFC 6901 from `data`. A
  *  number or a boolean is not listed: nothing can check it against the chain. */
-function redactionEntries(event: string, stored: unknown, delivered: Record<string, unknown>): RedactionEntry[] {
+export function redactionEntries(event: string, stored: unknown, delivered: Record<string, unknown>): RedactionEntry[] {
   const out: RedactionEntry[] = []
   const isContainer = (v: unknown): v is Record<string, unknown> | unknown[] => v !== null && typeof v === 'object'
   const walk = (before: unknown, after: unknown, ptr: string): void => {
@@ -1017,41 +1060,7 @@ export function exportBundle(engagementId: string, opts: ExportBundleOpts): Evid
   // See tools/redlog-verify.py and docs/audit-trail.md.
   // The verifier, its OS wrappers and the recipient README.
   {
-    const verifierBytes = fs.readFileSync(verifierResolved)
-    const verifierDest = path.join(bundleDir, 'redlog-verify.py')
-    fs.writeFileSync(verifierDest, verifierBytes)
-    const info = sha256File(verifierDest)
-    files.push({ path: 'redlog-verify.py', ...info })
-
-    const shWrapper = [
-      '#!/usr/bin/env bash',
-      '# RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'set -euo pipefail',
-      'python3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1 || { echo "CANNOT CHECK: Python 3.8 or later is not usable" >&2; exit 2; }',
-      'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
-      'exec python3 "$DIR/redlog-verify.py" "$DIR" "$@"',
-      ''
-    ].join('\n')
-    const shDest = path.join(bundleDir, 'verify.sh')
-    fs.writeFileSync(shDest, shWrapper, { mode: 0o755 })
-    files.push({ path: 'verify.sh', ...sha256File(shDest) })
-
-    // A tiny cmd.exe wrapper so Windows recipients can double-click / run
-    // `verify.cmd` — same UX as `bash verify.sh`.
-    const cmdWrapper = [
-      '@echo off',
-      'REM RedLog bundle verifier — thin wrapper around redlog-verify.py.',
-      'python -c "import sys; sys.exit(int(sys.version_info < (3, 8)))" >nul 2>&1',
-      'if errorlevel 1 (',
-      '  echo CANNOT CHECK: Python 3.8 or later is not usable 1>&2',
-      '  exit /b 2',
-      ')',
-      'python "%~dp0redlog-verify.py" "%~dp0." %*',
-      ''
-    ].join('\r\n')
-    const cmdDest = path.join(bundleDir, 'verify.cmd')
-    fs.writeFileSync(cmdDest, cmdWrapper)
-    files.push({ path: 'verify.cmd', ...sha256File(cmdDest) })
+    files.push(...writeVerifierFiles(bundleDir, verifierResolved))
 
     // Tiny README so the recipient knows what button to press.
     const readme = [

@@ -277,9 +277,9 @@ describe('what is known without verifying', () => {
     await waitFor(() => expect(within(details).getAllByTestId('anchor-card')).toHaveLength(1))
     const card = within(details).getByTestId('anchor-card')
     expect(card.textContent).toContain('ab'.repeat(16))
-    expect(card.textContent).toContain('a.example.org · pending')
-    expect(card.textContent).toContain('b.example.org · upgraded')
-    expect(card.textContent).toContain('c.example.org · failed')
+    expect(card.textContent).toContain('a.example.org, pending')
+    expect(card.textContent).toContain('b.example.org, upgraded')
+    expect(card.textContent).toContain('c.example.org, failed')
     expect(details.textContent).toContain('Each calendar receipt can be checked independently with the `ots` CLI.')
   })
 

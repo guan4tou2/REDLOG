@@ -17,6 +17,7 @@ import { isContentFreeGapRow } from '../src/core/delivery/selectors'
 import { judgingRow } from '../src/core/delivery/judging-row'
 import { deliveryRedactionPolicy, redactForDelivery } from '../src/core/delivery/redact'
 import { captureGapsFold } from '../src/core/export-plan'
+import { bundleViewGap } from '../src/main/services/bundle-view-session'
 
 const sqlite = requires('better-sqlite3')
 const python = requires('python-cryptography')
@@ -35,6 +36,10 @@ const up = (): Record<string, unknown> => ({
 const spoolGap = (): Record<string, unknown> => ({
   subtype: 'capture_gap', gap_contract: 1, source: 'hook-spool', reason: 'malformed', gap_started_at: 1, gap_ended_at: 2,
   skipped_units: 3, quarantined: 3, files: ['1766650000000-4242-0001.json'], by_owner: { this: 3, unknown: 0 }, capture_delivery: 'unknown'
+})
+/** The live project's own row while a bundle view is open. */
+const bundleView = (): Record<string, unknown> => ({
+  subtype: 'capture_gap', gap_contract: 1, source: 'app', reason: 'bundle-view', intentional: true, gap_started_at: 1, gap_ended_at: 2
 })
 const row = (data: Record<string, unknown>) => ({
   id: 'r1', timestamp: 1, createdAt: 1, engagementId: 'e', sessionId: 's', agentType: 'system', targetId: null, data
@@ -76,7 +81,7 @@ describe('the content-free gap shape', () => {
   const policy = deliveryRedactionPolicy({ denylist: ['ENOSPC', 'file-watcher'], lootValues: [] })
 
   it('a well-formed gap is exempt: it reads as one through the judging row, and masking leaves it whole', () => {
-    for (const data of [down(), up(), spoolGap()]) {
+    for (const data of [down(), up(), spoolGap(), bundleView()]) {
       expect(gapShapeProblem(data)).toBeNull()
       expect(isContentFreeGapRow(row(data))).toBe(true)
       expect(isContentFreeGapRow(judgingRow(row(data)))).toBe(true)
@@ -101,9 +106,9 @@ describe('the content-free gap shape', () => {
   })
 
   it('both verifiers name the same problem for the same data', () => {
-    const cases = [...BAD.map(([, d]) => d), { ...down(), zeta: 1, 10: 'x', alpha: 2 }, down(), up(), spoolGap()]
+    const cases = [...BAD.map(([, d]) => d), { ...down(), zeta: 1, 10: 'x', alpha: 2 }, down(), up(), spoolGap(), bundleView()]
     const ts = cases.map((d) => gapShapeProblem(d))
-    expect(ts.at(-4)).toBe('capture gap carries a field it does not define: 10')
+    expect(ts.at(-5)).toBe('capture gap carries a field it does not define: 10')
     if (python.ok) expect(pyProblems(cases)).toEqual(ts)
   })
 
@@ -180,6 +185,37 @@ sqlite.describe('a capture gap in an export', () => {
     expect(shipped(dir).find((r) => r.id === gap.id)).toMatchObject({ data: stored.data, hash: stored.hash })
     expect(verify.verifyBundleDir(dir).category).toBe('verified')
     if (python.ok) expect(py(dir).status).toBe(0)
+  })
+
+  sqlite.it('a bundle-view row from the app is a content-free gap, and both verifiers accept the bundle', () => {
+    const gap = events.insertEvent('system', bundleView(), { operatorId: OP, engagementId: ENG })!
+    const dir = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out }).outDir
+    const data = JSON.parse(String(shipped(dir).find((r) => r.id === gap.id)?.data)) as Record<string, unknown>
+    expect(data).toMatchObject({ source: 'app', reason: 'bundle-view', gap_contract: 1 })
+    const app = verify.verifyBundleDir(dir)
+    expect(app.category, app.problems.join('\n')).toBe('verified')
+    if (python.ok) {
+      const r = py(dir)
+      expect(r.status, r.out).toBe(0)
+      expect(r.out).not.toContain('CAPTURE GAP INVALID')
+    }
+  })
+
+  // C3.2(a) PR B2a writes the row open-ended: the live project stays closed
+  // until the operator opens it again, so no end is known when it is written.
+  sqlite.it('the open-ended bundle-view row the app writes (no gap_ended_at) passes both verifiers too', () => {
+    const written = bundleViewGap(Date.now())
+    expect(written).not.toHaveProperty('gap_ended_at')
+    const gap = events.insertEvent('system', written, { operatorId: OP, engagementId: ENG })!
+    const dir = bundle.exportBundle(ENG, { ...directScope('example.test'), outRoot: out }).outDir
+    expect(shipped(dir).some((r) => r.id === gap.id)).toBe(true)
+    const app = verify.verifyBundleDir(dir)
+    expect(app.category, app.problems.join('\n')).toBe('verified')
+    if (python.ok) {
+      const r = py(dir)
+      expect(r.status, r.out).toBe(0)
+      expect(r.out).not.toContain('CAPTURE GAP INVALID')
+    }
   })
 
   sqlite.it('a row that claims the contract and carries a description is withheld by a mark, and fails both verifiers unmarked', () => {

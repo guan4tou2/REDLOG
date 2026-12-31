@@ -182,11 +182,47 @@
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
+    "src/core/bundle-import/build.ts#EVENT_FILES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/bundle-import/build.ts#OPENS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-reexport-worker.ts#flag": {
+      "class": "app",
+      "reason": "The worker's view of the Cancel flag main shares with it (B2d-2): one per worker, which runs one re-export and exits."
+    },
+    "src/main/services/bundle-import-worker.ts#started": {
+      "class": "app",
+      "reason": "C3.2(a): the bundle import process takes one job and ignores any later message; the process is started for that one import and ended after it."
+    },
+    "src/main/services/bundle-import-protocol.ts#IMPORT_STAGES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-import-protocol.ts#OPEN_CATEGORIES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-import-protocol.ts#REASONS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/main/services/bundle-import-protocol.ts#STAGES": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
     "src/core/capture-health.ts#managedProxyStatusProvider": {
       "class": "app",
       "reason": "Provider wired once at startup."
     },
     "src/core/capture-health.ts#builtinTerminalFailure": {
+      "class": "app",
+      "reason": "Provider wired once at startup."
+    },
+    "src/core/capture-health.ts#periodicScreenshotStatus": {
       "class": "app",
       "reason": "Provider wired once at startup."
     },
@@ -466,9 +502,9 @@
       "class": "project-legacy",
       "reason": "Read-only handle on the open project."
     },
-    "src/core/db/index.ts#boundEngagement": {
+    "src/core/db/index.ts#bound": {
       "class": "project-legacy",
-      "reason": "Engagement the database is bound to."
+      "reason": "Engagement the database is bound to, and a bundle view's files."
     },
     "src/core/db/index.ts#generation": {
       "class": "project-legacy",
@@ -527,6 +563,10 @@
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
     "src/core/evidence-rules.ts#V5_MANIFEST_KEYS": {
+      "class": "constant",
+      "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
+    },
+    "src/core/evidence-rules.ts#V6_MANIFEST_KEYS": {
       "class": "constant",
       "reason": "Lookup table filled at declaration; nothing mutates it afterwards."
     },
@@ -953,6 +993,10 @@
     "src/main/index.ts#forceQuit": {
       "class": "app",
       "reason": "Quit flag."
+    },
+    "src/main/index.ts#bundleView": {
+      "class": "app",
+      "reason": "C3.2(a): the bundle view session, made once at ready. It holds which view is open, and so the IPC gate's mode."
     },
     "src/main/index.ts#dependencyInstalls": {
       "class": "app",
@@ -1577,6 +1621,10 @@
     "src/core/event-source.ts#EVENT_SOURCES": {
       "class": "constant",
       "reason": "The Feed source chips (UI v2), fixed at declaration; nothing mutates it."
+    },
+    "src/main/ipc/first-sight.ts#firstSight": {
+      "class": "app",
+      "reason": "One recorder per app: what each webContents held when Electron created it, for the IPC gate's audit (#315). It has to run before index.ts builds anything, so it lives in the module index.ts imports first."
     }
   }
 }

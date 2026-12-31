@@ -15,6 +15,52 @@
 # alongside the standard command_end event. Binary output renders as
 # UTF-8 replacement characters.
 
+# A host that runs a script is not a terminal, and nothing here loads in one
+# (owner, 2026-12-27). `pwsh -Command`, `-File`, `-EncodedCommand` and
+# `-CommandWithArgs` read their profile too, so a profile line reached every
+# script and every tool that starts PowerShell to run one command.
+#
+# Read from the host's own command line, because nothing else tells these
+# apart: `[Environment]::UserInteractive` is true for `pwsh -Command`, and can
+# be false for an interactive shell reached through the OpenSSH service, so it
+# is not read at all. `-NoExit` keeps such a shell at a prompt afterwards,
+# which is how terminal apps start theirs (`-NoExit -Command "<setup>"`, #886),
+# so it counts as interactive; `-NonInteractive` never does. A bare argument
+# (`pwsh script.ps1`) is not read as a script: telling it from the value of a
+# parameter such as `-ExecutionPolicy Bypass` needs the whole parameter list,
+# and a guess that is wrong would leave a terminal unrecorded. A host other
+# than the console (an editor's PowerShell terminal, which is started with
+# `-NonInteractive` and runs its own prompt) is interactive unless it has no UI
+# at all ('Default Host'). `REDLOG_HOOK_NONINTERACTIVE=1` loads it anyway.
+# The built-in pane is `powershell.exe -ExecutionPolicy Bypass -NoLogo` on a
+# PTY, with the hook typed in: interactive.
+function _RedLogHostInteractive {
+    if ($env:REDLOG_HOOK_NONINTERACTIVE -eq '1') { return $true }
+    if ($Host.Name -eq 'Default Host') { return $false }
+    if ($Host.Name -ne 'ConsoleHost') { return $true }
+    $windows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+    $noExit = $false
+    $runs = $false
+    $argv = [Environment]::GetCommandLineArgs()
+    for ($i = 1; $i -lt $argv.Count; $i++) {
+        $a = "$($argv[$i])"
+        if ($a.StartsWith('-')) { $n = $a.TrimStart('-') }
+        elseif ($windows -and $a.StartsWith('/')) { $n = $a.Substring(1) }
+        else { continue }
+        $n = $n.Split(':')[0].ToLowerInvariant()
+        if ($n -eq '') { continue }
+        if ($n.Length -ge 4 -and 'noninteractive'.StartsWith($n)) { return $false }
+        if ($n.Length -ge 3 -and 'noexit'.StartsWith($n)) { $noExit = $true; continue }
+        # Everything after these is the command and its arguments, not the
+        # host's: a `-NoExit` there is the command's.
+        if ($n -eq 'cwa' -or ($n.Length -ge 8 -and 'commandwithargs'.StartsWith($n)) -or
+            'command'.StartsWith($n) -or 'file'.StartsWith($n) -or
+            $n -eq 'ec' -or 'encodedcommand'.StartsWith($n)) { $runs = $true; break }
+    }
+    return (-not $runs) -or $noExit
+}
+if (-not (_RedLogHostInteractive)) { return }
+
 $script:_RedLogDir       = Join-Path $env:USERPROFILE '.redlog'
 $script:_RedLogPortFile  = Join-Path $script:_RedLogDir  'api-port'
 $script:_RedLogTokenFile = Join-Path $script:_RedLogDir  'api-token'
@@ -291,11 +337,26 @@ function _RedLogIsRunning {
 # was delivered or spooled. The prompt says it once per reason.
 $script:_RedLogUnsaved    = ''
 $script:_RedLogToldReason = ''
+# True once RedLog has taken one of this shell's events: delivered, not kept in
+# the spool; or from load, when RedLog was running with a project open (below).
+# Until then this terminal was never recording, and is never told it
+# stopped (owner, 2026-12-27): RedLog not started, or no project open, says
+# nothing. Kept when the file is loaded again in the same shell.
+if (-not (Test-Path variable:script:_RedLogRecorded)) { $script:_RedLogRecorded = $false }
+# Set by `_RedLogDeliver` when the POST it made was answered with success; the
+# sender reads it per event.
+$script:_RedLogDelivered = $false
 
 function _RedLogHasProject {
     $identFile = Join-Path $script:_RedLogDir 'active-identity.json'
     (Test-Path $identFile) -and (Select-String -Path $identFile -Pattern '"engagementId"' -Quiet)
 }
+
+# Loaded while RedLog is running with a project open (port and token files and
+# a project identity all there): recording from the start, so a loss before the
+# first delivered command is said (coordinator decision, 2026-12-27). Files
+# only; nothing is asked of RedLog.
+if (-not $script:_RedLogRecorded -and (_RedLogIsRunning) -and (_RedLogHasProject)) { $script:_RedLogRecorded = $true }
 
 # A POST that waited and got no answer means the port file is stale: RedLog
 # crashed or was uninstalled, and both leave it behind. Windows does not refuse
@@ -362,6 +423,9 @@ function _RedLogWarnUnsaved {
     $reason = $script:_RedLogUnsaved
     if (-not $reason) { return }
     $script:_RedLogUnsaved = ''
+    # Never recorded: nothing was lost and nothing is said, nor marked as said,
+    # so the first loss after recording starts is still told.
+    if (-not $script:_RedLogRecorded) { return }
     # Once per reason: the same reason again is not said, a different one is.
     if ($reason -eq $script:_RedLogToldReason) { return }
     $script:_RedLogToldReason = $reason
@@ -499,6 +563,7 @@ function _RedLogDeliver {
         # case we want to spool for.
         Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $body -TimeoutSec 2 -ErrorAction Stop | Out-Null
         $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = ''
+        $script:_RedLogDelivered = $true; $script:_RedLogRecorded = $true
         $script:_RedLogDeadPort = ''
     } catch {
         # POST failed (RedLog stopped, port stale, network hiccup) → spool.
@@ -530,8 +595,9 @@ function _RedLogDeliver {
 # for, which is what `_RedLogSpoolPayload` does.
 #
 # What a send leads to is told to the prompt in order, one outcome per event:
-# '' (delivered or kept) or the reason it was not. The prompt waits up to
-# 5 ms for this command's events; a later answer is said at the next prompt.
+# 'live' (delivered), '' (kept in the spool) or the reason it was neither. The
+# prompt waits up to 5 ms for this command's events; a later answer is said at
+# the next prompt.
 # REDLOG_SENDER=off, or a runspace that cannot be made, sends on the prompt.
 $script:_RedLogOutboxDir = Join-Path $script:_RedLogDir 'outbox'
 if (-not (Test-Path variable:script:_RedLogSender)) { $script:_RedLogSender = $null }
@@ -599,6 +665,7 @@ function _RedLogOutboxStart {
                 try {
                     $body = [System.IO.File]::ReadAllText($file)
                     $script:_RedLogUnsaved = ''
+                    $script:_RedLogDelivered = $false
                     if ($State.Stop) {
                         # The shell is exiting: kept as a failed POST keeps it.
                         _RedLogSpoolPayload -Json $body
@@ -606,6 +673,9 @@ function _RedLogOutboxStart {
                         $script:_RedLogSlowFailureMs = $State.SlowFailureMs
                         _RedLogDeliver -Body $body
                         $outcome = $script:_RedLogUnsaved
+                        # Delivered, as against kept: what makes the shell a
+                        # recording one (`_RedLogRecorded`).
+                        if (-not $outcome -and $script:_RedLogDelivered) { $outcome = 'live' }
                     }
                 } catch { }
                 try { [System.IO.File]::Delete($file) } catch { }
@@ -698,7 +768,8 @@ function _RedLogOutboxTake {
     }
     $outcome = $null
     while ($s.Outcomes.TryDequeue([ref]$outcome)) {
-        if ($outcome) { $script:_RedLogUnsaved = $outcome }
+        if ($outcome -eq 'live') { $script:_RedLogRecorded = $true; $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = '' }
+        elseif ($outcome) { $script:_RedLogUnsaved = $outcome }
         else { $script:_RedLogUnsaved = ''; $script:_RedLogToldReason = '' }
     }
 }

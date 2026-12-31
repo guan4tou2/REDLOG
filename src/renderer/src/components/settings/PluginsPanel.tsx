@@ -433,7 +433,7 @@ export default function PluginsPanel({ t, config, focus, onFocusHandled, onOpenC
               </div>
 
               <p data-testid="plugin-shown-count" className="text-xs text-redlog-text-faint">
-                {t('plugins.shownCount', { count: filtered.length })} · {t('plugins.listHint')}
+                {t('plugins.shownCount', { count: filtered.length })}, {t('plugins.listHint')}
               </p>
 
               {filter === 'attention' && attentionCount === 0 ? (

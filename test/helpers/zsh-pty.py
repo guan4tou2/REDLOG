@@ -198,6 +198,10 @@ class Session:
         # A job that is about tmux sets these itself.
         env.pop("TMUX", None)
         env.pop("TMUX_PANE", None)
+        # The shell here is interactive on a real pty, as a terminal's is, so
+        # the hook's interactive guard is exercised, not switched off by the
+        # variable test/setup.ts sets for `-c` children. A job can set it.
+        env.pop("REDLOG_HOOK_NONINTERACTIVE", None)
         env.update(self.job.get("env", {}))
         home = self.home = self.make_home()
         env["HOME"] = home
@@ -591,7 +595,11 @@ def main():
                 })
         if job.get("nested_shells"):
             wait_outboxes(session.home, False)
-            pending = glob.glob(os.path.join(session.home, ".redlog", "pending", "*.json"))
+            # glob's order is the directory's, which is arbitrary. The relay
+            # names each file stamp * 1e6 + its sequence number, so the names
+            # sort in the order the rows were written; the sort below is
+            # stable, and rows written in the same millisecond keep that order.
+            pending = sorted(glob.glob(os.path.join(session.home, ".redlog", "pending", "*.json")))
             events = []
             for path in pending:
                 with open(path, encoding="utf-8") as fh:

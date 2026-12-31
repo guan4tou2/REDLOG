@@ -1,12 +1,11 @@
 import { PAGE_BODY } from '../lib/pageLayout'
 import { useState, useEffect, useCallback } from 'react'
 import { launchedToast, launchErrorText } from '../lib/browserLaunchOutcome'
-import { Globe } from 'lucide-react'
+import { Globe } from '@phosphor-icons/react'
 import { Button, FIELD_FOCUS_RING, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useNarrowViewport } from '../hooks/useNarrowViewport'
 import { SectionLabel } from './SectionLabel'
 import IPStatusCard from './IPStatusCard'
-import { FirstRunView } from './FirstRunView'
 import { CaptureHealthCard } from './CaptureHealth'
 import { DashboardIssues } from './DashboardIssues'
 import { useI18n } from '../i18n'
@@ -184,13 +183,13 @@ export function LaunchBrowserButton({ onNavigate }: { onNavigate: (v: string) =>
           : 'bg-redlog-elevated/60 text-redlog-text-dim border-redlog-border/50 hover:bg-redlog-elevated-hover/60 hover:text-redlog-text'
       }`}
     >
-      {narrow ? <Globe size={14} strokeWidth={1.75} aria-hidden /> : busy ? '…' : label}
+      {narrow ? <Globe size={14} aria-hidden /> : busy ? '…' : label}
     </button>
     </div>
   )
 }
 
-export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; firstRun?: boolean; projectName: string }): JSX.Element {
+export function DashboardView({ onNavigate, onOpenEvent }: { onNavigate: (v: string) => void; onOpenEvent?: (id: string, ts: number) => void; projectName: string }): JSX.Element {
   const { eventCount, loggedCount, chainLen, countsUnknown, loading: countsLoading } = useAppCounts()
   const [config, setConfig] = useState<Record<string, Record<string, unknown>> | null>(null)
   const [configFailed, setConfigFailed] = useState(false)
@@ -266,34 +265,12 @@ export function DashboardView({ onNavigate, onOpenEvent, firstRun = false }: { o
     return (
       <div role="status" aria-label={t('common.loading')} data-testid="dashboard-loading" className="p-pad overflow-auto scroll-p-1 h-full"><div className={`${PAGE_BODY} space-y-section`}>
         {[40, 32, 20].map((height) => (
-          <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad animate-pulse" style={{ minHeight: `${height / 4}rem` }}>
+          <div key={height} aria-hidden="true" className="rounded-lg bg-redlog-surface border border-redlog-border p-pad" style={{ minHeight: `${height / 4}rem` }}>
             <div className="h-3 w-32 max-w-full bg-redlog-elevated rounded mb-3" />
             <div className="h-5 w-1/2 bg-redlog-elevated rounded" />
           </div>
         ))}
       </div></div>
-    )
-  }
-
-  // §22 / turn 9a. Nothing has been captured yet, so the dashboard's three
-  // empty stat cards and ten-source checklist have nothing to describe. Same
-  // view id, so every route and every spec that says `dashboard` still works.
-  if (firstRun) {
-    return (
-      <FirstRunView
-        onNavigate={onNavigate}
-        renderCaptureCard={() => (
-          capture
-            ? <CaptureHealthCard
-                capture={capture}
-                unknown={unknown}
-                projectId={projectId}
-                onNavigate={onNavigate}
-                onRefresh={refreshCapture}
-              />
-            : <></>
-        )}
-      />
     )
   }
 

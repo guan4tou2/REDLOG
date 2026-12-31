@@ -27,18 +27,31 @@ describeShell(`degrading honestly (${target?.label ?? 'no zsh reachable'})`, () 
   // crashed two hours ago has been working unrecorded and has no way to know.
   // Once, though. A warning on every prompt is one an operator learns to read
   // past, and then the one that matters is read past too.
+  //
+  // Only a terminal that was recording is told (owner, 2026-12-27): the first
+  // command here is delivered, then RedLog's port and token files go, as when
+  // it is uninstalled or its profile is cleaned. A terminal that never reached
+  // RedLog says nothing; that is test/shell-unsaved-notice.test.ts.
   describe('when RedLog cannot be reached', () => {
     let run: Awaited<ReturnType<typeof runZsh>>
+    let collector: Awaited<ReturnType<typeof startCollector>>
+    const token = 'us3-degrade'
 
     beforeAll(async () => {
+      collector = await startCollector(token)
       run = await runZsh(target!, {
         rc: `source ${hookPath(target!, 'shell-zsh-hook.zsh')}`,
-        commands: ['echo first-unrecorded', 'echo second-unrecorded', 'echo third-unrecorded'],
-        // No `redlog` block: no api-port, no api-token in this throwaway HOME.
-        //
-        // And no WSL either. Under WSL the adapter deliberately falls back to
-        // the Windows profile's `.redlog`, which on a developer's machine is a
-        // real RedLog install — so omitting the files is not enough to make it
+        commands: [
+          'echo recorded-first',
+          'rm -f "$HOME/.redlog/api-port" "$HOME/.redlog/api-token"; echo first-unrecorded',
+          'echo second-unrecorded',
+          'echo third-unrecorded'
+        ],
+        // No project identity: nothing is kept for replay either.
+        redlog: { port: collector.port, token, identity: null },
+        // And no WSL. Under WSL the adapter deliberately falls back to the
+        // Windows profile's `.redlog`, which on a developer's machine is a
+        // real RedLog install — so removing the files is not enough to make it
         // unreachable here. On CI's ubuntu runner the variable is already
         // unset and this line does nothing.
         env: { WSL_DISTRO_NAME: '' },
@@ -46,11 +59,14 @@ describeShell(`degrading honestly (${target?.label ?? 'no zsh reachable'})`, () 
       })
     }, 300_000)
 
+    afterAll(async () => { await collector?.close() })
+
     it('runs the commands anyway', () => {
       expect(run.ok, run.error).toBe(true)
-      expect(run.steps[0].output).toContain('first-unrecorded')
-      expect(run.steps[1].output).toContain('second-unrecorded')
-      expect(run.steps[2].output).toContain('third-unrecorded')
+      expect(run.steps[0].output).toContain('recorded-first')
+      expect(run.steps[1].output).toContain('first-unrecorded')
+      expect(run.steps[2].output).toContain('second-unrecorded')
+      expect(run.steps[3].output).toContain('third-unrecorded')
     })
 
     it('says so once, and then stops saying it', () => {

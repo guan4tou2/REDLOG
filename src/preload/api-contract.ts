@@ -259,9 +259,15 @@ export interface RedLogAPI {
     set: (on: boolean) => Promise<{ enabled: boolean; path: string }>
     reveal: () => Promise<void>
   }
+  /** C3.2: the local API's port (Settings → About, "Local API and CLI"). */
+  localApi: {
+    status: () => Promise<import('../core/api-prefs').LocalApiStatus>
+    setPort: (port: number) => Promise<import('../core/api-prefs').LocalApiMove>
+    rotateToken: () => Promise<import('../core/api-server').TokenRotation>
+  }
   ui: {
     contextMenu: (
-      items: Array<{ id?: string; label?: string; enabled?: boolean; type?: 'separator' }>
+      items: import('../main/context-menu').RendererMenuItem[]
     ) => Promise<string | null>
   }
   clipboard: {
@@ -334,7 +340,7 @@ export interface RedLogAPI {
   }
   targetContext: {
     get: () => Promise<string | null>
-    set: (target: string | null) => Promise<{ ok: boolean; target: string | null }>
+    set: (target: string | null) => Promise<{ ok: boolean; target: string | null; error?: 'project-archived' }>
     onChange: (cb: (target: string | null) => void) => () => void
   }
   /** #221: copy operator-picked local files into the project as evidence. */
@@ -417,7 +423,7 @@ export interface RedLogAPI {
      *  the whole timeline (both tiers) — replaces a capped client-side rollup. */
     aggregateTargets: () => Promise<import('../core/db/events').TargetAggregate[]>
     queryBackgroundHosts: () => Promise<import('../core/http-browser-own').BackgroundHostsReply>
-    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null }) => Promise<{
+    queryScreenshotPage: (opts: { limit?: number; cursor?: string | null; trigger?: string | null; targetId?: string | null }) => Promise<{
       items: RedLogEvent[]
       hasMore: boolean
       deletedIds?: string[]
@@ -489,6 +495,7 @@ export interface RedLogAPI {
     onShortcutResult: (cb: (r: { ok: boolean }) => void) => () => void
     deleteFile: (eventId: string, filePath: string) => Promise<{ ok: boolean; error?: string }>
     paste: () => Promise<import('../main/services/screenshot-agent').PasteResult>
+    discardPaste: (token: string) => Promise<import('../main/services/screenshot-agent').DiscardPasteResult>
   }
   scope: {
     policy: () => Promise<{ targets: string[]; excludeTargets: string[] } | null>
@@ -504,7 +511,7 @@ export interface RedLogAPI {
     isConfigured: () => Promise<boolean>
     /** Add one target to the scope of the project the caller meant. False: that
      *  project is no longer open, or the write failed. */
-    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged>
+    addTarget: (target: string, opts?: { expectProjectId?: string }) => Promise<boolean | import('../core/ipc-outcome').ProjectChanged | { ok: false; error: 'project-archived' }>
     fileInForce: () => Promise<{ path: string } & import('../core/config').ScopeFileRead | null>
     /** The newest scope_recomputed summary, or null. The Scope banner is a
      *  projection of this row, which is why it needs no dismissal state. */
@@ -572,6 +579,37 @@ export interface RedLogAPI {
     pickExportDir: () => Promise<string | null>
     /** Show a finished export in the file manager (inside the project, or a folder picked above). */
     revealExport: (target: string) => Promise<boolean>
+  }
+  /** C3.2(a): import someone else's bundle folder as a read-only view. */
+  bundleView: {
+    /** A folder dialog, then the import. `refused` names the rule that held;
+     *  `import-failed` carries no detail. */
+    pickAndImport: () => Promise<import('../main/ipc/bundle-view').BundleImportResult>
+    /** Stop the running import; resolves once its folder is gone. */
+    cancel: () => Promise<{ ok: boolean }>
+    /** Open a finished import read-only: the live project closes first and
+     *  records the gap. A refusal's problems are sanitized bundle text. */
+    open: (id: string) => Promise<import('../main/services/bundle-view-session').ViewOpenResult>
+    /** Close the open view; the live project does not reopen by itself. */
+    close: () => Promise<import('../main/services/bundle-view-session').ViewCloseResult>
+    /** The open view's banner facts, or null outside a view. */
+    info: () => Promise<import('../main/ipc/bundle-view').BundleViewInfo | null>
+    /** The open view's stubs, where the exporter withheld a row. */
+    withheld: () => Promise<{ stubs: import('../core/bundle-import/view-marks').WithheldStub[]; total: number }>
+    /** Which of these rows hold a value accepted on purpose (B1). */
+    inexact: (ids: string[]) => Promise<Record<string, Array<'integer-beyond-2^53' | 'lone-surrogate'>>>
+    /** B2e: the finished views, newest import first. */
+    list: () => Promise<import('../core/bundle-import/views').ListedView[]>
+    /** B2e: delete a finished view's folder; refused in a view. Codes only. */
+    delete: (id: string) => Promise<import('../main/services/bundle-view-session').ViewDeleteResult>
+    /** B2d-2: what the re-export dialog offers for a view. */
+    reexportSigners: (id: string) => Promise<import('../main/ipc/bundle-view').ReexportChoices>
+    /** B2d-2: re-check the choice, pick the output folder, re-export. Codes only. */
+    reexport: (id: string, choice: import('../main/ipc/bundle-view').ReexportChoice) => Promise<import('../main/ipc/bundle-view').ReexportResult>
+    /** B2d-2: stop the running re-export. */
+    reexportCancel: () => Promise<{ ok: boolean }>
+    /** The stage the running import has started. */
+    onProgress: (cb: (progress: { stage: import('../core/bundle-import/import').ImportProgress }) => void) => () => void
   }
   visibility: {
     /** §22 disclosure signals, or null with no project open. */
@@ -780,8 +818,18 @@ export interface CaptureSourceInfo {
    *  write failure. There is no `idle`: how long ago it last recorded is
    *  `lastEventAt`, which is data, not a verdict. */
   state: 'ready' | 'unset' | 'off' | 'error'
-  /** Why the capture failed, while the failure is still live. */
-  lastError?: { at: number; message: string }
+  /** Why the capture failed, while the failure is still live. `kind:
+   *  'paste'`: a pasted screenshot was not saved after its Undo window. */
+  lastError?: { at: number; message: string; kind?: 'paste'; ref?: string; cause?: 'read-only' | 'disk-full' }
+  /** `screenshot` only: periodic capture's state (C3.4). See
+   *  PeriodicScreenshotStatus in core/capture-health. */
+  periodic?: {
+    state: 'off' | 'running' | 'paused' | 'suspended' | 'unavailable' | 'error'
+    reason?: 'no-project' | 'read-only' | 'no-permission' | 'locked' | 'asleep'
+    lastFrameAt?: number
+    skippedUnchanged: number
+    lastError?: { at: number; message: string }
+  }
   /** `terminal` only (spec 052): terminals that have enrolled and how many of
    *  them are recording. Absent when none have. */
   enrolled?: { total: number; recording: number }

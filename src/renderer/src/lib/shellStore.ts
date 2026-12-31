@@ -30,6 +30,8 @@ export interface InspectorClaim {
   step?: InspectorStep
 }
 
+export type DockTab = 'terminal' | 'replay'
+
 export interface ShellState {
   /** The open project is read-only (archived or an imported bundle). App
    *  keeps it current; pages offering a write hide or disable it (§10.2). */
@@ -37,8 +39,14 @@ export interface ShellState {
   inspector: InspectorClaim | null
   /** The element the Inspector's content is portalled into. */
   inspectorSlot: HTMLElement | null
+  /** The bottom dock is on screen (UI v2 §6: the Terminal and Replay tabs). */
   drawerOpen: boolean
-  /** Bumped on every request to open the drawer, so an already-open drawer
+  /** The dock's tab on screen. Replay exists only while a replay is loaded. */
+  dockTab: DockTab
+  /** The terminal has been asked for since the dock opened. Until then its
+   *  panel is not mounted, so a dock opened for a replay spawns no shell. */
+  terminalLive: boolean
+  /** Bumped on every request to open the dock, so an already-open dock
    *  still takes focus when asked again. */
   drawerFocus: number
   /** How far the main row has given way (TopBar): 1 tight (no IP address,
@@ -48,9 +56,15 @@ export interface ShellState {
   /** The context row's place for the Feed's reading controls (UI v2 §9.2):
    *  the Feed portals them in, so they sit beside the filter. */
   feedSlot: HTMLElement | null
+  /** The context row's place for the Timeline's toolbar (UI v2 P1-4). */
+  timelineSlot: HTMLElement | null
+  /** The shell is in its compact layout (§8.5), as the context row measured
+   *  it: a view kept mounted behind another reads this instead of watching
+   *  the window itself. */
+  compact: boolean
 }
 
-let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null }
+let state: ShellState = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, dockTab: 'terminal', terminalLive: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null, timelineSlot: null, compact: false }
 const listeners = new Set<() => void>()
 
 function set(patch: Partial<ShellState>): void {
@@ -88,6 +102,10 @@ export function closeInspector(): void {
   claim.onClose()
 }
 
+export function setShellCompact(value: boolean): void { if (state.compact !== value) set({ compact: value }) }
+export function setTimelineSlot(slot: HTMLElement | null): void {
+  if (state.timelineSlot !== slot) set({ timelineSlot: slot })
+}
 export function setFeedSlot(slot: HTMLElement | null): void {
   if (state.feedSlot !== slot) set({ feedSlot: slot })
 }
@@ -103,19 +121,45 @@ export function setProjectReadOnly(value: boolean): void { if (state.readOnly !=
 export function isProjectReadOnly(): boolean { return state.readOnly }
 export function useProjectReadOnly(): boolean { return useShell((s) => s.readOnly) }
 
-/** Read-only spawns no shell (spec §10.2): every way in ends here. */
+/** Opens the dock on its Terminal tab. Read-only spawns no shell (spec
+ *  §10.2): every way in ends here. */
 export function openTerminalDrawer(): void {
   if (state.readOnly) return
-  set({ drawerOpen: true, drawerFocus: state.drawerFocus + 1 })
+  set({ drawerOpen: true, dockTab: 'terminal', terminalLive: true, drawerFocus: state.drawerFocus + 1 })
 }
-export function closeTerminalDrawer(): void { if (state.drawerOpen) set({ drawerOpen: false }) }
-export function toggleTerminalDrawer(): void { if (state.drawerOpen) closeTerminalDrawer(); else openTerminalDrawer() }
+/** Closes the dock. The terminal's shells keep running in main; a loaded
+ *  replay keeps its place, hidden, until its own close. */
+export function closeTerminalDrawer(): void { if (state.drawerOpen) set({ drawerOpen: false, terminalLive: false }) }
+/** ⌘7 and ⌃`: the terminal on or off. On the Replay tab they show the
+ *  terminal rather than close the dock. */
+export function toggleTerminalDrawer(): void {
+  if (state.drawerOpen && state.dockTab === 'terminal') closeTerminalDrawer()
+  else openTerminalDrawer()
+}
+/** A replay was opened: the dock shows it (read-only included: replay only
+ *  reads). */
+export function showReplayTab(): void {
+  set({ drawerOpen: true, dockTab: 'replay', drawerFocus: state.drawerFocus + 1 })
+}
+/** A click or an arrow key on the dock's tabs: the tab changes, focus stays
+ *  on the tab (a tablist's pattern), so nothing bumps drawerFocus. */
+export function selectDockTab(tab: DockTab): void {
+  if (tab === 'terminal' && state.readOnly) return
+  set({ drawerOpen: true, dockTab: tab, ...(tab === 'terminal' ? { terminalLive: true } : {}) })
+}
+/** The replay was closed: back to the terminal if it was in use, otherwise
+ *  the dock closes. */
+export function replayTabClosed(): void {
+  if (state.dockTab !== 'replay') return
+  if (state.drawerOpen && state.terminalLive && !state.readOnly) set({ dockTab: 'terminal' })
+  else set({ drawerOpen: false, dockTab: 'terminal', terminalLive: false })
+}
 
 /** Tests only. */
 export function setBarSqueeze(level: ShellState['barSqueeze']): void { if (state.barSqueeze !== level) set({ barSqueeze: level }) }
 
 export function _resetShellState(): void {
-  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null }
+  state = { readOnly: false, inspector: null, inspectorSlot: null, drawerOpen: false, dockTab: 'terminal', terminalLive: false, drawerFocus: 0, barSqueeze: 0, feedSlot: null, timelineSlot: null, compact: false }
   for (const listener of listeners) listener()
 }
 

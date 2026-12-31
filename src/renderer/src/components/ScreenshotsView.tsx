@@ -2,7 +2,7 @@ import { screenshotTriggerLabel } from '../lib/eventTitle'
 import { SCROLL_GUTTER } from '../lib/pageLayout'
 import { useState, useEffect, useCallback, useMemo, useRef, type HTMLAttributes } from 'react'
 import { flushSync } from 'react-dom'
-import { Image, LayoutList, LayoutGrid } from 'lucide-react'
+import { GridFour, Image, ListBullets } from '@phosphor-icons/react'
 import { EmptyState } from './EmptyState'
 import { LoadingSpinner } from './Feedback'
 import { toast, toastDeferred } from './Toast'
@@ -22,6 +22,7 @@ import { SearchInput } from './SearchInput'
 import { useLivePagedQuery } from '../hooks/useLivePagedQuery'
 import { screenshotSrc } from '../lib/screenshotSrc'
 import type { RedLogEvent } from '../../../core/db/events'
+import { useProjectReadOnly } from '../lib/shellStore'
 
 const PAGE_SIZE = 100
 const shotKey = (shot: RedLogEvent): string => shot.id
@@ -44,6 +45,8 @@ interface ShotActions {
   markUnreadable: (id: string) => void
   open: (id: string) => void
   remove: (shot: RedLogEvent) => void
+  /** An archived project (UI v2 §10.2): delete stays in place, disabled. */
+  readOnly: boolean
 }
 
 function Thumb({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Element {
@@ -91,7 +94,8 @@ function ShotActionButtons({ shot, a }: { shot: RedLogEvent; a: ShotActions }): 
       text={() => Promise.resolve(evidenceToMarkdown(screenshotSnippet(shot, a.t('timeline.screenshot'), a.t('snippet.file')), a.t))} />
     {/* No path, no file: there is nothing for "delete file" to remove. */}
     {!gone && filePath && (
-      <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-redlog-danger" aria-label={a.t('screenshots.deleteTitle')} onClick={() => a.remove(shot)}>
+      <Button level="quiet" size="compact" data-testid="screenshot-delete" className="hover:text-redlog-danger" aria-label={a.t('screenshots.deleteTitle')}
+        disabled={a.readOnly} title={a.readOnly ? a.t('shell.readOnlyBlocked') : undefined} onClick={() => a.remove(shot)}>
         {a.t('screenshots.deleteFile')}
       </Button>
     )}
@@ -111,7 +115,7 @@ function ShotMeta({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
       {typeof diff === 'number' && <span className="rounded border border-redlog-border px-1.5 text-xs text-redlog-text-faint">{a.t('screenshots.diff', { pct: diff.toFixed(1) })}</span>}
     </div>
     {/* The recorded hash, as recorded; the note says it is not a check. Only
-        an abnormal row is marked, by its thumbnail box ("File deleted · event
+        an abnormal row is marked, by its thumbnail box ("File deleted, event
         record kept", "Image unavailable"). */}
     {sha && <span data-testid="screenshot-hash" className="font-mono text-xs text-redlog-text-faint" title={`${a.t('screenshots.hashNote')} SHA-256: ${sha}`}>{sha.slice(0, 12)}…</span>}
   </div>
@@ -126,7 +130,7 @@ function openProps(shot: RedLogEvent, a: ShotActions): HTMLAttributes<HTMLDivEle
   const label = a.t('screenshots.itemLabel', { time: formatWhen(shot.timestamp, { seconds: true }) })
   return {
     role: 'button', tabIndex: 0,
-    'aria-label': state ? `${label} · ${state}` : label,
+    'aria-label': state ? `${label}, ${state}` : label,
     onClick: () => a.open(shot.id),
     onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); a.open(shot.id) } }
   }
@@ -150,7 +154,11 @@ function ShotCard({ shot, a }: { shot: RedLogEvent; a: ShotActions }): JSX.Eleme
   </div>
 }
 
-export function ScreenshotsView(): JSX.Element {
+/** A target's own screenshots (UI v2 PR 3b): `targetId` reads only that
+ *  target's, by target_id in any casing (the one target predicate). Without
+ *  it, every screenshot in the project. */
+export function ScreenshotsView({ targetId = null }: { targetId?: string | null } = {}): JSX.Element {
+  const readOnly = useProjectReadOnly()
   // Re-render when the display zone changes; the status bar names the zone.
   useDisplayZone()
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
@@ -168,6 +176,8 @@ export function ScreenshotsView(): JSX.Element {
   const [mode, setMode] = useState<ViewMode>(readViewMode)
   const triggerFilterRef = useRef(triggerFilter)
   triggerFilterRef.current = triggerFilter
+  const targetRef = useRef(targetId)
+  targetRef.current = targetId
   const { t } = useI18n()
   // A2: ⌘V / Ctrl+V stores the clipboard's image as a screenshot.
   const pasteRoot = useRef<HTMLDivElement>(null)
@@ -183,12 +193,13 @@ export function ScreenshotsView(): JSX.Element {
   // before is dropped. A failed read is not "no screenshots": it says so and
   // offers the read again.
   const shotRead = useLivePagedQuery<RedLogEvent>({
-    key: JSON.stringify(triggerFilter),
+    key: JSON.stringify([triggerFilter, targetId]),
     fetch: async (cursor, signal) => {
       const page = await window.redlog.events.queryScreenshotPage({
         limit: PAGE_SIZE,
         ...(cursor ? { cursor } : {}),
-        trigger: triggerFilter
+        trigger: triggerFilter,
+        ...(targetId ? { targetId } : {})
       })
       const deleted = page.deletedIds
       if (!signal.cancelled && deleted?.length) {
@@ -216,7 +227,9 @@ export function ScreenshotsView(): JSX.Element {
       for (const event of events) {
         if (event.agentType === 'screenshot') {
           const tf = triggerFilterRef.current
-          if (!tf || event.data?.trigger === tf) {
+          const target = targetRef.current
+          const ofTarget = !target || (event.targetId ?? '').toLowerCase() === target.toLowerCase()
+          if (ofTarget && (!tf || event.data?.trigger === tf)) {
             updateShots((prev) => {
               if (prev.some((e) => e.id === event.id)) return prev
               return [event, ...prev]
@@ -282,7 +295,7 @@ export function ScreenshotsView(): JSX.Element {
   }
 
   const actions: ShotActions = {
-    t, triggerLabel,
+    t, triggerLabel, readOnly,
     thumb: (id) => thumbs[id],
     deleted: (id) => deletedIds.has(id),
     unreadable: (id) => unreadableIds.has(id),
@@ -332,9 +345,9 @@ export function ScreenshotsView(): JSX.Element {
               value={query} onChange={setQuery} placeholder={t('screenshots.searchPlaceholder')} />
             <div role="group" aria-label={t('screenshots.viewMode')} className="flex items-center rounded border border-redlog-border bg-redlog-elevated p-0.5">
               <button type="button" data-testid="screenshots-view-list" aria-pressed={mode === 'list'} title={t('screenshots.viewList')} aria-label={t('screenshots.viewList')}
-                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutList size={14} aria-hidden /></button>
+                onClick={() => chooseMode('list')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'list' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><ListBullets size={14} aria-hidden /></button>
               <button type="button" data-testid="screenshots-view-grid" aria-pressed={mode === 'grid'} title={t('screenshots.viewGrid')} aria-label={t('screenshots.viewGrid')}
-                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><LayoutGrid size={14} aria-hidden /></button>
+                onClick={() => chooseMode('grid')} className={`${HIT_AREA} inline-flex h-6 w-6 items-center justify-center rounded ${mode === 'grid' ? 'bg-redlog-surface text-redlog-text' : 'text-redlog-text-faint hover:text-redlog-text'}`}><GridFour size={14} aria-hidden /></button>
             </div>
           </div>
         </div>
@@ -348,6 +361,8 @@ export function ScreenshotsView(): JSX.Element {
             label: t('screenshots.captureNow'),
             onClick: () => { void captureScreenshotWithFeedback(t) },
             accelerator: QUICK_SHOT_ACCELERATOR,
+            disabled: readOnly,
+            hint: readOnly ? t('shell.readOnlyBlocked') : undefined,
             // Verify, above the tabs, is the Evidence page's primary.
             level: 'secondary'
           }}

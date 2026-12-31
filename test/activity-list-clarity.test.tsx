@@ -162,11 +162,13 @@ it('does not repeat the kind mark or the exit code in the content', async () => 
 })
 
 // The glyph comes from the activity's kind, never from comparing event types.
-it('chooses the glyph by the kind of activity', async () => {
-  const kinds = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' } as const
-  mount(Object.keys(kinds).map((kind) => summary(kind, { kind })))
+it('chooses the icon by the kind of activity', async () => {
+  const kinds = ['command', 'http', 'tool', 'message', 'event'] as const
+  mount(kinds.map((kind) => summary(kind, { kind })))
   await screen.findAllByTestId('activity-row')
-  expect(screen.getAllByTestId('activity-kind').map((g) => g.textContent)).toEqual(Object.values(kinds))
+  // A Phosphor icon per kind, with no Unicode mark beside it.
+  expect(screen.getAllByTestId('activity-kind').map((g) => g.querySelector('svg')?.getAttribute('data-kind-icon'))).toEqual([...kinds])
+  expect(screen.getAllByTestId('activity-kind').map((g) => g.textContent)).toEqual(['', '', '', '', ''])
   for (const g of screen.getAllByTestId('activity-kind')) expect(g.getAttribute('role')).toBe('img')
 })
 

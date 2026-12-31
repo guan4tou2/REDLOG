@@ -2,7 +2,7 @@ import { test, expect, type ElectronApplication, type Page } from '@playwright/t
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { measureFocus } from '../visual/focus'
-import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, resizeMainWindow, type RedLogBridge } from './helpers'
+import { launchWithTempHome, mainWindowSize, resetSharedApp, openTestProject, openView, openSettingsPage, closeSettings, resizeMainWindow, type RedLogBridge } from './helpers'
 
 // The app's frame and first-hour flows: the project picker, workspace
 // navigation, chrome, status bar, rename and scope entry. One Electron launch
@@ -41,7 +41,7 @@ test.describe.serial('project-flow: project flow', () => {
     await page.reload()
   })
 
-  test('repeated Enter creates only one project and opens the dashboard', async () => {
+  test('repeated Enter creates only one project and opens the Feed on its Day-0 cards', async () => {
     // Fresh HOME → no projects yet, so ProjectPicker owns the window.
     await expect(page).toHaveTitle(/RedLog/)
     await expect(page.locator('[data-testid="project-picker"]')).toBeVisible()
@@ -56,7 +56,12 @@ test.describe.serial('project-flow: project flow', () => {
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     const viewRoot = page.locator('[data-testid="view-root"]')
-    await expect(viewRoot).toHaveAttribute('data-view', 'dashboard')
+    // UI v2 §11: an empty project opens on the Feed, which shows the Day-0 cards.
+    await expect(viewRoot).toHaveAttribute('data-view', 'search')
+    await expect(page.getByTestId('day0-feed')).toBeVisible()
+    // The rest of this block works the Feed's list: put the setup off.
+    await page.getByTestId('first-run-later').click()
+    await expect(page.getByTestId('day0-feed')).toHaveCount(0)
     const projects = await page.evaluate(() => window.redlog.project.list())
     expect(projects).toHaveLength(1)
     expect(projects[0]).toMatchObject({ name: 'e2e-flow', id: expect.any(String) })
@@ -69,18 +74,26 @@ test.describe.serial('project-flow: project flow', () => {
     const viewRoot = page.locator('[data-testid="view-root"]')
 
     // UI-V2-REDESIGN-SPEC §12.2: each number still reaches what it did.
+    // Settings (⌘9 and ⌘,) is a sheet over the view on screen (§3.3f): the
+    // view stays, and Escape closes the sheet (§12.3).
+    const sheet = page.getByTestId('settings-sheet')
     for (const [key, expected] of [
       ['2', 'search'],
       ['3', 'timeline'],
       ['4', 'http_history'],
       ['5', 'targets'],
       ['6', 'evidence'],
-      ['9', 'settings'],
+      ['9', 'evidence'],
       ['2', 'search'],
-      [',', 'settings']
+      [',', 'search']
     ] as const) {
       await page.keyboard.press(`${mod}+${key}`)
       await expect(viewRoot).toHaveAttribute('data-view', expected, { timeout: 2_000 })
+      if (key === '9' || key === ',') {
+        await expect(sheet).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(sheet).toHaveCount(0)
+      }
     }
     // ⌘1 opens the recording status, where the overview was.
     await page.keyboard.press(`${mod}+1`)
@@ -90,7 +103,7 @@ test.describe.serial('project-flow: project flow', () => {
     // ⌘7 and ⌃` open and close the terminal drawer over the page on screen.
     await page.keyboard.press(`${mod}+7`)
     await expect(page.getByTestId('terminal-drawer')).toBeVisible()
-    await expect(viewRoot).toHaveAttribute('data-view', 'settings')
+    await expect(viewRoot).toHaveAttribute('data-view', 'search')
     await page.getByTestId('terminal-drawer-close').click()
     await page.keyboard.press('Control+Backquote')
     await expect(page.getByTestId('terminal-drawer')).toBeVisible()
@@ -214,8 +227,13 @@ test.describe.serial('view-reachability', () => {
   })
 
   test('the three views, Targets\' pages, the overview and the terminal each have a visible control', async () => {
+    // UI v2 PR 3a: HTTP and Evidence are All targets' two tabs in the Targets view.
+    const control = (view: string): ReturnType<Page['locator']> => view === 'http_history'
+      ? page.locator('#targets-detail-tab-http:visible')
+      : view === 'evidence' ? page.locator('#targets-detail-tab-facts:visible')
+        : page.locator(`[data-view-btn="${view}"]:visible`).first()
     for (const view of ['search', 'timeline', 'targets', 'http_history', 'evidence']) {
-      const button = page.locator(`[data-view-btn="${view}"]:visible`).first()
+      const button = control(view)
       await expect(button, `${view} has no control on screen`).toBeVisible()
       await button.click()
       await expect(viewRoot()).toHaveAttribute('data-view', view)
@@ -267,33 +285,47 @@ test.describe.serial('view-reachability', () => {
     await expect(page.getByTestId('terminal-drawer')).toHaveCount(0)
   })
 
-  test('targets and scope share a heading, counted tabs and the state of the rules', async () => {
+  test('Targets is one master-detail view: the rules strip, two fixed rows, and the old ids as its places', async () => {
     await page.locator('nav [data-view-btn="targets"]').first().click()
-    await expect(page.getByTestId('targets-scope-header').getByRole('heading', { level: 1 })).toHaveText('Targets & scope')
-    await expect(page.getByTestId('tab-count-targets')).toBeVisible()
+    const view = page.getByTestId('targets-view')
+    await expect(view).toBeVisible()
     // A fresh project declares no rules: said so, never shown as in scope.
     await expect(page.getByTestId('scope-context')).toContainText('Scope is not set')
-    await page.getByTestId('targets-scope-header').locator('[data-view-btn="scope"][role="tab"]').click()
+    // Fixed rows first (UI v2 §10.1); with no rules the observations have no count, never 0.
+    await expect(page.getByTestId('targets-row-all')).toHaveText('All targets (global view)')
+    await expect(page.getByTestId('targets-observations-count')).toHaveText('—')
+    await page.getByTestId('targets-row-observations').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'scope')
-    await expect(page.getByTestId('targets-scope-header')).toBeVisible()
-    // The page's own tab, not the context row's (UI v2 §28.2) — both name it.
-    await page.getByTestId('targets-scope-header').locator('[data-view-btn="targets"][role="tab"]').click()
+    await expect(view).toHaveAttribute('data-row', 'observations')
+    await page.getByTestId('targets-row-all').click()
     await expect(viewRoot()).toHaveAttribute('data-view', 'targets')
+    await expect(view).toHaveAttribute('data-row', 'all')
+    await page.locator('#targets-detail-tab-facts').click()
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
+    await expect(page.getByTestId('evidence-header')).toBeVisible()
+    // The sheet opens over the place on screen (the facts place, evidence) and moves no view.
     await page.getByTestId('targets-scope-settings').click()
-    await expect(viewRoot()).toHaveAttribute('data-view', 'settings')
+    await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'scope')
+    await expect(viewRoot()).toHaveAttribute('data-view', 'evidence')
+    await closeSettings(page)
   })
 
-  test('the context row draws Targets\' tabs whole, with no scrollbar over them, at 1440 × 900 and 800 × 500', async () => {
+  test('the context row draws no Targets tabs at 1440 × 900, and the views whole, with no scrollbar over them, at 800 × 500', async () => {
     try {
       for (const [w, h] of [[1440, 900], [800, 500]] as const) {
         await resizeMainWindow(app, w, h)
         await openView(page, 'targets')
-        const box = page.getByTestId('context-row').getByTestId('context-tabs')
-        await expect(box).toBeVisible()
+        // UI v2 PR 3a: the Targets pages are places in its view, not context-row
+        // tabs; the context row carries the views only when the shell is compact.
+        if (w === 1440) { await expect(page.getByTestId('context-row').getByTestId('context-tabs')).toHaveCount(0); continue }
+        // The three views, wherever the shell puts them at this size (the top
+        // bar, or the context row when compact), are whole and unscrolled.
+        const box = page.locator('[data-testid="view-nav"]:visible')
+        await expect(box).toHaveCount(1)
         const geo = await box.evaluate((el) => {
-          const row = el.closest('[data-testid="context-row"]') as HTMLElement
+          const row = (el.closest('[data-testid="context-row"]') ?? el.parentElement) as HTMLElement
           const r = row.getBoundingClientRect()
-          const tabs = [...el.querySelectorAll('[role="tab"]')].map((tab) => tab.getBoundingClientRect())
+          const tabs = [...el.querySelectorAll('[data-view-btn]')].map((tab) => tab.getBoundingClientRect())
           return {
             sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth,
             rowSh: row.scrollHeight, rowCh: row.clientHeight, rowSw: row.scrollWidth, rowCw: row.clientWidth,
@@ -333,10 +365,23 @@ test.describe.serial('view-reachability', () => {
         })
         expect(geo, view).toMatchObject({ scrolled: false, kids: 2, inside: true })
       }
-      // #346 review: in a window this short the Feed's reading controls stay
-      // in the page, not in the context row's scroll box, where they were cut.
-      expect(await page.getByTestId('context-row').locator('#reading-tab-io').count(), 'the presentation toggle is not in the context row').toBe(0)
-      await expect(page.locator('#reading-tab-io')).toBeVisible()
+      // #346 review kept the Feed's reading controls out of the context row's
+      // scroll box at this size, because they were cut there. #360 puts the
+      // Feed's whole header in that row, the only way the list keeps three
+      // whole rows at 800 x 500 and 200%; the row now scrolls the control
+      // that takes the focus whole into view (lib/rowScroll), which is what
+      // the cut was about. So the contract is: in the row, and whole when focused.
+      const io = page.getByTestId('context-row').locator('#reading-tab-io')
+      await expect(io, 'the presentation toggle is in the context row').toHaveCount(1)
+      await io.focus()
+      const whole = await io.evaluate((el) => {
+        const row = el.closest<HTMLElement>('[data-testid="context-row"]')!
+        const b = row.getBoundingClientRect()
+        const z = b.width / (row.offsetWidth || b.width || 1)
+        const r = el.getBoundingClientRect()
+        return r.left >= b.left - 0.5 && r.right <= b.left + row.clientWidth * z + 0.5
+      })
+      expect(whole, 'the focused presentation toggle is whole inside the row').toBe(true)
     } finally {
       await win.evaluate((w) => w.webContents.setZoomFactor(1))
       await resizeMainWindow(app, ...initialSize)
@@ -785,11 +830,11 @@ test.describe.serial('scope-entry: scope entry and project identity', () => {
     await page.getByRole('button', { name: 'Create new project' }).click()
     await page.getByPlaceholder('e.g. Client-Pentest-Q3').fill('Scope Lab')
     await page.getByRole('button', { name: 'Create project', exact: true }).click()
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'dashboard')
+    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')
 
     const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
     await page.keyboard.press(`${mod}+,`)
-    await page.click('[data-settings-page="scope"]')
+    await openSettingsPage(page, 'scope')
     // By its own placeholder: the page has three list fields and the labels
     // carry no `for`, so this is the one hook that names the exclude box
     // rather than the targets box above it.
@@ -813,7 +858,7 @@ test.describe.serial('scope-entry: scope entry and project identity', () => {
     // shows the engagement identity — Scope since 0f79e841, where the project's
     // own settings now live. By its stable id, not its visible text: that
     // label has been reworded once already.
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'settings')
+    await expect(page.getByTestId('settings-sheet')).toBeVisible()
     await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'scope')
     const id = page.getByLabel('ID', { exact: true }).first()
     await expect(id).toHaveValue(config.engagement.id)

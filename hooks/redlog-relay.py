@@ -234,14 +234,28 @@ class LateOutput:
         try:
             directory = Path(terminal_home(opts)) / ".redlog"
             identity = json.loads((directory / "active-identity.json").read_text())
-            return {
-                "engagement": identity["engagementId"],
-                "token": (directory / "api-token").read_text().strip(),
-                "url": "http://127.0.0.1:%d/api/events" % int((directory / "api-port").read_text()),
-                "opener": None,
-            }
+            client = {"engagement": identity["engagementId"], "dir": directory, "opener": None}
+            if not LateOutput._read_endpoint(client):
+                return None
+            return client
         except (OSError, ValueError, KeyError):
             return None
+
+    @staticmethod
+    def _read_endpoint(client):
+        """The token and the port, as RedLog last wrote them. True when they
+        were read and differ from what the client held: Settings moved the API
+        or rotated the token since the last read (C3.2). Unreadable files keep
+        what the client held."""
+        try:
+            token = (client["dir"] / "api-token").read_text().strip()
+            url = "http://127.0.0.1:%d/api/events" % int((client["dir"] / "api-port").read_text())
+        except (OSError, ValueError):
+            return False
+        if client.get("token") == token and client.get("url") == url:
+            return False
+        client["token"], client["url"] = token, url
+        return True
 
     def feed(self, stream_name, chunk):
         if not terminal_app_allowed():
@@ -340,26 +354,41 @@ class LateOutput:
 
         if self.client["opener"] is None:
             self.client["opener"] = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        request = urllib.request.Request(
-            self.client["url"], json.dumps(payload).encode(),
-            {"Content-Type": "application/json", "Authorization": "Bearer " + self.client["token"],
-             "X-Redlog-Engagement": self.client["engagement"]})
-        try:
-            with self.client["opener"].open(request, timeout=1) as response:
-                result = json.load(response)
-            return "paused" if result.get("recording") is False else "accepted"
-        except urllib.error.HTTPError as error:
-            # The row may have committed before a lost response; a replayed
-            # command+seq is acknowledged by the API as its duplicate.
-            if error.code == 409:
-                try:
-                    if json.load(error).get("error") == "Duplicate event (dedup window)":
-                        return "accepted"
-                except (ValueError, OSError):
-                    pass
-            return "refused"
-        except Exception:
-            return "failed"
+        body = json.dumps(payload).encode()
+        # The token and the port are read before every send, as the shell
+        # hooks and the outbox sender do: after a move, whatever binds the
+        # freed old port must not be handed the token (C3.2 review). A 401 or
+        # no answer is followed by one more read, for a rotation or a move
+        # that landed between the read and the send; the second try is made
+        # only when the files changed. A refused row was not stored, and a
+        # replayed command+seq is acknowledged as its duplicate.
+        self._read_endpoint(self.client)
+        for attempt in (0, 1):
+            request = urllib.request.Request(
+                self.client["url"], body,
+                {"Content-Type": "application/json", "Authorization": "Bearer " + self.client["token"],
+                 "X-Redlog-Engagement": self.client["engagement"]})
+            try:
+                with self.client["opener"].open(request, timeout=1) as response:
+                    result = json.load(response)
+                return "paused" if result.get("recording") is False else "accepted"
+            except urllib.error.HTTPError as error:
+                # The row may have committed before a lost response; a replayed
+                # command+seq is acknowledged by the API as its duplicate.
+                if error.code == 409:
+                    try:
+                        if json.load(error).get("error") == "Duplicate event (dedup window)":
+                            return "accepted"
+                    except (ValueError, OSError):
+                        pass
+                if error.code == 401 and attempt == 0 and self._read_endpoint(self.client):
+                    continue
+                return "refused"
+            except Exception:
+                if attempt == 0 and self._read_endpoint(self.client):
+                    continue
+                return "failed"
+        return "failed"
 
     def finish(self):
         for name in self.names:
@@ -2632,6 +2661,7 @@ class OutboxSender:
         self.status_path = self.base + ".status"
         self.seq = self.gen = self.offset = self.ok_seq = self.drop_seq = self.scope_seq = 0
         self.drop_reason = self.scope_target = "-"
+        self.live = os.path.exists(self.base + ".live")
         self.conn = None
         self.conn_key = None
         self._load_status()
@@ -2658,6 +2688,21 @@ class OutboxSender:
             finally:
                 os.close(fd)
             os.replace(tmp, self.status_path)
+        except OSError:
+            pass
+
+    def _mark_live(self):
+        """`<base>.live`, made the first time RedLog takes one of this shell's
+        events. `ok_seq` cannot say it: a frame kept in `pending/` counts there
+        too. The shell reads it to tell a terminal that was recording and lost
+        RedLog from one that never reached it, which says nothing (owner,
+        2026-12-27). Made before the status that acknowledges the frame, so a
+        prompt that reads that status sees it."""
+        if self.live:
+            return
+        try:
+            os.close(os.open(self.base + ".live", os.O_WRONLY | os.O_CREAT, 0o600))
+            self.live = True
         except OSError:
             pass
 
@@ -2775,6 +2820,7 @@ class OutboxSender:
                 status, head = self._post(endpoint[0], endpoint[1], body)
                 if status is not None and 200 <= status < 300:
                     self.ok_seq = seq
+                    self._mark_live()
                     target = _scope_target(head or "") if payload["data"].get("subtype") == "command_start" else None
                     if target:
                         self.scope_seq, self.scope_target = seq, target
@@ -2886,7 +2932,7 @@ class OutboxSender:
         self._close()
         if fh is not None:
             fh.close()
-        for path in (self.segment(self.gen), self.status_path, self.base + ".lock"):
+        for path in (self.segment(self.gen), self.status_path, self.base + ".live", self.base + ".lock"):
             try:
                 os.unlink(path)
             except OSError:

@@ -1,7 +1,7 @@
 import { Button, FIELD_FOCUS_RING, HIT_AREA } from './Button'
 import { FilterChip } from './FilterChip'
 import { useState, useRef, useEffect } from 'react'
-import { Filter, X, ChevronDown } from 'lucide-react'
+import { CaretDown, Funnel, X } from '@phosphor-icons/react'
 import { TimeRangeFields } from './TimeRangeFields'
 import { useSharedFilter, conditionLabels } from '../lib/FilterContext'
 import { useI18n } from '../i18n'
@@ -11,7 +11,7 @@ import { escapeBelongsAbove } from '../lib/escapeLayer'
 /** `inline`: drawn inside the shell's context row (UI v2 spec §9.1). The
  *  chips stay on the row and the panel opens below it, over the view, so the
  *  row keeps its height. */
-export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.Element | null {
+export function FilterBar({ inline = false, oneLine = false }: { inline?: boolean; oneLine?: boolean } = {}): JSX.Element | null {
   const { filter, setTargetId, setAgentType, setSource, setTimeRange, setInScopeOnly, setHidePersonal, setTier, clearAll,
     activeCount, knownTargets, knownAgentTypes, scopeTargets, scopeExcludeTargets, personalDomains,
     listsStatus, scopeStatus, retryLists } = useSharedFilter()
@@ -28,8 +28,8 @@ export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.El
   }, [expanded])
 
   return (
-    <div ref={barRef} data-testid="filter-bar" className={inline ? 'flex min-w-0 flex-[1_1_14rem] items-center' : 'shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50'}>
-      <div className={inline ? 'flex min-w-0 flex-1 flex-wrap items-center gap-2 py-1 pl-1.5 pr-4 text-xs' : 'flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs'}>
+    <div ref={barRef} data-testid="filter-bar" className={inline ? `flex ${oneLine ? 'shrink-0' : 'min-w-0 flex-[1_1_14rem]'} items-center` : 'shrink-0 max-h-[40vh] overflow-y-auto border-b border-redlog-border bg-redlog-bg/50'}>
+      <div className={inline ? `flex min-w-0 flex-1 ${oneLine ? 'flex-nowrap whitespace-nowrap' : 'flex-wrap'} items-center gap-2 py-1 ps-1.5 pe-4 text-xs` : 'flex flex-wrap min-w-0 items-center gap-2 px-4 py-1.5 text-xs'}>
         <button
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
@@ -37,14 +37,14 @@ export function FilterBar({ inline = false }: { inline?: boolean } = {}): JSX.El
           className={`flex shrink-0 items-center gap-1 min-h-6 text-redlog-text-dim hover:text-redlog-text transition-colors ${HIT_AREA}`}
           title={t('filter.title')}
         >
-          <Filter size={12} strokeWidth={1.5} />
+          <Funnel size={12} />
           <span>{t('filter.title')}</span>
           {activeCount > 0 && (
             <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-redlog-elevated text-redlog-text text-xs font-medium tabular-nums">
               {activeCount}
             </span>
           )}
-          <ChevronDown size={10} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+          <CaretDown size={10} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
         </button>
 
         {/* Active filter chips — always visible */}

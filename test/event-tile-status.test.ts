@@ -50,7 +50,7 @@ describe('the event tile sub-line', () => {
   it('a stale anchor does not soften a drift back to amber', () => {
     const r = eventTileStatus({ ...base, chainLen: 1, lastAnchor: { createdAt: now - 3 * H, status: 'confirmed' } }, t)
     expect(r.tone).toBe('red')
-    expect(r.sub).toBe('dashboard.chainDrift(1,1154) · dashboard.anchorStale(time.hAgo(3))')
+    expect(r.sub).toBe('dashboard.chainDrift(1,1154), dashboard.anchorStale(time.hAgo(3))')
   })
 
   it('names a broken sample with the broken row’s age', () => {

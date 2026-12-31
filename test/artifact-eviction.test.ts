@@ -3,6 +3,7 @@ import { requires } from './helpers/requires'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { periodicBudgetBytes, PERIODIC_DEFAULT_MAX_BYTES } from '../src/core/config'
 
 // docs/DESIGN-OPEN-ITEMS §3b. sweepArtifactStore gives casts + screenshots the
 // same scope-pinned size-pressure eviction the http-body store already has:
@@ -235,6 +236,72 @@ describeDB('artifact store size-pressure eviction', () => {
   })
 
   // Owner ruling on #319: old automatic shots (command, idle) go first too.
+  // C3.4, lead decision: the unpicked periodic frames have their own budget
+  // (1 GiB by default), oldest first. Nothing else is a candidate in it.
+  it('keeps unpicked periodic frames under their own budget, touching no other screenshot', () => {
+    const MIN = 60_000
+    const manual = write('screenshots', '2026-12-25T10-07-00-000Z_manual.jpg', 1000, 100 * MIN)
+    seedShot(manual, null)
+    const command = write('screenshots', '2026-12-25T10-08-00-000Z_command.jpg', 1000, 99 * MIN)
+    insertEvent('screenshot', { trigger: 'command', filePath: command, filename: path.basename(command), sha256: 'c'.repeat(64) }, OPTS)
+    const periodicShot = (name: string, age: number): void => {
+      const p = write('screenshots', name, 1000, age)
+      insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS)
+    }
+    periodicShot('2026-12-25T10-12-00-000Z_periodic.jpg', 90 * MIN)
+    periodicShot('2026-12-25T10-13-00-000Z_periodic.jpg', 80 * MIN)
+    periodicShot('2026-12-25T10-14-00-000Z_periodic.jpg', 70 * MIN)
+    periodicShot('2026-12-25T10-15-00-000Z_periodic-2.jpg', 60 * MIN)
+    // The store itself is unbounded (the default); the periodic budget holds 2 frames.
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 0 } }, periodicMaxBytes: 2000 }, OPTS)
+    expect(r).toEqual({ evicted: 2, freedBytes: 2000, shortfallBytes: 0 })
+    expect(fs.readdirSync(path.join(dir, 'screenshots')).sort()).toEqual([
+      '2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-08-00-000Z_command.jpg',
+      '2026-12-25T10-14-00-000Z_periodic.jpg', '2026-12-25T10-15-00-000Z_periodic-2.jpg'
+    ])
+    const audit = queryEvents({ limit: 100 }).filter((e) => e.agentType === 'system' && e.data?.subtype === 'screenshot_evicted')
+    expect(audit).toHaveLength(1)
+    expect(audit[0].data).toMatchObject({ budget: 'periodic', count: 2, budget_bytes: 2000, freed_bytes: 2000 })
+    // Under the budget now: nothing more goes.
+    expect(sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 0 } }, periodicMaxBytes: 2000 }, OPTS).evicted).toBe(0)
+  })
+
+  it('then applies the store cap to what is left, and a 0 periodic budget is unbounded', () => {
+    const MIN = 60_000
+    const manual = write('screenshots', '2026-12-25T10-07-00-000Z_manual.jpg', 1000, 100 * MIN)
+    seedShot(manual, null)
+    for (const [name, age] of [['2026-12-25T10-12-00-000Z_periodic.jpg', 90], ['2026-12-25T10-13-00-000Z_periodic.jpg', 80], ['2026-12-25T10-14-00-000Z_periodic.jpg', 70]] as const) {
+      const p = write('screenshots', name, 1000, age * MIN)
+      insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS)
+    }
+    expect(sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 0 } }, periodicMaxBytes: 0 }, OPTS).evicted).toBe(0)
+    // Periodic budget 2 frames, then a store cap of 2 files over the 3 left.
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 2000 } }, periodicMaxBytes: 2000 }, OPTS)
+    expect(r.evicted).toBe(2)
+    expect(fs.readdirSync(path.join(dir, 'screenshots')).sort()).toEqual(['2026-12-25T10-07-00-000Z_manual.jpg', '2026-12-25T10-14-00-000Z_periodic.jpg'])
+  })
+
+  // Review of #440, low 2: the project-open sweep passes the whole config, with
+  // no periodicMaxBytes; the budget is read from screenshot.periodic there.
+  it('applies the periodic budget at project open, from the whole config', () => {
+    const MIN = 60_000
+    for (const [name, age] of [['2026-12-25T10-12-00-000Z_periodic.jpg', 90], ['2026-12-25T10-13-00-000Z_periodic.jpg', 80], ['2026-12-25T10-14-00-000Z_periodic.jpg', 70]] as const) {
+      const p = write('screenshots', name, 1000, age * MIN)
+      insertEvent('screenshot', { trigger: 'periodic', filePath: p, filename: name, sha256: 's'.repeat(64) }, OPTS)
+    }
+    const r = sweepArtifactStore('screenshot', { retention: { screenshots: { maxBytes: 0 } }, screenshot: { periodic: { maxBytes: 2000 } } }, OPTS)
+    expect(r.evicted).toBe(1)
+    expect(fs.readdirSync(path.join(dir, 'screenshots')).sort()).toEqual(['2026-12-25T10-13-00-000Z_periodic.jpg', '2026-12-25T10-14-00-000Z_periodic.jpg'])
+  })
+
+  // Review of #440, low 1: a value that is not a usable size is the default,
+  // never unbounded.
+  it('reads a negative, NaN, infinite or non-number budget as the 1 GiB default', () => {
+    for (const v of [-1, -Infinity, Infinity, Number.NaN, '5', null, undefined]) expect(periodicBudgetBytes(v), String(v)).toBe(PERIODIC_DEFAULT_MAX_BYTES)
+    expect(periodicBudgetBytes(0)).toBe(0)
+    expect(periodicBudgetBytes(2000)).toBe(2000)
+  })
+
   it('evicts unpicked command and idle shots before a manual one with no target', () => {
     const MIN = 60_000
     const manual = write('screenshots', '2026-12-25T10-07-00-000Z_manual.jpg', 1000, 100 * MIN)

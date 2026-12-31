@@ -1,9 +1,12 @@
 # RedLog E2E tests
 
 Playwright drives the **built** Electron app through `_electron.launch` and its
-real windows. Separate from the vitest suite under `test/`, and deliberately
-slower: one worker, because the main process holds a single-instance lock and
-binds the RedLog API port, so two parallel launches step on each other.
+real windows. Separate from the vitest suite under `test/`. Two workers in CI,
+one locally. Each launch has its own temp HOME, with its userData and
+single-instance lock inside it, and each worker asks for its own API and
+managed-proxy ports (`e2e/ports.ts`). A spec that starts the managed proxy
+calls `startManagedProxy` or `useWorkerProxyPort` from `e2e/helpers.ts`, not
+`httpCapture.start()` on the project's default port.
 
 ## Running locally
 
@@ -65,11 +68,7 @@ of it keeps `launchWithTempHome`: cold start, restart and crash recovery,
 IPC fault injection, patched main-process objects, global settings under
 `~/.redlog`, the managed HTTP proxy.
 
-Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`, `activity-around`, `mask-words`, `reader-scope-then`, `scope-version-signed`, `source-session-picker`, `export-delivery-counts`, `session-markdown-export`, `tcp-lifecycle`.
-`caption-controls` keeps its own launch: on the shared app its title bar
-kept a button under the OS window buttons that a fresh window lays out clear
-of (CI run of #380 at 0beef8bd). That is a product bug, filed as #387; the
-spec goes back on the shared app once it is fixed.
+Shared so far: `timeline-density`, `layout-leftovers`, `capture-tiers`, `cleanup-todo-label`, `page-width`, `settings-search-closeout`, `relay-nodes-from-commands`, `scan-preview`, `tunnel-intervals`, `activity-around`, `mask-words`, `reader-scope-then`, `scope-version-signed`, `source-session-picker`, `export-delivery-counts`, `session-markdown-export`, `tcp-lifecycle`, `caption-controls`, `short-window-shell`.
 
 ## What it covers
 

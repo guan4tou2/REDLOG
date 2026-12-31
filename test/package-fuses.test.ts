@@ -47,16 +47,20 @@ describe('nothing in production runs the app binary as Node', () => {
     e.isDirectory() ? files(path.join(dir, e.name)) : /\.(ts|tsx|js|cjs|mjs)$/.test(e.name) ? [path.join(dir, e.name)] : [])
   const sources = [...files(path.join(root, 'src')), ...files(path.join(root, 'cli'))]
 
+  // C3.2(a): the bundle import is an Electron utilityProcess, started by
+  // Electron as its own service rather than as the app binary run as Node, so
+  // RunAsNode off does not stop it (the install smoke imports a bundle on the
+  // installed build). It is allowed in that one file only.
   it.each([
-    ['ELECTRON_RUN_AS_NODE', /ELECTRON_RUN_AS_NODE/],
-    ['child_process.fork', /\bfork\s*\(/],
-    ['utilityProcess', /\butilityProcess\b/],
-    ['spawning process.execPath', /(spawn|execFile|spawnSync|execFileSync)\s*\(\s*process\.execPath/]
-  ])('%s', (_name, pattern) => {
+    ['ELECTRON_RUN_AS_NODE', /ELECTRON_RUN_AS_NODE/, []],
+    ['child_process.fork', /(?<!utilityProcess\.)\bfork\s*\(/, []],
+    ['utilityProcess', /\butilityProcess\b/, ['src/main/index.ts']],
+    ['spawning process.execPath', /(spawn|execFile|spawnSync|execFileSync)\s*\(\s*process\.execPath/, []]
+  ] as Array<[string, RegExp, string[]]>)('%s', (_name, pattern, allowed) => {
     const hits = sources.filter((f) => pattern.test(fs.readFileSync(f, 'utf8')))
       // A comment naming the API is not a call.
       .filter((f) => fs.readFileSync(f, 'utf8').split('\n').some((l) => pattern.test(l) && !/^\s*(\/\/|\*)/.test(l)))
-    expect(hits.map((f) => path.relative(root, f))).toEqual([])
+    expect(hits.map((f) => path.relative(root, f).split(path.sep).join('/'))).toEqual(allowed)
   })
 })
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { Ellipsis, Plus, Search } from 'lucide-react'
+import { DotsThree, MagnifyingGlass, Plus } from '@phosphor-icons/react'
 import { matchesQuery } from '../lib/textQuery'
 import { SectionLabel } from './SectionLabel'
 import { useI18n } from '../i18n'
@@ -17,6 +17,8 @@ import { LocalPath } from './LocalPath'
 import { useReadState } from '../lib/readState'
 import { useTick } from '../lib/useTick'
 import { CreateProjectModal } from './CreateProjectModal'
+import { ImportBundleModal } from './ImportBundleModal'
+import { BundleViewsList } from './BundleViewsList'
 import { isComposing } from '../lib/ime'
 import { openFailure } from '../lib/openFailure'
 import { recoverySummary } from '../lib/recoverySummary'
@@ -69,7 +71,7 @@ export type PickerPosition = { id: string; offset: number; rowHeight: number }
 
 interface ProjectPickerProps {
   position?: { current: PickerPosition | null }
-  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean }) => void
+  onProjectOpen: (project: { id: string; name: string; readOnly?: boolean; bundleView?: true }) => void
   /** Opened over a project that stays open (UI v2 spec §10.3): the current
    *  project's row carries its recording state, and choosing a row hands it
    *  to the caller's leave flow instead of opening it here. Project actions
@@ -125,6 +127,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
     : undefined
   const setProjects = (fn: (prev: ProjectMeta[]) => ProjectMeta[]): void => updateList((prev) => fn(prev ?? []))
   const [createOpen, setCreateOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   // #175: read when the dialog opens, so it is the project opened last as of
   // now. Optional on the bridge: an older preload simply offers nothing.
   const [inheritable, setInheritable] = useState<Awaited<ReturnType<typeof window.redlog.project.inheritableScope>>>(null)
@@ -598,7 +601,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
             {listRead.phase === 'loaded' && <span data-testid="project-search-count" role="status" className="px-2 py-0.5 text-xs font-mono font-bold rounded bg-redlog-elevated border border-redlog-border">{searching ? `${filtered.length} / ${projects.length}` : filtered.length}</span>}
           </div>}
           {!switching && <Button ref={createRef} level={listFailed ? 'quiet' : 'primary'} data-testid="project-new" disabled={bridgeMissing || listFailed || !!opening} onClick={() => setCreateOpen(true)}>
-            <Plus size={14} strokeWidth={2.5} aria-hidden />{t('project.newTitle')}
+            <Plus size={14} aria-hidden />{t('project.newTitle')}
           </Button>}
         </div>
         {dataTask && <p data-testid="project-data-task" role="status" className="mb-3 text-xs text-redlog-text-dim [overflow-wrap:anywhere]">
@@ -620,7 +623,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
           </div>
         </div>}
         {hasRecent && <div className="relative mb-3">
-          <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
+          <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-redlog-text-faint" />
           <input ref={searchRef} type="search" data-testid="project-search" aria-label={t('project.search')} placeholder={t('project.searchPlaceholder')} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={onSearchKeyDown}
             className={`w-full bg-redlog-elevated border border-redlog-border rounded pl-9 pr-3.5 h-[var(--control-h)] font-mono text-xs text-redlog-text placeholder-redlog-muted focus:border-redlog-accent ${FIELD_FOCUS_RING}`} />
         </div>}
@@ -667,7 +670,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
               {p.archivedAt !== undefined && <span data-testid="project-archived" className="whitespace-nowrap text-xs text-redlog-text-dim">{t('project.archived')}</span>}
               <ScopeBadge summary={scopeFor(p.id)} t={t} />
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-faint">
-                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened} · ${openedDay}` : opened}
+                {opening === p.id ? t('project.opening') : openedDay && openedDay !== today ? `${opened}, ${openedDay}` : opened}
               </span>
               <span className="whitespace-nowrap font-mono text-xs text-redlog-text-dim @min-[40rem]:w-16 @min-[40rem]:text-right">{p.dbSize != null ? formatSize(p.dbSize) : '—'}</span>
             </div>
@@ -680,7 +683,7 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
                 else showActions(p, e.currentTarget)
               }}
               className={`${ROW_ACTIONS} h-7 w-7 pointer-coarse:min-h-[calc(44px/var(--app-zoom,0.9))] pointer-coarse:min-w-[calc(44px/var(--app-zoom,0.9))] text-redlog-text-dim hover:bg-redlog-elevated-hover hover:text-redlog-text`}>
-              <Ellipsis size={17} aria-hidden />
+              <DotsThree size={17} aria-hidden />
             </IconButton>}
           </div>
           })}
@@ -740,21 +743,37 @@ export default function ProjectPicker({ onProjectOpen, position, switching }: Pr
           </div>
         )}
 
+        {/* C3.2(a) B2e: the imported views, opened or deleted from here; not
+            in the switcher, where a project is open. */}
+        {!switching && typeof window.redlog?.bundleView?.list === 'function' && (
+          <BundleViewsList disabled={bridgeMissing || !!opening || !!dataTask} onOpened={(p) => onProjectOpen({ ...p, bundleView: true })} />
+        )}
+
         {/* Where projects live; left out when that read failed or main is
             older than the call. */}
         {/* Spec 073 FR-039. Rare, so it sits with where projects live rather
             than beside Create in the header. */}
         <div className="mt-3 pt-3 border-t border-redlog-border-subtle flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-xs text-redlog-text-faint">
           {root ? <div data-testid="project-picker-footer" className="min-w-0 flex-1"><LocalPath path={root} t={t} /></div> : <span />}
-          <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
-            {t('project.restoreBackup')}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* C3.2(a): someone else's bundle, read-only. Here and not in the
+                switcher: nothing is open, so nothing has to be left first. */}
+            {!switching && typeof window.redlog?.bundleView?.open === 'function' && (
+              <Button level="quiet" size="compact" data-testid="project-import-bundle" disabled={bridgeMissing || !!opening || !!dataTask} onClick={() => setImportOpen(true)}>
+                {t('bundleView.importTitle')}
+              </Button>
+            )}
+            <Button level="quiet" size="compact" data-testid="project-restore-backup" disabled={bridgeMissing || listFailed || !!opening || !!dataTask} onClick={() => void handleRestoreBackup()}>
+              {t('project.restoreBackup')}
+            </Button>
+          </div>
         </div>
         <ProjectStorageStatus />
       </div>
       </div>
       </div>
       <CreateProjectModal open={createOpen} root={root} inherit={inheritable} onClose={() => setCreateOpen(false)} onCreated={onProjectOpen} />
+      {!switching && <ImportBundleModal open={importOpen} onClose={() => setImportOpen(false)} onOpened={(p) => { setImportOpen(false); onProjectOpen({ ...p, bundleView: true }) }} />}
     </div>
   )
 }

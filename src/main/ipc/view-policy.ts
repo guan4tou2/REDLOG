@@ -11,20 +11,27 @@
  *   allow  read-only queries of the open database, navigation (open, close,
  *          list projects), window and app chrome that saves nothing, the
  *          context menu, and the clipboard for text the operator selected.
- *   deny   writes of any kind: export plans and re-export, approvals and
+ *   deny   writes of any kind: export plans, approvals and
  *          delivery marks, notes, pins, markers, screenshots, scope edits,
  *          signing and anchoring, config and prefs saves, hooks, plugins,
  *          capture, the browser, terminals and cast replay, reveal and
  *          open-folder, and links out of the app.
  *
+ * The one export allowed in a view is the bundle view's own re-export
+ * (`bundleView:reexport`, below), by the owner's ruling: it is the reason to
+ * open a view at all, and it writes nothing this rule protects.
+ *
  * A channel that reads a file the config names outside the project (the scope
  * file, storage paths) is `deny` too: in a view the config is the bundle's, so
  * the path is a claim of the bundle's, not a file of this machine to read.
  *
- * Cast replay (`terminal:replay*`, `casts:*`) and the content readers
- * (`content:*`, `httpBody:read`) are `deny` here because they read sidecar
- * files off disk, not rows of the database; view PR 1 opens them through the
- * bundle's SHA-256 resolver.
+ * Cast replay (`terminal:replay*`) and the content readers (`content:*`,
+ * `httpBody:read`) read sidecar files, not rows of the database. They are
+ * `allow`: in a view each reads only through the view's files
+ * (bundle-import/resolver.ts), by a SHA-256 the verified manifest lists, and
+ * never by a path a row names. Saving or copying content out (`content:save`,
+ * `content:copySaved`) and the cast index (`casts:*`, built at capture time)
+ * stay `deny`.
  *
  * The gate (gate.ts) reads this table on every call. Outside a view both kinds
  * run unchanged. A channel missing from it cannot be registered, and is refused
@@ -44,7 +51,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'agents:causeBridge': allow,
   'agents:sessions': allow,
   'agents:setCauseBridge': deny,
-  'agents:sources': allow, // directory existence only, for the open config's AI-source roots or absolute roots the page names; no file content, no write. In a view those roots are the bundle's claim: view PR 1 decides whether to answer for them
+  'agents:sources': allow, // directory existence only, for the open config's AI-source roots or absolute roots the page names; no file content, no write. A view opens with RedLog's own config (viewConfig), so in a view those roots are the defaults, never the bundle's
 
   // --- app chrome: updates, quit and tray wording, the CLI path ---
   'app:autoCheckForUpdates': allow,
@@ -63,6 +70,38 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'artifacts:add': deny,
   'artifacts:addDropped': deny,
   'artifacts:reveal': deny,
+
+  // --- bundle views (C3.2(a)): importing writes the app's views folder ---
+  'bundleView:cancel': deny,
+  // The one way out of a view; it stops the view and writes nothing.
+  'bundleView:close': allow,
+  // Removes a view's folder: outside a view only.
+  'bundleView:delete': deny,
+  // The view's own tables, read-only: its stubs and flagged values.
+  'bundleView:inexact': allow,
+  // The open view's banner, from its own view-complete.json.
+  'bundleView:info': allow,
+  // The finished views' ids and view-complete.json, for the picker; reads only.
+  'bundleView:list': allow,
+  // Opening another view from a view: close this one first.
+  'bundleView:open': deny,
+  'bundleView:pickAndImport': deny,
+  // B2d-2, the owner's ruling: re-export is allowed in a view. It reads the
+  // view read-only (its verified copy, and its database through a read-only
+  // connection in the re-export worker) and writes only a new folder inside
+  // the folder the operator picks, refused when that folder is in or under
+  // userData (the views and the app's own files), the projects root or the
+  // view. It writes no project database and no view database, and saves no
+  // config or prefs: the mask words are read from the chosen project's
+  // config.yaml, never written. Main re-checks every choice the renderer
+  // sends (bundle-view.ts) before the folder dialog opens.
+  'bundleView:reexport': allow,
+  // Stops that re-export; it removes only the folders the re-export made.
+  'bundleView:reexportCancel': allow,
+  // Reads the keys folder's file names and public keys, the projects index
+  // and one project's config.yaml, and the view's manifest; writes nothing.
+  'bundleView:reexportSigners': allow,
+  'bundleView:withheld': allow,
 
   // --- capture browser and proxy ---
   'browser:detect': allow,
@@ -115,16 +154,15 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'redaction:stopped': allow,
   'redaction:testWords': allow,
 
-  // --- event content readers: they read sidecar files, not database rows, so
-  //     like cast replay they wait for view PR 1's resolver ---
-  'content:anchor': deny,
-  'content:find': deny,
-  'content:list': deny,
-  'content:read': deny,
-  'content:resolveAnchor': deny,
+  // --- event content readers: in a view, through the view's files only ---
+  'content:anchor': allow,
+  'content:find': allow,
+  'content:list': allow,
+  'content:read': allow,
+  'content:resolveAnchor': allow,
   'content:save': deny, // writes a file
-  'content:scanPreview': deny,
-  'httpBody:read': deny,
+  'content:scanPreview': allow,
+  'httpBody:read': allow,
 
   // --- export and delivery ---
   'data:approveRawTranscripts': deny,
@@ -148,6 +186,13 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'debug:reveal': deny,
   'debug:set': deny,
   'debug:status': allow,
+
+  // --- the local API (C3.2): the port is read, and moving it rebinds the
+  //     server and saves ~/.redlog/api-prefs.json; rotating the token
+  //     replaces it and revokes the project's legacy token ---
+  'localApi:rotateToken': deny,
+  'localApi:setPort': deny,
+  'localApi:status': allow,
 
   // --- events: the views' queries; notes, pins and exclusions write ---
   'events:activityMembers': allow,
@@ -221,7 +266,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'overlay:quickMark': deny,
   'overlay:releaseFocus': allow,
   'overlay:setPassThrough': deny, // saves the pass-through pref
-  'overlay:toggle': allow,
+  'overlay:toggle': deny, // shows the HUD, which has nothing to show in a view; the tray's HUD item is disabled there too
 
   // --- status ---
   'ip:getStatus': allow,
@@ -236,6 +281,7 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'marker:create': deny,
   'screenshot:capture': deny,
   'screenshot:deleteFile': deny,
+  'screenshot:discardPaste': deny,
   'screenshot:paste': deny,
 
   // --- operators ---
@@ -302,9 +348,9 @@ export const IPC_VIEW_POLICY: Readonly<Record<string, ViewPolicy>> = Object.free
   'terminal:ack': deny,
   'terminal:kill': deny,
   'terminal:list': deny,
-  'terminal:replay': deny,
-  'terminal:replayAtTime': deny,
-  'terminal:replaySession': deny,
+  'terminal:replay': allow,
+  'terminal:replayAtTime': allow,
+  'terminal:replaySession': allow,
   'terminal:resize': deny,
   'terminal:shells': deny,
   'terminal:spawn': deny,

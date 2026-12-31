@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { CaretLeft, CaretRight, X } from '@phosphor-icons/react'
 import { claimInspector, closeInspector, setInspectorSlot, useShell, type InspectorStep } from '../../lib/shellStore'
-import { escapeBelongsAbove } from '../../lib/escapeLayer'
+import { useEscapeLayer } from '../../lib/escapeStack'
 import { useI18n } from '../../i18n'
 import { IconButton } from '../IconButton'
 
@@ -54,20 +54,12 @@ export function InspectorColumn(): JSX.Element {
     return () => setInspectorSlot(null)
   }, [])
   const step = claim?.step
+  // Escape closes the Inspector last of all (spec §12.3 step 6): a focused
+  // field gives up focus first (step 4), and a selection clears (step 5).
+  useEscapeLayer(6, !!claim, closeInspector)
   useEffect(() => {
     if (!claim) return
     const onKey = (e: KeyboardEvent): void => {
-      // Escape closes the Inspector, unless a layer above it (a dialog, a
-      // popover, the claimant's own handler) has already answered.
-      if (e.key === 'Escape') {
-        if (escapeBelongsAbove(e) || e.defaultPrevented) return
-        e.preventDefault()
-        // A focused field takes the first Escape (spec §12.3): it gives up
-        // focus, and the next Escape closes the Inspector.
-        if (typing(e.target)) { (e.target as HTMLElement).blur(); return }
-        closeInspector()
-        return
-      }
       const s = claim.step
       if (!s || e.defaultPrevented || typing(e.target)) return
       const dir = stepKey(e)
@@ -108,16 +100,16 @@ function InspectorStepBar({ step, onClose, t }: {
   return (
     <div data-testid="inspector-step" className="flex h-[34px] shrink-0 items-center gap-1 border-b border-redlog-border-subtle px-2">
       <IconButton label={t('shell.inspectorPrev')} aria-keyshortcuts="ArrowUp k" disabled={first} onClick={() => step.onStep(step.index - 1)} data-testid="inspector-prev">
-        <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />
+        <CaretLeft size={16} aria-hidden />
       </IconButton>
       <span data-testid="inspector-position" className="min-w-[4rem] text-center font-mono text-xs tabular-nums text-redlog-text-dim">
         {t('shell.inspectorPosition', { index: step.index + 1, total: step.total })}
       </span>
       <IconButton label={t('shell.inspectorNext')} aria-keyshortcuts="ArrowDown j" disabled={last} onClick={() => step.onStep(step.index + 1)} data-testid="inspector-next">
-        <ChevronRight size={16} strokeWidth={1.5} aria-hidden />
+        <CaretRight size={16} aria-hidden />
       </IconButton>
       <IconButton label={t('shell.inspectorClose')} aria-keyshortcuts="Escape" onClick={onClose} className="ml-auto" data-testid="inspector-close">
-        <X size={16} strokeWidth={1.5} aria-hidden />
+        <X size={16} aria-hidden />
       </IconButton>
     </div>
   )

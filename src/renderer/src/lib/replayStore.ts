@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { replayTabClosed, showReplayTab } from './shellStore'
 
 // A session replay that should play above the status bar, not inside the
 // Timeline Inspector — so it survives a view switch (§14: "切畫面不中斷播放").
@@ -23,8 +24,9 @@ let seq = 0
 const listeners = new Set<() => void>()
 
 export const replayStore = {
-  open(session: ReplaySession): void { current = { ...session, id: ++seq }; listeners.forEach((l) => l()) },
-  close(): void { if (current) { current = null; listeners.forEach((l) => l()) } },
+  /** Loads a replay and shows it on the dock's Replay tab (UI v2 P1-6). */
+  open(session: ReplaySession): void { current = { ...session, id: ++seq }; listeners.forEach((l) => l()); showReplayTab() },
+  close(): void { if (current) { current = null; listeners.forEach((l) => l()); replayTabClosed() } },
   get(): ReplaySession | null { return current }
 }
 

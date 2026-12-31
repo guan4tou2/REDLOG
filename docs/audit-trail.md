@@ -153,7 +153,7 @@ redlog-cli chain verify --full
 ## Retention & export
 
 - All anchors stay in `<project>/timeline.db` for the life of the project.
-- **Evidence bundle** (`redlog-cli export bundle`) — produces a self-contained directory with `events.jsonl`, `chain_anchors.json`, `operators.json`, `screenshots/`, `casts/`, `manifest.json` (SHA-256 per file + chain head + latest anchor + signing operator), `manifest.sha256`, and **`manifest.hmac`** (HMAC-SHA-256 of `manifest.json` keyed by the primary operator's `token_hash`; verifiable by anyone with that operator's token via `sha256(token) == token_hash`). Off-machine tampering flips both the SHA and the HMAC. **The bundle carried
+- **Evidence bundle** (`redlog-cli export bundle`) — produces a self-contained directory with `events.jsonl`, `chain_anchors.json`, `operators.json`, `screenshots/`, `casts/`, `manifest.json` (SHA-256 per file + chain head + latest anchor + signing operator), `manifest.sha256`, and **`manifest.hmac`** (HMAC-SHA-256 of `manifest.json` keyed by the primary operator's `token_hash`, the SHA-256 of the operator token that was current when the bundle was exported). Its `token_hash_prefix`, and `signedBy.tokenHashPrefix` in the manifest, are the first 16 hex characters of that hash: they name the token in force at export, not the current one. The HMAC is checked by hand, by anyone holding that token: `sha256(token) == token_hash`, then the HMAC over `manifest.json`. The shipped verifiers (the app's and `redlog-verify.py`) do not read `manifest.hmac`; they check the chain, the file digests and the event signatures, which a token rotation does not change. After a token rotation (Settings, About) RedLog keeps neither the old token nor its hash, so the hand check of a bundle exported before it needs the old token, kept by the operator. Off-machine tampering flips both the SHA and the HMAC. **The bundle carried
 `quickmarks.json` until bundleVersion 3.** Those rows were private bookmarks —
 never chained, never signed, editable in place, and never opened by the bundled
 verifier — so the tampering they permitted was on-machine and pre-export, which
@@ -383,6 +383,63 @@ presses include in a native dialog of the main window (Cancel is the
 default); a request from the page alone writes nothing. The API, plugin
 credentials and the spool cannot write a `system` row, and the exporter uses
 only an approval this app process recorded, once.
+
+### Re-exports: the source section (bundle version 6)
+
+A bundle imported as a read-only view can be exported again (C3.2(a)). The
+re-export carries the source's export as a source section, and is the only
+bundle written as version 6 (the owner's ruling, 2026-12-30); every other
+export is still version 5. A verifier from before version 6 stops at the
+version with exit 2 and checks nothing; versions 1 to 5 verify as before.
+Version 6 is version 5 plus a required manifest field:
+
+    "source": { "manifest": "source/manifest.json", "lines": K }
+
+| Part | Is |
+|---|---|
+| `events.jsonl` lines 1 to K | the source's `events.jsonl`: its chain positions, then its own approval, redaction row and seal |
+| the next line | the re-exporter's `system.bundle_reexported` row, linked to the source's last position |
+| after it | the re-exporter's `system.redacted` row, if any, and its seal |
+| `source/manifest.json` | the source's manifest, byte for byte, listed in the re-export's `files` |
+| `source/operators.json` | the source's `operators.json`, byte for byte: the keys the section is checked with |
+| `events_logged.jsonl` | the source's file, byte for byte, or empty |
+
+Both verifiers check the section with the source's key: the source's seal and
+redaction row by their hash and signature; the source's manifest against the
+seal's `manifestSha256`; the lines before the source's seal against its
+`events`; the stubs and both tiers' withheld counts against its delivery
+record; each row the source redacted against the source's redaction row; and
+the logged rows against the source manifest's digest of `events_logged.jsonl`.
+The source's approval and redaction rows must be by the operator who signed the
+source's seal, and `source/operators.json` must match the source manifest's
+digest of its `operators.json`, with each of its operators unchanged in the
+re-export's `operators.json`.
+So what only the source's seal vouches for is never vouched for by the
+re-exporter's key. An attachment referenced by a row the source redacted, or by
+a logged row, counts as bound only when the section checks pass.
+
+Where the source redacted rows, every row leaves exactly as the source sealed
+it, and the app refuses a re-export whose mask would change one. Where it did
+not, every chained row is hash-checked and signed on its own, so a row the
+current mask changes leaves changed, declared in the re-exporter's
+`system.redacted` row; the verifiers then do not check the source's seal against
+the bytes before it, and say that what the changed rows hold and which reason
+each stub gives are the re-exporter's claims. Logged rows the mask would change are not carried: the file
+is empty and the re-export's `withheld.logged.operatorExcluded` counts them.
+
+They print the section apart from the re-export's own lines:
+
+    Source           : sealed by <operator> sha256:<fingerprint>, export <id>; checked with the source's key
+    Source           : N chain positions, S withheld placeholders; R rows redacted by policy <policyVersion>
+    Source           : L logged rows carried as the source sealed them
+
+An unsigned source reads `sealed unsigned, export <id>; the operator id <op> is
+the source's own claim`. The `Redacted` and `Withheld` lines count only what
+the re-exporter declared, and the re-export seal's `delivery.basis.policyVersion`
+is the re-exporter's policy. A source section problem is exit 1 with a message
+that starts with `SOURCE`; a source section, source manifest, source seal or
+source redaction row in a form the verifier does not know is exit 2. A source
+that is itself version 6 is not re-exported: one level only.
 
 **Fails closed.** A verifier reports an unavailable check for a newer bundle version,
 a top-level manifest field it does not know, or a seal with an unknown

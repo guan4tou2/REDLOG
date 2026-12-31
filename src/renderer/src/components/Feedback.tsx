@@ -42,7 +42,7 @@ export function StagedLoading({ label, skeleton }: { label: string; skeleton: Re
   return (
     <div className="min-h-0 overflow-y-auto">
       <p role="status" className="mb-2 text-center text-xs text-redlog-text-dim">{label}</p>
-      <div aria-hidden="true" className="motion-safe:animate-pulse">{skeleton}</div>
+      <div aria-hidden="true" data-testid="loading-skeleton">{skeleton}</div>
     </div>
   )
 }

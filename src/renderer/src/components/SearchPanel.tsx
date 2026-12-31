@@ -1,4 +1,5 @@
 import { useCleanupTodoIds } from '../hooks/useCleanupTodoIds'
+import { useShortViewport } from '../hooks/useNarrowViewport'
 import type { MarkEventAnchor } from '../lib/markAnchor'
 import { ActivityResults, SearchCoverage } from './ActivityResults'
 import type { BodySearchCoverage } from '../../../core/http-body-index'
@@ -21,6 +22,7 @@ import { useReadState } from '../lib/readState'
 import { useBodyIndexCatchUp } from '../lib/bodyIndexCatchUp'
 import { indexStatusOf } from '../lib/castIndexStatus'
 import { narrowsEvents } from '../lib/filterNarrowing'
+import { pickedSubset, usePinBasket } from '../lib/pinBasket'
 import { agentTypeLabel } from '../lib/timelineDomain'
 import { listRow } from '../lib/listRow'
 import type { ExportRequest } from '../../../core/export-plan'
@@ -105,6 +107,7 @@ async function resolveAndFold(
 }
 
 const PAGE_SIZE = 100
+const selectPinIds = (s: { ids: readonly string[] }): readonly string[] => s.ids
 // Date, time with seconds and the UTC suffix can occupy 20 mono characters.
 const EVENT_ROW_GRID = 'grid-cols-[160px_112px_minmax(0,1fr)] @min-[720px]:grid-cols-[160px_112px_minmax(0,1fr)_132px]'
 
@@ -133,10 +136,26 @@ interface SearchPanelProps {
   onLocateEnd?: () => void
   /** The activity row selected, for the mark row. */
   onSelectEvent?: (anchor: MarkEventAnchor | null) => void
+  /** UI v2 §9.3: show only the evidence basket's rows. The Feed's own
+   *  filter, not the shared one: the Timeline and the export's "current
+   *  filter" do not read it. */
+  pinnedOnly?: boolean
+  /** Turns `pinnedOnly` off, for "clear all" on an empty filtered list. */
+  onClearPinned?: () => void
+  /** UI v2 §3.3a: the batch bar's place in the context row, and its count. */
+  batchSlot?: HTMLElement | null
+  onBatch?: (count: number) => void
 }
 
-export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery, statsSlot, locateEventId, onLocateEnd, onSelectEvent }: SearchPanelProps = {}): JSX.Element {
-  const { filter: sharedFilter, clearAll: clearConditions } = useSharedFilter()
+export function SearchPanel({ onOpenInTimeline, active = true, browse = false, controlledQuery, viewMode, onClearQuery, statsSlot, locateEventId, onLocateEnd, onSelectEvent, pinnedOnly = false, onClearPinned, batchSlot, onBatch }: SearchPanelProps = {}): JSX.Element {
+  // Short (#360), the list keeps the height the padding took.
+  const short = useShortViewport()
+  const { filter: sharedFilter, clearAll: clearShared } = useSharedFilter()
+  // The basket as it is now: a pin or an unpin while the filter is on reads
+  // the list again.
+  const pinIds = usePinBasket(selectPinIds)
+  const pinsKey = pinnedOnly ? pinIds.join(',') : ''
+  const clearConditions = useCallback(() => { clearShared(); onClearPinned?.() }, [clearShared, onClearPinned])
   const [query, setQuery] = useState('')
   const [localMode, setMode] = useState<'events' | 'activities'>('events')
   const mode = viewMode ?? localMode
@@ -175,12 +194,16 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
 
   // Export is always the current view; an expanded activity does not narrow it.
   const exportQuery = controlledQuery ?? query
-  const exportRequest = useMemo<ExportRequest>(() => ({ format: 'json', subset: {
+  // Filtered to the basket, the export is the basket: its ids as an explicit
+  // pick, as the context row's export button sends them (the plan has no
+  // pinned filter; no export reads the pins table).
+  const picked = pinnedOnly ? pickedSubset() : null
+  const exportRequest = useMemo<ExportRequest>(() => picked ? { format: 'json', subset: picked } : ({ format: 'json', subset: {
     kind: 'selection', projection: 'events', filter: toEventFilter(sharedFilter), query: exportQuery,
     ...(browse && mode === 'activities' ? { excludeHousekeeping: true } : {})
-  } }), [sharedFilter, exportQuery, mode, browse])
-  useContributeExport(active ? { label: t(mode === 'activities' ? 'activity.exportMatches' : 'export.current'), request: exportRequest,
-    ...(browse || exportQuery.trim() ? {} : { disabledReason: t('export.enterQuery') }) } : null)
+  } }), [sharedFilter, exportQuery, mode, browse, pinsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useContributeExport(active ? { label: t(pinnedOnly ? 'pins.export' : mode === 'activities' ? 'activity.exportMatches' : 'export.current'), request: exportRequest,
+    ...(pinnedOnly ? (picked ? {} : { disabledReason: t('pins.exportEmpty') }) : browse || exportQuery.trim() ? {} : { disabledReason: t('export.enterQuery') }) } : null)
 
   const filtered = results
   const markerIds = useMemo(() => filtered.filter(isMarkerOriginal).map(e => e.id), [filtered])
@@ -193,8 +216,8 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   })
 
   const buildSearchOpts = useCallback(() => {
-    return toEventFilter(sharedFilter)
-  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier])
+    return { ...toEventFilter(sharedFilter), ...(pinnedOnly ? { pinned: true } : {}) }
+  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.cleanupTodo, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, pinnedOnly, pinsKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const doSearch = useCallback((q: string) => {
     abortRef.current?.abort()
@@ -379,7 +402,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
     // search already uses the new one, so the old one must not land after it.
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null }
     if (active && (query.length >= 1 || browse)) doSearch(query)
-  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, mode, active])
+  }, [sharedFilter.agentType, sharedFilter.source, sharedFilter.cleanupTodo, sharedFilter.targetId, sharedFilter.timeRange, sharedFilter.inScopeOnly, sharedFilter.hidePersonal, sharedFilter.tier, pinnedOnly, pinsKey, mode, active])
 
   useEffect(() => () => { abortRef.current?.abort(); ++searchSeqRef.current; if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
 
@@ -396,7 +419,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
   }, [controlledQuery, active])
 
   return (
-    <div className="py-4 h-full flex flex-col">
+    <div className={`${short ? 'py-1' : 'py-4'} h-full flex flex-col`}>
       {viewMode === undefined && <div className="flex flex-wrap gap-2 mb-3 px-pad shrink-0" role="group" aria-label={t('activity.view')}>
         <Button level="quiet" size="compact" aria-pressed={mode === 'activities'} onClick={() => setMode('activities')}>{t('activity.operations')}</Button>
         <Button level="quiet" size="compact" aria-pressed={mode === 'events'} onClick={() => setMode('events')}>{t('activity.rawEvents')}</Button>
@@ -411,7 +434,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
           className={`w-full bg-redlog-elevated border border-redlog-border rounded-lg px-4 py-2.5 text-sm text-redlog-text font-mono focus:border-redlog-accent placeholder-redlog-text-faint ${FIELD_FOCUS_RING}`}
         />
         {searching && (
-          <span className="absolute right-3 top-3 text-redlog-text-dim text-xs animate-pulse">...</span>
+          <span className="absolute right-3 top-3 text-redlog-text-dim text-xs">...</span>
         )}
       </div>}
 
@@ -423,7 +446,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
         )}
         {(browse || mode === 'activities') && (browse || submitted.trim()) && (() => {
           const parsed = parseQuery(submitted)
-          return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} statsSlot={statsSlot} onClearQuery={onClearQuery} onClearConditions={clearConditions} locateEventId={locateEventId} onLocateEnd={onLocateEnd} onSelectEvent={onSelectEvent} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} onOpen={onOpenInTimeline} /></div> : null
+          return parsed.ok ? <div hidden={mode !== 'activities'}><ActivityResults active={active && mode === 'activities'} statsSlot={statsSlot} onClearQuery={onClearQuery} onClearConditions={clearConditions} locateEventId={locateEventId} onLocateEnd={onLocateEnd} onSelectEvent={onSelectEvent} request={{ parsed: parsed.parsed, filter: buildSearchOpts(), ...(browse ? { excludeHousekeeping: true } : {}) }} refreshKey={pinsKey} batchSlot={batchSlot} onBatch={onBatch} onOpen={onOpenInTimeline} /></div> : null
         })()}
         <SearchCoverage coverage={bodyCoverage} behind={behind} />
         {mode === 'events' && toolSession && (
@@ -480,7 +503,7 @@ export function SearchPanel({ onOpenInTimeline, active = true, browse = false, c
         )}
         {searched && !searchError && results.length === 0 && castHits.length === 0 && (
           <div className="text-redlog-text-faint text-sm text-center mt-8">
-            {narrowsEvents(toEventFilter(sharedFilter)) ? <>
+            {narrowsEvents(buildSearchOpts()) ? <>
               {t('search.noEventsFiltered')}
               {clearConditions && <button type="button" onClick={clearConditions} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('filter.clearAll')}</button>}
             </> : t('search.noResults', { query })}

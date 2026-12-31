@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { createHash, randomUUID } from 'node:crypto'
-import { castParts } from './cast-slice'
+import { castParts, type OpenedCastParts } from './cast-slice'
 import { ContentAccessError, type ByteSource } from './body-source'
 
 interface CastRange { ref: string; off: number; len: number }
@@ -39,18 +39,19 @@ function unavailable(error: unknown): never {
 }
 
 /** A disposable text projection. The cast and evidence rows remain the source. */
-export async function prepareCastProjection(dir: string, range: CastRange): Promise<void> {
+export async function prepareCastProjection(dir: string, range: CastRange, opened?: OpenedCastParts): Promise<void> {
   const id = key(dir, range)
   try {
     const cached = projections.get(id)
     if (cached && current(cached)) return
   } catch { /* rebuild or surface the current source error below */ }
-  if (pending.has(id)) return pending.get(id)!
-  const task = project(dir, range, id)
+  // A view's handles are this call's own: it does not wait on another's.
+  if (!opened && pending.has(id)) return pending.get(id)!
+  const task = project(dir, range, id, opened)
   pending.set(id, task)
   try { await task } finally { pending.delete(id) }
 }
-async function project(dir: string, range: CastRange, id: string): Promise<void> {
+async function project(dir: string, range: CastRange, id: string, opened?: OpenedCastParts): Promise<void> {
   let output: fs.promises.FileHandle | undefined
   let destination: string | undefined
   try {
@@ -62,25 +63,32 @@ async function project(dir: string, range: CastRange, id: string): Promise<void>
     // Recorded paths may be absolute or project-relative, but must name a direct cast child.
     if (fs.realpathSync(path.dirname(file)) !== casts || !file.endsWith('.cast'))
       throw new ContentAccessError('denied', 'Recording is outside the project')
-    const files = castParts(path.join(casts, path.basename(file)))
+    // A bundle view's parts come opened and checked (ViewFiles.openCast): no
+    // rescan of the folder, and each is read through its own handle.
+    if (opened && (!opened.length || path.basename(opened[0].file) !== path.basename(file)
+      || opened.some((p) => fs.realpathSync(path.dirname(p.file)) !== casts))) throw new ContentAccessError('denied', 'Recording is not the opened one')
+    const files = opened ? opened.map((p) => ({ file: path.join(casts, path.basename(p.file)), fd: p.fd as number | undefined }))
+      : castParts(path.join(casts, path.basename(file))).map((f) => ({ file: f, fd: undefined as number | undefined }))
     const sources: Projection['sources'] = []
     if (!cacheDir) cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-cast-content-'))
     destination = path.join(cacheDir, createHash('sha256').update(id).digest('hex') + '-' + randomUUID() + '.txt')
     output = await fs.promises.open(destination, 'wx', 0o600)
     const hash = createHash('sha256')
     let position = 0, remaining = range.len, bytes = 0
-    for (const part of files) {
-      const sourceSignature = signature(part)
-      const size = fs.statSync(part).size
+    for (const { file: part, fd: given } of files) {
+      const sourceSignature = given === undefined ? signature(part) : statSignature(fs.fstatSync(given, { bigint: true }))
+      // The path still names the opened file, so the projection's staleness check holds.
+      if (given !== undefined && signature(part) !== sourceSignature) throw new ContentAccessError('changed', 'Recording was replaced')
+      const size = given === undefined ? fs.statSync(part).size : Number(fs.fstatSync(given, { bigint: true }).size)
       if (size > 60 * 1024 * 1024) throw new ContentAccessError('unsupported', 'Recording part exceeds the supported 60 MiB bound')
       if (position + size <= range.off) { sources.push({ file: part, signature: sourceSignature }); position += size; continue }
       if (!remaining) break
       const start = Math.max(0, range.off - position)
       const count = Math.min(size - start, remaining)
       sources.push({ file: part, signature: sourceSignature })
-      const fd = fs.openSync(part, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
-      if (statSignature(fs.fstatSync(fd, { bigint: true })) !== sourceSignature) { fs.closeSync(fd); throw new ContentAccessError('changed', 'Recording was replaced') }
-      const input = fs.createReadStream(part, { fd, autoClose: true, start, end: start + count - 1 })
+      const fd = given ?? fs.openSync(part, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
+      if (statSignature(fs.fstatSync(fd, { bigint: true })) !== sourceSignature) { if (given === undefined) fs.closeSync(fd); throw new ContentAccessError('changed', 'Recording was replaced') }
+      const input = fs.createReadStream(part, { fd, autoClose: given === undefined, start, end: start + count - 1 })
       const lines = readline.createInterface({ input, crlfDelay: Infinity })
       input.on('error', error => lines.emit('error', error))
       try {

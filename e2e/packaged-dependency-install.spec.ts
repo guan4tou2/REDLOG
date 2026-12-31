@@ -33,7 +33,7 @@ test('packaged setup installs missing HTTP tools and reaches real capture', asyn
     // PATH. Existing host mitmdump must not satisfy the missing-tool condition.
     await page.evaluate(() => window.redlog.runtime.preflight())
     await app.evaluate((_electron, bin) => { process.env.PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` }, bin)
-    await openTestProject(page, 'real-dependency-install')
+    await openTestProject(page, 'real-dependency-install', undefined, { day0: true })
     expect((await page.evaluate(() => window.redlog.runtime.preflight())).checks.find(c => c.id === 'mitmdump')?.found).toBe(false)
     await page.getByTestId('first-run-http-prepare').click()
     await expect(page.getByTestId('prepare-dependency-mitmdump')).toBeVisible()
@@ -45,7 +45,7 @@ test('packaged setup installs missing HTTP tools and reaches real capture', asyn
     await expect(page.getByTestId('capture-prepare')).toHaveCount(0, { timeout: INSTALL_TIMEOUT_MS + 10_000 })
     expect(existsSync(join(bin, 'mitmdump'))).toBe(true)
     expect((await page.evaluate(() => window.redlog.runtime.preflight())).checks.find(c => c.id === 'mitmdump')?.found).toBe(true)
-    await expect(page.getByTestId('first-run-http')).toContainText('○ Not verified')
+    await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await page.getByTestId('first-run-http-restart').click()
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()), { timeout: 30_000 }).toMatchObject({ state: 'running' })
     const card = page.getByTestId('first-run-http')

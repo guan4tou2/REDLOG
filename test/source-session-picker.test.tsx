@@ -63,10 +63,10 @@ it('names a Session by time, source and event count, with the raw ids second',as
   const options=screen.getAllByRole('option')
   expect(options.map(option=>option.textContent)).toEqual([
     'All sessions',
-    '2026-11-09 15:42Z · Claude Code · 38 eventssession · capture',
-    '2026-11-09 15:41Z · Codex · 1 eventsconv-01 · apture-1'
+    '2026-11-09 15:42Z, Claude Code, 38 eventssession, capture',
+    '2026-11-09 15:41Z, Codex, 1 eventsconv-01, apture-1'
   ])
-  expect(within(options[1]).getByText('session · capture').className).toContain('font-mono')
+  expect(within(options[1]).getByText('session, capture').className).toContain('font-mono')
 })
 
 it('finds one of 30 Sessions by typing and picks it with Enter, returning focus to the trigger',async()=>{

@@ -100,7 +100,7 @@ it.skipIf(process.env.REDLOG_PERF !== '1')('main-thread stalls on a ~200k-row pr
     // them (Spec 074 T031), then called on this thread as main made them
     // before. Each path builds its own projection on its own connection.
     const service = new ProjectQueryService()
-    service.start({ projectDir: dir, engagementId: 'project', generation: 1 }, new AbortController().signal)
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
     const viaWorker: ActivityRead = async request => {
       const result = await service.query({ ...ACTIVITY_PAGE, generation: 1, params: request, minSeq: 0 })
       if (!result.ok) throw new Error(result.error)

@@ -3,7 +3,7 @@ import { createServer, get } from 'node:http'
 import { dirname } from 'node:path'
 import { renameSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { launchWithTempHome } from './helpers'
+import { launchWithTempHome, startManagedProxy } from './helpers'
 const installed = process.env.REDLOG_UPGRADE_INSTALLED
 const candidate = process.env.REDLOG_UPGRADE_CANDIDATE
 
@@ -15,7 +15,7 @@ test('Mac manual replacement preserves pre-upgrade evidence and records after th
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as { port: number }).port
   const capture = async (path: string) => {
-    await page.evaluate(() => window.redlog.httpCapture.start())
+    await startManagedProxy(page)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status().then(s => s.state)), { timeout: 30000 }).toBe('running')
     const proxy = new URL((await page.evaluate(() => window.redlog.httpCapture.status())).url!)
     await new Promise<void>((resolve, reject) => {

@@ -1,5 +1,8 @@
+// First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
+import '../../core/db/sqlite-uri-env'
 import { parentPort } from 'node:worker_threads'
 import { closeDB, getReadonlyDB, openReadonlyProjectDB } from '../../core/db/index'
+import { ViewFiles } from '../../core/bundle-import/resolver'
 import { aggregateTargets } from '../../core/db/event-aggregates'
 import { browserOwnHostCandidates } from '../../core/http-browser-own'
 import { queryActivityMatchingIds, queryActivityMembers, queryActivityPage } from '../../core/db/activity-queries'
@@ -39,13 +42,16 @@ function start(port: NonNullable<typeof parentPort>): void {
   port.on('message', (command: QueryCommand) => {
     switch (command.t) {
       case 'open': {
-        openReadonlyProjectDB(command.context.projectDir, command.context.engagementId)
+        openReadonlyProjectDB(command.context.projectDir, command.context.engagementId, {
+          archived: command.context.archived,
+          ...(command.context.viewDir ? { viewFiles: ViewFiles.open(command.context.viewDir) ?? undefined, view: true } : {}),
+        })
         open = command
         const { projectDir, generation } = command.context
         // Spec 074 FR-040 (T045): the heavy lane is the one writer of the body
         // index. It catches up in slices between its requests, and applies
         // what main sends as derived ops; the interactive lane only reads.
-        const writer = command.lane === 'heavy' && !command.context.readOnly
+        const writer = command.lane === 'heavy' && !command.context.archived
         setHttpBodyIndexWriter(writer)
         if (writer) startHttpBodyIndexCatchUp(projectDir, {
           isCurrent: () => open?.context.generation === generation,
@@ -62,7 +68,7 @@ function start(port: NonNullable<typeof parentPort>): void {
         break
       }
       case 'derived-op': {
-        if (command.generation !== open?.context.generation || open.lane !== 'heavy' || open.context.readOnly) break
+        if (command.generation !== open?.context.generation || open.lane !== 'heavy' || open.context.archived) break
         try { applyDerivedOp(command.op) } catch (error) {
           reply({ t: 'derived-error', generation: command.generation, message: error instanceof Error ? error.message : String(error) })
         }

@@ -20,12 +20,14 @@ let events: typeof import('../src/core/db/events')
 let integrity: typeof import('../src/core/db/integrity')
 let service: typeof import('../src/main/services/integrity-service')
 let damaging: typeof import('./helpers/db-damage')
+let archive: typeof import('../src/core/project-archive')
 if (sqlite.ok) {
   db = await import('../src/core/db/index')
   events = await import('../src/core/db/events')
   integrity = await import('../src/core/db/integrity')
   service = await import('../src/main/services/integrity-service')
   damaging = await import('./helpers/db-damage')
+  archive = await import('../src/core/project-archive')
 }
 
 // A read-only handle on a WAL database makes an empty -wal when there is none:
@@ -107,6 +109,26 @@ sqlite.describe('the open-time check in the integrity worker (FR-039a)', () => {
     expect(phases).toEqual(['checking'])
     expect(bytes()).toEqual(before)
     expect(fs.existsSync(logPath())).toBe(false)
+  })
+
+  // FR-032: an archived project's check opens the file immutable, so it makes
+  // no -wal or -shm beside it, and still finds the damage.
+  sqlite.it('checks an archived project, sound or damaged, without adding a file beside it', async () => {
+    archive.writeArchiveMarker(project, 'test')
+    const listing = (): string[] => fs.readdirSync(project).sort()
+    const before = listing()
+    expect(before).not.toContain('timeline.db-wal')
+    expect((await run({ readOnly: true })).outcome).toEqual({ kind: 'passed', reindexed: false })
+    expect(listing()).toEqual(before)
+    // The damage helper reads the page numbers on a plain read-only handle,
+    // which leaves its own -wal and -shm: the listing to keep starts after it.
+    damaging.damage(dbPath(), 'events', 5)
+    const damaged = listing()
+    const damagedBytes = bytes()
+    const { outcome } = await run({ readOnly: true })
+    expect(outcome.kind === 'refused' && outcome.message).toContain('[db-damaged]')
+    expect(listing()).toEqual(damaged)
+    expect(bytes()).toEqual(damagedBytes)
   })
 
   sqlite.it('cancel while checking ends at once, writes nothing, and leaves no log', async () => {

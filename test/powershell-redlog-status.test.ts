@@ -264,13 +264,14 @@ pwsh.describe.each(shells)('%s says once per reason that a command was not recor
   pwsh.it('says a reason once, again on a change, and again after a delivered event', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
     const modeFile = path.join(dir, 'mode')
-    fs.writeFileSync(modeFile, '503')
+    // Delivered first: only a terminal that has recorded is told it stopped.
+    fs.writeFileSync(modeFile, 'ok')
     const app = await serveEvents(modeFile)
     close = () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }) }
     home = makeHome({ port: app.port, identity: false })
     const set = (m: string): string => `Set-Content -Path $env:REDLOG_TEST_MODE -Value ${m}`
     const out = await typed(ps, home, [
-      'Write-Output one', 'Write-Output two', set('reset'), 'Write-Output four', set('503'), set('ok'), set('503')
+      'Write-Output zero', set('503'), 'Write-Output one', 'Write-Output two', set('reset'), 'Write-Output four', set('503'), set('ok'), set('503')
       // Each prompt waits for its own events (#25): the mode changes must land
       // between the same two sends as when the prompt sent them itself.
     ], { REDLOG_TEST_MODE: modeFile, REDLOG_OUTBOX_SYNC: '1' })
@@ -282,9 +283,57 @@ pwsh.describe.each(shells)('%s says once per reason that a command was not recor
   // can reach its last prompt before a slow sender has answered (a loaded CI
   // runner, #332), and nothing is said at all. REDLOG_OUTBOX_SYNC=1 makes each
   // prompt wait for its own events, so the line is said where the cases count it.
-  pwsh.it('RedLog closed and no project: one line, however many commands', async () => {
+  // The owner's case (2026-12-27): RedLog never started, or never opened a
+  // project, while this terminal was open. Nothing stopped, nothing is said.
+  pwsh.it('RedLog closed and no project, never recorded: nothing is said', async () => {
     home = makeHome({ identity: false })
     const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], { REDLOG_OUTBOX_SYNC: '1' })
+    expect(out).toContain('two')
+    expect(out).not.toContain('not being recorded')
+  }, 60_000)
+
+  pwsh.it('RedLog answering with no project, never recorded: nothing is said', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
+    const modeFile = path.join(dir, 'mode')
+    fs.writeFileSync(modeFile, '503')
+    const app = await serveEvents(modeFile)
+    close = () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+    home = makeHome({ port: app.port, identity: false })
+    const out = await typed(ps, home, ['Write-Output one', 'Write-Output two'], { REDLOG_TEST_MODE: modeFile, REDLOG_OUTBOX_SYNC: '1' })
+    expect(out).toContain('two')
+    expect(reasons(out), out).toEqual([])
+  }, 60_000)
+
+  // Loaded while RedLog ran with a project open: recording from the start
+  // (coordinator decision, 2026-12-27).
+  pwsh.it('loaded with a project open, lost before any delivery: one line', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
+    const modeFile = path.join(dir, 'mode')
+    fs.writeFileSync(modeFile, '503')
+    const app = await serveEvents(modeFile)
+    close = () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+    home = makeHome({ port: app.port })
+    const ident = path.join(home, '.redlog', 'active-identity.json')
+    const out = await typed(ps, home, [
+      `Remove-Item -LiteralPath '${ident}'`, 'Write-Output one', 'Write-Output two'
+    ], { REDLOG_TEST_MODE: modeFile, REDLOG_OUTBOX_SYNC: '1' })
+    expect(out).toContain('two')
+    expect(reasons(out), out).toEqual(['no-project'])
+  }, 60_000)
+
+  pwsh.it('recorded, then RedLog closed with no project: one line, however many commands', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-psmode-'))
+    const modeFile = path.join(dir, 'mode')
+    fs.writeFileSync(modeFile, 'ok')
+    const app = await serveEvents(modeFile)
+    close = () => { app.close(); fs.rmSync(dir, { recursive: true, force: true }) }
+    home = makeHome({ port: app.port, identity: false })
+    const portFile = path.join(home, '.redlog', 'api-port')
+    const out = await typed(ps, home, [
+      'Write-Output live',
+      `Remove-Item -LiteralPath '${portFile}'`,
+      'Write-Output one', 'Write-Output two'
+    ], { REDLOG_OUTBOX_SYNC: '1' })
     const said = out.split(/\r?\n/).filter((l) => l.includes('RedLog is not reachable; this terminal is not being recorded'))
     expect(said, out).toHaveLength(1)
   }, 60_000)

@@ -18,7 +18,7 @@ import path from 'path'
 import crypto from 'crypto'
 import Database from 'better-sqlite3'
 import { writePrivateFileAtomic } from './private-fs'
-import { BACKUP_FORMAT, BACKUP_MANIFEST, DB, MARGIN, copyHashed, sha256Of, stamp, syncDir, walk, type BackupFile, type BackupManifest } from './project-backup'
+import { BACKUP_FORMAT, BACKUP_MANIFEST, DB, MARGIN, copyHashed, failedDetail, removeStaging, renameWhenFree, sha256Of, stamp, syncDir, walk, type BackupFile, type BackupManifest } from './project-backup'
 import { quickCheck } from './db/integrity'
 import { chainedRowCanonical } from './evidence-rules'
 import { isKeyChangeRow, keyFingerprint } from './signer-keys'
@@ -125,7 +125,7 @@ export async function recoverProject(
     // Only now, with both handles closed: Windows refuses to remove a file a
     // handle still holds (EBUSY).
     if ('error' in report) {
-      fs.rmSync(partial, { recursive: true, force: true })
+      await removeStaging(partial)
       return { ok: false, reason: 'schema-unreadable', detail: report.error }
     }
     fs.rmSync(work, { recursive: true, force: true })
@@ -157,12 +157,13 @@ export async function recoverProject(
     }
     writePrivateFileAtomic(path.join(partial, BACKUP_MANIFEST), JSON.stringify(manifest, null, 2) + '\n')
     syncDir(partial)
-    fs.renameSync(partial, target)
+    // As a backup's folder: a scanner holding a file in it refuses the rename
+    // for a moment on Windows, and the clean-up must not throw (project-backup.ts).
+    await renameWhenFree(partial, target)
     syncDir(destParent)
     return { ok: true, path: target, report: full }
   } catch (error) {
-    fs.rmSync(partial, { recursive: true, force: true })
-    return { ok: false, reason: 'failed', detail: (error as Error).message }
+    return { ok: false, reason: 'failed', detail: await failedDetail(error, partial) }
   }
 }
 

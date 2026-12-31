@@ -150,11 +150,11 @@ export function TimelineMarkers({
         <TimelineMarker
           key={c.key} c={c} single={single} selected={sel} tabStop={isTabStop} dimmed={dimmed}
           label={`${single
-            ? `${formatTime(evt.timestamp, { seconds: true })} ${typeName} · ${titleOf(evt)}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}`
-            : `${t('timeline.events', { count: c.events.length })} · ${typeName}`}${single && excludedIds.has(evt.id) ? ` · ${t('timeline.doNotExportActive')}` : ''}${notMatching ? ` · ${t('timeline.notMatching')}` : ''}`}
+            ? `${formatTime(evt.timestamp, { seconds: true })} ${typeName}, ${titleOf(evt)}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}`
+            : `${t('timeline.events', { count: c.events.length })}, ${typeName}`}${single && excludedIds.has(evt.id) ? `, ${t('timeline.doNotExportActive')}` : ''}${notMatching ? `, ${t('timeline.notMatching')}` : ''}`}
           title={single
-            ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName} · ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}${exitHintTitle(evt, t)}`
-            : `${c.events.length} ${t('timeline.title')} · ${formatTime(c.events[0].timestamp, { seconds: true })} · ${typeName}`}
+            ? `${formatTime(evt.timestamp, { seconds: true })} — ${typeName}, ${titleOf(evt)}${badgeTitle}${shapeTitle(evt, t, foldById.get(evt.id)?.effective.severity)}${amendSuffix(evt)}${ioTitle(ioMark(evt), t)}${exitHintTitle(evt, t)}`
+            : `${c.events.length} ${t('timeline.title')}, ${formatTime(c.events[0].timestamp, { seconds: true })}, ${typeName}`}
           hit={hit} dot={dot} marks={marks} indent={indent} inChain={!!inChain} chainRingColor={chainRingColor}
           excluded={single && excludedIds.has(evt.id)} badge={single ? badges?.[0]?.icon : undefined}
           hoveredRef={hoveredRef} didPan={didPan}

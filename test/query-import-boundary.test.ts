@@ -57,6 +57,8 @@ const BASELINE: Record<string, readonly string[]> = {
   'src/core/api-server.ts': ['executeEventQuery', 'queryEvents'],
   'src/main/active-pivots.ts': ['queryCommandStartsMentioning'],
   'src/main/index.ts': ['backfillCastIndex', 'queryEvents'],
+  // C3.2(a) B2b: view-only tables (bundle_stubs, bundle_lines, bundle_inexact), read once per open view; moving them needs two new query kinds.
+  'src/main/ipc/bundle-view.ts': ['getReadonlyDB'],
   'src/main/ipc/data-export.ts': ['getReadonlyDB'],
   'src/main/ipc/events.ts': [
     'countEvents', 'distinctAgentTypes', 'distinctHosts', 'getLootCount',

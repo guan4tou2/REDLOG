@@ -10,7 +10,12 @@
 //   .ipc            a property `ipc` read off anything (webContents.ipc,
 //                   senderFrame.ipc), as a property access, an element access
 //                   or a destructured name (`const { ipc } = win.webContents`);
-//   ipc-message     the string, so no `webContents.on('ipc-message' | 'ipc-message-sync')`;
+//   ipc events      the webContents events that see renderer traffic, as a
+//                   string or built from pieces (`'ipc-' + 'message'`, a
+//                   template, a computed tail): Electron's internal
+//                   `-ipc-message`, `-ipc-message-sync`, `-ipc-invoke` and
+//                   `-ipc-ports`, the public `ipc-message` and `ipc-message-sync`,
+//                   and `console-message`;
 //   the factories   gateMainIpc and createGatedIpc, outside index.ts: one gate,
 //                   built once, with the mode index.ts gives it;
 //   IpcMain         `type IpcMain` in a file that registers channels;
@@ -23,13 +28,23 @@
 //   message ports   MessageChannelMain and MessagePortMain, a second channel
 //                   from the renderer that the gate cannot see;
 //   console-message the event, which carries renderer text into main;
-//   protocols       `protocol.handle` (or `session.protocol.handle`) for any
-//                   scheme but the allowlisted ones, and every deprecated
-//                   register*/intercept*Protocol;
+//   protocols       `handle` on a protocol object for any scheme but the
+//                   allowlisted ones, and every deprecated
+//                   register*/intercept*Protocol. A protocol object is found by
+//                   binding, not by its name: `protocol` imported from
+//                   electron under any name, `.protocol` off anything
+//                   (`session.defaultSession.protocol`, `electron.protocol`),
+//                   and any variable or destructured name bound from those;
 //   computed access an element access with a non-literal key on anything bound
 //                   from 'electron' (`electron[name]`, `require('electron')[k]`,
 //                   `(await import('electron'))[k]`): the name it reads cannot
 //                   be checked here. gate.ts's runtime audit is the backstop.
+//
+// What it cannot see: a `require` or `import()` of a module name built at run
+// time, `eval` and `new Function`, `module.createRequire`, and anything a
+// dependency does. gate.ts's runtime audit (listeners by identity on ipcMain
+// and every webContents event, per-frame ipc, handled schemes) is the backstop
+// for those.
 //
 // Scanned: every .ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts under src/, the
 // optional agent adapters (optional-plugins/*/adapter.ts) and the bundled
@@ -50,6 +65,31 @@ const FACTORIES = new Set(['gateMainIpc', 'createGatedIpc'])
 const PROTOCOL_ALLOWLIST: Record<string, string> = { 'redlog-screenshot': INDEX }
 const PROTOCOL_DEPRECATED = /^(register|intercept)(File|Buffer|String|Http|Stream)Protocol$/
 const MESSAGE_PORTS = new Set(['MessageChannelMain', 'MessagePortMain'])
+
+/** A webContents event that sees renderer traffic, as a whole literal. */
+const RENDERER_EVENT = /^(-ipc-(message|message-sync|invoke|ports)|ipc-message(-sync)?|console-message)$/
+/** The same, built from pieces: `\0` stands for a part not known here. */
+const RENDERER_EVENT_BUILT = [
+  /^-?ipc-?\0/, // 'ipc-' + x, '-ipc' + x, `ipc${x}`
+  /^-?ipc-(message|invoke|ports)/,
+  /^console-?(\0|message)/,
+  /^\0-?(ipc-)?(message|message-sync|invoke|ports)$/ // x + '-message', x + 'ipc-invoke'
+]
+
+/** The text of a string built by `+` or a template, with `\0` for each part
+ *  not a literal; null when it is not a string expression. */
+function folded(e: ts.Expression): string | null {
+  const x = unwrap(e)
+  if (ts.isStringLiteralLike(x)) return x.text
+  if (ts.isTemplateExpression(x)) return x.head.text + x.templateSpans.map((s) => '\0' + s.literal.text).join('')
+  if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const l = folded(x.left)
+    const r = folded(x.right)
+    if (l === null && r === null) return null
+    return (l ?? '\0') + (r ?? '\0')
+  }
+  return null
+}
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -99,7 +139,24 @@ function isGatedIpcType(t: ts.TypeNode | undefined): boolean {
   return false
 }
 
+/** Text a file must hold, somewhere, for any rule here to find something in
+ *  it: each rule reads a name or a string that contains one of these words,
+ *  in any case. A file with none of them, and no escape that could spell one
+ *  (`\u0069pcMain`, `'\x69pcMain'`, an octal escape, a line continuation, a
+ *  JSX entity), is not parsed. This is what keeps the scan inside its time on
+ *  a loaded runner: about a quarter of src/ is skipped unparsed. */
+const MAY_VIOLATE = /ipc|electron|protocol|message|console|invoke|ports|\\[ux0-7\r\n\u2028\u2029]|&#/i
+
+/** The node kinds each pass reads; every other node is only walked through. */
+const COLLECTED = new Set([ts.SyntaxKind.ImportDeclaration, ts.SyntaxKind.ImportEqualsDeclaration, ts.SyntaxKind.VariableDeclaration])
+const VISITED = new Set([
+  ts.SyntaxKind.Identifier, ts.SyntaxKind.PrivateIdentifier, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateExpression, ts.SyntaxKind.BinaryExpression, ts.SyntaxKind.VariableDeclaration, ts.SyntaxKind.CallExpression,
+  ts.SyntaxKind.ElementAccessExpression, ts.SyntaxKind.Parameter
+])
+
 function violations(file: string, source: string): string[] {
+  if (!MAY_VIOLATE.test(source)) return []
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true,
     /x$/.test(file) ? (file.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.TSX) : /\.[mc]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS)
   const out: string[] = []
@@ -111,6 +168,17 @@ function violations(file: string, source: string): string[] {
   const ipcMainTypeImports: ts.Node[] = []
   // Local names bound from 'electron', for the computed-access rule.
   const electronNames = new Set<string>()
+  // Local names bound to a protocol object. The name `protocol` itself is one
+  // too, bound or not: the aliases are found from there by binding.
+  const protocolNames = new Set<string>(['protocol'])
+  /** A protocol object: a protocol binding, or `.protocol` / `['protocol']` off anything. */
+  const isProtocol = (e: ts.Expression): boolean => {
+    const x = unwrap(e)
+    if (ts.isIdentifier(x)) return protocolNames.has(x.text)
+    if (ts.isPropertyAccessExpression(x)) return x.name.text === 'protocol'
+    if (ts.isElementAccessExpression(x)) return ts.isStringLiteralLike(x.argumentExpression) && x.argumentExpression.text === 'protocol'
+    return false
+  }
   const bindNames = (name: ts.BindingName): void => {
     if (ts.isIdentifier(name)) electronNames.add(name.text)
     else for (const el of name.elements) if (!ts.isOmittedExpression(el)) bindNames(el.name)
@@ -124,9 +192,42 @@ function violations(file: string, source: string): string[] {
     }
     if (ts.isImportEqualsDeclaration(n)) electronNames.add(n.name.text)
     if (ts.isVariableDeclaration(n) && n.initializer && isElectronModuleCall(n.initializer)) bindNames(n.name)
-    ts.forEachChild(n, collect)
+    // protocol, by binding: `import { protocol as p }`, `const { protocol: p } = require('electron')`.
+    if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && /^electron(\/|$)/.test(n.moduleSpecifier.text)) {
+      const b = n.importClause?.namedBindings
+      if (b && ts.isNamedImports(b)) for (const el of b.elements) if ((el.propertyName ?? el.name).text === 'protocol') protocolNames.add(el.name.text)
+    }
   }
-  collect(sf)
+  // One walk: the nodes each pass reads, in source order. The passes below
+  // then read these lists, not the whole tree again.
+  const collected: ts.Node[] = []
+  const visited: ts.Node[] = []
+  const declarations: ts.VariableDeclaration[] = []
+  const gather = (n: ts.Node): void => {
+    if (COLLECTED.has(n.kind)) collected.push(n)
+    if (VISITED.has(n.kind)) visited.push(n)
+    if (n.kind === ts.SyntaxKind.VariableDeclaration) declarations.push(n as ts.VariableDeclaration)
+    ts.forEachChild(n, gather)
+  }
+  gather(sf)
+  for (const n of collected) collect(n)
+  // Variables bound from a protocol object, to a fixed point:
+  // `const p = session.defaultSession.protocol`, `const { protocol: p } = x`, `const q = p`.
+  for (let grew = true; grew;) {
+    grew = false
+    for (const n of declarations) {
+      if (n.initializer) {
+        const add = (name: string): void => { if (!protocolNames.has(name)) { protocolNames.add(name); grew = true } }
+        if (ts.isIdentifier(n.name) && isProtocol(n.initializer)) add(n.name.text)
+        if (ts.isObjectBindingPattern(n.name)) {
+          for (const el of n.name.elements) {
+            const key = el.propertyName ?? el.name
+            if (ts.isIdentifier(key) && key.text === 'protocol' && ts.isIdentifier(el.name)) add(el.name.text)
+          }
+        }
+      }
+    }
+  }
   /** Whether an expression reads from an Electron binding: the binding, a
    *  property chain off one, or the module call itself. */
   const fromElectron = (e: ts.Expression): boolean => {
@@ -170,10 +271,25 @@ function violations(file: string, source: string): string[] {
     if (ts.isStringLiteralLike(n)) {
       if (n.text === 'ipcMain') at(n, "'ipcMain' as a string")
       if (n.text === 'electron/main') at(n, "'electron/main' module")
-      if (/^ipc-message/.test(n.text)) at(n, `'${n.text}' event`)
-      if (n.text === 'console-message') at(n, "'console-message' event")
+      if (RENDERER_EVENT.test(n.text)) at(n, `'${n.text}' event`)
       if (MESSAGE_PORTS.has(n.text)) at(n, `'${n.text}' as a string`)
       if (n.text === 'ipc' && ts.isElementAccessExpression(n.parent)) at(n, "['ipc'] read off an object (per-frame IPC)")
+    }
+    // A renderer-traffic event name built from pieces; only the outermost `+`
+    // or template is read, so one name is one finding.
+    if ((ts.isTemplateExpression(n) || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken))
+      && !(ts.isBinaryExpression(n.parent) && n.parent.operatorToken.kind === ts.SyntaxKind.PlusToken)) {
+      const text = folded(n as ts.Expression)
+      if (text !== null && (RENDERER_EVENT.test(text) || RENDERER_EVENT_BUILT.some((r) => r.test(text)))) {
+        at(n, `a renderer-traffic event name built from pieces (${JSON.stringify(text.replace(/\0/g, '…'))})`)
+      }
+    }
+    // `const { handle } = protocol`: the method taken off a protocol object.
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isObjectBindingPattern(n.name) && isProtocol(n.initializer)) {
+      for (const el of n.name.elements) {
+        const key = el.propertyName ?? el.name
+        if (ts.isIdentifier(key) && (key.text === 'handle' || PROTOCOL_DEPRECATED.test(key.text))) at(el, `${key.text} destructured off a protocol object`)
+      }
     }
     if (ts.isCallExpression(n)) {
       const callee = n.expression
@@ -183,8 +299,7 @@ function violations(file: string, source: string): string[] {
       if (named === 'handle' && n.arguments[1] && ts.isStringLiteralLike(n.arguments[1])) registers = true
       // protocol.handle / session.protocol.handle, and the deprecated APIs.
       if (ts.isPropertyAccessExpression(callee)) {
-        const recv = unwrap(callee.expression)
-        const onProtocol = (ts.isIdentifier(recv) && recv.text === 'protocol') || (ts.isPropertyAccessExpression(recv) && recv.name.text === 'protocol')
+        const onProtocol = isProtocol(callee.expression)
         if (onProtocol && PROTOCOL_DEPRECATED.test(named)) at(n, `protocol.${named}: use protocol.handle on an allowlisted scheme`)
         if (onProtocol && named === 'handle') {
           const scheme = first && ts.isStringLiteralLike(first) ? first.text : null
@@ -196,18 +311,17 @@ function violations(file: string, source: string): string[] {
       const key = n.argumentExpression
       const literal = ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)
       if (!literal && fromElectron(n.expression)) at(n, 'a computed key on an Electron binding')
-      const recv = unwrap(n.expression)
-      if (literal && ts.isStringLiteralLike(key) && (key.text === 'handle' || PROTOCOL_DEPRECATED.test(key.text))
-        && ((ts.isIdentifier(recv) && recv.text === 'protocol') || (ts.isPropertyAccessExpression(recv) && recv.name.text === 'protocol'))) at(n, `protocol['${key.text}']`)
+      if (isProtocol(n.expression) && (!literal || (ts.isStringLiteralLike(key) && (key.text === 'handle' || PROTOCOL_DEPRECATED.test(key.text))))) {
+        at(n, `protocol[${literal ? `'${(key as ts.StringLiteral).text}'` : 'a computed key'}]`)
+      }
     }
     if (ts.isParameter(n) && isGatedIpcType(n.type) && n.name.getText(sf) !== 'ipc') at(n, 'a GatedIpc parameter must be named ipc')
     if (ts.isVariableDeclaration(n) && n.initializer && ts.isCallExpression(n.initializer)
       && ts.isIdentifier(n.initializer.expression) && FACTORIES.has(n.initializer.expression.text) && n.name.getText(sf) !== 'ipc') {
       at(n, 'the gate must be held in a variable named ipc')
     }
-    ts.forEachChild(n, visit)
   }
-  visit(sf)
+  for (const n of visited) visit(n)
   if (registers) for (const n of ipcMainTypeImports) at(n, 'registers channels and imports type IpcMain')
   return out
 }
@@ -270,7 +384,29 @@ describe('the IPC gate ratchet (#315 gap 3)', () => {
     'GatedIpc variable': "let bus: GatedIpc = ipc\nbus.handle('a:b', f)",
     'GatedIpc re-export': "export type { GatedIpc as Bus } from './gate'"
   }
-  for (const [name, src] of Object.entries({ ...BYPASSES, ...MORE_BYPASSES })) {
+  // The second follow-up's shapes (#315, after #384). Each must fail.
+  const IPC_EVENT_BYPASSES: Record<string, string> = {
+    "'-ipc-message'": "wc.on('-ipc-message', f)",
+    "'-ipc-message-sync'": "wc.on('-ipc-message-sync', f)",
+    "'-ipc-invoke'": "wc.prependListener('-ipc-invoke', f)",
+    "'-ipc-ports'": "wc.on('-ipc-ports', f)",
+    "'ipc-' + 'message'": "wc.on('ipc-' + 'message', f)",
+    "'-ipc-' + kind": "wc.on('-ipc-' + kind, f)",
+    'template ipc-${x}': "wc.on(`ipc-${kind}`, f)",
+    'template -ipc-invoke': 'wc.on(`-ipc-invoke`, f)',
+    "'console-' + 'message'": "wc.on('console-' + 'message', f)",
+    "'console' + sep + 'message'": "wc.on('console' + '-' + 'message', f)",
+    "prefix + '-message'": "wc.on(dash + 'ipc' + '-message', f)",
+    "x + 'ipc-invoke'": "wc.on(dash + 'ipc-invoke', f)",
+    'import { protocol as p }': "import { protocol as p } from 'electron'\np.handle('redlog-eval', h)",
+    'const { protocol: p } = require': "const { protocol: p } = require('electron')\np.handle('x', h)",
+    'session.defaultSession.protocol variable': "const p = session.defaultSession.protocol\np.handle('redlog-screenshot', h)",
+    'electron.protocol variable, renamed again': "import * as electron from 'electron'\nconst p = electron.protocol\nconst q = p\nq.handle('x', h)",
+    "['protocol']": "const p = session['protocol']\np.registerFileProtocol('x', h)",
+    'destructured handle': "import { protocol as p } from 'electron'\nconst { handle } = p\nhandle('x', h)",
+    'protocol[k]': "import { protocol as p } from 'electron'\np[k]('x', h)"
+  }
+  for (const [name, src] of Object.entries({ ...BYPASSES, ...MORE_BYPASSES, ...IPC_EVENT_BYPASSES })) {
     it(`refuses the bypass: ${name}`, () => {
       expect(violations('src/main/x.ts', src).length, src).toBeGreaterThan(0)
     })
@@ -288,6 +424,23 @@ describe('the IPC gate ratchet (#315 gap 3)', () => {
     expect(violations('src/main/index.ts', "const gate = gateMainIpc({ mode: () => 'live' })")).not.toEqual([])
   })
 
+  // MAY_VIOLATE skips a file with none of the rules' words in it. A name or
+  // a string spelled with escapes holds none of them in its source text, and
+  // is read all the same.
+  it('reads a file that spells a name only through escapes', () => {
+    for (const src of [
+      'const \\u0069pcMain = load()',
+      'const \\u{69}pcMain = load()',
+      "load()['\\x69pcMain'].handle('a:b', f)",
+      "load()['\\151pcMain']",
+      "load()['ip\\\ncMain']",
+      "wc.on('\\u0069pc-m\\u0065ssage', f)"
+    ]) {
+      expect(MAY_VIOLATE.test(src.replace(/\\[ux0-7\n].*/s, '')), `the plain part of ${src} holds no rule word`).toBe(false)
+      expect(violations('src/main/x.ts', src).length, src).toBeGreaterThan(0)
+    }
+  })
+
   it('what it allows', () => {
     // A type import in a file that registers nothing; prose in a comment; the
     // gate built in index.ts under its name; the register parameter named ipc.
@@ -299,6 +452,11 @@ describe('the IPC gate ratchet (#315 gap 3)', () => {
     // The one allowlisted scheme, from the one file; literal keys on Electron.
     expect(violations('src/main/index.ts', "protocol.handle('redlog-screenshot', h)")).toEqual([])
     expect(violations('src/main/x.ts', "import { app } from 'electron'\napp['getPath']('home')\nconst a = [1][i]")).toEqual([])
+    // A module path or an outcome name that only contains 'ipc-'; a URL's protocol read.
+    expect(violations('src/main/x.ts', "import { x } from '../../core/ipc-outcome'\nconst m = '../core/' + 'ipc-outcome'\nconst e = `ipc-gate-${'breached'}`")).toEqual([])
+    expect(violations('src/main/x.ts', "if (new URL(u).protocol === 'https:') go()\nconst label = 'console' + ' log'")).toEqual([])
+    // The allowlisted scheme from index.ts under an alias is still allowed.
+    expect(violations('src/main/index.ts', "import { protocol as p } from 'electron'\np.handle('redlog-screenshot', h)")).toEqual([])
   })
 
   it('reads the agent adapters and the bundled plugins, and .jsx/.mjs files', () => {

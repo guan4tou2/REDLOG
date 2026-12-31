@@ -79,18 +79,18 @@
       },
       {
         "id": "00000000-0000-4000-8000-000000000037",
-        "hash": "b472b2430654e3bdfcea674f764931c9338715c311709ea47559b3689fe28ea1",
-        "sha256": "85746e0c557ffed925958ae4d0164b0ae6de787ea5883abe2b3d73898b75ce82"
+        "hash": "3be97cfcaca6578224e619c7230b4d5ae0823558a321c9762a85652d5ecbb393",
+        "sha256": "ac1b60a693d4035995f4b480a167391019abd6f09597d2b242183763103ab2bd"
       },
       {
         "id": "00000000-0000-4000-8000-000000000039",
-        "hash": "ca1d67bd525454b7d2d7caab71ed357d1fdbcda1f31fa086be139c6c22e38b7e",
-        "sha256": "c31d60c9791c98d8e6bed072f36b8f168af5d1ebe262f00d0163969c2f96b835"
+        "hash": "0f3c7481bab0a26ac68738dc05ce12ccd230760eceb88c5c5c55ca32067d5a98",
+        "sha256": "5138c68d9ad409371916c5e91036175eb4261e3eea8ed55a14f5e850dd570983"
       },
       {
         "id": "00000000-0000-4000-8000-000000000042",
-        "hash": "4035c489ddc79479d3154fd7cf8ac42934b56d950f3bda20a03b7d977e8166f9",
-        "sha256": "1b7b776561b16dff3e9ec14a7137ff27c558401d8ad4055f9cd88fb5e89bcc0b"
+        "hash": "f2dfc2844bdef2ea87cc44c85a995f32582f0703a2d10df8d21b6468470ce4e8",
+        "sha256": "f845b38da12e4bd3b37a355b9e07f75243f1a4a03f685f544d30c14e5c8c1a9e"
       }
     ],
     "events_logged": [
@@ -101,7 +101,7 @@
       }
     ]
   },
-  "rowsSha256": "e95265dfc191c1306ea2d59ae979e93739aa8bf82a1b55c8b51f79e63eb24d87",
+  "rowsSha256": "16b0827546aeae675a735fa113ba312c0b0c21ec7eac991f3e9e3250accae23f",
   "stamps": {
     "events": [
       {
@@ -356,7 +356,7 @@
     "walked": 18,
     "brokenAtEventId": null,
     "brokenReason": null,
-    "currentHead": "e8faab58e87084be17562daea65ff553c10b810f46ad5ddf098eaf83672246ad",
+    "currentHead": "f639366d833f4ecdf2947c40967d0c6785010af3b19e3d06622dd0d657b16f3c",
     "anchorMatchesWalkedHead": false,
     "clockAnomalies": [],
     "signedCount": 18,
@@ -433,5 +433,5 @@
       "stderr": ""
     }
   },
-  "verifierSha256": "d2569fda11405e6ba2fcf2d6bc70cd5d53abbbf8410ec7a1d6253cb54277ea19"
+  "verifierSha256": "382bc0d75b5ddf89c7c8399891cf0800340c82dc4b3c079f6b5c63a82df20531"
 }

@@ -18,7 +18,7 @@ import { alertFloorFor } from '../core/alert'
 import type { ScopeSnapshot } from '../core/alert/policies'
 import { agentTranscriptRoot, resolveAgentCapture } from '../core/agent-capture-policy'
 import { isOptionalCaptureOn, type OptionalCaptureSource } from '../core/optional-capture'
-import { DEFAULT_CONFIG, snapshotScope, type RedLogConfig } from '../core/config'
+import { DEFAULT_CONFIG, periodicBudgetBytes, snapshotScope, type RedLogConfig } from '../core/config'
 import { captureLimits } from '../core/capture-limits'
 import {
   APPLY_ORDER, planConfigApply,
@@ -148,7 +148,11 @@ function runStep(step: ConfigApplyStep, ctx: StepContext, deps: ConfigApplyDeps)
         periodic: { ...DEFAULT_CONFIG.screenshot.periodic, ...cfg.screenshot.periodic },
         // What the store cap is read from after each periodic frame: the
         // session's config, not a second read of the file.
-        storeCap: { retention: { screenshots: cfg.retention?.screenshots }, scope: { targets: cfg.scope.targets } }
+        storeCap: {
+          retention: { screenshots: cfg.retention?.screenshots },
+          scope: { targets: cfg.scope.targets },
+          periodicMaxBytes: periodicBudgetBytes(cfg.screenshot.periodic?.maxBytes)
+        }
       })
       return
     case 'alertRuntime':

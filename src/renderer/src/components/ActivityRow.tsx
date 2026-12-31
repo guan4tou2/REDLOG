@@ -1,3 +1,4 @@
+import { ChatText, DotOutline, Globe, PushPin, Terminal, Wrench, type Icon } from '@phosphor-icons/react'
 import { DeliveryExcludedIcon } from './DeliveryExcludedIcon'
 import type { ActivityKind, ActivitySummary } from '../../../core/activity-contract'
 import { useI18n } from '../i18n'
@@ -13,10 +14,20 @@ import { activityResultLabel } from '../lib/commandStatus'
  *  The list is the container; narrow, the target column goes first.
  *  The source column is 96px so the longest built-in name ("Claude Code", about
  *  72–76px at 12px) is not cut. A plugin's longer name still truncates and keeps its title. */
-export const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_104px_96px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_96px]'
+// Below 480px of list (800 x 500 at 200%) the result and source columns
+// narrow, so the message keeps room to be read (#398 review).
+export const ROW_GRID = 'grid-cols-[72px_16px_minmax(0,1fr)_56px_64px] @min-[480px]:grid-cols-[72px_16px_minmax(0,1fr)_104px_96px] @min-[720px]:grid-cols-[72px_16px_minmax(0,1fr)_132px_104px_96px]'
 /** The kind of activity as one leading mark. Chosen by the projection's kind,
- *  not by event type: an HTTP exchange and an AI tool call are kinds already. */
-export const KIND_GLYPH: Record<ActivityKind, string> = { command: '$', http: '→', tool: '◇', message: '◇', event: '·' }
+ *  not by event type: an HTTP exchange and an AI tool call are kinds already.
+ *  Phosphor icons, the repo's one icon set, in place of the Unicode marks
+ *  ($ → ◇ ·) the row used to draw (UI v2 design bans). */
+const KIND_ICON: Record<ActivityKind, Icon> = { command: Terminal, http: Globe, tool: Wrench, message: ChatText, event: DotOutline }
+/** One kind's icon, at the 16px kind column's size. Module scope: the list,
+ *  the Reader and the folded system run draw it. */
+export function KindIcon({ kind }: { kind: ActivityKind }): JSX.Element {
+  const Icon = KIND_ICON[kind] ?? DotOutline
+  return <Icon size={14} aria-hidden data-kind-icon={kind in KIND_ICON ? kind : 'event'} />
+}
 /** What `eventTitle` leads a title with to say its kind. The glyph column says
  *  it on this row, so the content does not begin with it again. */
 const KIND_LEAD: Partial<Record<ActivityKind, string>> = { command: '$ ', http: '[req] ' }
@@ -48,20 +59,22 @@ const IDS: Record<RowPlace, { kind?: string; content?: string; target?: string; 
 /** The six cells of one activity row, for the grid that holds them. Module
  *  scope on purpose: the list row and the Reader draw the same cells, and a
  *  component declared inside another would remount on every render. */
-export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo }: { item: ActivitySummary; filtering: boolean; place: RowPlace; excluded?: boolean; cleanupTodo?: boolean }): JSX.Element {
+export function ActivityRowCells({ item, filtering, place, excluded, cleanupTodo, pinned }: { item: ActivitySummary; filtering: boolean; place: RowPlace; excluded?: boolean; cleanupTodo?: boolean; pinned?: boolean }): JSX.Element {
   const { t } = useI18n()
   const ids = IDS[place]
   const r = activityResultLabel(item, t)
   const source = sourceName(item, t)
-  const kind = `${source} · ${t(item.kind === 'tool' ? `activity.tool.${item.toolAction}` : `activity.kind.${item.kind}`)}`
+  const kind = `${source}, ${t(item.kind === 'tool' ? `activity.tool.${item.toolAction}` : `activity.kind.${item.kind}`)}`
   const target = item.anchor.targetId
   const title = rowTitle(item, t)
   return <>
     <time className="font-mono tabular-nums text-redlog-text-dim">{formatTime(item.firstAt, { seconds: true })}</time>
-    <span data-testid={ids.kind} role="img" aria-label={kind} title={kind} className="text-center font-mono text-redlog-text-faint">{KIND_GLYPH[item.kind] ?? '·'}</span>
+    <span data-testid={ids.kind} role="img" aria-label={kind} title={kind} className="flex items-center justify-center text-redlog-text-faint"><KindIcon kind={item.kind} /></span>
     <span data-testid={ids.content} className={listRow.content}>
       {excluded && <DeliveryExcludedIcon testId="activity-delivery-excluded" />}
       {cleanupTodo && <span data-testid="cleanup-todo-label" className="shrink-0 text-redlog-text-dim">{t('marker.cleanupTag')}</span>}
+      {/* UI v2 §13.1: in the evidence basket. Quiet, like the cleanup word. */}
+      {pinned && <span role="img" aria-label={t('pins.pinned')} title={t('pins.pinned')} data-testid="activity-pinned" className="shrink-0 text-redlog-text-dim"><PushPin size={13} aria-hidden /></span>}
       <span className={listRow.primary} title={title}>{title}</span>
       {filtering && <span className="shrink-0 text-redlog-text-dim">{t('activity.sources', { matches: item.matchedCount, context: item.contextCount })}</span>}
     </span>

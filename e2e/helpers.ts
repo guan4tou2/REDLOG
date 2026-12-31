@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { workerPorts } from './ports'
 import { TRACE_ACTIVE_ENV, traceDirFor } from './trace-paths'
 
 // Loose typing for the preload bridge — the full surface is declared in the
@@ -54,7 +55,45 @@ export function makeTempHome(prefix = 'redlog-e2e-'): string {
   if (process.platform === 'win32') {
     mkdirSync(join(home, 'AppData', 'Roaming'), { recursive: true })
   }
+  // The worker's own API port (e2e/ports.ts), not the shared 6660. The app
+  // still falls back to a free port when this one is taken, and writes the
+  // port it bound to `~/.redlog/api-port`, which is what specs read.
+  mkdirSync(join(home, '.redlog'), { recursive: true, mode: 0o700 })
+  writeFileSync(join(home, '.redlog', 'api-prefs.json'), JSON.stringify({ port: workerPorts().api }), { mode: 0o600 })
   return home
+}
+
+interface ProxyConfigBridge {
+  config: {
+    get: () => Promise<{ httpCapture: { port: number }; browser: { proxy: string } } & Record<string, unknown>>
+    save: (config: unknown) => Promise<unknown>
+  }
+  httpCapture: { start: () => Promise<unknown> }
+}
+
+/**
+ * Move the open project's managed HTTP proxy to this worker's port
+ * (e2e/ports.ts), so two workers never start mitmdump on the same one. The
+ * capture browser's proxy follows when it pointed at the old port, as Settings
+ * does. Call it before the proxy starts, or before the capture browser
+ * launches; returns the port.
+ */
+export async function useWorkerProxyPort(page: Page): Promise<number> {
+  const port = workerPorts().proxy
+  await page.evaluate(async (port) => {
+    const r = (window as unknown as { redlog: ProxyConfigBridge }).redlog
+    const config = await r.config.get()
+    const old = `http://127.0.0.1:${config.httpCapture.port}`
+    const proxy = config.browser.proxy === old ? `http://127.0.0.1:${port}` : config.browser.proxy
+    await r.config.save({ ...config, httpCapture: { ...config.httpCapture, port }, browser: { ...config.browser, proxy } })
+  }, port)
+  return port
+}
+
+/** Start the open project's managed HTTP proxy on this worker's port. */
+export async function startManagedProxy(page: Page): Promise<unknown> {
+  await useWorkerProxyPort(page)
+  return page.evaluate(() => (window as unknown as { redlog: ProxyConfigBridge }).redlog.httpCapture.start())
 }
 
 let traceCount = 0
@@ -177,19 +216,25 @@ export async function openTestProject(
   name = 'e2e-test',
   /** Config the project is created with, e.g. a scope. A project has none by
    *  default, and with no scope nothing is judged against one. */
-  initial?: Record<string, unknown>
+  initial?: Record<string, unknown>,
+  /** UI v2 §11: an empty project's Feed shows the Day-0 cards, and the
+   *  project opens on the Feed. Most specs are about something else, so the
+   *  cards start put off (as an operator pressing 稍後處理 on all three) and
+   *  the project opens on the dashboard as before. `day0: true` keeps them. */
+  { day0 = false }: { day0?: boolean } = {}
 ): Promise<{ id: string; name: string }> {
-  const project = await page.evaluate(async ([n, cfg]) => {
+  const project = await page.evaluate(async ([n, cfg, keepDay0]) => {
     const created = await (window as unknown as { redlog: RedLogBridge }).redlog.project.create(n, cfg)
+    if (!keepDay0) localStorage.setItem(`redlog-day0:${created.id}`, 'commands,browser,ai|1|0')
     await (window as unknown as { redlog: RedLogBridge }).redlog.project.open(created.id)
     return { id: created.id, name: created.name }
-  }, [name, initial] as const)
+  }, [name, initial, day0] as const)
   // App.tsx only reads project.active() once on mount; a reload lets that
   // effect see the now-active project and swap ProjectPicker out for the
   // main shell without needing to click through the picker UI.
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
-  await page.waitForSelector('[data-testid="view-root"][data-view="dashboard"]', {
+  await page.waitForSelector(`[data-testid="view-root"][data-view="${day0 ? 'search' : 'dashboard'}"]`, {
     timeout: 10_000
   })
   return project
@@ -213,6 +258,14 @@ export async function openView(page: Page, view: string): Promise<void> {
   // top bar, Targets' pages on its context row; everything else (the overview,
   // the terminal drawer, the tabs inside a page) is a ⌘K palette entry, opened
   // from the omnibar so a focused text field cannot swallow the chord.
+  // Settings is a sheet over the view (UI v2 spec §3.3f). It covers the top
+  // bar, so it is closed before any other view is opened.
+  const sheet = page.getByTestId('settings-sheet')
+  if (view === 'settings') {
+    if (await sheet.isVisible()) return
+  } else if (await sheet.isVisible()) {
+    await closeSettings(page)
+  }
   const direct = page.locator(`[data-view-btn="${view}"]:visible`).first()
   if (view !== 'terminal' && await direct.count()) await direct.click()
   else {
@@ -221,6 +274,10 @@ export async function openView(page: Page, view: string): Promise<void> {
   }
   if (view === 'terminal') {
     await page.getByTestId('terminal-drawer').waitFor({ state: 'visible', timeout: 10_000 })
+    return
+  }
+  if (view === 'settings') {
+    await page.getByTestId('settings-content').waitFor({ state: 'visible', timeout: 10_000 })
     return
   }
   await page.waitForSelector(`[data-testid="view-root"][data-view="${view === 'transcript' ? 'search' : view}"]`, { timeout: 10_000 })
@@ -299,13 +356,28 @@ export async function openCaptureProof(page: Page): Promise<void> {
  * place: it split into retention, chain, sharing and appearance. Reach the
  * category by its stable id instead, the same way `openView` reaches a view.
  */
+/** Closes the Settings sheet with its close control, and waits for it to go. */
+export async function closeSettings(page: Page): Promise<void> {
+  const sheet = page.getByTestId('settings-sheet')
+  if (!(await sheet.isVisible())) return
+  await page.getByTestId('settings-close').click()
+  await expect(sheet).toBeHidden()
+}
+
+/** Opens one Settings group (UI v2 spec §3.3f): the rail's link at 960 layout
+ *  pixels and wider, the section picker below that. Opens the sheet first if
+ *  it is closed, and leaves a plugin's detail for the list. */
 export async function openSettingsPage(page: Page, id: string): Promise<void> {
-  // One column (#590): the list of pages, or a page with a way back to it.
+  if (!(await page.getByTestId('settings-sheet').isVisible())) await openView(page, 'settings')
   const content = page.getByTestId('settings-content')
   await expect(content).toBeVisible()
-  // A plugin detail sits one level below its page, so back may take two steps.
-  for (let i = 0; i < 3 && (await content.getAttribute('data-page')) !== 'home'; i++) await page.getByTestId('settings-back').click()
-  await page.locator(`[data-settings-page="${id}"]`).click()
+  const search = page.getByTestId('settings-search')
+  if (await search.inputValue()) await search.fill('')
+  const back = page.getByTestId('settings-back')
+  if (await back.isVisible()) await back.click()
+  const link = page.locator(`[data-testid="settings-rail"] [data-settings-page="${id}"]`)
+  if (await link.isVisible()) await link.click()
+  else await page.getByTestId('settings-section-select').selectOption(id)
   await expect(content).toHaveAttribute('data-page', id)
 }
 
@@ -372,7 +444,7 @@ export async function expectAppBuild(app: ElectronApplication, page: Page, expec
   const version = await app.evaluate(({app}) => app.getVersion())
   await openView(page,'settings')
   await openSettingsPage(page,'about')
-  await expect(page.getByText(`RedLog v${version} · ${expected}`,{exact:true})).toBeVisible()
+  await expect(page.getByText(`RedLog v${version} (${expected})`,{exact:true})).toBeVisible()
 }
 
 /**

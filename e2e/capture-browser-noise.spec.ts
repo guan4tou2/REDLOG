@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { launchWithTempHome, openTestProject, requireMitmdump } from './helpers'
+import { launchWithTempHome, openTestProject, requireMitmdump, useWorkerProxyPort } from './helpers'
 
 // #38, opt-in measurement: RedLog's own capture browser (the installed Chrome,
 // RedLog's isolated profile) through the real managed mitmdump. Idle for
@@ -49,6 +49,7 @@ test('capture browser background traffic, idle and browsing', async () => {
     const db = join(projectDir, 'timeline.db')
     // The fake HOME has no login keychain. RedLog's own profile no longer
     // asks it (#275), so the browser is launched exactly as configured.
+    await useWorkerProxyPort(page)
     const launched = await page.evaluate(async () => {
       const r = (window as unknown as { redlog: Bridge }).redlog
       return r.browser.launch()

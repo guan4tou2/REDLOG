@@ -1,11 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, Info, Pause, Play, TriangleAlert } from 'lucide-react'
+import { CaretDown, Info, Pause, Play, Warning } from '@phosphor-icons/react'
 import type { CaptureHealthInfo, CaptureSourceInfo } from '../../../../preload/api-contract'
 import { useI18n } from '../../i18n'
 import { useCaptureHealthState } from '../../lib/useCaptureHealth'
 import { toggleRecordingWithFeedback } from '../../lib/recordingToggle'
 import { captureScreenshotWithFeedback } from '../../lib/captureScreenshot'
 import { formatSeen } from '../../lib/seenTime'
+import { useEscapeLayer } from '../../lib/escapeStack'
 import { OPEN_RECORDING_STATUS, openTerminalDrawer } from '../../lib/shellStore'
 import { settingsTarget } from '../../lib/navigation'
 import { Button, FIELD_FOCUS_RING } from '../Button'
@@ -114,27 +115,17 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
   const close = (): void => { setOpen(false); button.current?.focus() }
 
   // Focus moves into the panel in the commit that opens it, before the next
-  // key can arrive. And Escape closes it wherever focus is: ⌘1 opens it from
-  // the keyboard, and an Escape that lands before focus has moved (a busy
-  // renderer) is outside the wrapper's onKeyDown and was lost (app-shell e2e,
-  // "the number shortcuts keep their meaning").
+  // key can arrive. And Escape closes it wherever focus is (the Escape stack
+  // listens on the window): ⌘1 opens it from the keyboard, and an Escape that
+  // lands before focus has moved (a busy renderer) was once lost (app-shell
+  // e2e, "the number shortcuts keep their meaning").
+  useEscapeLayer(3, open, close)
   useLayoutEffect(() => {
     if (!open) return
     panel.current?.focus()
     const onDown = (e: MouseEvent): void => { if (!wrap.current?.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent): void => {
-      // Inside the wrapper, its own onKeyDown has it; a layer that already
-      // took this Escape (a dialog above) keeps it.
-      if (e.key !== 'Escape' || e.defaultPrevented || wrap.current?.contains(e.target as Node)) return
-      e.preventDefault()
-      close()
-    }
     document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
+    return () => document.removeEventListener('mousedown', onDown)
   }, [open])
   const paused = !readOnly && recording === false
   const act = (fn: () => void): void => { setOpen(false); fn() }
@@ -147,12 +138,6 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
     <div
       ref={wrap}
       className="relative flex shrink-0 items-center gap-1"
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || !open) return
-        e.preventDefault()
-        e.stopPropagation()
-        close()
-      }}
     >
       {/* Pausing takes two steps: the popover, then its pause button. A
           first-time operator who only wanted to see the state once stopped
@@ -167,7 +152,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
           onClick={() => { void toggleRecordingWithFeedback(t) }}
           className="border-redlog-warn/60 text-redlog-warn"
         >
-          <Play size={14} strokeWidth={1.5} aria-hidden />
+          <Play size={14} aria-hidden />
           {/* The word stays at every width: it is the state. */}
           <span>{t('titlebar.resume')}</span>
         </Button>
@@ -192,7 +177,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             pair is paused, a ring is unknown or read-only. */}
         <span data-testid="recording-status-mark" data-mark={readOnly || recording === null ? 'ring' : recording ? 'dot' : 'paused'} aria-hidden className="inline-flex shrink-0">
           {paused
-            ? <Pause size={12} strokeWidth={2} className="text-redlog-warn" />
+            ? <Pause size={12} className="text-redlog-warn" />
             : <span className={`h-2 w-2 rounded-full ${readOnly || recording === null ? 'border border-redlog-muted' : dot}`} />}
         </span>
         {/* Read-only is said in words at every width, ahead of any count
@@ -209,8 +194,8 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             title={compact ? t('shell.issuesLabel', { count: issueCount }) : undefined}>
             {/* Compact, the tier is the icon beside the number. */}
             {compact && (attention > 0
-              ? <TriangleAlert size={12} strokeWidth={1.5} aria-hidden />
-              : <Info size={12} strokeWidth={1.5} aria-hidden />)}
+              ? <Warning size={12} aria-hidden />
+              : <Info size={12} aria-hidden />)}
             {compact ? issueCount : issueText}
           </span>
         )}
@@ -218,7 +203,7 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
           <span data-testid="recording-status-core" className={`font-mono tabular-nums ${failing ? 'text-redlog-warn' : 'text-redlog-text-faint'}`}
             aria-label={t('shell.coreReadyLabel', { ready, total: 3 })}>{ready}/3</span>
         )}
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden />
+        <CaretDown size={16} aria-hidden />
       </button>
       {open && (
         <div
@@ -254,7 +239,10 @@ export function RecordingStatus({ recording, readOnly, compact = false, onNaviga
             )}
             {!readOnly && <Button size="compact" data-testid="recording-popover-screenshot" onClick={() => act(() => { void captureScreenshotWithFeedback(t) })}>{t('shell.screenshot')}</Button>}
             <HudToggle t={t} />
-            {!readOnly && <Button size="compact" data-testid="recording-popover-terminal" onClick={() => act(openTerminalDrawer)}>{t('sidebar.terminal')}</Button>}
+            {/* UI v2 §10.2: read-only, the terminal is disabled in place, not
+                hidden; it never tries to start a shell. */}
+            <Button size="compact" data-testid="recording-popover-terminal" disabled={readOnly} title={readOnly ? t('shell.readOnlyBlocked') : undefined}
+              onClick={() => act(openTerminalDrawer)}>{t('sidebar.terminal')}</Button>
             {!readOnly && <LaunchBrowserButton onNavigate={(target) => act(() => onNavigate(target))} />}
           </div>
           <div className="flex flex-wrap gap-2 border-t border-redlog-border-subtle p-3">

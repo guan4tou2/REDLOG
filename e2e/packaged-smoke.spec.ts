@@ -1,5 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname, basename } from 'node:path'
 import http from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
@@ -109,6 +110,9 @@ test.describe('packaged app', () => {
         await page.waitForSelector('[data-testid="view-root"]', { timeout: 30_000 })
         await expectAppBuild(app,page,process.env.REDLOG_EXPECTED_BUILD)
         if (process.env.REDLOG_EXPECTED_BUILD) await openView(page,'dashboard')
+        // UI v2 §11: the setup cards the steps below use are on the Feed.
+        await openView(page, 'search')
+        await expect(page.getByTestId('day0-feed')).toBeVisible({ timeout: 30_000 })
         // An installed RedLog may already own its default port. This isolated
         // smoke must not stop the operator's proxy or depend on that port being
         // free. Use the real settings bridge to restart only this candidate.
@@ -329,7 +333,7 @@ test.describe('packaged app', () => {
             expect(result.code, result.out).toBe(0)
             expect(result.out).toBe('200')
             // Until HTTPS is seen the one client row says "not verified" and the header badge is not drawn.
-            if (scheme === 'https') await expect(page.getByTestId('first-run-http-status')).toHaveText('✓ Verified', { timeout: 20_000 })
+            if (scheme === 'https') await expect(page.getByTestId('day0-browser')).toHaveAttribute('data-state', 'verified', { timeout: 20_000 })
             else {
               await expect(page.getByTestId('first-run-http-check-https')).toContainText('○ Not verified', { timeout: 20_000 })
               await expect(page.getByTestId('first-run-http-status')).toHaveCount(0)
@@ -347,6 +351,19 @@ test.describe('packaged app', () => {
         expect(shellEnd(await events(page), 'echo after-loopback')?.data.exit_code).toBe(0)
       })
 
+      // A chained row the operator excludes leaves as a stub in events.jsonl,
+      // on every platform. The loopback flows above are logged-tier rows: they
+      // are withheld from events_logged.jsonl and leave no stub in the chain,
+      // so the view's withheld count (B2c) needs a row of its own.
+      let excludedId = ''
+      await test.step('a marker the operator excludes before the export', async () => {
+        const marker = await page.evaluate(async () => window.redlog.marker.create({ title: 'smoke-excluded-marker' })) as { id?: string } | null
+        expect(marker?.id, 'the marker is written').toBeTruthy()
+        excludedId = marker!.id!
+        expect(await page.evaluate(async (id) => window.redlog.delivery.setExcluded(id, true), excludedId)).toBe(true)
+      })
+
+      let bundleDir = ''
       await test.step('an evidence bundle exports and its bundled verifier passes', async () => {
         // FR-027: the canary `echo` has no target, so it is pending until answered.
         // The loopback flows are the group answered 不交付: they stand in for the
@@ -365,6 +382,7 @@ test.describe('packaged app', () => {
         // and one export in fourteen failed with no way to say why (#344).
         expect(done.ok, `export failed: ${JSON.stringify(done)}`).toBe(true)
         const dir = done.artifactPath!
+        bundleDir = dir
         expect(readdirSync(dir)).toEqual(expect.arrayContaining(['manifest.json', 'events.jsonl', 'redlog-verify.py', 'verify.cmd', 'verify.sh']))
 
         // The verifier is Python. A machine without it cannot verify, which is
@@ -397,13 +415,149 @@ test.describe('packaged app', () => {
         // Zsh's prompt redraw leaves a CR and padding after the output; ConPTY
         // uses CRLF. Neither is the command echo, which starts with `echo`.
         expect(recorded?.text).toMatch(/(?:^|[\r\n])redlog-ok-builtin[ \t]*(?:[\r\n]|$)/)
-        // The loopback rows are withheld as stubs, so the bundle says it is a
+        // The excluded marker is a stub (and the loopback rows, when the proxy
+        // ran, are withheld from the logged tier), so the bundle says it is a
         // filtered delivery (FR-114); the links of every position still hold.
         expect(v.stdout).toMatch(/Chain\s*:\s*INTACT/)
-        if (hasMitmdump) {
-          expect(manifest.evidence.selection).toBe('filtered')
-          expect(v.stdout).toMatch(/filtered delivery, not the complete original chain/)
+        const stubs = readFileSync(join(dir, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => 'withheld' in row)
+        expect(stubs.map(row => row.id), 'the excluded marker leaves as a stub').toContain(excludedId)
+        expect(manifest.evidence.selection).toBe('filtered')
+        expect(v.stdout).toMatch(/filtered delivery, not the complete original chain/)
+      })
+
+      // C3.2(a): the import runs in a separate process (an Electron utility
+      // process) that loads the packaged better-sqlite3. Only an installed
+      // build shows the entry and the native module load there.
+      await test.step('the exported bundle imports as a read-only view', async () => {
+        await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] }) }, bundleDir)
+        const r = await page.evaluate(async () => window.redlog.bundleView.pickAndImport()) as { ok: boolean; id?: string; category?: string }
+        expect(r.ok, `import failed: ${JSON.stringify(r)}`).toBe(true)
+        expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(r.category)
+        // Under REDLOG_E2E the app moves userData into HOME (src/main/index.ts):
+        // ask it where it is rather than assume --user-data-dir.
+        const views = join(await app.evaluate(({ app }) => app.getPath('userData')), 'views')
+        expect(readdirSync(views)).toEqual([r.id])
+        expect(existsSync(join(views, r.id!, 'view-complete.json'))).toBe(true)
+      })
+
+      // C3.2(a) PR B2a: open the view, check what runs while it is open, and
+      // close it. The renderer has no path to these channels until the view
+      // screens land (PR B2c), so the step calls the gated handlers in main.
+      await test.step('the view opens read-only: the API serves no project, the hooks find no identity, writes are refused', async () => {
+        const id = readdirSync(join(await app.evaluate(({ app }) => app.getPath('userData')), 'views'))[0]
+        const call = (channel: string, ...args: unknown[]): Promise<unknown> => app.evaluate(async ({ ipcMain }, { channel, args }) => {
+          const handler = (ipcMain as unknown as { _invokeHandlers: Map<string, (e: unknown, ...a: unknown[]) => unknown> })._invokeHandlers.get(channel)
+          return handler ? await handler({ sender: null }, ...args) : 'no handler'
+        }, { channel, args })
+        expect(await call('bundleView:open', id)).toEqual({ ok: true, id })
+        const port = readFileSync(join(rl, 'api-port'), 'utf8').trim()
+        const token = readFileSync(join(rl, 'api-token'), 'utf8').trim()
+        const health = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Authorization: `Bearer ${token}` } })
+        expect(await health.json()).toMatchObject({ ok: true, projectOpen: false })
+        const read = await fetch(`http://127.0.0.1:${port}/api/events`, { headers: { Authorization: `Bearer ${token}` } })
+        expect(read.status).toBe(503)
+        expect(existsSync(join(rl, 'active-identity.json'))).toBe(false)
+        expect(await call('config:save', {})).toEqual({ ok: false, error: 'view-read-only' })
+        expect(await call('overlay:isVisible')).toBe(false)
+        expect(await call('bundleView:open', id)).toEqual({ ok: false, error: 'view-read-only' })
+        expect(await call('bundleView:close')).toEqual({ ok: true })
+        expect(await call('bundleView:close')).toEqual({ ok: false })
+      })
+
+      // C3.2(a) PR B2c: the same import through the screens. Nothing is open
+      // now (the view above closed), so the picker shows after a reload. The
+      // native folder dialog stays stubbed to the exported bundle.
+      await test.step('the picker imports a bundle and opens it read-only: banner, Targets notice, close', async () => {
+        await page.reload()
+        await page.waitForLoadState('domcontentloaded')
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        await page.getByTestId('project-import-bundle').click()
+        await expect(page.getByTestId('import-bundle-notice')).toContainText('Recording stops while you view this bundle.')
+        await page.getByTestId('import-bundle-pick').click()
+        const banner = page.getByTestId('bundle-view-banner')
+        await expect(banner).toBeVisible({ timeout: 60_000 })
+        expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(await banner.getAttribute('data-category'))
+        await expect(page.getByTestId('bundle-view-meta')).toContainText('Verified at import')
+        // The excluded marker is a stub in the chain (above); the banner counts the chain's stubs.
+        await expect(page.getByTestId('bundle-view-withheld')).toContainText(/Rows withheld by the exporter: [1-9]/)
+        // Logged rows withheld (the loopback flows, when the proxy ran) leave no
+        // stub; the banner counts them as the manifest declares them.
+        const loggedWithheld = Object.values(JSON.parse(readFileSync(join(bundleDir, 'manifest.json'), 'utf8')).withheld.logged as Record<string, number>).reduce((n, x) => n + x, 0)
+        if (loggedWithheld > 0) await expect(page.getByTestId('bundle-view-withheld-logged')).toHaveText(`Logged rows withheld by the exporter, not in this bundle: ${loggedWithheld}`)
+        else await expect(page.getByTestId('bundle-view-withheld-logged')).toHaveCount(0)
+        await expect(page.locator('[data-view-btn="timeline"]')).toHaveAttribute('aria-current', 'page')
+        await page.locator('[data-view-btn="targets"]').click()
+        await expect(page.getByTestId('targets-not-in-view')).toBeVisible()
+        await banner.screenshot({ path: test.info().outputPath('bundle-view-banner.png') })
+        await page.getByTestId('bundle-view-close').click()
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        expect(await page.evaluate(async () => window.redlog.project.active())).toBeNull()
+      })
+
+      // C3.2(a) PR B2d-2: re-export from the open view's banner into a folder
+      // outside RedLog's data. A bundle with redacted rows cannot be
+      // re-exported yet, and the dialog says so before any folder is picked.
+      await test.step('a view re-exports from its banner, and the re-export verifies', async () => {
+        const out = mkdtempSync(join(tmpdir(), 'redlog-reexport-'))
+        try {
+          await page.getByTestId('bundle-view-open').first().click()
+          await expect(page.getByTestId('bundle-view-banner')).toBeVisible({ timeout: 60_000 })
+          await page.getByTestId('bundle-view-reexport').click()
+          const dialog = page.getByTestId('reexport-dialog')
+          await expect(dialog.getByTestId('reexport-attachments')).toBeVisible({ timeout: 30_000 })
+          await expect(dialog.getByTestId('reexport-logged')).toBeVisible()
+          await expect(dialog.getByTestId('reexport-mask-source')).toBeVisible()
+          const blocked = dialog.getByTestId('reexport-blocked')
+          if (await blocked.count() > 0) {
+            await expect(blocked).toContainText('contains redacted rows')
+            await expect(dialog.getByTestId('reexport-start')).toBeDisabled()
+            test.info().annotations.push({ type: 'not-exercised', description: 'the bundle has redacted rows: the re-export itself was not run' })
+          } else {
+            await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] }) }, out)
+            // A signed smoke bundle and no key on this runner: unsigned needs the tick.
+            const anyway = dialog.getByTestId('reexport-unsigned-anyway')
+            if (await anyway.count() > 0) {
+              await expect(dialog.getByTestId('reexport-start')).toBeDisabled()
+              await anyway.check()
+            }
+            await dialog.getByTestId('reexport-start').click()
+            await expect(dialog.getByTestId('reexport-result')).toHaveAttribute('data-state', 'done', { timeout: 120_000 })
+            const made = readdirSync(out).filter((n) => n.startsWith('bundle-reexport-'))
+            expect(made).toHaveLength(1)
+            const py = ['python3', 'python'].find((p) => spawnSync(p, ['--version'], { stdio: 'ignore' }).status === 0)
+            if (py) {
+              const v = spawnSync(py, [join(out, made[0], 'redlog-verify.py'), join(out, made[0])], { encoding: 'utf8' })
+              expect(v.status, v.stdout + v.stderr).toBe(0)
+            }
+          }
+          await dialog.getByTestId('reexport-close').click()
+          await page.getByTestId('bundle-view-close').click()
+          await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        } finally { rmSync(out, { recursive: true, force: true }) }
+      })
+
+      // C3.2(a) PR B2e: both imports above are listed on the picker. One opens
+      // from the list; then each is deleted after the confirmation, and only
+      // its own folder under views/ goes.
+      await test.step('the picker lists the bundle views: one opens from the list, then both are deleted', async () => {
+        const views = join(await app.evaluate(({ app }) => app.getPath('userData')), 'views')
+        const rows = page.getByTestId('bundle-view-row')
+        await expect(rows).toHaveCount(2, { timeout: 30_000 })
+        await page.getByTestId('bundle-view-open').first().click()
+        await expect(page.getByTestId('bundle-view-banner')).toBeVisible({ timeout: 60_000 })
+        await page.getByTestId('bundle-view-close').click()
+        await page.waitForSelector('[data-testid="project-picker"]', { timeout: 30_000 })
+        await expect(rows).toHaveCount(2, { timeout: 30_000 })
+        for (const left of [1, 0]) {
+          const id = await rows.first().getAttribute('data-view-id')
+          await page.getByTestId('bundle-view-delete').first().click()
+          await page.getByTestId('confirm-content').getByRole('checkbox').check()
+          await page.getByTestId('confirm-actions').getByRole('button').last().click()
+          await expect(rows).toHaveCount(left, { timeout: 30_000 })
+          expect(readdirSync(views)).not.toContain(id)
         }
+        await expect(page.getByTestId('bundle-views-status')).toHaveAttribute('data-state', 'empty')
+        expect(readdirSync(views)).toEqual([])
       })
 
       await app.close()
@@ -434,6 +588,12 @@ test.describe('packaged app', () => {
         // Daily capture repair opens terminal settings, not the first-run guide.
         await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'hooks')
         expect(shellEnd(await events(page), 'echo redlog-ok-builtin')).toBeTruthy()
+      })
+
+      await test.step('opening the view left a capture gap in the project that was open', async () => {
+        const gaps = (await events(page)).filter((e) => e.agentType === 'system' && e.data.subtype === 'capture_gap' && e.data.reason === 'bundle-view')
+        expect(gaps.length).toBe(1)
+        expect(gaps[0].data).toMatchObject({ gap_contract: 1, source: 'app', intentional: true })
       })
     } catch (error) {
       console.error('Packaged smoke failed:', error)

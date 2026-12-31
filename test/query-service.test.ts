@@ -25,7 +25,7 @@ requires('better-sqlite3').describe('project query service using the built worke
   let service: ProjectQueryService
   const request = (generation: number) => service.query({ ...AGGREGATE_TARGETS, params: null, minSeq: 0, generation })
   const open = (generation: number, signal: AbortSignal) =>
-    service.start({ projectDir, engagementId: 'eng-1', generation }, signal)
+    service.start({ projectDir, engagementId: 'eng-1', generation, archived: false }, signal)
 
   beforeEach(() => {
     service = new ProjectQueryService()
@@ -88,7 +88,7 @@ requires('better-sqlite3').describe('project query service using the built worke
     initDB(otherDir)
     bindDBEngagement('eng-1')
     seed('two', 'events', 'beta.example', 20)
-    service.start({ projectDir: otherDir, engagementId: 'eng-1', generation: 2 }, second.signal)
+    service.start({ projectDir: otherDir, engagementId: 'eng-1', generation: 2, archived: false }, second.signal)
     expect(await request(2)).toMatchObject({ ok: true, value: aggregateTargets() })
     second.abort()
     open(3, new AbortController().signal)

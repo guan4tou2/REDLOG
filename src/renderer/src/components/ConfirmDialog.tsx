@@ -3,6 +3,7 @@ import { useI18n } from '../i18n'
 import { Button, FIELD_FOCUS_RING } from './Button'
 import { useFocusTrap } from '../lib/useFocusTrap'
 import { isComposing } from '../lib/ime'
+import { useEscapeLayer } from '../lib/escapeStack'
 
 // Confirmation, graded by consequence (docs/UIUX-STANDARD.md §5.5).
 //
@@ -125,10 +126,10 @@ function ConfirmDialogInner({ state, close, t }: {
     body.focus({ preventScroll: true })
   }, [])
 
+  useEscapeLayer(2, true, () => close(false))
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (isComposing(e)) return
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); return }
       // Enter only confirms once armed, and never from inside the typed field
       // while it is still wrong — otherwise the gate is one keystroke of
       // muscle memory away from not existing.
@@ -139,8 +140,7 @@ function ConfirmDialogInner({ state, close, t }: {
       if ((e.target as HTMLElement | null)?.closest?.('button')) return
       e.preventDefault(); close(true)
     }
-    // Capture phase, like Modal.tsx: this dialog is the top layer, and the
-    // Escape that closes it must not also close what is behind it.
+    // Capture phase: this dialog is the top layer. Escape is on the stack.
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [armed, close])

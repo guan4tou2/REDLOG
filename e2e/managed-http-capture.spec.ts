@@ -2,8 +2,11 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { MAIN_ENTRY, REPO_ROOT, makeTempHome, openTestProject, openView, openSettingsPage, openCaptureProof } from './helpers'
+import { workerPorts } from './ports'
 
 test('REDLOG owns HTTP capture and exposes its real state', async () => {
+  // This worker's own proxy port (e2e/ports.ts), not one another worker can hold.
+  const proxyPort = workerPorts().proxy
   // The fixture below is a POSIX Python script standing in for mitmdump, so
   // this has always been a POSIX test — it just never said so, because CI
   // runs e2e on ubuntu. On Windows the fake one cannot run, so the explicit
@@ -53,7 +56,7 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
-    await openTestProject(page, 'managed-http')
+    await openTestProject(page, 'managed-http', undefined, { day0: true })
 
     // Opening a project starts no capture, with mitmdump on PATH (the fake
     // one is) or without. Starting is the operator's action: this toggle, the
@@ -67,10 +70,10 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
       .toMatchObject({ state: 'stopped', url: null })
 
     // Editing capture settings cannot start a stopped source.
-    await page.evaluate(async () => {
+    await page.evaluate(async (port) => {
       const config = await window.redlog.config.get()
-      await window.redlog.config.save({ ...config, httpCapture: { port: 8081, routeTerminals: false } })
-    })
+      await window.redlog.config.save({ ...config, httpCapture: { port, routeTerminals: false } })
+    }, proxyPort)
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()))
       .toMatchObject({ state: 'stopped', url: null })
     // A stopped source uses the same Start action in onboarding and Settings.
@@ -82,7 +85,7 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
     // assertion failed even when the proxy came up perfectly.
     await expect.poll(() => page.evaluate(() => window.redlog.httpCapture.status()),
       { timeout: 45_000, message: 'the managed proxy never reported running' })
-      .toMatchObject({ state: 'running', url: 'http://127.0.0.1:8081' })
+      .toMatchObject({ state: 'running', url: `http://127.0.0.1:${proxyPort}` })
     await expect(toggle).toHaveText('Stop HTTP capture')
 
     // #220: a capture check is verified only by a report for the nonce the
@@ -99,9 +102,9 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
       })
       return r.status
     }
-    // Back to the dashboard: the verification card is on first run, and the
-    // toggle above left us in Settings.
-    await openView(page, 'dashboard')
+    // Back to the Feed: the verification card is on its Day-0 cards (UI v2
+    // §11), and the toggle above left us in Settings.
+    await openView(page, 'search')
     await openCaptureProof(page)
     // The nonce comes off the card's own `data-nonce`, not off the per-tool
     // commands. Those commands are the fallback for a check that has not
@@ -154,11 +157,11 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
       return result
     }, id)
     expect(await terminalProxy('routing-off')).toBe('')
-    await page.evaluate(async () => {
+    await page.evaluate(async (port) => {
       const config = await window.redlog.config.get()
-      await window.redlog.config.save({ ...config, httpCapture: { port: 8081, routeTerminals: true } })
-    })
-    expect(await terminalProxy('routing-on')).toBe('http://127.0.0.1:8081')
+      await window.redlog.config.save({ ...config, httpCapture: { port, routeTerminals: true } })
+    }, proxyPort)
+    expect(await terminalProxy('routing-on')).toBe(`http://127.0.0.1:${proxyPort}`)
 
     // Back to the control. It is in Settings now, not on the dashboard card,
     // so the clicks the rest of this spec makes have to go there — the card's

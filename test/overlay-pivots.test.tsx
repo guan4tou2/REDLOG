@@ -53,7 +53,7 @@ it('lists each node with tool, address, route and last seen — no arrows, no he
   install(async () => two); await expanded()
   const block = await screen.findByTestId('hud-pivot-nodes')
   const text = block.textContent ?? ''
-  expect(text).toContain('Relay nodes 2 · detected from commands')
+  expect(text).toContain('Relay nodes 2, detected from commands')
   expect(text).toContain('ligolo-ng')
   expect(text).toContain('192.0.2.24:11601')
   expect(text).toContain('Route172.16.10.0/24')

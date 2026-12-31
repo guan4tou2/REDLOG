@@ -57,18 +57,25 @@ function record(): Recorded {
 
 describe('project close and open order, as it is today (Spec 073 T004)', () => {
   // 27 until Spec 071 removed the global active target: the step that cleared
-  // it, `configureIngest({ activeTarget: null })`, went with it.
-  it('stopProject has 26 clean() steps', () => {
-    expect(countCleanSteps()).toBe(26)
+  // it, `configureIngest({ activeTarget: null })`, went with it. 27 again since
+  // C3.4: pastes still in their Undo window are written first (#424).
+  it('stopProject has 27 clean() steps', () => {
+    expect(countCleanSteps()).toBe(27)
   })
 
   it('records the same twice (no path, time, platform or locale in the record)', () => {
     expect(record()).toEqual(record())
   })
 
-  it('stopProject runs the runtime close first and the tray last', () => {
+  // C3.4 (#424), on purpose: the pastes still waiting are written before the
+  // runtime closes. Both are synchronous, so nothing runs between them; the
+  // database, the identity and the screenshots folder are this project's; and
+  // the pasted rows land before the rows the runtime's own cleanups write at
+  // the end of the session (the commands a project switch closes).
+  it('stopProject writes the waiting pastes, then closes the runtime, and ends with the tray', () => {
     const calls = stop()
-    expect(calls[0]).toBe('projectRuntime.close()')
+    expect(calls[0]).toBe('screenshotAgent.commitPendingPastesSync()')
+    expect(calls[1]).toBe('projectRuntime.close()')
     expect(calls.at(-1)).toBe('setTrayRecording(<tray>, null)')
     // The DB closes after every binding that needs it and before the resets that follow it.
     const at = (s: string): number => calls.indexOf(s)
@@ -116,7 +123,7 @@ describe('project close and open order, as it is today (Spec 073 T004)', () => {
       const calls = open(platform)
       const at = calls.findIndex((c) => c.startsWith('applyRestoredKeyChange('))
       expect(calls.slice(0, at).map((c) => c.slice(0, c.indexOf('(')))).toEqual([
-        'getProjectPath', 'isProjectArchived', 'prepareOpenConfig', 'projectRuntime.current', 'projectRuntime.begin',
+        'getProjectPath', 'bundleView.current', 'isProjectArchived', 'prepareOpenConfig', 'projectRuntime.current', 'projectRuntime.begin',
         'initDB', 'restrictProjectDirs', 'bindDBEngagement'
       ])
     }

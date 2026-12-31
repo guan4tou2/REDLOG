@@ -40,7 +40,7 @@ setInterval(() => {}, 1000);
     await page.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await page.evaluate(() => window.redlog.runtime.preflight())
     await app.evaluate((_electron, bin) => { process.env.PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` }, bin)
-    await openTestProject(page, 'cancel-install')
+    await openTestProject(page, 'cancel-install', undefined, { day0: true })
     await resizeMainWindow(app, 800, 720)
     // Web capture tools are no longer the first screen: the terminal comes
     // first, and preparation opens from the web card.
@@ -68,7 +68,7 @@ setInterval(() => {}, 1000);
     await expect.poll(() => JSON.parse(readFileSync(ids, 'utf8'))[0] !== owned[0]).toBe(true)
     owned.push(...JSON.parse(readFileSync(ids, 'utf8')) as number[])
     await page.getByTestId('capture-prepare-skip').click()
-    await expect(page.getByTestId('first-run-http')).toContainText('○ Not verified')
+    await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await expect.poll(() => owned.some(running)).toBe(false)
     await page.getByTestId('first-run-http-prepare').click()
     await page.getByTestId('prepare-install-mitmdump').click()

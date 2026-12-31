@@ -1,7 +1,7 @@
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Kbd } from './Kbd'
 import { flushSync } from 'react-dom'
-import { Search } from 'lucide-react'
+import { MagnifyingGlass } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import type { HostAggregate } from '../../../core/db/events'
 import { useFocusTrap } from '../lib/useFocusTrap'
@@ -24,6 +24,7 @@ import { captureScreenshotWithFeedback } from '../lib/captureScreenshot'
 import { toggleRecordingWithFeedback } from '../lib/recordingToggle'
 import { MOD, isMac } from '../lib/platform'
 import { isComposing } from '../lib/ime'
+import { useEscapeLayer } from '../lib/escapeStack'
 import type { TimelineFilterRequest } from './Timeline'
 import type { OperatorInfo, ProjectMeta } from '../../../preload/api-contract'
 import type { RedLogEvent } from '../../../core/db/events'
@@ -120,6 +121,8 @@ export interface CommandPaletteProps {
   onProjectClosed?: () => void
   /** An archived project: no terminal and no capture browser (UI v2 P0-5). */
   readOnly?: boolean
+  /** UI v2 §11: bring the Day-0 cards back to the Feed. */
+  onShowSetup?: () => void
 }
 
 
@@ -162,7 +165,7 @@ export async function switchProject(
 const NO_EVENTS: RedLogEvent[] = []
 
 export function CommandPalette({
-  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed, readOnly = false
+  open, onClose, onNavigate, onFilterTimeline, onJump, onOpenEvent, recording, onProjectClosed, readOnly = false, onShowSetup
 }: CommandPaletteProps): JSX.Element | null {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
@@ -279,6 +282,7 @@ export function CommandPalette({
     if (!readOnly) add({ id: 'action:addArtifact', kind: 'action', label: t('artifacts.add'), run: () => { void addArtifactsWithFeedback(t, onOpenEvent) } })
     // The marker left the title bar (B5); its shortcut stays, and so does a way
     // to it that does not need one.
+    if (!readOnly && onShowSetup) add({ id: 'action:showSetup', kind: 'action', label: t('day0.reopen'), run: onShowSetup })
     if (!readOnly) add({ id: 'action:marker', kind: 'action', label: t('app.mark'), hint: isMac ? '⌘⇧M' : 'Ctrl+Shift+M', run: () => { window.dispatchEvent(new Event('redlog:open-marker')) } })
     if (!readOnly && recording !== null) add({
       id: 'action:recording', kind: 'action',
@@ -401,13 +405,13 @@ export function CommandPalette({
     onClose()
     item.run()
   }, [onClose])
+  useEscapeLayer(2, open, onClose)
 
   if (!open) return null
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     // An input method owns Enter, Escape and the arrows while it composes.
     if (isComposing(e)) return
-    if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(items.length - 1, c + 1)); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); return }
     if (e.key === 'Enter') { e.preventDefault(); activate(items[cursor]) }
@@ -428,7 +432,7 @@ export function CommandPalette({
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-2 px-3 border-b border-redlog-border">
-          <Search size={16} strokeWidth={1.5} aria-hidden className="text-redlog-text-faint shrink-0" />
+          <MagnifyingGlass size={16} aria-hidden className="text-redlog-text-faint shrink-0" />
           <input
             ref={field}
             value={query}

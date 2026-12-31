@@ -18,6 +18,22 @@ installed block in `.zshrc` therefore defines one name, which is also what
 makes uninstall verifiable (FR-016).
 
 Loading the hook announces only that it loaded, not that output was saved.
+It loads only in an interactive shell that reads its commands from the
+terminal: `zsh -c`, `zsh -i -c`, `zsh -i <script>`, `bash -c`, `bash -i -c`, a
+non-interactive bash reading `.bashrc` (BASH_ENV, an ssh remote command), and
+PowerShell started with `-Command`, `-File`, `-EncodedCommand`,
+`-CommandWithArgs` (without `-NoExit`) or `-NonInteractive` return at once and
+print nothing. `bash -i <script>` still loads: bash names no such argument. `REDLOG_HOOK_NONINTERACTIVE=1` loads it anyway.
+
+The prompt says a command was not recorded only in a terminal that is
+recording: the hook loaded while RedLog was running with a project open
+(`api-port`, `api-token` and a project identity all present), or RedLog took
+at least one of its events since the hook loaded.
+After that, a loss (`RedLog is not reachable; this terminal is not being
+recorded`, `no project is open in RedLog; …`, and the files-missing lines) is
+said once per reason, as before, and not in a terminal stopped with `redlog
+stop`. A terminal opened while RedLog was not started, or had no project open,
+says nothing until its first delivered command; `redlog status` still answers with the true state.
 `redlog status` asks the running RedLog (`/api/health`, then `/api/recording`)
 and prints one line; the mode and project stay in every state this terminal has
 them. It is the only thing that asks: nothing on the per-command path does.

@@ -138,6 +138,8 @@ export class ProjectQueryService {
   derivedOp(op: DerivedOp): void {
     const open = this.open
     if (!open || open.signal.aborted || op.projectDir !== open.context.projectDir) return
+    // An archived project's heavy worker writes nothing, so it would never acknowledge one.
+    if (open.context.archived) return
     if (open.ops.length >= OPS_HELD) return
     const entry = { seq: ++this.nextOp, op }
     open.ops.push(entry)

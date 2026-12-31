@@ -50,7 +50,21 @@ export function fileDeliveryMask(
   const pii = scrubPii ? operatorPii() : undefined
   const piiReplacements = pii ? operatorPiiReplacements(pii) : []
   const policy = fileDeliveryPolicy(config, snapshot, scrubPii, pluginLiterals)
+  return storedBodyDeliveryMask(policy, readBodyForDelivery, piiReplacements, observe)
+}
 
+/** The row mask of `fileDeliveryMask`, given the policy and where saved bodies
+ *  are read from: the project's body store for a live export, the imported
+ *  copy for a bundle re-export (C3.2 B2d-3). `readBody` returns the body as
+ *  its ref encodes it, null when it is not there, and throws when the bytes
+ *  are not the ref's. A saved text body is read in and masked; where the
+ *  policy replaces something the masked text stays in the row and the ref is
+ *  removed. A body stored as bytes is not read, except the raw terminal copy,
+ *  whose ref is removed when its text holds a match. */
+export function storedBodyDeliveryMask(
+  policy: DeliveryRedactionPolicy, readBody: (ref: BodyRef) => string | null,
+  piiReplacements: ReturnType<typeof operatorPiiReplacements> = [], observe?: ObserveFileRedaction
+): DeliveryMask {
   return (row) => {
     // Host attribution is outside the event payload. Preserve the writer's
     // existing opt-in scrub on it while leaving ids and chain fields intact.
@@ -67,7 +81,7 @@ export function fileDeliveryMask(
       if (refField === RAW_TERMINAL_REF && ref?.encoding === 'base64') {
         // Read as the text it is: a session's raw chunk and its text chunk are
         // cut apart separately, so the text beside it is not always these bytes.
-        const stored = readBodyForDelivery(ref)
+        const stored = readBody(ref)
         if (stored !== null) {
           const text = Buffer.from(stored, 'base64').toString('utf8')
           if (redactForDelivery({ agentType: row.agentType, data: { stdout: text } }, policy).replacements.length) hiddenRefs.push(refField)
@@ -75,7 +89,7 @@ export function fileDeliveryMask(
         continue
       }
       if (ref?.encoding !== 'text') continue
-      const text = readBodyForDelivery(ref)
+      const text = readBody(ref)
       if (text === null) continue
       const saved = body
         ? { data: text, encoding: 'text', size: ref.size, ...(ref.truncated ? { truncated: true } : {}),

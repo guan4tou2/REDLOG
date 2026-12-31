@@ -14,7 +14,8 @@ import { EvidenceHeader } from '../src/renderer/src/components/EvidenceHeader'
 import { EvidencePage } from '../src/renderer/src/components/EvidencePage'
 import { ExportMenu } from '../src/renderer/src/components/ExportMenu'
 import { OPEN_EXPORT_EVENT, EXPORT_DONE_EVENT } from '../src/renderer/src/lib/exportScope'
-import { DEFAULT_ORDER, primaryViewFor, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
+import { DEFAULT_ORDER, primaryLabelKey, shortcutNumberFor } from '../src/renderer/src/lib/sidebarOrder'
+import { targetsPlaceFor } from '../src/renderer/src/lib/targetsRoute'
 import { appShortcuts } from '../src/renderer/src/lib/shortcuts'
 import { _resetIssues } from '../src/renderer/src/lib/issues'
 import { noteOpenProject, setLastVerifyResult } from '../src/renderer/src/lib/verifyResultCache'
@@ -88,9 +89,9 @@ describe('count line', () => {
     install({ files: 4, marks: 5, shots: 7, casts: 3 })
     mount()
     await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording 3'))
-    expect(text('evidence-count-files')).toBe('Files 4›')
-    expect(text('evidence-count-marks')).toBe('Markers 5›')
-    expect(text('evidence-count-screens')).toBe('Screens 7›')
+    expect(text('evidence-count-files')).toBe('Files 4')
+    expect(text('evidence-count-marks')).toBe('Markers 5')
+    expect(text('evidence-count-screens')).toBe('Screens 7')
     for (const agentType of ['file_transfer', 'screenshot', 'marker']) {
       expect(window.redlog.events.count).toHaveBeenCalledWith({ filter: { agentType } })
     }
@@ -100,7 +101,7 @@ describe('count line', () => {
   it('opens Activity on files or on marks, and the Screens view on screens', async () => {
     install()
     const { onNavigate, onOpenActivityKind } = mount()
-    await waitFor(() => expect(text('evidence-count-screens')).toBe('Screens 7›'))
+    await waitFor(() => expect(text('evidence-count-screens')).toBe('Screens 7'))
     fireEvent.click(screen.getByTestId('evidence-count-files'))
     expect(onOpenActivityKind).toHaveBeenLastCalledWith('file_transfer')
     fireEvent.click(screen.getByTestId('evidence-count-marks'))
@@ -126,8 +127,8 @@ describe('count line', () => {
     mount()
     await waitFor(() => expect(text('evidence-count-casts')).toBe('Recording —'))
     // The files count is a read of its own, not settled by the one above: on a
-    // windows runner it was still pending here and read 'Files —›'.
-    await waitFor(() => expect(text('evidence-count-files')).toBe('Files 4›'))
+    // windows runner it was still pending here and read 'Files —'.
+    await waitFor(() => expect(text('evidence-count-files')).toBe('Files 4'))
   })
 
   it('keeps the add-a-file action beside it', async () => {
@@ -207,7 +208,8 @@ describe('where verification and the two views are reached', () => {
     expect(DEFAULT_ORDER[5]).toBe('evidence')
     expect(DEFAULT_ORDER).not.toContain('screenshots')
     expect(shortcutNumberFor('evidence')).toBe(6)
-    for (const v of ['evidence', 'screenshots', 'loot']) expect(primaryViewFor(v)).toBe('evidence')
+    // UI v2 PR 3a: all three are Targets' Facts & Loot tab, at their section.
+    for (const v of ['evidence', 'screenshots', 'loot']) expect(targetsPlaceFor(v)).toMatchObject({ row: 'all', tab: 'facts' })
     expect(primaryLabelKey('evidence')).toBe('sidebar.evidence')
     expect(appShortcuts(DEFAULT_ORDER, true).find((s) => s.id === 'nav:evidence')?.keys).toBe('⌘6')
   })
@@ -218,12 +220,16 @@ describe('where verification and the two views are reached', () => {
     expect(read('src/renderer/src/components/StatusBar.tsx')).not.toMatch(/view: 'screenshots'/)
   })
 
-  it('renders the page for the evidence view and keeps the two views mounted as before', () => {
+  it('renders the page for the evidence view, inside the Targets view, beside its two sections', () => {
+    // UI v2 PR 3a: Evidence, Screenshots and Loot are Facts & Loot's sections in
+    // the one Targets view, which App mounts for all six old Targets ids.
     const app = read('src/renderer/src/App.tsx')
-    expect(app).toMatch(/view === 'evidence' && <EvidencePage/)
-    expect(app).toMatch(/<EvidencePage[^>]*onOpenActivityKind=\{openActivityKind\}/)
+    const targets = read('src/renderer/src/components/targets/TargetsView.tsx')
+    expect(app).toMatch(/<TargetsView[\s\S]{0,400}onOpenActivityKind=\{openActivityKind\}/)
     expect(app).toMatch(/<RecordingWorkspace[^>]*requestedKind=\{kindRequest\}/)
-    for (const v of ['screenshots', 'loot']) expect(app).toMatch(new RegExp(`origin\\('${v}'`))
-    expect(app).toMatch(/view==='evidence'\|\|view==='screenshots'\|\|view==='loot'\) && <EvidenceHeader/)
+    expect(targets).toMatch(/section === 'files' && <EvidencePage[^>]*onOpenActivityKind=\{onOpenActivityKind\}/)
+    expect(targets).toMatch(/section === 'screenshots' && <ScreenshotsView/)
+    expect(targets).toMatch(/section === 'loot' && <LootPanel/)
+    expect(targets).toMatch(/<EvidenceHeader page=\{SECTION_VIEW\[section\]\}/)
   })
 })
