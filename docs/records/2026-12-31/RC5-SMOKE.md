@@ -65,7 +65,7 @@
 | CLI | C36 | ／／ |
 | 解除安裝 | C37 | ／／ |
 
-0.3 與 0.4 改做 N1 與 N2，C1 改做 N5 到 N7，C30 改做 N12。同一格有 FAIL 時，寫出編號。
+0.3 與 0.4 改做 N1 與 N2，C1 改做 N5 到 N7，C30 改做 N12。Windows 做 C37 時，另外確認安裝資料夾裡沒有留下 `RedLog.exe`。同一格有 FAIL 時，寫出編號。
 
 系統信任區、RedLog 自己的 Firefox 與 keychain 照 [PATH-B-HAND-CHECK](../2026-12-26/PATH-B-HAND-CHECK.md) 做。
 
