@@ -14,14 +14,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
-import { bindDBEngagement, closeDB, getDB, initDB } from '../src/core/db/index'
+import { bindDBEngagement, closeDB, initDB } from '../src/core/db/index'
 import { closeHttpBodyIndex, httpBodyIndexProgress, setHttpBodyIndexWriter } from '../src/core/http-body-index'
 import { setDerivedOpSink } from '../src/core/derived-ops'
 import { executeEventQuery } from '../src/core/db/event-queries'
 import { ProjectQueryService } from '../src/main/services/query-service'
 import { EVENT_QUERY } from '../src/main/services/query-protocol'
 import { seedBodySearchProject, type ProjectShape } from './helpers/body-search-project'
-import { escapedResponse, parsed, savedBody, savedResponse } from './helpers/body-index-work'
+import { parsed, savedBody, savedResponse } from './helpers/body-index-work'
 import { caughtUp, heavyRestarting, heavyWorker, indexFile, readIndex, refStatuses, until } from './helpers/heavy-writer'
 
 let dir = ''
@@ -156,17 +156,6 @@ requires('better-sqlite3').describe('the heavy worker as the body index writer',
     const sha256 = await losePrune()
     startService()
     await until(() => refStatuses(dir, sha256).join() === 'missing', 10_000, 'the opening recheck')
-  }, 60_000)
-
-  it('a search while the index is behind does not answer from a body whose prune was lost', async () => {
-    open({ shell: 0, responses: 40, escapedEvery: 1, missing: 0, rareEvery: 10 })
-    await losePrune()
-    // Past the 5,000 rows a search catches up inline (FR-036).
-    getDB().transaction(() => { for (let i = 0; i < 6_000; i++) escapedResponse(`new-${i}`, `word${i}`) })()
-    const answer = await startService().query(search('PRUNEWORD'))
-    if (!answer.ok) throw new Error(answer.error)
-    expect(answer.value.bodyCoverage?.behind?.rows).toBeGreaterThan(0)
-    expect(answer.value.items.map(e => e.id)).toEqual([])
   }, 60_000)
 
   it('a tail of up to 5,000 rows is caught up by the search: complete, and its next page answers', async () => {

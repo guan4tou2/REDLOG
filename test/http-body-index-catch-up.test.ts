@@ -69,11 +69,11 @@ function linkGhost(ref: typeof first): void {
   } }, dir)
 }
 
-function start({ inlineMs = 1, onError, now }: { inlineMs?: number; onError?: (error: unknown) => void; now?: () => number } = {}) {
+function start({ inlineMs = 1, inlineRows, onError, now }: { inlineMs?: number; inlineRows?: number; onError?: (error: unknown) => void; now?: () => number } = {}) {
   const queue: Array<() => void> = []
   let t = 0
   idx.startHttpBodyIndexCatchUp(dir, {
-    isCurrent: () => true, schedule: run => { queue.push(run) }, now: now ?? (() => t++), sliceMs: SLICE, inlineMs, onError
+    isCurrent: () => true, schedule: run => { queue.push(run) }, now: now ?? (() => t++), sliceMs: SLICE, inlineMs, inlineRows, onError
   })
   return queue
 }
@@ -319,6 +319,41 @@ sqlite.describe('saved content index catch-up', () => {
     expect(terms('inlineword')).toEqual([])
     expect(terms('replacementword')).toEqual(['replacement'])
     expectUnbudgetedState()
+  })
+
+  it('a search on an index still behind does not answer from a file deleted without its prune', () => {
+    expect(terms('earlyword')).toEqual([eventId(0)])
+    fs.rmSync(path.join(dir, 'http-bodies', first.file))
+    for (let i = 0; i < 3; i++) savedResponse(`tail-${i}`, { response_body_ref: savedBody(dir, `tail${i}`) })
+    start()
+    expect(terms('earlyword')).toEqual([])
+    expect(idx.bodySearchCoverage().behind?.rows).toBeGreaterThan(0)
+  })
+
+  it.each(['incremental', 'the rest of an earlier walk'])('the first catch-up to finish rechecks the files, with no search (%s)', mode => {
+    if (mode === 'incremental') terms('earlyword')
+    else {
+      step(start())
+      idx.closeHttpBodyIndex()
+      expect(readIndex(walking)).toBe(true)
+    }
+    const status = () => state().find(ref => ref.event_id === eventId(0))?.status
+    expect(status()).toBe('indexed')
+    fs.rmSync(path.join(dir, 'http-bodies', first.file))
+    const queue = start()
+    while (queue.length) queue.shift()!()
+    expect(status()).toBe('missing')
+  })
+
+  it('a tail within inlineRows is read whole by a search, one past it is not', () => {
+    start({ inlineRows: N - 1 })
+    expect(terms('lateword')).toEqual([])
+    const { rows, total } = idx.bodySearchCoverage().behind!
+    expect(total).toBe(N)
+    expect(rows).toBe(N - 1)
+    // One row was read, so N - 1 are left: within the limit now.
+    expect(terms('lateword')).toEqual([eventId(N - 1)])
+    expect(idx.bodySearchCoverage().behind).toBeUndefined()
   })
 
   it.each(['unbudgeted', 'with an inline budget'])('restarts a walk for a missing ghost ref (%s)', mode => {
