@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 import { screen, globalShortcut } from 'electron'
 import type { IpcContext } from './types'
 import { saveOverlayPosition } from '../services/overlay-position'
-import { hasHudPrefs, readHudPrefs, seedHudPrefs, writeHudPrefs } from '../services/hud-prefs'
+import { hasHudPrefs, readHudPrefs, writeHudPrefs } from '../services/hud-prefs'
 import { DEFAULT_HUD_PREFS, mergeHudPrefs, type HudPrefs } from '../../core/hud-prefs'
 import { HUD_MIN_W, HUD_MAX_W, HUD_MIN_H } from '../../core/overlay-layout'
 import { HUD_PASSTHROUGH_ACCELERATOR } from '../../core/shortcuts'
@@ -102,8 +102,8 @@ export function applyOverlayPassThrough(): void {
  *  project open and on every change. Pushes them to the HUD and puts the
  *  window's pass-through and opacity in line with them. */
 export function applyHudPrefs(): void {
-  // §8: a stored "on" does not outlive an exposed IP. Reached when the first
-  // project opened while the address is out seeds "on" from its old block.
+  // §8: a stored "on" does not outlive an exposed IP. Reached when a
+  // project opens while the address is out and "on" is stored.
   if (overlayIpExposed && prefs.passThrough) {
     updateHudPrefs({ passThrough: false })
     return
@@ -123,10 +123,9 @@ export function hudPrefs(): HudPrefs {
   return { ...prefs }
 }
 
-/** Project open: the first one ever seeds the file from its old `overlay:`
- *  block; every later one reads the file and ignores the project's. */
-export function openHudPrefs(legacyOverlay: unknown): HudPrefs {
-  prefs = prefsDir ? seedHudPrefs(prefsDir, legacyOverlay) : mergeHudPrefs(DEFAULT_HUD_PREFS, legacyOverlay)
+/** Project open: the settings as stored on this computer. */
+export function openHudPrefs(): HudPrefs {
+  prefs = prefsDir ? readHudPrefs(prefsDir) : { ...DEFAULT_HUD_PREFS }
   return hudPrefs()
 }
 

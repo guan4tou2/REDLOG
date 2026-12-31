@@ -115,8 +115,8 @@ export interface RedLogConfig {
     }
   }
   // `overlay` is gone: the HUD's settings are machine-wide now
-  // (src/core/hud-prefs.ts). An old config.yaml may still carry the block; it
-  // is read once to seed them and otherwise ignored.
+  // (src/core/hud-prefs.ts). An old config.yaml may still carry the block;
+  // nothing reads it.
   terminal: {
     /** Maximum physical cast-part bytes; capacity rotates, never stops capture.
      *  Store-wide cleanup lives under `retention.casts`. */

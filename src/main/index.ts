@@ -1018,10 +1018,9 @@ function startProject(project: ProjectMeta, options: OpenOptions = {}): void {
 }
 
 function startProjectResources(project: ProjectMeta, projectDir: string, config: RedLogConfig, opening: ProjectContext): void {
-  // The HUD's settings are the operator's, not this project's: an `overlay:`
-  // block in its config.yaml seeds them if there are none yet, and is
-  // otherwise ignored. Applied below, once the HUD window exists.
-  const hud = openHudPrefs((config as { overlay?: unknown }).overlay)
+  // The HUD's settings are this computer's, not this project's. Applied
+  // below, once the HUD window exists.
+  const hud = openHudPrefs()
   // The open's own work between config steps. The config steps themselves —
   // what each subsystem is given, and in which order — are in
   // main/config-apply.ts, shared with every later save.

@@ -193,7 +193,7 @@ export const NO_LIVE_EFFECT: Readonly<Record<string, string>> = {
   browser: 'read when the capture browser launches, from the file',
   'httpCapture.routeTerminals': 'read when a terminal spawns, from the file',
   retention: 'swept at project open; the periodic sweep keeps the open-time settings',
-  overlay: 'legacy block, read once at open to seed the machine-wide HUD prefs'
+  overlay: 'not read: the HUD settings are machine-wide'
 }
 
 /** What a plan is computed from: the config, and the scope in force beside it. */

@@ -34,8 +34,6 @@ const pad = (n: number): string => String(n).padStart(2, '0')
 export type DisplayZone = 'local' | 'utc'
 
 const ZONE_KEY = 'redlog-display-zone'
-/** The Timeline's own picker, before the zone was app-wide. */
-const TIMELINE_TZ_KEY = 'redlog-timeline-tz'
 
 let zone: DisplayZone | null = null
 const listeners = new Set<() => void>()
@@ -44,14 +42,6 @@ function readZone(): DisplayZone {
   try {
     const stored = localStorage.getItem(ZONE_KEY)
     if (stored === 'local' || stored === 'utc') return stored
-    // First read: the Timeline's choice carries over. Its "project" zone
-    // could never be set, so it always printed Local.
-    const legacy = localStorage.getItem(TIMELINE_TZ_KEY)
-    if (legacy !== null) {
-      const carried: DisplayZone = legacy === 'utc' ? 'utc' : 'local'
-      localStorage.setItem(ZONE_KEY, carried)
-      return carried
-    }
   } catch { /* storage unavailable: Local */ }
   return 'local'
 }
