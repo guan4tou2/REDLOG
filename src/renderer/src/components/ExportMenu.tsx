@@ -2,7 +2,7 @@ import { useId, useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import type { ExportDelivery } from '../../../core/export-delivery'
 import { Button, TITLEBAR_CONTROL, TITLEBAR_ICON } from './Button'
 import { useCompactShell } from '../hooks/useNarrowViewport'
-import { DownloadSimple, X } from '@phosphor-icons/react'
+import { CaretDown, DownloadSimple, X } from '@phosphor-icons/react'
 import { useI18n } from '../i18n'
 import { ExportTranscripts } from './ExportTranscripts'
 import { useFocusTrap } from '../lib/useFocusTrap'
@@ -98,13 +98,9 @@ function AttachmentList({ rows, onToggle, busy, t }: {
   t: (key: string, vars?: Record<string, string | number>) => string
 }): JSX.Element | null {
   if (rows.length === 0) return null
-  const unredactable = rows.filter(a => a.status === 'included' && a.unredactable).length
   return (
     <div data-testid="export-attachments" className="px-3 py-1 border-t border-redlog-border mt-1 text-xs">
-      <p className="text-redlog-text-dim mb-1">
-        {t('export.attachments.title')}
-        {unredactable > 0 && <>, <span>{t('export.attachments.unredactableCount', { count: unredactable })}</span></>}
-      </p>
+      <p className="text-redlog-text-dim mb-1">{t('export.attachments.title')}</p>
       {rows.some(a => a.status === 'included') && <p className="text-redlog-text-faint mb-1">{t('export.attachments.rawBoundary')}</p>}
       <ul className="max-h-48 overflow-auto space-y-0.5">
         {rows.map((a) => {
@@ -355,8 +351,22 @@ function QuestionList({ questions, split, onAnswer, onSplit, disabled, t }: {
   )
 }
 
-/** The inclusion section (FR-031): where every examined row stands, and the one
- *  choice the operator has — whether out-of-scope rows leave this time. The
+/** The rest of FR-031's numbers: rows that leave as expected. They ask nothing
+ *  of the operator, so they are in the details. */
+function InclusionBreakdown({ counts, t }: { counts: ResolvedExportPlan['counts']; t: Translate }): JSX.Element {
+  return <>
+    <PreviewRow label={t('export.preview.total')} value={counts.examined} />
+    <PreviewRow label={t('export.inclusion.inScope')} value={counts.inScope} always testId="export-inclusion-inScope" />
+    <PreviewRow label={t('export.inclusion.localInScope')} value={counts.localInScope ?? 0} testId="export-inclusion-localInScope" />
+    <PreviewRow label={t('export.inclusion.byDecision')} value={counts.deliveredByDecision} testId="export-inclusion-byDecision" />
+    {/* Of the excluded rows, the periodic screenshots nobody picked (owner ruling 2026-12-25 §3). */}
+    <PreviewRow label={t('export.inclusion.automatic')} value={counts.automaticScreenshots ?? 0} testId="export-inclusion-automatic" />
+  </>
+}
+
+/** The inclusion section (FR-031): how many rows leave, every row that does
+ *  not or that nobody has answered for, and the one choice the operator has —
+ *  whether out-of-scope rows leave this time. The
  *  out-of-scope row and its checkbox stay after ticking; the number does not
  *  change (S19). Module scope so the checkbox keeps focus across re-resolves. */
 function InclusionSection({ counts, questions, split, questionsOpen, answerError, onToggleQuestions, onAnswer, onSplit,
@@ -376,9 +386,7 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
 }): JSX.Element {
   return (
     <div data-testid="export-inclusion">
-      <PreviewRow label={t('export.inclusion.inScope')} value={counts.inScope} always testId="export-inclusion-inScope" />
-      <PreviewRow label={t('export.inclusion.localInScope')} value={counts.localInScope ?? 0} testId="export-inclusion-localInScope" />
-      <PreviewRow label={t('export.inclusion.byDecision')} value={counts.deliveredByDecision} testId="export-inclusion-byDecision" />
+      <PreviewRow label={t('export.preview.included')} value={counts.included} always testId="export-preview-included" />
       {counts.outOfScope > 0 && (
         <div className="flex items-center justify-between gap-3 text-xs px-3 py-0.5">
           <span className="text-redlog-warn">{t('export.inclusion.outOfScope')}</span>
@@ -418,8 +426,6 @@ function InclusionSection({ counts, questions, split, questionsOpen, answerError
         </>
       ) : null}
       <PreviewRow label={t('export.inclusion.operatorExcluded')} value={counts.operatorExcluded} warn testId="export-inclusion-operatorExcluded" />
-      {/* Of those, the periodic screenshots nobody picked (owner ruling 2026-12-25 §3). */}
-      <PreviewRow label={t('export.inclusion.automatic')} value={counts.automaticScreenshots ?? 0} testId="export-inclusion-automatic" />
       <PreviewRow label={t('export.inclusion.cleared')} value={counts.cleared} warn testId="export-inclusion-cleared" />
       <PreviewRow label={t('export.inclusion.reclassified')} value={counts.reclassified} warn testId="export-inclusion-reclassified" />
     </div>
@@ -489,6 +495,9 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   const [redactionExpanded, setRedactionExpanded] = useState(false)
   const redactionToggle = useRef<HTMLInputElement>(null)
   const restoreRedactionFocus = useRef(false)
+  // Kept here so a re-resolve does not fold what the operator opened.
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const detailsId = useId()
   useLayoutEffect(() => {
     if (!resolvedPlan?.redactionPreview || previewLoading || !restoreRedactionFocus.current) return
     restoreRedactionFocus.current = false
@@ -591,6 +600,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     setRevealError(false)
     setResultWarning(false)
     setRedactionExpanded(false)
+    setDetailsOpen(false)
     restoreRedactionFocus.current = false
     setOpen(true)
     void loadRecent()
@@ -756,6 +766,38 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     ? resolvedPlan.scopeFile
     : null
 
+  // Part of the project: which part is said beside the numbers. The whole
+  // project is what the range already says, so it is only in the details.
+  const partial = !!resolvedPlan && resolvedPlan.request.subset.kind !== 'all'
+  const selectionRow = resolvedPlan && (
+    <div className="flex justify-between gap-3">
+      <span className="text-redlog-text-dim shrink-0">{t('export.preview.subset')}</span>
+      {/* The actual boundary, not just "bounded": an
+          operator checking a delivery needs the dates and
+          the target they are about to hand over. */}
+      {/* min-w-0: a flex item will not shrink below its
+          content's intrinsic minimum, so without this the
+          joined condition line pushes the dialog wider than
+          the window instead of wrapping. English only —
+          CJK breaks anywhere and hid this in zh-TW. */}
+      <span data-testid="export-preview-subset" className="min-w-0 text-right text-redlog-text">
+        {resolvedPlan.request.subset.kind === 'all'
+          ? t('export.preview.subsetAll')
+          : resolvedPlan.request.subset.kind === 'selection'
+            ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(', ')}</span>
+            : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked' || resolvedPlan.request.subset.kind === 'cleanup'
+              ? subsetSummary(resolvedPlan.request.subset,t)
+            : <>
+              {formatDateTime(resolvedPlan.request.subset.since, { seconds: true })}
+              {' → '}
+              {formatDateTime(resolvedPlan.request.subset.before, { seconds: true })}
+              {resolvedPlan.request.subset.targetId
+                && <><br />{t('export.preview.subsetTarget', { target: resolvedPlan.request.subset.targetId })}</>}
+            </>}
+      </span>
+    </div>
+  )
+
   return (
     <div className="relative">
       {/* Narrow, the word and the chevron go and the icon stays (#298): the
@@ -853,38 +895,92 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                   <p role="status" className="px-3 py-3 text-xs text-redlog-text-faint text-center">{t('export.preview.loading')}</p>
                 ) : resolvedPlan ? (
                   <div className="py-1">
-                    {(
+                    {/* What leaves, then everything that needs a look: rows
+                        held back or unanswered, files that cannot be masked,
+                        gaps in the capture. A warning is never in the details. */}
+                    <InclusionSection
+                      counts={resolvedPlan.counts}
+                      questions={resolvedPlan.questions ?? []}
+                      split={draft.splitGroups}
+                      questionsOpen={questionsOpen}
+                      answerError={answerError}
+                      onToggleQuestions={() => setQuestionsOpen(open => !open)}
+                      onAnswer={(key, decision, always) => void answerQuestion(key, decision, always)}
+                      onSplit={key => updateDraft({ ...draft, splitGroups: [...draft.splitGroups, key] })}
+                      includeOutOfScope={draft.includeOutOfScope}
+                      onIncludeOutOfScope={includeOutOfScope => updateDraft({ ...draft, includeOutOfScope })}
+                      disabled={busy || previewLoading || answering}
+                      t={t}
+                    />
+                    {resolvedPlan.counts.exchanges !== undefined && <p className="px-3 text-xs">{t('export.exchanges', { count: resolvedPlan.counts.exchanges })}</p>}
+                    {resolvedPlan.redactionPreview ? (
+                      <RedactionSection preview={resolvedPlan.redactionPreview} expanded={redactionExpanded}
+                        onToggle={() => setRedactionExpanded(expanded => !expanded)} piiScrubbing={capability.piiScrubbing} scrubPii={draft.scrubPii}
+                        onScrubPii={scrubPii => {
+                          restoreRedactionFocus.current = true
+                          updateDraft({ ...draft, scrubPii })
+                        }}
+                        inputRef={redactionToggle} busy={busy || previewLoading} t={t} />
+                    ) : (
+                      <PreviewRow label={t('export.preview.sanitized')} value={resolvedPlan.counts.redacted} />
+                    )}
+                    {resolvedPlan.capabilities.attachments && <>
+                      <PreviewRow label={t('export.preview.attachments')} value={resolvedPlan.counts.attachmentsIncluded} />
+                      <PreviewRow label={t('export.preview.attachmentsUnredactable')} warn testId="export-unredactable"
+                        value={(resolvedPlan.attachments ?? []).filter(a => a.status === 'included' && a.unredactable).length} />
+                      {/* A recording is never trimmed to a target, so one that
+                          covers several takes the others along. */}
+                      <PreviewRow label={t('export.preview.attachmentsCrossTarget')} warn testId="export-cross-target"
+                        value={(resolvedPlan.attachments ?? []).filter(a => a.status === 'included' && a.attribution === 'cross-target').length} />
+                      <PreviewRow label={t('export.preview.attachmentsMissing')} value={resolvedPlan.counts.attachmentsMissing} warn />
+                      <PreviewRow label={t('export.preview.attachmentsUnattributed')} value={resolvedPlan.counts.attachmentsUnattributed} warn />
+                    </>}
+                    {partial && <div className="px-3 py-0.5 text-xs">{selectionRow}</div>}
+                    {/* Every row below is a number the resolver measured.
+                        `inScope` used to be `included - maskedOutOfScope`,
+                        which is not a scope classification, and `screenshots`
+                        was hardcoded 0 - both are gone rather than guessed. */}
+                    <ScopeNotes
+                      scopeSet={planScopeSet(resolvedPlan)}
+                      failedScopeFile={failedScopeFile}
+                      onSetScope={onOpenScopeSettings && !busy ? () => { closeAll(); onOpenScopeSettings() } : undefined}
+                      t={t}
+                    />
+                    {partial && <p data-testid="export-projection-notice" className="px-3 py-2 text-xs text-redlog-warn">{t('export.projectionNotice')}</p>}
+                    <PreviewRow label={t('export.preview.unsupportedAttachments')} value={resolvedPlan.counts.unsupported} warn />
+                    <PreviewRow label={t('export.preview.truncatedOutputs')} value={resolvedPlan.counts.truncatedOutputs ?? 0} warn />
+                    <PreviewRow label={t('export.preview.pauseWindows')} value={resolvedPlan.counts.pauseWindows ?? 0} warn />
+                    {(resolvedPlan.counts.captureGaps ?? []).map(gap => (
+                      <PreviewText key={gap.reason} label={t('export.preview.captureGaps', { reason: captureGapReason(t, gap.reason) })} value={[
+                        t('export.preview.captureGapsCount', { count: String(gap.gaps) }),
+                        ...(gap.skippedUnits > 0 ? [t('export.preview.captureGapsSkipped', { count: String(gap.skippedUnits) })] : []),
+                        ...(gap.unknownAmount > 0 ? [t('export.preview.captureGapsUnknown', { count: String(gap.unknownAmount) })] : [])
+                      ].join(', ')} />
+                    ))}
+                    {(resolvedPlan.counts.interruptedRecordings ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedRecordings')} value={resolvedPlan.counts.interruptedRecordings!} warn />}
+                    {(resolvedPlan.counts.interruptedCommands ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedCommands')} value={resolvedPlan.counts.interruptedCommands!} warn />}
+                    {(resolvedPlan.counts.partialHttpFlows ?? 0) > 0 && <PreviewRow label={t('export.preview.partialHttpFlows')} value={resolvedPlan.counts.partialHttpFlows!} warn />}
+                    {(resolvedPlan.counts.partialHttpFlowsOutside ?? 0) > 0 && <PreviewRow label={t('export.preview.partialHttpFlowsOutside')} value={resolvedPlan.counts.partialHttpFlowsOutside!} warn />}
+                    {runError && (
+                      <div data-testid="export-run-error" role="alert" className="mx-3 mt-2 rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
+                        <div>{t('export.runFailed')}</div>
+                        {KNOWN_RUN_ERRORS.has(runError) && <div data-testid="export-run-error-meaning" className="mt-1">{t(`export.error.${runError}`)}</div>}
+                        <div className="mt-1 break-all font-mono text-redlog-text-faint">{runError}</div>
+                        <button type="button" onClick={() => void retryRun()} className="mt-2 text-redlog-danger underline hover:text-redlog-text">
+                          {t('export.retryResolve')}
+                        </button>
+                      </div>
+                    )}
+                    <div className="mt-1 px-3 pt-2 border-t border-redlog-border">
+                      <Button type="button" size="compact" level="quiet" data-testid="export-details-toggle"
+                        aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(open => !open)}>
+                        {t('export.details')}
+                        <CaretDown size={14} aria-hidden className={detailsOpen ? 'rotate-180' : ''} />
+                      </Button>
+                    </div>
+                    <div id={detailsId} data-testid="export-details" hidden={!detailsOpen} className="pt-2">
                       <div className="px-3 pb-2 mb-1 border-b border-redlog-border text-xs space-y-1">
-                        <div className="flex justify-between gap-3">
-                          <span className="text-redlog-text-dim shrink-0">{t('export.preview.format')}</span>
-                          <span className="font-mono text-redlog-text">{resolvedPlan.request.format.toUpperCase()}</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-redlog-text-dim shrink-0">{t('export.preview.subset')}</span>
-                          {/* The actual boundary, not just "bounded": an
-                              operator checking a delivery needs the dates and
-                              the target they are about to hand over. */}
-                          {/* min-w-0: a flex item will not shrink below its
-                              content's intrinsic minimum, so without this the
-                              joined condition line pushes the dialog wider than
-                              the window instead of wrapping. English only —
-                              CJK breaks anywhere and hid this in zh-TW. */}
-                          <span data-testid="export-preview-subset" className="min-w-0 text-right text-redlog-text">
-                            {resolvedPlan.request.subset.kind === 'all'
-                              ? t('export.preview.subsetAll')
-                              : resolvedPlan.request.subset.kind === 'selection'
-                                ? <span className="break-words">{t('export.current')}<br />{selectionConditions(resolvedPlan.request.subset, t).join(', ')}</span>
-                                : resolvedPlan.request.subset.kind === 'activity' || resolvedPlan.request.subset.kind === 'session' || resolvedPlan.request.subset.kind === 'picked' || resolvedPlan.request.subset.kind === 'cleanup'
-                                  ? subsetSummary(resolvedPlan.request.subset,t)
-                                : <>
-                                  {formatDateTime(resolvedPlan.request.subset.since, { seconds: true })}
-                                  {' → '}
-                                  {formatDateTime(resolvedPlan.request.subset.before, { seconds: true })}
-                                  {resolvedPlan.request.subset.targetId
-                                    && <><br />{t('export.preview.subsetTarget', { target: resolvedPlan.request.subset.targetId })}</>}
-                                </>}
-                          </span>
-                        </div>
+                        {!partial && selectionRow}
                         {(resolvedPlan.request.scopeOnly || (resolvedPlan.request.scrubPii && !resolvedPlan.redactionPreview)) && (
                           <div className="flex justify-between gap-3">
                             <span className="text-redlog-text-dim shrink-0">{t('export.preview.policy')}</span>
@@ -926,45 +1022,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                           </span>
                         </div>
                       </div>
-                    )}
-                    {/* Every row below is a number the resolver measured.
-                        `inScope` used to be `included - maskedOutOfScope`,
-                        which is not a scope classification, and `screenshots`
-                        was hardcoded 0 - both are gone rather than guessed. */}
-                    <ScopeNotes
-                      scopeSet={planScopeSet(resolvedPlan)}
-                      failedScopeFile={failedScopeFile}
-                      onSetScope={onOpenScopeSettings && !busy ? () => { closeAll(); onOpenScopeSettings() } : undefined}
-                      t={t}
-                    />
-                    {resolvedPlan.request.subset.kind !== 'all' && <p data-testid="export-projection-notice" className="px-3 py-2 text-xs text-redlog-warn">{t('export.projectionNotice')}</p>}
-                    {resolvedPlan.counts.exchanges !== undefined && <p className="px-3 text-xs">{t('export.exchanges', { count: resolvedPlan.counts.exchanges })}</p>}
-                    <PreviewRow label={t('export.preview.total')} value={resolvedPlan.counts.examined} />
-                    <InclusionSection
-                      counts={resolvedPlan.counts}
-                      questions={resolvedPlan.questions ?? []}
-                      split={draft.splitGroups}
-                      questionsOpen={questionsOpen}
-                      answerError={answerError}
-                      onToggleQuestions={() => setQuestionsOpen(open => !open)}
-                      onAnswer={(key, decision, always) => void answerQuestion(key, decision, always)}
-                      onSplit={key => updateDraft({ ...draft, splitGroups: [...draft.splitGroups, key] })}
-                      includeOutOfScope={draft.includeOutOfScope}
-                      onIncludeOutOfScope={includeOutOfScope => updateDraft({ ...draft, includeOutOfScope })}
-                      disabled={busy || previewLoading || answering}
-                      t={t}
-                    />
-                    {resolvedPlan.redactionPreview ? (
-                      <RedactionSection preview={resolvedPlan.redactionPreview} expanded={redactionExpanded}
-                        onToggle={() => setRedactionExpanded(expanded => !expanded)} piiScrubbing={capability.piiScrubbing} scrubPii={draft.scrubPii}
-                        onScrubPii={scrubPii => {
-                          restoreRedactionFocus.current = true
-                          updateDraft({ ...draft, scrubPii })
-                        }}
-                        inputRef={redactionToggle} busy={busy || previewLoading} t={t} />
-                    ) : (
-                      <PreviewRow label={t('export.preview.sanitized')} value={resolvedPlan.counts.redacted} />
-                    )}
+                    <InclusionBreakdown counts={resolvedPlan.counts} t={t} />
                     {/* Three different things that all used to read as "0
                         attachments": this format carries none, none were
                         referenced, or some could not be attached. */}
@@ -975,9 +1033,6 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                       </div>
                     ) : (
                       <>
-                        <PreviewRow label={t('export.preview.attachments')} value={resolvedPlan.counts.attachmentsIncluded} />
-                        <PreviewRow label={t('export.preview.attachmentsMissing')} value={resolvedPlan.counts.attachmentsMissing} warn />
-                        <PreviewRow label={t('export.preview.attachmentsUnattributed')} value={resolvedPlan.counts.attachmentsUnattributed} warn />
                         <PreviewRow label={t('export.preview.attachmentsExcludedByOperator')} value={resolvedPlan.counts.attachmentsExcludedByOperator ?? 0} />
                         <AttachmentList rows={resolvedPlan.attachments ?? []} onToggle={toggleAttachment} busy={busy || previewLoading} t={t} />
                       </>
@@ -986,36 +1041,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
                     {resolvedPlan.request.format === 'bundle' && resolvedPlan.request.subset.kind === 'all' && (
                       <ExportTranscripts key={resolvedPlan.id} planId={resolvedPlan.id} locale={locale} disabled={busy || previewLoading} t={t} />
                     )}
-                    <PreviewRow label={t('export.preview.unsupportedAttachments')} value={resolvedPlan.counts.unsupported} warn />
-                    <PreviewRow label={t('export.preview.truncatedOutputs')} value={resolvedPlan.counts.truncatedOutputs ?? 0} warn />
-                    <PreviewRow label={t('export.preview.pauseWindows')} value={resolvedPlan.counts.pauseWindows ?? 0} warn />
-                    {(resolvedPlan.counts.captureGaps ?? []).map(gap => (
-                      <PreviewText key={gap.reason} label={t('export.preview.captureGaps', { reason: captureGapReason(t, gap.reason) })} value={[
-                        t('export.preview.captureGapsCount', { count: String(gap.gaps) }),
-                        ...(gap.skippedUnits > 0 ? [t('export.preview.captureGapsSkipped', { count: String(gap.skippedUnits) })] : []),
-                        ...(gap.unknownAmount > 0 ? [t('export.preview.captureGapsUnknown', { count: String(gap.unknownAmount) })] : [])
-                      ].join(', ')} />
-                    ))}
-                    {(resolvedPlan.counts.interruptedRecordings ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedRecordings')} value={resolvedPlan.counts.interruptedRecordings!} warn />}
-                    {(resolvedPlan.counts.interruptedCommands ?? 0) > 0 && <PreviewRow label={t('export.preview.interruptedCommands')} value={resolvedPlan.counts.interruptedCommands!} warn />}
-                    {(resolvedPlan.counts.partialHttpFlows ?? 0) > 0 && <PreviewRow label={t('export.preview.partialHttpFlows')} value={resolvedPlan.counts.partialHttpFlows!} warn />}
-                    {(resolvedPlan.counts.partialHttpFlowsOutside ?? 0) > 0 && <PreviewRow label={t('export.preview.partialHttpFlowsOutside')} value={resolvedPlan.counts.partialHttpFlowsOutside!} warn />}
-                    <div className="border-t border-redlog-border mt-1 pt-1">
-                      <div className="flex justify-between text-xs px-3 py-0.5 font-medium">
-                        <span className="text-redlog-text">{t('export.preview.included')}</span>
-                        <span className="text-redlog-text font-mono tabular-nums">{resolvedPlan.counts.included}</span>
-                      </div>
                     </div>
-                    {runError && (
-                      <div data-testid="export-run-error" role="alert" className="mx-3 mt-2 rounded border border-redlog-danger/40 bg-redlog-danger/12 px-3 py-2 text-xs text-redlog-text">
-                        <div>{t('export.runFailed')}</div>
-                        {KNOWN_RUN_ERRORS.has(runError) && <div data-testid="export-run-error-meaning" className="mt-1">{t(`export.error.${runError}`)}</div>}
-                        <div className="mt-1 break-all font-mono text-redlog-text-faint">{runError}</div>
-                        <button type="button" onClick={() => void retryRun()} className="mt-2 text-redlog-danger underline hover:text-redlog-text">
-                          {t('export.retryResolve')}
-                        </button>
-                      </div>
-                    )}
                   </div>
                 ) : previewError ? (
                   <div data-testid="export-preview-error" role="alert" className="px-3 py-2 text-xs text-redlog-danger">

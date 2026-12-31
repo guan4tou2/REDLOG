@@ -68,7 +68,7 @@ describe('ExportMenu: include out-of-scope rows this time', () => {
     expect(box.checked).toBe(true)
     // The Out of scope number is the same with the box ticked.
     expect(screen.getByTestId('export-inclusion').textContent).toMatch(/Out of scope.*2/)
-    expect(screen.getByTestId('export-inclusion').textContent).toMatch(/In scope\s*6/)
+    expect(screen.getByTestId('export-inclusion-inScope').textContent).toBe('6')
     fireEvent.click(box)
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ includeOutOfScope: false }))
     expect((await screen.findByLabelText('Include this time') as HTMLInputElement).checked).toBe(false)
