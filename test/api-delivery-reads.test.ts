@@ -154,6 +154,41 @@ describe('the API reads go through deliver() (Spec 077 T016)', () => {
     expect((await get()).status).toBe(404)
   })
 
+  it('GET /api/http-body/<sha> counts a reference whose index link has not landed yet', async () => {
+    // Since Spec 074 T045 main only reads the index; the link of a new row
+    // reaches it later. The route decides on every reference, linked or not.
+    const index = await import('../src/core/http-body-index')
+    const derived = await import('../src/core/derived-ops')
+    const record = (name: string, body: string, encoding: 'text' | 'base64') => ingest({
+      agentType: 'scanner',
+      data: { subtype: 'http_response', flow_id: name, url: 'https://late.test/', status: 200,
+        response_body: { data: encoding === 'text' ? body : Buffer.from(body).toString('base64'), encoding, size: body.length, sha256: '' } },
+      ...OP, targetId: `${name}.test`
+    }).event! as { id: string; data: Record<string, any> }
+    const secret = 'late-link\npassword=late-link-secret\n'.padEnd(5000, '.')
+    const plain = 'late-link-plain\n'.padEnd(5000, '-')
+    const bytes = record('late-a', secret, 'base64'), held = record('late-c', plain, 'text')
+    answer(bytes.id)
+    withhold(held.id)
+    const get = (row: { data: Record<string, any> }) => call('GET', `/api/http-body/${row.data.response_body_ref.sha256}`)
+    const ops: unknown[] = []
+    index.setHttpBodyIndexWriter(false)
+    derived.setDerivedOpSink((op) => { ops.push(op) })
+    try {
+      const text = record('late-b', secret, 'text'), delivered = record('late-d', plain, 'text')
+      expect(text.data.response_body_ref.sha256).toBe(bytes.data.response_body_ref.sha256)
+      answer(text.id, delivered.id)
+      expect(ops).toHaveLength(2)
+      const masked = await get(text)
+      expect(masked.status).toBe(200)
+      expect(masked.raw.toString()).not.toContain('late-link-secret')
+      expect((await get(delivered)).status).toBe(200)
+    } finally {
+      derived.setDerivedOpSink(null)
+      index.setHttpBodyIndexWriter(null)
+    }
+  })
+
   it('masks text in the event list, search and authenticated body reads', async () => {
     const canary = ['captured', 'body', 'secret'].join('-')
     const body = ('needle-api-body\npassword=' + canary + '\n').padEnd(5000, '.')

@@ -101,7 +101,7 @@ let indexState: {
   db: Database.Database | null
   dir: string | null
   behind: boolean
-  catchUp: { projectDir: string; inlineBudget: () => () => boolean; wake: () => void } | null
+  catchUp: { projectDir: string; inlineBudget: () => () => boolean; inlineRows: number; wake: () => void } | null
   /** The reader's index is the empty in-memory one (openIndexToRead). */
   standIn: boolean
 } = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
@@ -282,7 +282,8 @@ export function _extraLayout(projectDir = getProjectDir()): { refs: Array<RefDoc
  *  connection. On a read-only one (the export worker) its writers do nothing:
  *  none of them is reached there today, and a throw on a path an export can
  *  reach would fail the export. Main's search sync rechecks files and
- *  re-links changed refs. Background slices skip that recheck. */
+ *  re-links changed refs. Of the background slices only the one that finishes
+ *  the opening catch-up does. */
 function readOnlySource(): boolean {
   try { return getDB().readonly } catch { return false }
 }
@@ -720,14 +721,15 @@ function sourceState(mark: Mark | null): TierState[] {
  *  budget). Create the budget once when the first row is in hand, then
  *  consult it after each row, even a skipped prefix.
  *  Each walk slice drops unseen refs in the ranges it covered, and the
- *  last drops refs with no source position or beyond the end. A search that
- *  finishes an incremental sync also rechecks files; an untraceable ref
+ *  last drops refs with no source position or beyond the end. With `recheck`,
+ *  a sync that finishes also rechecks the files it did not verify itself (an
+ *  incremental sync, or the end of a walk begun earlier); an untraceable ref
  *  starts a walk in the same transaction. Work before the first row includes
  *  ranking transcript snapshots and scanning the content-ref indexes for
  *  sourceState and the first rowid list. Restarting repeats sourceState, and
  *  a slice that reaches another batch reads another list.
  */
-function sync(projectDir: string, options: { budget?: () => () => boolean; recheck?: boolean } = {}): boolean {
+function sync(projectDir: string, options: { budget?: () => () => boolean; wholeRows?: number; recheck?: boolean } = {}): boolean {
   try {
     const db = getIndex(projectDir)
     // Persisted with the verifications it vouches for, so a directory
@@ -754,6 +756,8 @@ function sync(projectDir: string, options: { budget?: () => () => boolean; reche
         restart = latest.some(l => !held.has(l.id) && l.r <= covered[TIERS.indexOf(l.tier)].max)
         if (!restart) for (const id of heldIds) if (!wanted.has(id)) dropRefs(db, 'event_id=?', id)
       }
+      // The rows an earlier slice (or session) covered were verified then, not now.
+      let resumed = walk && !restart
       const wanted = JSON.stringify(latestIds), limit = options.budget ? 4096 : -1
       let stop: (() => boolean) | undefined
       for (;;) {
@@ -764,6 +768,9 @@ function sync(projectDir: string, options: { budget?: () => () => boolean; reche
           walk = true
           tiers = sourceState(mark)
         }
+        // A tail this short is read whole, budget or not. Asked again after a
+        // restart, whose tail is every row.
+        const from = mark.tiers, budget = tiers.reduce((n, t, i) => n + t.n - from[i].n, 0) > (options.wholeRows ?? 0) ? options.budget : undefined
         // Only a walk uses body_seen. Its rows belong to this slice alone.
         const seen = walk ? stmt(db, 'INSERT OR IGNORE INTO body_seen VALUES(?,?)') : null
         if (seen) stmt(db, 'DELETE FROM body_seen').run()
@@ -775,7 +782,7 @@ function sync(projectDir: string, options: { budget?: () => () => boolean; reche
           do {
             batchRows = 0
             for (const row of rows(table, cursor, max, limit, wanted)) {
-              stop ??= options.budget?.()
+              stop ??= budget?.()
               cursor = row.r
               id = row.id
               batchRows++
@@ -799,8 +806,10 @@ function sync(projectDir: string, options: { budget?: () => () => boolean; reche
           if (walk) {
             dropRefs(db, "tier IS NULL OR row IS NULL OR row>CASE tier WHEN 'events' THEN ? ELSE ? END", tiers[0].max, tiers[1].max)
             stmt(db, "DELETE FROM body_index_meta WHERE key='walk'").run()
-          } else if (options.recheck && !recheck(projectDir)) {
+          }
+          if (options.recheck && (!walk || resumed) && !recheck(projectDir)) {
             restart = true
+            resumed = false
             continue
           }
         }
@@ -854,6 +863,10 @@ export interface BodyIndexCatchUp {
    *  38 and up to 54; in probes the longest was the first, whose pre-row work is 20 ms. */
   sliceMs?: number
   inlineMs?: number
+  /** Spec 074 FR-036: a search with at most this many rows above the
+   *  watermark catches up whole, whatever it takes, and answers exactly.
+   *  Past it, it stops after `inlineMs` and says how far behind it is. */
+  inlineRows?: number
   onError?: (error: unknown) => void
 }
 /** Attach one driver to the project and queue its first turn. */
@@ -863,9 +876,13 @@ export function wakeHttpBodyIndexCatchUp(projectDir: string): void {
 }
 export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndexCatchUp): void {
   if (indexState.catchUp?.projectDir === projectDir) { indexState.catchUp.wake(); return }
-  const { isCurrent, schedule = setImmediate, now = () => performance.now(), sliceMs = 30, inlineMs = 100, onError } = options
+  const { isCurrent, schedule = setImmediate, now = () => performance.now(), sliceMs = 30, inlineMs = 100, inlineRows = 0, onError } = options
   let running = false
-  const driver = indexState.catchUp = { projectDir, inlineBudget: () => deadline(inlineMs), wake }
+  // A prune can be lost: the worker was down when the project closed, or the
+  // app quit. The first catch-up to finish rechecks every saved file once, so
+  // the words of a deleted body leave the index without waiting for a search.
+  let rechecked = false
+  const driver = indexState.catchUp = { projectDir, inlineBudget: () => deadline(inlineMs), inlineRows, wake }
   function deadline(ms: number): () => boolean {
     const end = now() + ms
     return () => now() >= end
@@ -883,8 +900,10 @@ export function startHttpBodyIndexCatchUp(projectDir: string, options: BodyIndex
   // else commits during a slice; in the heavy worker, main commits whenever it
   // likes, and a slice must not see the tiers change between two statements.
   function slice(): boolean {
-    const source = getDB(), run = () => sync(projectDir, { budget: () => deadline(sliceMs), recheck: false })
-    return source.readonly && !source.inTransaction ? source.transaction(run)() : run()
+    const source = getDB(), run = () => sync(projectDir, { budget: () => deadline(sliceMs), recheck: !rechecked })
+    const caughtUp = source.readonly && !source.inTransaction ? source.transaction(run)() : run()
+    rechecked ||= caughtUp
+    return caughtUp
   }
   function step(): void {
     try {
@@ -939,9 +958,9 @@ function dropExtra(db: Database.Database, eventId: string): void {
 //   view is ahead of main's last sync; main while the lock was held);
 // - the transcript prefixes latest inside the boundary that the shared index
 //   does not hold (a newer one superseded them there);
-// - for a reader, the refs whose file changed since they were verified, and
-//   the missing and failed ones, which main's sync retries and a reader
-//   cannot.
+// - for a reader, and for a writer whose sync stopped on budget (it has not
+//   rechecked), the refs whose file changed since they were verified;
+// - for a reader, the missing and failed ones, which the writer's sync retries.
 interface Local { id: string; tier: Tier; r: number }
 interface ReadPlan {
   /** Per tier: shared refs of rows at or below this are read from the shared index (-1: none). */
@@ -999,11 +1018,12 @@ function vouchedFor(db: Database.Database, mark: Mark | null): [number, number] 
   return [out[0], out[1]]
 }
 /** Shared refs inside `upTo` whose file no longer has the signature they
- *  were verified with, or that carry no verification (missing, failed). */
-function unverified(db: Database.Database, upTo: [number, number]): Local[] {
+ *  were verified with and, with `retry`, those that carry no verification
+ *  (missing, failed: they hold no words, so they give no wrong answer). */
+function unverified(db: Database.Database, upTo: [number, number], retry: boolean): Local[] {
   const out = new Map<string, Local>(), signatures = new Map<string, string>()
   for (const ref of stmt(db, `SELECT event_id,tier,row,verified_desc,verified_file,verified_sig FROM body_event_refs
-      WHERE row<=CASE tier WHEN 'events' THEN ? ELSE ? END AND (verified_desc IS NULL OR verified_file IS NOT NULL)`).all(upTo[0], upTo[1]) as Array<{
+      WHERE row<=CASE tier WHEN 'events' THEN ? ELSE ? END AND ((${retry ? 1 : 0} AND verified_desc IS NULL) OR (verified_desc IS NOT NULL AND verified_file IS NOT NULL))`).all(upTo[0], upTo[1]) as Array<{
       event_id: string; tier: Tier; row: number; verified_desc: string | null; verified_file: string | null; verified_sig: string | null }>) {
     let changed = ref.verified_desc === null
     if (!changed && ref.verified_file) {
@@ -1025,7 +1045,7 @@ function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link
   const { held, upTo, changed } = db.transaction(() => {
     const mark = readMark(db), covered = vouchedFor(db, mark)
     const upTo: [number, number] = covered ? [Math.min(bounds[0], covered[0]), Math.min(bounds[1], covered[1])] : [-1, -1]
-    return { held: new Set(covered ? mark!.latest : []), upTo, changed: reader && covered ? unverified(db, upTo) : [] }
+    return { held: new Set(covered ? mark!.latest : []), upTo, changed: covered && (reader || indexState.behind) ? unverified(db, upTo, reader) : [] }
   })()
   const local = new Map<string, Local>()
   for (const l of latest) if (!held.has(l.id) && l.r <= upTo[TIERS.indexOf(l.tier)]) local.set(l.id, l)
@@ -1061,20 +1081,25 @@ function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link
   return { upTo, behind: tail, local: [...local.values()], skip: [...skip] }
 }
 /** The events that reference one body-store file, from the (event, sha256)
- *  link table rather than a scan of `events`. Only events the index has been
- *  told about appear: `ingest` links scanner rows, and a search links the rest. */
+ *  link table rather than a scan of `events`. For the writer, only events the
+ *  index has been told about appear. A reader (main, since T045) also reads
+ *  the rows above the watermark from their source: the caller masks or refuses
+ *  a body by every reference to it, so one the writer has not linked yet
+ *  counts as much as the ones it has. */
 export function eventIdsReferencingBody(sha256: string, projectDir = getProjectDir()): string[] {
   return marked('index: bodies referencing', () => referencing(sha256, projectDir))
 }
 function referencing(sha256: string, projectDir: string): string[] {
   const db = getIndex(projectDir)
-  const ids = (db.prepare("SELECT event_id FROM body_event_refs WHERE sha256=? AND kind='body' AND file=?")
-    .all(sha256, `${sha256}.body`) as { event_id: string }[]).map(row => row.event_id)
-  if (ids.length || indexWriter()) return ids
-  // A reader (main, since T045): the writer links a scanner row a moment after
-  // its commit, so a body fetched right after its event was recorded can be in
-  // a row above the watermark still. Those rows are read from their source.
-  const mark = readMark(db), found = new Set<string>()
+  // One read transaction: a slice that commits between the two would leave
+  // rows that are neither in the refs read before it nor above the mark after.
+  const { ids, mark } = db.transaction(() => ({
+    ids: (stmt(db, "SELECT event_id FROM body_event_refs WHERE sha256=? AND kind='body' AND file=?")
+      .all(sha256, `${sha256}.body`) as { event_id: string }[]).map(row => row.event_id),
+    mark: readMark(db)
+  }))()
+  if (indexWriter()) return ids
+  const found = new Set(ids)
   for (const [i, table] of TIERS.entries()) {
     const rows = getDB().prepare(`SELECT id,data FROM ${table} INDEXED BY idx_${table}_content_refs
       WHERE rowid>? AND (${BODY_SOURCE_PREDICATE}) AND instr(data,?)>0`).all(mark?.tiers[i].max ?? 0, sha256) as Array<{ id: string; data: string }>
@@ -1141,7 +1166,7 @@ export function searchHttpBodyTermIds(query: string, projectDir = getProjectDir(
   if (indexWriter()) {
     const driver = indexState.catchUp?.projectDir === projectDir ? indexState.catchUp : null
     try {
-      if (!sync(projectDir, { budget: driver?.inlineBudget, recheck: true })) driver?.wake()
+      if (!sync(projectDir, { budget: driver?.inlineBudget, wholeRows: driver?.inlineRows, recheck: true })) driver?.wake()
     } catch (error) { indexState.behind = false; if (!indexUnavailable(error)) throw error }
   }
   const db = getIndex(projectDir), plan = readPlan(projectDir, snapshot, true)
@@ -1322,7 +1347,8 @@ export function httpBodyIndexProgress(projectDir = getProjectDir()): { rows: num
 function progress(projectDir: string): { rows: number; total: number } {
   // The writer knows when it is behind. A reader (main, since T045) reads the
   // writer's watermark from the file: the rows above it are still to index.
-  const db = !indexWriter() ? getIndex(projectDir) : indexState.dir === projectDir && indexState.behind ? indexState.db : null
+  // A read-only project has no writer: nothing is waiting to be indexed.
+  const db = readOnlySource() ? null : !indexWriter() ? getIndex(projectDir) : indexState.dir === projectDir && indexState.behind ? indexState.db : null
   const mark = db ? readMark(db) : null
   let rows = 0, total = 0
   for (const [i, table] of TIERS.entries()) {

@@ -55,6 +55,7 @@ function start(port: NonNullable<typeof parentPort>): void {
         setHttpBodyIndexWriter(writer)
         if (writer) startHttpBodyIndexCatchUp(projectDir, {
           isCurrent: () => open?.context.generation === generation,
+          inlineRows: 5000, // FR-036
           onError: error => reply({ t: 'derived-error', generation, message: error instanceof Error ? error.message : String(error) })
         })
         reply({ t: 'ready', generation })

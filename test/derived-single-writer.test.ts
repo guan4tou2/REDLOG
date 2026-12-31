@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import glob from 'fast-glob'
 import { requires } from './helpers/requires'
-import { bindDBEngagement, closeDB, initDB } from '../src/core/db/index'
+import { bindDBEngagement, closeDB, initDB, openArchivedProjectDB } from '../src/core/db/index'
 import { closeHttpBodyIndex, eventIdsReferencingBody, httpBodyIndexProgress, setHttpBodyIndexWriter } from '../src/core/http-body-index'
 import { applyDerivedOp, setDerivedOpSink } from '../src/core/derived-ops'
 import { executeEventQuery } from '../src/core/db/event-queries'
@@ -21,7 +21,7 @@ import { ProjectQueryService } from '../src/main/services/query-service'
 import { EVENT_QUERY } from '../src/main/services/query-protocol'
 import { seedBodySearchProject } from './helpers/body-search-project'
 import { parsed, savedBody, savedResponse } from './helpers/body-index-work'
-import { caughtUp, indexFile, until } from './helpers/heavy-writer'
+import { caughtUp, heavyRestarting, heavyWorker, indexFile, refStatuses, until } from './helpers/heavy-writer'
 
 const ROOT = path.join(__dirname, '..')
 const WRITERS = ['linkHttpBodyEvent', 'pruneHttpBodyIndex', 'pruneSavedFileIndex', 'startHttpBodyIndexCatchUp', 'applyDerivedOp']
@@ -94,7 +94,8 @@ requires('better-sqlite3').describe('running: main reads, the heavy worker write
     const ref = savedBody(dir, '{"v":"LINKEDWORD"}')
     savedResponse('saved-2', { response_body_ref: ref })
     service.derivedOp({ op: 'link-body', projectDir: dir, event: { id: 'saved-2', engagementId: 'project', agentType: 'scanner', data: { subtype: 'http_response', response_body_ref: ref } } })
-    await until(() => eventIdsReferencingBody(ref.sha256).length > 0, 30_000, 'the link to land')
+    // The index file itself: main's reader finds the row from its source before the link lands.
+    await until(() => refStatuses(dir, ref.sha256).length > 0, 30_000, 'the link to land')
     expect(eventIdsReferencingBody(ref.sha256)).toEqual(['saved-2'])
   })
 
@@ -107,5 +108,37 @@ requires('better-sqlite3').describe('running: main reads, the heavy worker write
     expect(answer.ok).toBe(true)
     expect((service as unknown as { open: { ops: unknown[] } }).open.ops).toEqual([])
     expect(fs.existsSync(indexFile(dir))).toBe(false)
+    // Nothing will index these rows, so none is reported as waiting.
+    closeDB()
+    openArchivedProjectDB(dir, 'project', { checked: true })
+    expect(httpBodyIndexProgress(dir).rows).toBe(0)
+  })
+
+  it('a body with one linked event and one not yet linked names both', async () => {
+    const ref = savedBody(dir, '{"v":"SHARED"}')
+    savedResponse('first', { response_body_ref: ref })
+    service = new ProjectQueryService()
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
+    await until(() => caughtUp(dir), 30_000, 'the heavy worker to catch up')
+    // Recorded after the watermark, and its link op not sent.
+    savedResponse('second', { response_body_ref: ref })
+    expect(refStatuses(dir, ref.sha256)).toHaveLength(1)
+    expect(eventIdsReferencingBody(ref.sha256).sort()).toEqual(['first', 'second'])
+  })
+
+  it('a lane that has given up holds no ops; a healthy one never drops a prune', async () => {
+    service = new ProjectQueryService()
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
+    await until(() => caughtUp(dir), 30_000, 'the heavy worker to catch up')
+    const open = (service as unknown as { open: { ops: unknown[]; lanes: { heavy: { worker: unknown; retry: unknown; failures: number[] } } } }).open
+    // Acknowledgements cannot arrive during this loop.
+    for (let i = 0; i < 10_050; i++) service.derivedOp({ op: 'prune-body', projectDir: dir, sha256: i.toString(16).padStart(64, '0') })
+    expect(open.ops).toHaveLength(10_050)
+    open.lanes.heavy.failures = Array(4).fill(Date.now())
+    await heavyWorker(service).terminate()
+    await until(() => open.lanes.heavy.worker === null, 5_000, 'the lane to give up')
+    expect(heavyRestarting(service)).toBe(false)
+    service.derivedOp({ op: 'prune-body', projectDir: dir, sha256: 'f'.repeat(64) })
+    expect(open.ops).toEqual([])
   })
 })

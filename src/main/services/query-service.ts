@@ -25,10 +25,12 @@ type Open = {
   ops: Array<{ seq: number; op: DerivedOp }>
 }
 
-/** Ops held for a heavy worker that is down. Past this, new ones are dropped:
- *  a dropped link is a row above the watermark, which catch-up reaches and
- *  every reader reads from its source meanwhile; a dropped prune is a ref
- *  whose file is gone, which the next search's recheck finds. */
+/** Links held unacknowledged. Past this, new ones are dropped: a dropped link
+ *  is a row above the watermark, which catch-up reaches and every reader reads
+ *  from its source meanwhile. A prune is never dropped here: it is small, and
+ *  one loop over many files sends more than this before the worker can answer.
+ *  A prune lost with its session (the project closed, the lane gave up) is
+ *  made up by the recheck of the next open's catch-up. */
 const OPS_HELD = 10_000
 
 export interface QueryServiceOptions {
@@ -140,10 +142,13 @@ export class ProjectQueryService {
     if (!open || open.signal.aborted || op.projectDir !== open.context.projectDir) return
     // An archived project's heavy worker writes nothing, so it would never acknowledge one.
     if (open.context.archived) return
-    if (open.ops.length >= OPS_HELD) return
+    const lane = open.lanes.heavy
+    if (!lane.worker && !lane.retry) return // Given up: nobody will take it this session.
+    // Every op is followed by a slice, so one still held wakes the worker too.
+    if (op.op === 'wake' && open.ops.length) return
+    if (op.op === 'link-body' && open.ops.length >= OPS_HELD) return
     const entry = { seq: ++this.nextOp, op }
     open.ops.push(entry)
-    const lane = open.lanes.heavy
     if (lane.worker) lane.worker.postMessage({ t: 'derived-op', generation: open.context.generation, seq: entry.seq, op } satisfies QueryCommand)
   }
 
@@ -215,6 +220,7 @@ export class ProjectQueryService {
     lane.failures.push(now)
     if (lane.failures.length >= 5) {
       settleLane(lane, 'service-unavailable')
+      if (name === 'heavy') open.ops.length = 0
       return
     }
     settleLane(lane, 'service-restarting')

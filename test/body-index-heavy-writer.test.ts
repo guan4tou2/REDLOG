@@ -14,14 +14,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { requires } from './helpers/requires'
-import { bindDBEngagement, closeDB, initDB } from '../src/core/db/index'
+import { bindDBEngagement, closeDB, getDB, initDB } from '../src/core/db/index'
 import { closeHttpBodyIndex, httpBodyIndexProgress, setHttpBodyIndexWriter } from '../src/core/http-body-index'
 import { setDerivedOpSink } from '../src/core/derived-ops'
 import { executeEventQuery } from '../src/core/db/event-queries'
 import { ProjectQueryService } from '../src/main/services/query-service'
 import { EVENT_QUERY } from '../src/main/services/query-protocol'
 import { seedBodySearchProject, type ProjectShape } from './helpers/body-search-project'
-import { parsed, savedBody, savedResponse } from './helpers/body-index-work'
+import { escapedResponse, parsed, savedBody, savedResponse } from './helpers/body-index-work'
 import { caughtUp, heavyRestarting, heavyWorker, indexFile, readIndex, refStatuses, until } from './helpers/heavy-writer'
 
 let dir = ''
@@ -133,5 +133,56 @@ requires('better-sqlite3').describe('the heavy worker as the body index writer',
     // file by itself and hide a lost op.
     await until(() => !heavyRestarting(started) && refStatuses(dir, ref.sha256).join() === 'missing', 30_000, 'the prune after restart')
     expect(refStatuses(dir, ref.sha256)).toEqual(['missing'])
+  }, 60_000)
+
+  /** Index a body, then lose its prune: the worker is down and the project closes. */
+  async function losePrune(): Promise<string> {
+    const ref = savedBody(dir, '{"v":"PRUNEWORD"}')
+    savedResponse('saved-1', { response_body_ref: ref })
+    const started = startService()
+    await until(() => caughtUp(dir), 30_000, 'catch-up')
+    expect(refStatuses(dir, ref.sha256)).toEqual(['indexed'])
+    await heavyWorker(started).terminate()
+    await until(() => heavyRestarting(started), 5_000, 'the heavy lane to restart')
+    fs.rmSync(path.join(dir, 'http-bodies', ref.file))
+    started.derivedOp({ op: 'prune-body', projectDir: dir, sha256: ref.sha256 })
+    await started.stop()
+    expect(refStatuses(dir, ref.sha256)).toEqual(['indexed'])
+    return ref.sha256
+  }
+
+  it('a prune lost when the project closed is made up by the next open, with no search', async () => {
+    open({ shell: 10, responses: 40, escapedEvery: 2, missing: 0, rareEvery: 10 })
+    const sha256 = await losePrune()
+    startService()
+    await until(() => refStatuses(dir, sha256).join() === 'missing', 10_000, 'the opening recheck')
+  }, 60_000)
+
+  it('a search while the index is behind does not answer from a body whose prune was lost', async () => {
+    open({ shell: 0, responses: 40, escapedEvery: 1, missing: 0, rareEvery: 10 })
+    await losePrune()
+    // Past the 5,000 rows a search catches up inline (FR-036).
+    getDB().transaction(() => { for (let i = 0; i < 6_000; i++) escapedResponse(`new-${i}`, `word${i}`) })()
+    const answer = await startService().query(search('PRUNEWORD'))
+    if (!answer.ok) throw new Error(answer.error)
+    expect(answer.value.bodyCoverage?.behind?.rows).toBeGreaterThan(0)
+    expect(answer.value.items.map(e => e.id)).toEqual([])
+  }, 60_000)
+
+  it('a tail of up to 5,000 rows is caught up by the search: complete, and its next page answers', async () => {
+    open({ shell: 0, responses: 3_000, escapedEvery: 1, missing: 0, rareEvery: 100 })
+    const ref = savedBody(dir, '{"v":"SAVEDONLY"}')
+    savedResponse('saved-1', { response_body_ref: ref })
+    const started = startService()
+    const saved = await started.query(search('SAVEDONLY'))
+    if (!saved.ok) throw new Error(saved.error)
+    expect(saved.value.items.map(e => e.id)).toEqual(['saved-1'])
+    expect(saved.value.bodyCoverage?.behind).toBeUndefined()
+    const page = (cursor?: string) => started.query({ ...EVENT_QUERY, generation, params: { parsed: parsed('RAREBODYWORD'), filter: {}, limit: 5, ...(cursor ? { cursor } : {}) }, minSeq: 0 })
+    const first = await page()
+    if (!first.ok) throw new Error(first.error)
+    const second = await page(first.value.nextCursor ?? undefined)
+    if (!second.ok) throw new Error(second.error)
+    expect(second.value.items).toHaveLength(5)
   }, 60_000)
 })
