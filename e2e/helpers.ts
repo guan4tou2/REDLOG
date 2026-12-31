@@ -217,15 +217,15 @@ export async function openTestProject(
   /** Config the project is created with, e.g. a scope. A project has none by
    *  default, and with no scope nothing is judged against one. */
   initial?: Record<string, unknown>,
-  /** UI v2 §11: an empty project's Feed shows the Day-0 cards, and the
+  /** UI v2 §11: an empty project's Feed shows the Day-0 screen, and the
    *  project opens on the Feed. Most specs are about something else, so the
-   *  cards start put off (as an operator pressing 稍後處理 on all three) and
-   *  the Feed shows its list. `day0: true` keeps them. */
+   *  setup starts skipped (as an operator pressing 略過設定) and the Feed
+   *  shows its list. `day0: true` keeps it. */
   { day0 = false }: { day0?: boolean } = {}
 ): Promise<{ id: string; name: string }> {
   const project = await page.evaluate(async ([n, cfg, keepDay0]) => {
     const created = await (window as unknown as { redlog: RedLogBridge }).redlog.project.create(n, cfg)
-    if (!keepDay0) localStorage.setItem(`redlog-day0:${created.id}`, 'commands,browser,ai|1|0')
+    if (!keepDay0) localStorage.setItem(`redlog-day0:${created.id}`, '1|0')
     await (window as unknown as { redlog: RedLogBridge }).redlog.project.open(created.id)
     return { id: created.id, name: created.name }
   }, [name, initial, day0] as const)
@@ -281,8 +281,6 @@ export async function openView(page: Page, view: string): Promise<void> {
   await page.waitForSelector(`[data-testid="view-root"][data-view="${view === 'transcript' ? 'search' : view}"]`, { timeout: 10_000 })
 }
 
-/** Enter proof through the actual skip action if this host lacks tools.
- * This does not install a tool or count skipping as verified recording. */
 /** The Timeline opens in standard mode (Spec 069 FR-008). Specs that assert
  *  on the swim-lane track ask for it by name rather than relying on a default. */
 export async function openSwimLanes(page: Page): Promise<void> {
@@ -330,19 +328,15 @@ export async function resetTimelineZoom(page: Page): Promise<void> {
   else await closeTimelineMore(page)
 }
 
-export async function openCaptureProof(page: Page): Promise<void> {
-  const prepare = page.getByTestId('capture-prepare-skip')
-  const proof = page.getByTestId('first-run-commands-status')
-  await expect.poll(async () => await prepare.isVisible() || await proof.isVisible(), { timeout: 15_000 }).toBe(true)
-  if (await prepare.isVisible()) {
-    try { await prepare.click({ timeout: 2_000 }) }
-    catch (error) {
-      // A prepared host can advance automatically while Playwright waits
-      // for the initial button to settle. Accept only the actual proof view.
-      if (!await proof.isVisible()) throw error
-    }
-  }
-  await expect(proof).toBeVisible()
+/** Waits for the Day-0 screen, and opens the line whose controls a spec uses.
+ *  Each line's flow runs closed too; only its controls are hidden. */
+export async function openCaptureProof(page: Page, row?: 'terminal' | 'browser' | 'environment'): Promise<void> {
+  await expect(page.getByTestId('first-run-strip')).toBeVisible({ timeout: 15_000 })
+  if (!row) return
+  const line = page.getByTestId(`day0-row-${row}`)
+  await expect(line).toBeVisible({ timeout: 15_000 })
+  if (await line.getAttribute('aria-expanded') !== 'true') await line.click()
+  await expect(line).toHaveAttribute('aria-expanded', 'true')
 }
 
 /**

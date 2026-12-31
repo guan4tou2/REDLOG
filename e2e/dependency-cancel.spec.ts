@@ -42,9 +42,8 @@ setInterval(() => {}, 1000);
     await app.evaluate((_electron, bin) => { process.env.PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin` }, bin)
     await openTestProject(page, 'cancel-install', undefined, { day0: true })
     await resizeMainWindow(app, 800, 720)
-    // Web capture tools are no longer the first screen: the terminal comes
-    // first, and preparation opens from the web card.
-    await page.getByTestId('first-run-http-prepare').click()
+    // Preparation opens from the capture browser's tile.
+    await page.getByTestId('day0-browser-prepare').click()
     const start = page.getByTestId('prepare-install-mitmdump')
     await start.click()
     await expect(page.getByTestId('prepare-install-status-mitmdump')).toContainText('15 minutes')
@@ -70,7 +69,7 @@ setInterval(() => {}, 1000);
     await page.getByTestId('capture-prepare-skip').click()
     await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await expect.poll(() => owned.some(running)).toBe(false)
-    await page.getByTestId('first-run-http-prepare').click()
+    await page.getByTestId('day0-browser-prepare').click()
     await page.getByTestId('prepare-install-mitmdump').click()
     const previous = owned.at(-2)
     await expect.poll(() => JSON.parse(readFileSync(ids, 'utf8'))[0] !== previous).toBe(true)

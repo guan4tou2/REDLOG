@@ -1,13 +1,12 @@
-// UI v2 §11 (P0-8): an empty project's Feed shows the Day-0 cards in place of
-// its list. The cards are FirstRunView's own steps, unchanged, each with its
-// state; the ten sources stay behind its disclosure as the capture card.
+// UI v2 §11: an empty project's Feed shows the Day-0 screen in place of its
+// list. The ten sources stay behind its last line as the capture card.
 import { useCallback, useEffect } from 'react'
 import { useI18n } from '../i18n'
 import { FirstRunView } from './FirstRunView'
 import { CaptureHealthCard } from './CaptureHealth'
 import { useCaptureHealthState } from '../lib/useCaptureHealth'
 import { captureUnknownLine } from '../lib/captureUnknown'
-import { readDay0Choices, writeDay0Choices } from '../lib/day0Store'
+import { writeDay0Choices } from '../lib/day0Store'
 import { createThrottledRead } from '../lib/throttledRead'
 
 export function Day0Feed({ projectId, onNavigate }: { projectId: string; onNavigate: (view: string) => void }): JSX.Element {
@@ -21,15 +20,10 @@ export function Day0Feed({ projectId, onNavigate }: { projectId: string; onNavig
     const unsub = window.redlog.events.onNewBatch(() => live.request())
     return () => { unsub(); live.dispose() }
   }, [refresh])
-  // Every card verified or put off: the Feed's live list takes over (§11).
-  const onDone = useCallback(() => {
-    const now = readDay0Choices(projectId)
-    if (!now.done) writeDay0Choices(projectId, { ...now, done: true, reopened: false })
-  }, [projectId])
+  const onDone = useCallback(() => writeDay0Choices(projectId, { done: true, reopened: false }), [projectId])
   return (
     <div data-testid="day0-feed" className="h-full min-h-0">
       <FirstRunView
-        projectId={projectId}
         onNavigate={onNavigate}
         onDone={onDone}
         aiConfigured={!!capture?.sources?.some((src) => src.id.startsWith('agent-') && src.state === 'ready')}

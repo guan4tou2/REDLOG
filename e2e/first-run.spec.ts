@@ -21,7 +21,7 @@ const post = async (agent_type: string, data: Record<string, unknown>): Promise<
   })
 }
 
-test('putting setup off before any action gives the Feed its list across a reload, and Show setup again brings the cards back unverified', async () => {
+test('skipping setup before any action gives the Feed its list across a reload, and Show setup again brings it back unverified', async () => {
   const home = makeTempHome('redlog-skip-setup-')
   const skippedApp = await electron.launch({
     ...(process.env.REDLOG_PACKAGED_APP ? { executablePath: process.env.REDLOG_PACKAGED_APP } : {}),
@@ -38,13 +38,12 @@ test('putting setup off before any action gives the Feed its list across a reloa
     await expect(skippedPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(skippedPage.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     const config = await skippedPage.evaluate(() => window.redlog.config.get())
-    // UI v2 §11: putting every card off gives the Feed its live list, and the
-    // choice holds across a reload; "Show setup again" brings the cards back.
-    for (const card of ['commands', 'browser', 'ai']) await expect(skippedPage.getByTestId(`day0-${card}`)).toHaveAttribute('data-later', 'false')
+    // UI v2 §11: skipping gives the Feed its live list, and the choice holds
+    // across a reload; "Show setup again" brings the screen back.
     await skippedPage.getByTestId('first-run-later').click()
     await expect(skippedPage.getByTestId('day0-feed')).toHaveCount(0)
     await expect(skippedPage.getByTestId('search-input')).toBeVisible()
-    // The control that had the focus went with the cards; the focus goes to the search, not <body>.
+    // The control that had the focus went with the setup; the focus goes to the search, not <body>.
     await expect(skippedPage.getByTestId('search-input')).toBeFocused()
     await skippedPage.reload()
     await openView(skippedPage, 'search')
@@ -53,8 +52,7 @@ test('putting setup off before any action gives the Feed its list across a reloa
     await skippedPage.locator('[data-command-id="action:showSetup"]').click()
     await expect(skippedPage.getByTestId('day0-feed')).toBeVisible()
     await openCaptureProof(skippedPage)
-    await expect(skippedPage.getByRole('heading', { name: 'First run: confirm the capture sources you need are recording' })).toBeVisible()
-    for (const card of ['commands', 'browser', 'ai']) await expect(skippedPage.getByTestId(`day0-${card}`)).toHaveAttribute('data-later', 'false')
+    await expect(skippedPage.getByRole('heading', { name: 'Start recording' })).toBeVisible()
     await expect(skippedPage.getByTestId('first-run-strip')).toHaveAttribute('data-core-ready', 'false')
     await expect(skippedPage.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(skippedPage.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
@@ -97,7 +95,7 @@ test('a dependency install failure stays beside the retry and manual command', a
     await recoveryPage.evaluate(() => localStorage.setItem('redlog-locale', 'en'))
     await openTestProject(recoveryPage, 'installer-recovery', undefined, { day0: true })
     await resizeMainWindow(recoveryApp, 800, 720)
-    await recoveryPage.getByTestId('first-run-http-prepare').click()
+    await recoveryPage.getByTestId('day0-browser-prepare').click()
     const install = recoveryPage.getByTestId('prepare-install-mitmdump')
     await install.click()
     const error = recoveryPage.getByTestId('prepare-error-mitmdump')
@@ -110,7 +108,7 @@ test('a dependency install failure stays beside the retry and manual command', a
     await expect(recoveryPage.getByTestId('first-run-http-status')).toHaveCount(0)
     await install.click()
     await expect(error).toBeVisible()
-    await expect(recoveryPage.getByTestId('first-run-later')).toBeVisible()
+    await expect(recoveryPage.getByTestId('capture-prepare-skip')).toBeVisible()
     await captureWindow(recoveryApp, join(REPO_ROOT, 'test-results', 'capture-install-recovery.png'))
     // A successful installer is followed by an observed PATH check, then the
     // two independent proof cards. Installation itself verifies neither.
@@ -149,7 +147,6 @@ test.describe.serial('the first run', () => {
     await openTestProject(page, 'first-run', undefined, { day0: true })
     if (process.env.REDLOG_PACKAGED_APP) expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true)
     await openCaptureProof(page)
-    await expect(page.getByTestId('first-run-record-terminal')).toBeVisible()
     await resizeMainWindow(app, 1500, 1000)
   })
 
@@ -164,25 +161,30 @@ test.describe.serial('the first run', () => {
   })
 
   test('shows both core captures from the start, neither waiting on the other (#217)', async () => {
-    await expect(page.locator('[data-testid="first-run-commands"]')).toBeVisible()
-    await expect(page.locator('[data-testid="first-run-http"]')).toBeVisible()
+    await expect(page.getByTestId('day0-open-terminal')).toBeVisible()
+    // Without mitmdump the tile offers to install it instead of the launch.
+    await expect(page.getByTestId('day0-launch-browser').or(page.getByTestId('day0-browser-prepare'))).toBeVisible()
+    // Every other way in is a closed line.
+    await expect(page.getByTestId('first-run-http')).toBeHidden()
+    await expect(page.getByTestId('first-run-record-terminal')).toBeHidden()
     await expect(page.getByTestId('day0-commands')).not.toHaveAttribute('data-state', 'verified')
     await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await expect(page.locator('[data-testid="first-run-strip"]')).toHaveAttribute('data-core-ready', 'false')
   })
 
-  test('external setup is primary and the built-in terminal is an explicit fallback', async () => {
-    await expect(page.getByTestId('first-run-record-terminal')).toBeVisible()
+  test('the terminal opens in the drawer on request, with one shell', async () => {
     await expect(page.locator('.xterm')).toHaveCount(0)
     await expect.poll(() => page.evaluate(async () => (await window.redlog.terminal.list()).length)).toBe(0)
     await resizeMainWindow(app, 800, 600)
-    const toggle = page.getByTestId('first-run-builtin-toggle')
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await toggle.click()
-    await expect(page.locator('.xterm')).toBeVisible()
+    const open = page.getByTestId('day0-open-terminal')
+    await expect(open).toHaveAttribute('aria-expanded', 'false')
+    await open.click()
+    await expect(open).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByTestId('terminal-drawer').locator('.xterm')).toBeVisible()
     await expect.poll(() => page.evaluate(async () => (await window.redlog.terminal.list()).length)).toBe(1)
-    await toggle.click()
-    await expect(page.locator('.xterm')).toHaveCount(0)
+    await page.getByTestId('terminal-drawer-close').click()
+    await expect(page.getByTestId('terminal-drawer')).toBeHidden()
+    await expect(open).toHaveAttribute('aria-expanded', 'false')
     await resizeMainWindow(app, 1280, 800)
   })
 
@@ -232,28 +234,28 @@ test.describe.serial('the first run', () => {
     await post('shell', { subtype: 'command_start', command: 'nmap -sV 10.0.0.5' })
     await expect(page.locator('[data-testid="first-run-strip"]'))
       .toHaveAttribute('data-first-run-lit', 'true', { timeout: 15_000 })
-    await expect(page.getByTestId('first-run-commands-status')).toHaveText('Verified')
+    await expect(page.getByTestId('day0-commands')).toHaveAttribute('data-state', 'verified')
+    // The row holds a command and no output: the two are said apart.
+    await expect(page.getByTestId('first-run-commands-status')).toHaveText('Command recorded')
+    await expect(page.getByTestId('day0-commands-output')).toHaveText('Output not received yet')
     // A command does not make HTTP(S) any less unverified.
     await expect(page.getByTestId('day0-browser')).not.toHaveAttribute('data-state', 'verified')
     await expect(page.getByTestId('first-run-start-work')).toBeVisible()
     await expect(page.getByTestId('first-run-later')).toHaveCount(0)
   })
 
-  test('keeps work actions above the single-column setup, its two steps together, and recent evidence after them', async () => {
+  test('keeps the way out above the two actions, then the recent records, then the other ways', async () => {
     for (const [width, height] of [[1600, 900], [800, 600]]) {
       await resizeMainWindow(app, width, height)
-      const commands = page.getByTestId('first-run-commands')
-      const http = page.getByTestId('first-run-http')
-      const recent = page.getByTestId('first-run-recent')
-      const work = page.getByTestId('first-run-start-work')
-      const boxes = await Promise.all([commands, http, recent, work].map(locator => locator.boundingBox()))
+      const boxes = await Promise.all(['first-run-commands', 'day0-browser-card', 'first-run-recent', 'day0-other', 'first-run-start-work']
+        .map(id => page.getByTestId(id).boundingBox()))
       expect(boxes.every(Boolean)).toBe(true)
-      const [c, h, r, w] = boxes.map(box => box!)
+      const [c, b, r, o, w] = boxes.map(box => box!)
       expect(w.y + w.height).toBeLessThanOrEqual(c.y + 1)
-      expect(h.y).toBeGreaterThanOrEqual(c.y + c.height)
-      expect(r.y).toBeGreaterThanOrEqual(h.y + h.height)
-      expect(Math.abs(r.x - c.x)).toBeLessThanOrEqual(1)
-      expect(r.x + r.width).toBeLessThanOrEqual(c.x + c.width + 1)
+      // Side by side with room, stacked without; never overlapping.
+      expect(b.x >= c.x + c.width - 1 || b.y >= c.y + c.height - 1).toBe(true)
+      expect(r.y).toBeGreaterThanOrEqual(Math.max(c.y + c.height, b.y + b.height) - 1)
+      expect(o.y).toBeGreaterThanOrEqual(r.y + r.height - 1)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     }
     await resizeMainWindow(app, 1280, 800)
@@ -262,7 +264,7 @@ test.describe.serial('the first run', () => {
   test('retains command proof after newer markers displace it from the recent display', async () => {
     for (let n = 0; n < 25; n++) await post('marker', { subtype: 'marker', text: `proof-window-fixture-${n}` })
     await expect.poll(() => page.evaluate(async () => (await window.redlog.events.query({ limit: 20, excludeHousekeeping: true })).every(e => e.agentType !== 'shell'))).toBe(true)
-    await expect(page.getByTestId('first-run-commands-status')).toHaveText('Verified')
+    await expect(page.getByTestId('day0-commands')).toHaveAttribute('data-state', 'verified')
     await expect(page.getByTestId('first-run-start-work')).toBeVisible()
   })
 
@@ -272,9 +274,11 @@ test.describe.serial('the first run', () => {
   // went. A label is a promise; this reads it.
   test('the primary action goes where its label says', async () => {
     const start = page.getByTestId('first-run-start-work')
-    await expect(start).toHaveText('View record')
+    await expect(start).toHaveText('View records')
     await start.click()
-    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'timeline')
+    await expect(page.locator('[data-testid="view-root"]')).toHaveAttribute('data-view', 'search')
+    await expect(page.getByTestId('day0-feed')).toHaveCount(0)
+    await expect(page.getByTestId('search-input')).toBeVisible()
   })
 
   test('hands over to the real dashboard, and does not come back', async () => {
@@ -300,7 +304,7 @@ test.describe.serial('the first run', () => {
     await setup.focus()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('settings-content')).toHaveAttribute('data-page', 'browser')
-    await expect(page.getByRole('heading', { name: 'First run: confirm the capture sources you need are recording' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Start recording' })).toHaveCount(0)
     await openView(page, 'dashboard')
     await expect(page.getByTestId('first-run-strip')).toHaveCount(0)
     await expect(setup).toBeVisible()

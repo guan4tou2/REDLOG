@@ -102,10 +102,10 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[sys.argv.index('--listen-port'
       })
       return r.status
     }
-    // Back to the Feed: the verification card is on its Day-0 cards (UI v2
+    // Back to the Feed: the verification check is a line of its Day-0 screen (UI v2
     // §11), and the toggle above left us in Settings.
     await openView(page, 'search')
-    await openCaptureProof(page)
+    await openCaptureProof(page, 'browser')
     // The nonce comes off the card's own `data-nonce`, not off the per-tool
     // commands. Those commands are the fallback for a check that has not
     // landed, and they are only rendered once the wait has timed out — a

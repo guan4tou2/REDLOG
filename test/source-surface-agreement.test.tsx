@@ -188,7 +188,8 @@ async function pluginDetail(): Promise<void> {
 
 async function firstRun(): Promise<void> {
   wrap(<FirstRunView onNavigate={noop} renderCaptureCard={() => <div />} />)
-  said['firstRun.commands'] = text(await screen.findByTestId('first-run-commands-status'))
+  said['firstRun.commands'] = (await screen.findByTestId('day0-commands')).getAttribute('data-state')!
+  said['firstRun.commandsText'] = text(screen.getByTestId('day0-commands'))
   said['firstRun.http'] = text(await screen.findByTestId('first-run-http-check-https'))
 }
 
@@ -256,9 +257,10 @@ describe('what each surface says about one machine (Spec 075 T005)', () => {
     expect(said['plugin.health']).toBe('Nothing received yet')
   })
 
-  it('7 first run: commands "Not set up", HTTPS "○ Not verified"', async () => {
+  it('7 first run: commands unset, with nothing claimed, HTTPS "○ Not verified"', async () => {
     await firstRun()
-    expect(said['firstRun.commands']).toBe('Not set up')
+    expect(said['firstRun.commands']).toBe('unset')
+    expect(said['firstRun.commandsText']).toBe('')
     expect(said['firstRun.http']).toBe('HTTPS○ Not verified')
   })
 
@@ -283,7 +285,8 @@ describe('do the surfaces agree about the same source? (Spec 075 T005, US2)', ()
   it('the commands source is unfinished everywhere it is named', async () => {
     await card(); cleanup(); await firstRun(); cleanup(); await paneBadge()
     expect(said['card.ownShell']).toContain('run a command to finish setup')
-    expect(said['firstRun.commands']).toBe('Not set up')
+    expect(said['firstRun.commands']).toBe('unset')
+    expect(said['firstRun.commandsText']).toBe('')
   })
 
   it('HTTPS is unverified everywhere it is named', async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname, basename } from 'node:path'
 import http from 'node:http'
 import { spawn, spawnSync } from 'node:child_process'
-import { makeTempHome, openView, expectAppBuild, answerPendingViaBridge } from './helpers'
+import { makeTempHome, openCaptureProof, openView, expectAppBuild, answerPendingViaBridge } from './helpers'
 import { settledCaptionState, expectClearOfCaptionControls } from './caption-geometry'
 import { readCastSlice } from '../src/core/cast-slice'
 import { operationPairKey } from '../src/core/operation-pair-key'
@@ -109,7 +109,7 @@ test.describe('packaged app', () => {
         await page.getByRole('button', { name: 'Create project', exact: true }).click()
         await page.waitForSelector('[data-testid="view-root"]', { timeout: 30_000 })
         await expectAppBuild(app,page,process.env.REDLOG_EXPECTED_BUILD)
-        // UI v2 §11: the setup cards the steps below use are on the Feed, where a project opens.
+        // UI v2 §11: the setup the steps below use is on the Feed, where a project opens.
         await expect(page.getByTestId('day0-feed')).toBeVisible({ timeout: 30_000 })
         // An installed RedLog may already own its default port. This isolated
         // smoke must not stop the operator's proxy or depend on that port being
@@ -150,18 +150,14 @@ test.describe('packaged app', () => {
 
       await test.step('the built-in terminal records a command with its exit code and a cast', async () => {
         // Wait for the shell's own prompt: keys typed before it starts are lost.
-        // The first run keeps the built-in terminal behind a toggle; a project
-        // past it shows the terminal directly. Wait for whichever is there:
-        // counting the toggle before it has rendered skips the click.
-        const toggle = page.getByTestId('first-run-builtin-toggle')
-        await expect(toggle.or(page.locator('.xterm').first())).toBeVisible({ timeout: 30_000 })
-        if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
-        // xterm draws no row while its screen is outside the viewport, so a
-        // terminal below the fold reads as blank whatever its shell has
-        // printed (test/terminal-offscreen-blank.test.tsx). The Windows
-        // runner's window is 1024x720: the first-run terminal sits at the
-        // fold, and the HTTP card above it grows when the proxy's status
-        // arrives. So it is brought into view on every look, not once.
+        // The first screen's own button opens it, in the drawer below the page.
+        const open = page.getByTestId('day0-open-terminal')
+        await expect(open).toBeVisible({ timeout: 30_000 })
+        if (await open.getAttribute('aria-expanded') === 'false') await open.click()
+        await expect(page.getByTestId('terminal-drawer')).toBeVisible({ timeout: 30_000 })
+        // xterm draws no row while its screen is outside the viewport
+        // (test/terminal-offscreen-blank.test.tsx), so it is brought into view
+        // on every look, not once.
         const terminal = page.locator('.xterm').first()
         await expect(async () => {
           await terminal.scrollIntoViewIfNeeded({ timeout: 5_000 })
@@ -314,6 +310,7 @@ test.describe('packaged app', () => {
             await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve()))
           }
 
+          await openCaptureProof(page, 'browser')
           const card = page.getByTestId('first-run-http')
           // Wait for the card's running state, which mounts its verification listener.
           await expect(page.getByTestId('first-run-http-checks')).toBeVisible({ timeout: 15_000 })

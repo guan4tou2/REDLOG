@@ -140,10 +140,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'captureSetup.checking',
     'captureSetup.missing',
     'captureSetup.webOnly',
-    'captureSetup.skipWeb',
-    'captureSetup.skip',
-    'firstRun.core.later',
-    'captureSetup.exitsExplained',
+    'captureSetup.back',
     'settings.dependenciesReady',
     'environmentScan.title',
     'settings.powershellTranscriptGroup',
@@ -383,10 +380,7 @@ export const SETTINGS_SEARCH_KEYS: Record<SettingsPage, readonly string[]> = {
     'captureSetup.checking',
     'captureSetup.missing',
     'captureSetup.webOnly',
-    'captureSetup.skipWeb',
-    'captureSetup.skip',
-    'firstRun.core.later',
-    'captureSetup.exitsExplained',
+    'captureSetup.back',
     'settings.dependenciesReady'
   ],
   scope: [

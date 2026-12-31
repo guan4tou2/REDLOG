@@ -118,7 +118,9 @@ The first engagement, in the order that proves capture works:
    never copied). Empty scope does not stop
    recording; export preview states that web traffic has not been scope-filtered.
    Web scope does not filter command evidence.
-2. **Connect your normal shell.** On the Dashboard's first-run screen choose
+2. **Connect your normal shell.** A new project opens on two buttons, **Open
+   terminal** and **Launch capture browser**; either one records with no setup.
+   For your own shell, open **Your own terminal** below them and choose
    **Record my Zsh / Bash / PowerShell terminal**. Confirm the detected shell
    or select another supported shell, install its adapter, open a **new**
    terminal and run the displayed canary, then the visible output check. The screen verifies arriving evidence,
@@ -130,7 +132,7 @@ The first engagement, in the order that proves capture works:
    Ordinary Bash and Zsh commands automatically record bounded stdout/stderr,
    exit code, duration and working directory. Interactive/native exceptions
    remain explicit; PowerShell uses its own output integration. The built-in
-   terminal is an expandable fallback, with `.cast` screen recording.
+   terminal also keeps a `.cast` screen recording.
 3. **Connect web capture when needed.** **Settings ▸ Browser & HTTP capture**
    prepares/starts RedLog's local mitmproxy. Use the isolated capture browser
    (offered first), or choose your own browser and follow the proxy/CA steps.
