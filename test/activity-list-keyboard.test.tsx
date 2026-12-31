@@ -26,8 +26,8 @@ let push: (events: unknown[]) => void = () => {}
 const api = { activityPage: vi.fn(), activityMembers: vi.fn(), query: vi.fn() }
 const onOpen = vi.fn()
 const reply = (items: unknown[]) => ({ items, hasMore: false, nextCursor: null, totalGroups: items.length, totalMatches: items.length, snapshot: {} })
-function mount(items: unknown[]): void {
-  api.activityPage.mockResolvedValue(reply(items))
+function mount(items: unknown[], totalMatches = items.length): void {
+  api.activityPage.mockResolvedValue({ ...reply(items), totalMatches })
   api.activityMembers.mockResolvedValue({ items: [], hasMore: false, nextCursor: null, sourceCount: 0, matchedCount: 0, snapshot: {} })
   api.query.mockResolvedValue([])
   ;(window as any).redlog = {
@@ -209,14 +209,16 @@ it('counts a folded run of system events as one stop, and its rows once it is op
 // the same row is still the selected one, and the focus is left where the
 // operator has since put it.
 it('keeps the selection on the same row when the list is read again, without taking the focus', async () => {
-  mount([summary('a'), summary('b'), summary('c')])
+  // Over what a list follows by itself, so the operator asks for the read.
+  const long = (items: unknown[]) => ({ ...reply(items), totalMatches: 501 })
+  mount([summary('a'), summary('b'), summary('c')], 501)
   await screen.findAllByTestId('activity-row')
   act(() => { list().focus() })
   key('ArrowDown'); key('ArrowDown')
   await waitFor(() => expect(document.activeElement).toBe(rows()[1]))
   const scroll = Element.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>
 
-  api.activityPage.mockResolvedValue(reply([summary('new'), summary('a'), summary('b'), summary('c')]))
+  api.activityPage.mockResolvedValue(long([summary('new'), summary('a'), summary('b'), summary('c')]))
   act(() => { push([{}]) })
   const refresh = await screen.findByTestId('activity-new-events')
   act(() => { refresh.focus() })
@@ -229,7 +231,7 @@ it('keeps the selection on the same row when the list is read again, without tak
   expect(document.activeElement).not.toBe(rows()[2])
 
   // A row that is gone takes the selection with it; the list is the Tab stop again.
-  api.activityPage.mockResolvedValue(reply([summary('new'), summary('a'), summary('c')]))
+  api.activityPage.mockResolvedValue(long([summary('new'), summary('a'), summary('c')]))
   act(() => { push([{}]) })
   fireEvent.click(await screen.findByTestId('activity-new-events'))
   await waitFor(() => expect(rows()).toHaveLength(3))

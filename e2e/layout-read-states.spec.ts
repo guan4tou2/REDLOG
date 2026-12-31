@@ -346,6 +346,7 @@ test('remaining views distinguish pending, empty, failed and partial reads', asy
       await answer('scope:isConfigured', false, true)
       await page.reload()
       await page.waitForLoadState('domcontentloaded')
+      await openView(page, 'dashboard')
       const issue = page.getByTestId('dashboard-issue-scope')
       await expect(issue).toBeVisible()
       await expect(issue.getByText(strings['issues.scopeUnknown'], { exact: false })).toBeVisible()

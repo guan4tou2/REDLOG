@@ -87,6 +87,10 @@ const selectPinsReadOnly = (s: { readOnly: boolean }): boolean => s.readOnly
  *  where Ctrl-click is the context menu; Ctrl on Windows and Linux. */
 const addsToSelection = (e: { metaKey: boolean; ctrlKey: boolean }): boolean => isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
 
+/** A list that follows live capture is read at most this often, and only up to this many events. */
+const FOLLOW_MS = 1000
+const FOLLOW_MATCHES = 500
+
 export function ActivityResults({ request, onOpen, onClearQuery, active = true, statsSlot, refreshKey = '', ...hooks }: { active?: boolean; statsSlot?: HTMLElement | null; onClearQuery?: () => void; request: Omit<ActivityRequest, 'projectId'>; onOpen?: (id: string, ts: number) => void
   /** Reads the list again when it changes, for what the request cannot carry:
    *  the evidence basket's rows while the list is filtered to it. */
@@ -477,6 +481,24 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cursorId, cursorTs, cursorTitle])
   useEffect(() => () => onSelectEvent?.(null), []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Reading the list costs the main process with the size of the project, so a
+  // long one waits for the operator behind the "new events" link. A project
+  // that still fits one page is cheap to read, and is where the first command
+  // has to show up by itself: the Feed is the page a project opens on. It
+  // follows only while nothing in it is open, picked or narrowed.
+  const follows = active && !!page && !page.hasMore && page.totalMatches <= FOLLOW_MATCHES
+    && read.state.phase !== 'failed' && error === null
+    && !filtering && !narrowsEvents(request.filter)
+    && expanded === null && readerId === null && aroundOpen === null && openFolds.size === 0
+    && picked.size === 0 && deliveryRange === null
+  const followDue = follows && newEvents && read.state.phase !== 'loading'
+  useEffect(() => {
+    if (!followDue) return
+    // Batches during the wait or the read ask for one more read after it.
+    const timer = setTimeout(() => { pageRead.current = { restore: page?.items.length ?? 0 }; retry() }, FOLLOW_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followDue])
   const deliveryRangeEnd = deliveryRange === null ? undefined : fromLocalInputValue(deliveryRange.end)
   return <div ref={top} className="min-w-0" aria-busy={read.state.phase === 'loading' || busy}>
     {deliveryRange && active && <form className="mb-2 flex flex-wrap items-end gap-2 text-xs"
@@ -515,7 +537,7 @@ function ActivityList({ request, onOpen, onClearQuery, active, statsSlot, locate
           <span>{t('activity.count', { groups: page.totalGroups })}
             {filtering && onClearQuery && <button type="button" data-testid="activity-clear-filter" onClick={onClearQuery} className="ml-2 underline hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('activity.clearFilter')}</button>}
           </span>
-          {newEvents && <button type="button" data-testid="activity-new-events" onClick={refresh} className="underline underline-offset-2 text-redlog-text-dim hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('activity.refresh')}</button>}
+          {newEvents && !follows && <button type="button" data-testid="activity-new-events" onClick={refresh} className="underline underline-offset-2 text-redlog-text-dim hover:text-redlog-text focus-visible:outline focus-visible:outline-redlog-accent">{t('activity.refresh')}</button>}
         </div>
         if (!statsSlot) return stats
         return active ? createPortal(stats, statsSlot) : null

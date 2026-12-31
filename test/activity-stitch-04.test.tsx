@@ -21,8 +21,8 @@ const summary = (id: string) => ({
 
 let push: (events: unknown[]) => void = () => {}
 const api = { activityPage: vi.fn(), activityMembers: vi.fn(), query: vi.fn() }
-function mount(): void {
-  api.activityPage.mockResolvedValue({ items: [summary('a')], hasMore: false, nextCursor: null, totalGroups: 1, totalMatches: 1, snapshot: {} })
+function mount(hasMore = false): void {
+  api.activityPage.mockResolvedValue({ items: [summary('a')], hasMore, nextCursor: hasMore ? 'c' : null, totalGroups: 1, totalMatches: 1, snapshot: {} })
   api.activityMembers.mockResolvedValue({ items: [{ event: ev('a'), matched: true }], hasMore: false, nextCursor: null, sourceCount: 1, matchedCount: 1, snapshot: {} })
   ;(window as any).redlog = {
     config: { get: vi.fn().mockResolvedValue({ engagement: { id: 'p' } }) },
@@ -54,7 +54,7 @@ it('marks the kind with a glyph, names the source at the end, and says a failure
 })
 
 it('offers a fresh read after arrivals without claiming a match count', async () => {
-  mount()
+  mount(true)
   await screen.findByTestId('activity-row')
   act(() => { push([ev('x'), ev('y')]) })
   act(() => { push([ev('z')]) })

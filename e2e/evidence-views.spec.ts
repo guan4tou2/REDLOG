@@ -619,7 +619,8 @@ test.describe('uiux-convergence (HTTP scope, violation details)', () => {
     expect(response.ok).toBe(true)
     await openView(page, 'http_history')
     // No scope at all is said once, by the recording status — not on every row.
-    await expect(page.getByTitle('outside.test').first()).toBeVisible()
+    // The kept Feed names the same host; only the page on screen counts.
+    await expect(page.getByTitle('outside.test').filter({ visible: true }).first()).toBeVisible()
     await expect(page.getByTestId('http-scope-state')).toHaveCount(0)
     await page.getByTestId('recording-status').click()
     await expect(page.getByTestId('dashboard-issue-scope')).toBeVisible()
