@@ -101,10 +101,13 @@ let indexState: {
   db: Database.Database | null
   dir: string | null
   behind: boolean
+  /** The last sync did not finish (budget, a held lock, a full disk), so the
+   *  files behind the shared refs were not rechecked by it. */
+  unchecked: boolean
   catchUp: { projectDir: string; inlineBudget: () => () => boolean; inlineRows: number; wake: () => void } | null
   /** The reader's index is the empty in-memory one (openIndexToRead). */
   standIn: boolean
-} = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
+} = { db: null, dir: null, behind: false, unchecked: false, catchUp: null, standIn: false }
 function getIndex(projectDir = getProjectDir()): Database.Database {
   if (indexState.db && indexState.dir === projectDir) {
     // A reader that opened before the writer had written the file looks again,
@@ -200,7 +203,7 @@ function createSliceTables(db: Database.Database): void {
 }
 export function closeHttpBodyIndex(): void {
   try { indexState.db?.close() } catch { }
-  indexState = { db: null, dir: null, behind: false, catchUp: null, standIn: false }
+  indexState = { db: null, dir: null, behind: false, unchecked: false, catchUp: null, standIn: false }
   statements = new Map()
 }
 
@@ -817,9 +820,9 @@ function sync(projectDir: string, options: { budget?: () => () => boolean; whole
         return !stopped
       }
     } catch (error) { throw rolledBack(db, error) } }).immediate()
-    indexState.behind = !caughtUp
+    indexState.behind = indexState.unchecked = !caughtUp
     return caughtUp
-  } catch (error) { indexState.behind = false; throw error }
+  } catch (error) { indexState.behind = false; indexState.unchecked = true; throw error }
 }
 /** Discard refs and their verifications, removing each document by rowid first. */
 function dropRefs(db: Database.Database, where: string, ...args: Array<string | number>): void {
@@ -958,7 +961,7 @@ function dropExtra(db: Database.Database, eventId: string): void {
 //   view is ahead of main's last sync; main while the lock was held);
 // - the transcript prefixes latest inside the boundary that the shared index
 //   does not hold (a newer one superseded them there);
-// - for a reader, and for a writer whose sync stopped on budget (it has not
+// - for a reader, and for a writer whose sync did not finish (it has not
 //   rechecked), the refs whose file changed since they were verified;
 // - for a reader, the missing and failed ones, which the writer's sync retries.
 interface Local { id: string; tier: Tier; r: number }
@@ -1045,7 +1048,7 @@ function readPlan(projectDir: string, snapshot: ExportSnapshot | undefined, link
   const { held, upTo, changed } = db.transaction(() => {
     const mark = readMark(db), covered = vouchedFor(db, mark)
     const upTo: [number, number] = covered ? [Math.min(bounds[0], covered[0]), Math.min(bounds[1], covered[1])] : [-1, -1]
-    return { held: new Set(covered ? mark!.latest : []), upTo, changed: covered && (reader || indexState.behind) ? unverified(db, upTo, reader) : [] }
+    return { held: new Set(covered ? mark!.latest : []), upTo, changed: covered && (reader || indexState.unchecked) ? unverified(db, upTo, reader) : [] }
   })()
   const local = new Map<string, Local>()
   for (const l of latest) if (!held.has(l.id) && l.r <= upTo[TIERS.indexOf(l.tier)]) local.set(l.id, l)
@@ -1101,8 +1104,13 @@ function referencing(sha256: string, projectDir: string): string[] {
   if (indexWriter()) return ids
   const found = new Set(ids)
   for (const [i, table] of TIERS.entries()) {
+    // Rowids are given out again once the newest rows are deleted, so a new
+    // row can sit below a mark whose own row is gone: then every row is read.
+    const covered = mark?.tiers[i]
+    const top = covered && getDB().prepare(`SELECT id FROM ${table} WHERE rowid=?`).get(covered.max) as { id: string } | undefined
+    const after = covered && (top?.id ?? null) === covered.idAtMax ? covered.max : 0
     const rows = getDB().prepare(`SELECT id,data FROM ${table} INDEXED BY idx_${table}_content_refs
-      WHERE rowid>? AND (${BODY_SOURCE_PREDICATE}) AND instr(data,?)>0`).all(mark?.tiers[i].max ?? 0, sha256) as Array<{ id: string; data: string }>
+      WHERE rowid>? AND (${BODY_SOURCE_PREDICATE}) AND instr(data,?)>0`).all(after, sha256) as Array<{ id: string; data: string }>
     for (const row of rows) {
       let data: Record<string, unknown>
       try { data = JSON.parse(row.data) } catch { continue }

@@ -330,6 +330,17 @@ sqlite.describe('saved content index catch-up', () => {
     expect(idx.bodySearchCoverage().behind?.rows).toBeGreaterThan(0)
   })
 
+  it('a search that cannot write the index does not answer from a file deleted without its prune', () => {
+    expect(terms('earlyword')).toEqual([eventId(0)])
+    fs.rmSync(path.join(dir, 'http-bodies', first.file))
+    const other = new Database(indexFile())
+    try {
+      other.exec('BEGIN IMMEDIATE')
+      expect(terms('earlyword')).toEqual([])
+      expect(terms('lateword')).toEqual([eventId(N - 1)])
+    } finally { other.exec('ROLLBACK'); other.close() }
+  })
+
   it.each(['incremental', 'the rest of an earlier walk'])('the first catch-up to finish rechecks the files, with no search (%s)', mode => {
     if (mode === 'incremental') terms('earlyword')
     else {

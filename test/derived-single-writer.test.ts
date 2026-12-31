@@ -13,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import glob from 'fast-glob'
 import { requires } from './helpers/requires'
-import { bindDBEngagement, closeDB, initDB, openArchivedProjectDB } from '../src/core/db/index'
+import { bindDBEngagement, closeDB, getDB, initDB, openArchivedProjectDB } from '../src/core/db/index'
 import { closeHttpBodyIndex, eventIdsReferencingBody, httpBodyIndexProgress, setHttpBodyIndexWriter } from '../src/core/http-body-index'
 import { applyDerivedOp, setDerivedOpSink } from '../src/core/derived-ops'
 import { executeEventQuery } from '../src/core/db/event-queries'
@@ -124,6 +124,20 @@ requires('better-sqlite3').describe('running: main reads, the heavy worker write
     savedResponse('second', { response_body_ref: ref })
     expect(refStatuses(dir, ref.sha256)).toHaveLength(1)
     expect(eventIdsReferencingBody(ref.sha256).sort()).toEqual(['first', 'second'])
+  })
+
+  it('a row that took the rowid of a deleted one is still counted as a reference', async () => {
+    const ref = savedBody(dir, '{"v":"REUSED"}')
+    const chained = { subtype: 'http_response', response_body_ref: ref }
+    getDB().prepare(`INSERT INTO events (id,timestamp,engagement_id,session_id,operator_id,agent_type,subtype,hostname,data,created_at,hash)
+      VALUES ('chained',1,'project','capture','operator','scanner','http_response','host',?,1,'hash')`).run(JSON.stringify(chained))
+    service = new ProjectQueryService()
+    service.start({ projectDir: dir, engagementId: 'project', generation: 1, archived: false }, new AbortController().signal)
+    await until(() => caughtUp(dir), 30_000, 'the heavy worker to catch up')
+    // A retention sweep takes the logged tier's newest rows; SQLite gives their rowids out again.
+    getDB().prepare('DELETE FROM events_logged').run()
+    savedResponse('reused', { response_body_ref: ref })
+    expect(eventIdsReferencingBody(ref.sha256).sort()).toEqual(['chained', 'reused'])
   })
 
   it('a lane that has given up holds no ops; a healthy one never drops a prune', async () => {
