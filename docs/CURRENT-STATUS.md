@@ -4,7 +4,7 @@
 >
 > **範圍**：已合併的功能、發布版本與驗收證據。接續順序見[工作計畫](WORK-PLAN.md)。
 >
-> **最後核對**：2026-12-26，`main@3ba31e41`。這次核對了開放 issue 數、規格統計、`main` 的 CI，以及 #277–#344 之間合併的 PR；表中提到的模組逐一確認在 `main` 上。表的內容取自各 PR 標題與說明，沒有在 app 裡重做。2026-12-25 核對過 #139–#274。版本與 tag 沿用 2026-12-23 的核對；rc.3 以前的幾張表沒有重新核對。
+> **最後核對**：2026-12-31，`main@1a74ea7c`。這次核對了 GitHub 的發行頁、開放 issue、規格統計、`main` 的 CI，以及 #345–#487 之間合併的 PR。表的內容取自各 PR 標題與說明，沒有在 app 裡重做。rc.3 以前的幾張表沒有重新核對。
 >
 > **編號**：這個 repository 在 2026-12-09 換新（[搬遷紀錄](records/2026-12-09/REPO-MIGRATION.md)）。寫成「舊 #N」的是舊 repository 的 PR 或 issue，在這裡查不到。有連結的編號都是新的。
 
@@ -15,16 +15,31 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | 基準 | 核對結果 |
 |---|---|
 | 發布版 | `v0.19.0`，GitHub 標為最新版。tag 指向 `6724d079`，是搬遷時另立的獨立 commit，不在 `main` 的歷史上。[發布說明](RELEASE-v0.19.0.md) |
-| 候選版 | `v0.20.0-rc.3`，2026-12-11 發行，標為 pre-release。tag 指向 `main@69ed4e59`。與 rc.2 只差更新檢查。安裝包沒有簽章也沒有公證。**rc.3 本身沒有人安裝過**；rc.2 的 Windows 實測見下一列，macOS 與 Kali 還沒有。步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。下一個候選版 `v0.20.0-rc.4` 的版本號與[發布說明](RELEASE-v0.20.0-rc.4.md)在 2026-12-27 準備好（[準備紀錄](records/2026-12-27/RC4-PREPARE.md)），還沒有建置也沒有 tag；三平台的人工驗收清單已寫好，還沒有結果（[rc.4 清單](records/2026-12-26/RC4-SMOKE.md)）。[發布說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
-| 之前的候選版 | `v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；見[實測紀錄](records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md)。修正在 12 月 22 日才合併，三個候選版都沒有。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。兩版都不會自己檢查更新，也不會被提示下一個候選版；驗收改對 rc.3 做。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
-| 開發主線 | `3ba31e41`，2026-12-26 合併 [#341](https://github.com/guan4tou2/REDLOG/pull/341)。這個 commit 的 CI 在核對時還在排隊。`23a463e7` 之後已跑完的 push CI 中，`568d0011`、`88889b6d`、`090f6828` 通過；`1c2a5247`、`b099972f`、`7d2a9457`、`d261d821`、`713696ab`、`58928d78` 沒有通過。其中三次是同一個 e2e：`e2e/caption-controls.spec.ts`「nothing the app draws sits under the OS window buttons」。rc.3 之後的工作還沒有候選版。 |
+| 候選版 | `v0.20.0-rc.4`，2026-12-28（臺北時間）發行，標為 pre-release。tag 指向 `main@1b5f6595`。安裝包沒有簽章也沒有公證。**沒有任何平台的實機驗收紀錄**：[rc.4 清單](records/2026-12-26/RC4-SMOKE.md)每一項都還沒有結果。步驟在 [Release smoke](RELEASE-SMOKE-TEST.md)。[發布說明](RELEASE-v0.20.0-rc.4.md) · [準備紀錄](records/2026-12-27/RC4-PREPARE.md) · [#1](https://github.com/guan4tou2/REDLOG/issues/1) |
+| 之前的候選版 | `v0.20.0-rc.3`（2026-12-11，`main@69ed4e59`）與 rc.2 只差更新檢查，沒有安裝紀錄。[rc.3 說明](RELEASE-v0.20.0-rc.3.md) · [裁定 99](records/2026-12-11/DECISIONS.md)。`v0.20.0-rc.2`（2026-12-11，`main@ea7c0646`）與 `v0.20.0-rc.1`（2026-12-10，`main@bcbb929f`），發行頁都還在。rc.1 沒有人安裝過。**rc.2 在 2026-12-11 裝到一台 Windows 11 上實測過**，結果開成 [#94](https://github.com/guan4tou2/REDLOG/issues/94)–[#102](https://github.com/guan4tou2/REDLOG/issues/102) 九張 issue，其中 #94（內建終端機的 PowerShell 與 WSL 分頁，每道指令的輸出都是 0 B）標為 P1；見[實測紀錄](records/2026-12-11/WINDOWS-ACCEPTANCE-rc2.md)。修正在 12 月 22 日才合併，rc.4 是第一個帶著它的候選版。那份紀錄寫明這些發現對 rc.3 同樣成立，因為 rc.3 只改了更新檢查。rc.1 與 rc.2 都不會自己檢查更新，也不會被提示下一個候選版。[rc.2 說明](RELEASE-v0.20.0-rc.2.md) · [rc.1 說明](RELEASE-v0.20.0-rc.1.md) |
+| 開發主線 | `1a74ea7c`，2026-12-31 合併 [#487](https://github.com/guan4tou2/REDLOG/pull/487)。這個 commit 的 CI 在核對時還在跑。rc.4 之後的 10 個合併 commit 中，前 9 個的 push CI 有 8 個通過；`aede907b` 沒有通過，失敗的是 `test/renderer-smoke.test.tsx`「an issue that names a Settings page opens it」，[#484](https://github.com/guan4tou2/REDLOG/pull/484) 修正了原因。 |
 | 規格 | 共 81 份。44 份 Verified、7 份 Implemented、28 份 Draft、2 份 Withdrawn。統計採各份 `spec.md` 宣告的正式狀態。Verified 的適用平台與版本見個別驗收紀錄。[規格索引](../specs/README.md) |
 
-12 月 26 日有 44 張開放 issue。12 月 25 日關閉了 [#4](https://github.com/guan4tou2/REDLOG/issues/4)（[#298](https://github.com/guan4tou2/REDLOG/pull/298)）；12 月 25–26 日新開的是 #293、#294、#297、#302、#306、#315、#328、#350。12 月 25 日有 37 張開放 issue。12 月 22–24 日關閉了 #94–#96、#98–#100、#108、#109、#128–#132、#134–#138、#153、#154、#175、#196；12 月 24–25 日新開的是 #176、#177、#179、#265、#275。12 月 23 日有 41 張開放 issue。12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
+12 月 31 日有 41 張開放 issue，沒有開放的 PR。12 月 26 日核對之後關閉的有 #37、#133、#177、#275、#328、#360、#369、#387；同一天新開而仍開著的是 #350、#351、#370。12 月 26 日有 44 張開放 issue。12 月 25 日關閉了 [#4](https://github.com/guan4tou2/REDLOG/issues/4)（[#298](https://github.com/guan4tou2/REDLOG/pull/298)）；12 月 25–26 日新開的是 #293、#294、#297、#302、#306、#315、#328、#350。12 月 25 日有 37 張開放 issue。12 月 22–24 日關閉了 #94–#96、#98–#100、#108、#109、#128–#132、#134–#138、#153、#154、#175、#196；12 月 24–25 日新開的是 #176、#177、#179、#265、#275。12 月 23 日有 41 張開放 issue。12 月 11 日發 rc.2 之前核對時，GitHub 有 26 張開放 issue（12 月 10 日是 32 張）；同一天 Windows 實測開了九張（#94–#102），發 rc.3 之後是 35 張。這之間關閉的六張是 #20、#32（12 月 10 日）與 #26、#30、#31、#34（12 月 11 日，臺北時間）；後四張的裁定在 [12 月 10 日](records/2026-12-10/DECISIONS.md)與 [12 月 11 日的決定紀錄](records/2026-12-11/DECISIONS.md)。12 月 9 日逐張盤點了當時的 53 張，搬遷時搬過來的是其中還開著的 41 張；之後的裁定與關閉記在 [12 月 9–10 日的決定紀錄](records/2026-12-10/DECISIONS.md)。[開放 issue](https://github.com/guan4tou2/REDLOG/issues?q=is%3Aissue%20is%3Aopen) · [盤點](records/2026-12-09/ISSUE-PLAN.md)
 
-## rc.3 之後合併的工作
+## rc.4 之後合併的工作
 
-這些**不在**任何候選版裡。使用者可見的變更整理在此，相依套件、測試與文件的 PR 略過；完整清單見 [CHANGELOG](../CHANGELOG.md) 的 Unreleased。各項在哪個平台實機跑過，以該 PR 的說明為準。安裝版要補跑的項目在 [#111](https://github.com/guan4tou2/REDLOG/issues/111) 與 [#163](https://github.com/guan4tou2/REDLOG/issues/163)。
+這些**不在**任何候選版裡。下一個候選版 `v0.20.0-rc.5` 還沒有準備，版本號仍是 `0.20.0-rc.4`。測試使用合成資料；沒有一項在安裝版上操作過。
+
+| 工作 | 操作者會看到什麼 | 來源 |
+|---|---|---|
+| 主畫面 | 底部狀態列移除；事件數與時區移到錄製狀態彈出框。專案一律從 Feed 開啟。⌘1、⌘2、⌘3 依序開 Feed、Targets、Timeline；⌘4–⌘7 與 ⌘9 不再有作用。設定用 ⌘,，終端機用 ⌃`。Feed 只有一頁、沒有選取或篩選時，新紀錄直接出現。 | [#483](https://github.com/guan4tou2/REDLOG/pull/483) |
+| 首次使用 | 空專案先顯示兩個動作：開終端機、啟動擷取瀏覽器。其他接入方式各縮成一行。「已記錄指令」與「已記錄輸出」分開顯示，瀏覽器流量與已驗證的 HTTPS 也分開。剛開啟專案就打開的設定頁不再自己關掉。 | [#484](https://github.com/guan4tou2/REDLOG/pull/484) |
+| Feed | 只有一份清單。「所有事件」與「指令輸入與輸出」收進「檢視」選單。釘選控制項在有釘選後才出現。搜尋範圍的說明只在查無結果時出現。 | [#485](https://github.com/guan4tou2/REDLOG/pull/485) |
+| 匯出 | 對話框先顯示範圍、格式、筆數、警告與「匯出」，其餘收進「細節」。待確認、範圍外、無法遮蔽、檔案遺失與擷取缺口的警告一律顯示。涵蓋多個目標的附件另列筆數。 | [#486](https://github.com/guan4tou2/REDLOG/pull/486) |
+| 重新匯出證據包 | 文字 body 用目前的遮蔽規則再遮一次。含遮蔽列的證據包可以重新匯出，格式是 v6，帶著來源的匯出，兩個驗證器用來源的金鑰檢查；舊的驗證器遇到 v6 會停在版本檢查。其他匯出仍是 v5。截圖與終端機錄影仍照原樣複製。 | [#478](https://github.com/guan4tou2/REDLOG/pull/478)、[#482](https://github.com/guan4tou2/REDLOG/pull/482) |
+| 證據包檢視 | 橫幅另列匯出者扣下的 logged 列數。 | [#477](https://github.com/guan4tou2/REDLOG/pull/477) |
+| 大型專案效能 | 本文索引改由 query worker 寫入，不再由主程序寫。 | [#410](https://github.com/guan4tou2/REDLOG/pull/410) |
+| 舊設定 | 移除三項遷移：時間軸自己的時區、專案檔的 `overlay:`、舊的 HUD 與戰利品設定連結。v0.19.0 已轉換前兩項。舊專案的擷取來源設定仍會轉換。 | [#487](https://github.com/guan4tou2/REDLOG/pull/487) |
+
+## rc.4 帶的工作（rc.3 之後）
+
+這些從 `v0.20.0-rc.4` 起在候選版裡。使用者可見的變更整理在此，相依套件、測試與文件的 PR 略過；完整清單見 [CHANGELOG](../CHANGELOG.md) 的 Unreleased。UI v2 之前的列以當時的畫面描述，位置可能已改。各項在哪個平台實機跑過，以該 PR 的說明為準。安裝版要補跑的項目在 [#111](https://github.com/guan4tou2/REDLOG/issues/111) 與 [#163](https://github.com/guan4tou2/REDLOG/issues/163)。
 
 | 工作 | 操作者會看到什麼 | 來源 |
 |---|---|---|
@@ -52,15 +67,26 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 | AI 逐字稿與匯出（[#14](https://github.com/guan4tou2/REDLOG/issues/14)、[#15](https://github.com/guan4tou2/REDLOG/issues/15)） | 每一列執行標出 Operator、Verified 或 Reported only。AI session 以分頁切換，保留各自的位置，可依目標與 Verified 篩選。整個專案的 v5 證據包可帶操作者選定的原始逐字稿：先看遮蔽後的預覽，再核准那份內容（規格 080）。單一 AI session 可依畫面上的讀法匯出成 Markdown。tailer 不再從頭重讀逐字稿與 sidecar；讀不到開頭時不當成換檔，之後重試。 | [#278](https://github.com/guan4tou2/REDLOG/pull/278)、[#299](https://github.com/guan4tou2/REDLOG/pull/299)、[#271](https://github.com/guan4tou2/REDLOG/pull/271)、[#296](https://github.com/guan4tou2/REDLOG/pull/296)、[#317](https://github.com/guan4tou2/REDLOG/pull/317)、[#290](https://github.com/guan4tou2/REDLOG/pull/290)、[#318](https://github.com/guan4tou2/REDLOG/pull/318) |
 | 截圖 | 選配的定期截圖，預設關閉。間隔可選 30 秒、1 分鐘或 5 分鐘，畫面沒變的不存。暫停錄製時不截。定期截圖不進匯出，除非手動挑選。 | [#319](https://github.com/guan4tou2/REDLOG/pull/319) |
 | 首次使用與設定（[#177](https://github.com/guan4tou2/REDLOG/issues/177) 的被動偵測） | 首次畫面與設定 ▸ 指令與終端機列出這台電腦已有的 shell、tmux、8080 連接埠（Burp Suite 或 Caido）與 AI 工具目錄，只讀不改，接上既有的一鍵接入。設定 ▸ 其他擷取來源先分三層：核心、情境、進階，各列出來源與它填的時間軸分道。HTTP 擷取可設定保留的 body 上限與略過二進位 body 的門檻；略過的 body 留下大小與雜湊。 | [#324](https://github.com/guan4tou2/REDLOG/pull/324)、[#325](https://github.com/guan4tou2/REDLOG/pull/325)、[#330](https://github.com/guan4tou2/REDLOG/pull/330)、[#327](https://github.com/guan4tou2/REDLOG/pull/327) |
-| 證據籃與查詢 | 證據釘選的儲存層：釘選存在本機的 `event_pins` 表，不上鏈，匯出可只取釘選的事件。釘選的介面還沒有放進任何畫面。`redlog-cli` 新增唯讀的 `query`、`target`、`http`、`loot` 子指令。 | [#322](https://github.com/guan4tou2/REDLOG/pull/322)、[#310](https://github.com/guan4tou2/REDLOG/pull/310) |
+| 證據籃與查詢 | 證據釘選的儲存層：釘選存在本機的 `event_pins` 表，不上鏈，匯出可只取釘選的事件。介面見下方「UI v2 的 Feed」。`redlog-cli` 新增唯讀的 `query`、`target`、`http`、`loot` 子指令。 | [#322](https://github.com/guan4tou2/REDLOG/pull/322)、[#310](https://github.com/guan4tou2/REDLOG/pull/310) |
 | 效能（[#19](https://github.com/guan4tou2/REDLOG/issues/19)） | Activity 的讀取改由 query worker 回答。即時事件以 250 ms 為一批送到畫面。 | [#312](https://github.com/guan4tou2/REDLOG/pull/312)、[#313](https://github.com/guan4tou2/REDLOG/pull/313) |
 | 本機 API | loopback API 拒絕來自網頁的請求：Host 必須是 loopback 名稱，帶 `Origin` 的請求一律 403。 | [#284](https://github.com/guan4tou2/REDLOG/pull/284) |
-| UI v2 外殼（C3.4，四個 PR 的第一個） | 不再有側欄。主列放專案選單、紀錄（Feed）、目標（Targets）、時間軸（Timeline）三個主視圖、omnibar、對外 IP 狀態與錄製狀態；IP 狀態一直看得到。暫停錄製移到狀態彈出框。右側 Inspector 共用，預設隱藏。終端機改成抽屜。舊頁面原樣掛在新外殼下，底部狀態列暫時保留。[規格](records/2026-12-25/UI-V2-REDESIGN-SPEC.md) | [#320](https://github.com/guan4tou2/REDLOG/pull/320) |
+| UI v2 外殼（C3.4，四個 PR 的第一個） | 不再有側欄。主列放專案選單、紀錄（Feed）、目標（Targets）、時間軸（Timeline）三個主視圖、omnibar、對外 IP 狀態與錄製狀態；IP 狀態一直看得到。暫停錄製移到狀態彈出框。右側 Inspector 共用，預設隱藏。終端機改成抽屜。其餘三個 PR 見下方各列。[規格](records/2026-12-25/UI-V2-REDESIGN-SPEC.md) | [#320](https://github.com/guan4tou2/REDLOG/pull/320) |
 | 內建終端機的錄影範圍與回放（[#328](https://github.com/guan4tou2/REDLOG/issues/328)） | 只有內建終端機自己在程序內寫的 session 列會重設 pane 的錄影區間；沒有區間的回放時間窗從上一道指令結束後開始。匯出不帶的錄影，只依程序內的 session 列對應 cast 檔。`POST /api/terminal/replay` 回的片段裡若有不交付的指令，整段拒絕。 | [#334](https://github.com/guan4tou2/REDLOG/pull/334)、[#340](https://github.com/guan4tou2/REDLOG/pull/340)、[#341](https://github.com/guan4tou2/REDLOG/pull/341) |
 | shell hook 後續（[#25](https://github.com/guan4tou2/REDLOG/issues/25)） | bash 只在指令分類檔可能變過時才重讀。內建終端機的 `command_end` 等 pane 讀完輸出再對應錄影，不再丟掉最後一段輸出。PowerShell 載入後設定的慢失敗門檻會傳到 sender，shell 結束時只有 sender 處理 outbox。bash 5 在 DEBUG trap 中偶爾丟掉 Ctrl-C，測試改為容許。 | [#329](https://github.com/guan4tou2/REDLOG/pull/329)、[#339](https://github.com/guan4tou2/REDLOG/pull/339)、[#337](https://github.com/guan4tou2/REDLOG/pull/337)、[#338](https://github.com/guan4tou2/REDLOG/pull/338)、[#344](https://github.com/guan4tou2/REDLOG/pull/344) |
 | 證據包驗證器 | App 內與 Python 兩個驗證器拒絕同一個物件寫了兩次同一個 key 的列，訊息寫出檔案、行號與 key。RedLog 自己寫的證據包結果不變。這是唯讀匯入（[#315](https://github.com/guan4tou2/REDLOG/issues/315)）之前要先合併的加固。 | [#316](https://github.com/guan4tou2/REDLOG/pull/316) |
-| 清理待辦（規格 081） | 清理待辦是 `category: "cleanup"` 的標記，只認程序內寫入的列；外部 API 帶 `category` 的標記一律 400。Markdown 匯出列出清理待辦。`m` 表單的類型選擇隨 UI v2 PR 2 一起出。規格 081 仍是 Draft。 | [#331](https://github.com/guan4tou2/REDLOG/pull/331) |
+| 清理待辦（規格 081） | 清理待辦是 `category: "cleanup"` 的標記，只認程序內寫入的列；外部 API 帶 `category` 的標記一律 400。Markdown 匯出列出清理待辦。`m` 表單可選「清理待辦」（[#346](https://github.com/guan4tou2/REDLOG/pull/346)）。規格 081 仍是 Draft。 | [#331](https://github.com/guan4tou2/REDLOG/pull/331) |
 | 遮蔽字詞 | 設定 ▸ 範圍與證據 ▸ 戰利品偵測可編輯遮蔽字詞（`redaction.denylist`），附測試框。拒絕少於 4 個字元、超過 200 個字元、無法編譯或會無限回溯的規則。操作者的規則改在有時間上限的 worker 執行；匯出時逾時就停止匯出，不寫出未遮蔽的欄位。 | [#343](https://github.com/guan4tou2/REDLOG/pull/343) |
+| UI v2 的 Feed | 來源 chip 篩選清單。`m` 開標記表單。右鍵選單可複製、釘選或設為不交付。可多選並批次處理。證據籃列出釘選的事件。 | [#346](https://github.com/guan4tou2/REDLOG/pull/346)、[#397](https://github.com/guan4tou2/REDLOG/pull/397)、[#421](https://github.com/guan4tou2/REDLOG/pull/421)、[#425](https://github.com/guan4tou2/REDLOG/pull/425)、[#441](https://github.com/guan4tou2/REDLOG/pull/441) |
+| UI v2 的 Targets | 左右分欄。目標的 HTTP、戰利品、截圖與檔案只讀那個目標。 | [#433](https://github.com/guan4tou2/REDLOG/pull/433)、[#457](https://github.com/guan4tou2/REDLOG/pull/457) |
+| UI v2 的設定、匯出與圖示 | 設定是蓋在目前視圖上的一張表單，分五區。Markdown 匯出可只取挑選的事件或選取範圍。圖示全部換成 Phosphor。 | [#431](https://github.com/guan4tou2/REDLOG/pull/431)、[#447](https://github.com/guan4tou2/REDLOG/pull/447)、[#449](https://github.com/guan4tou2/REDLOG/pull/449)、[#456](https://github.com/guan4tou2/REDLOG/pull/456)、[#469](https://github.com/guan4tou2/REDLOG/pull/469) |
+| UI v2 的 Timeline 與底部面板 | 工具列在載入、失敗與空白時都留在原位。終端機與回放是底部面板的兩個分頁。Escape 一次關一層。 | [#422](https://github.com/guan4tou2/REDLOG/pull/422)、[#427](https://github.com/guan4tou2/REDLOG/pull/427)、[#428](https://github.com/guan4tou2/REDLOG/pull/428)、[#429](https://github.com/guan4tou2/REDLOG/pull/429) |
+| 唯讀開啟證據包（[#315](https://github.com/guan4tou2/REDLOG/issues/315)） | 專案選擇畫面可匯入別人的證據包，驗證後以唯讀方式檢視，開著時停止錄製。檢視可重新匯出成新的證據包。兩個驗證器不再跟隨包內的連結。 | [#438](https://github.com/guan4tou2/REDLOG/pull/438)、[#439](https://github.com/guan4tou2/REDLOG/pull/439)、[#450](https://github.com/guan4tou2/REDLOG/pull/450)、[#451](https://github.com/guan4tou2/REDLOG/pull/451)、[#452](https://github.com/guan4tou2/REDLOG/pull/452)、[#461](https://github.com/guan4tou2/REDLOG/pull/461)、[#462](https://github.com/guan4tou2/REDLOG/pull/462)、[#463](https://github.com/guan4tou2/REDLOG/pull/463)、[#464](https://github.com/guan4tou2/REDLOG/pull/464)、[#465](https://github.com/guan4tou2/REDLOG/pull/465)、[#467](https://github.com/guan4tou2/REDLOG/pull/467) |
+| 擷取瀏覽器（[#275](https://github.com/guan4tou2/REDLOG/issues/275)） | 可選擇啟動哪個瀏覽器，含獨立設定檔的 Firefox。也可讓自己的瀏覽器走代理並信任擷取 CA。擷取瀏覽器不再找 login keychain。實機步驟在[人工驗證清單](records/2026-12-26/PATH-B-HAND-CHECK.md)，還沒有結果。 | [#376](https://github.com/guan4tou2/REDLOG/pull/376)、[#383](https://github.com/guan4tou2/REDLOG/pull/383)、[#385](https://github.com/guan4tou2/REDLOG/pull/385) |
+| 定期截圖後續 | 鎖定或睡眠時停止。未挑選的定期截圖預設上限 1 GB，磁碟剩不到 1 GB 時停止。設定頁顯示目前狀態。貼上的截圖 5 秒內可復原。 | [#424](https://github.com/guan4tou2/REDLOG/pull/424)、[#432](https://github.com/guan4tou2/REDLOG/pull/432)、[#437](https://github.com/guan4tou2/REDLOG/pull/437)、[#440](https://github.com/guan4tou2/REDLOG/pull/440)、[#470](https://github.com/guan4tou2/REDLOG/pull/470) |
+| 本機 API 與操作員 | 可改 API 連接埠、輪換專案的 token、改 operator ID 並看簽章金鑰的指紋。備份不含 API token。 | [#311](https://github.com/guan4tou2/REDLOG/pull/311)、[#348](https://github.com/guan4tou2/REDLOG/pull/348)、[#349](https://github.com/guan4tou2/REDLOG/pull/349)、[#411](https://github.com/guan4tou2/REDLOG/pull/411)、[#416](https://github.com/guan4tou2/REDLOG/pull/416)、[#419](https://github.com/guan4tou2/REDLOG/pull/419) |
+| shell hook 的提示與載入 | 沒錄過的終端機不再提 RedLog。hook 只在互動式 shell 載入。WSL 只送到 127.0.0.1。還原與解除安裝可移除 cause bridge 的 hook。 | [#345](https://github.com/guan4tou2/REDLOG/pull/345)、[#354](https://github.com/guan4tou2/REDLOG/pull/354)、[#474](https://github.com/guan4tou2/REDLOG/pull/474) |
+| 遮蔽涵蓋 | 補上 key=value、NT hash、AWS 憑證、破解後的雜湊列與 URL 編碼的遮蔽字詞。 | [#372](https://github.com/guan4tou2/REDLOG/pull/372)、[#391](https://github.com/guan4tou2/REDLOG/pull/391)、[#402](https://github.com/guan4tou2/REDLOG/pull/402)、[#414](https://github.com/guan4tou2/REDLOG/pull/414) |
+| 搜尋與匯出的效能 | 搜尋、來源 session 清單與 API 的事件搜尋改由 query worker 回答。API 的 HAR 由匯出 worker 寫。 | [#314](https://github.com/guan4tou2/REDLOG/pull/314)、[#366](https://github.com/guan4tou2/REDLOG/pull/366)、[#389](https://github.com/guan4tou2/REDLOG/pull/389)、[#390](https://github.com/guan4tou2/REDLOG/pull/390) |
 
 ## rc.2 之後合併的工作
 
@@ -117,11 +143,11 @@ RedLog 用同一套交付判斷決定哪些紀錄可以匯出。交付遮蔽已�
 
 ## 持續追蹤的驗收
 
-- **候選版三平台驗收**：`v0.20.0-rc.3` 在 macOS、Windows 11 與 Kali 上安裝並走完 [Release smoke](RELEASE-SMOKE-TEST.md)。簽章與公證這一輪不做。[#1](https://github.com/guan4tou2/REDLOG/issues/1) · [#12](https://github.com/guan4tou2/REDLOG/issues/12)
+- **候選版三平台驗收**：目前的候選版在 macOS、Windows 11 與 Kali 上安裝並走完 [Release smoke](RELEASE-SMOKE-TEST.md)。簽章與公證這一輪不做。[#1](https://github.com/guan4tou2/REDLOG/issues/1) · [#12](https://github.com/guan4tou2/REDLOG/issues/12)
 - **擷取完整性（071）**：三種寫入入口產生一致的事件，能記錄目標如何決定。保留期清理與匯出流程的部分寫入點已移到共用入口，其餘群組在 T037 逐項追蹤。[071 任務](../specs/071-event-provenance-and-ingestion-contract/tasks.md)。舊 #798。
 - **終端機 hook**：沒有開啟專案時已減少轉送程序的成本，macOS 的 Bash 3.2 中斷後續錄也已有修正（舊 #914、#982）。仍開放的項目包括錄製時的指令延遲、WSL 停錄判斷與真人操作驗證。[WSL #36](https://github.com/guan4tou2/REDLOG/issues/36) · [總入口 #35](https://github.com/guan4tou2/REDLOG/issues/35)
 - **大型專案效能**：開啟、時間軸捲動與匯出在原 Windows 11 機器上的量測。[#19](https://github.com/guan4tou2/REDLOG/issues/19)
-- **工具整合的原生驗收**：Caido 範圍匯入與串接檢查、Burp 與 Caido 串接時的 HTTPS 信任。[#265](https://github.com/guan4tou2/REDLOG/issues/265)。macOS 擷取瀏覽器在沒有可用登入鑰匙圈時的導覽卡住。[#275](https://github.com/guan4tou2/REDLOG/issues/275)
+- **工具整合的原生驗收**：Caido 範圍匯入與串接檢查、Burp 與 Caido 串接時的 HTTPS 信任。[#265](https://github.com/guan4tou2/REDLOG/issues/265)。macOS 擷取瀏覽器不再叫出鑰匙圈提示，程式已合併（[#376](https://github.com/guan4tou2/REDLOG/pull/376)），待實機確認。
 
 ## 對照舊版本
 
