@@ -31,7 +31,7 @@ import { tagCommand } from './command-tagger'
 import { getRules, scanWrite } from './redaction'
 import { MARKER_TEXT_FIELDS } from './marker-text'
 import { extractBodyToSidecar, extractTextToSidecar } from './http-body-store'
-import { linkHttpBodyEvent } from './http-body-index'
+import { linkBodyEvent } from './derived-ops'
 import { noteDbError, notePipelineWarning } from './capture-health'
 import { DERIVED, currentEntrance, isInProcessEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
 import { terminalIdentity } from './ingest/terminal'
@@ -459,7 +459,8 @@ export function ingest(input: IngestInput): IngestResult {
   })
 
   if (agentType === 'scanner') {
-    try { linkHttpBodyEvent(event) } catch (error) { noteDbError('http-body-index', error) }
+    // Linked by the index's writer, the heavy query worker (Spec 074 T045).
+    try { linkBodyEvent(event) } catch (error) { noteDbError('http-body-index', error) }
   }
 
   // 6. Publish — once, here, for every producer.

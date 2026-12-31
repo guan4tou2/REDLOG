@@ -73,6 +73,7 @@
 - [ ] T043 [US4] 落後：讀取依賴的投影 `lag ≤ 5000` 就地補算，否則回 `behind(lag)`；`projection:<name>` 通知。先 RED：`test/projection-behind.test.ts`。
 - [ ] T044 [US4] `body_coverage`：`http-body-index.db` `user_version` 8，`coverage_counts` 由 `body_event_refs` 的狀態變更以差量維護，`revision` 為整數；`bodySearchCoverage` 不再走訪；`recheck` 改背景切片。**先與 `work/1112-search` 的作者對齊**，以本條為準併入，不並存兩份。等價：「計數器 == 全走訪」沿用 `test/http-body-index-incremental.test.ts` 的形式；T010 的 coverage `it.fails` 翻正。
 - [ ] T045 [US4] 衍生檔單一寫入者：ingest 的 `linkHttpBodyEvent`、retention 的 `pruneHttpBodyIndex`／`pruneSavedFileIndex`／`pruneCast`、終端的 `indexCast` 改送 `derived-op`。先 RED：`test/derived-single-writer.test.ts`。
+  - 2026-12-26，`http-body-index.db` 部分：`heavy` worker 是唯一寫入者（`setHttpBodyIndexWriter`），開專案時在 worker 內跑 079 的 catch-up；主行程只讀，`linkHttpBodyEvent`、`pruneHttpBodyIndex`、`pruneSavedFileIndex` 改經 `src/core/derived-ops.ts` 送 `derived-op`。op 不進 heavy 佇列（不會 `busy`、不會被 supersede），以 `seq` 確認，worker 重啟後補送未確認的 op。唯讀專案沒有寫入者。RED：`test/derived-single-writer.test.ts`、`test/body-index-heavy-writer.test.ts`（寫到一半被終止、佇列滿、worker 停機時的 prune）。`cast-index.db`（`indexCast`、`pruneCast`、`backfillCastIndex`）仍由主行程寫，本項保持未勾。
 - [ ] T046 [P] `test/derived-not-exported.test.ts`：bundle、NDJSON、HAR、`direct-bundle` 的產物與打包資源都不含 `derived.db`。
 - [ ] T047 [P] [US5] `kind_totals`、`target_totals`；`aggregateTargets`、`distinctAgentTypes`、`getLootCount`、`counts:snapshot` 的 logged 數改讀它們；等價測試。
 - [ ] T048 [P] [real app] 以 ≥25 萬列、≥10 萬 body 參照的專案升級開啟：Activity 立即可用並顯示落後、追上後更新；重複搜尋不再走訪。記入 `verification.md`（工作量數字，不是牆鐘）。

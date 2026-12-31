@@ -3,6 +3,7 @@ import type { ActivityMembersPage, ActivityMembersRequest, ActivityPage, Activit
 import type { QueryLane, ReadParam, ReadRequest, ReadResult } from '../../core/read-contract'
 import type { EventQueryRequest, EventQueryResult } from '../../core/db/event-queries'
 import type { SourceSessionPage, SourceSessionRequest } from '../../core/source-sessions'
+import type { DerivedOp } from '../../core/derived-ops'
 
 export const AGGREGATE_TARGETS = { kind: 'aggregateTargets', lane: 'heavy' } as const
 export const BROWSER_OWN_HOSTS = { kind: 'browserOwnHosts', lane: 'heavy' } as const
@@ -116,7 +117,8 @@ export interface QueryOpen {
   generation: number
   /** Main opened this project as an archived, read-only session (Spec 073
    *  FR-032). With the archive marker it makes the worker's open immutable;
-   *  the marker alone does not. */
+   *  the marker alone does not. Nothing writes such a project's files, the
+   *  body index included: its heavy worker only reads (T045). */
   archived: boolean
   /** C3.2(a): the bundle view's folder, when the project is a view. The
    *  worker opens the view's files from it, so a body it reads is found by
@@ -127,8 +129,15 @@ export interface QueryOpen {
 export type QueryCommand =
   | { t: 'open'; context: QueryOpen; lane: QueryLane }
   | { t: 'req'; request: ReadRequest }
+  /** To the heavy lane only, outside its queue (T045): applied in the order
+   *  sent, acknowledged by `seq`, sent again to a restarted worker until then. */
+  | { t: 'derived-op'; generation: number; seq: number; op: DerivedOp }
   | { t: 'close' }
 
 export type QueryReply =
   | { t: 'ready'; generation: number }
   | { t: 'res'; id: number; generation: number; result: QueryResult }
+  | { t: 'derived-done'; generation: number; seq: number }
+  /** The index writer failed (a full disk, a corrupt file): main reports it
+   *  where it reported it when it wrote the index itself. */
+  | { t: 'derived-error'; generation: number; message: string }

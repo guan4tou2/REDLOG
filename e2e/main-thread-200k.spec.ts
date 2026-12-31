@@ -84,28 +84,50 @@ async function seed(tmpHome: string): Promise<{ rows: number; seedMs: number; se
   return { rows: shell + flows * 2, seedMs: Math.round(performance.now() - start), seedResets: resets }
 }
 
+type Stall = { at: number; ms: number }
+type Mark = { label: string; at: number; ms: number }
+/** One long delay, with what ran on the main thread inside it: marked calls
+ *  (src/core/perf-marks.ts, on through REDLOG_PERF_MARKS) and GC pauses. */
+type Attributed = { atMs: number; ms: number; during: string[] }
 /** Start (or restart) the main-process ticker. */
 async function startTicker(app: ElectronApplication): Promise<void> {
   await app.evaluate(() => {
-    const g = globalThis as unknown as { __perfTick?: ReturnType<typeof setInterval>; __perf: { worst: number; over50: number[] } }
+    const g = globalThis as unknown as { __perfTick?: ReturnType<typeof setInterval>; __perfGc?: { disconnect(): void }
+      __perf: { worst: number; over50: Stall[]; gc: Mark[]; t0: number }; __redlogPerfMarks?: Mark[] }
     if (g.__perfTick) clearInterval(g.__perfTick)
-    g.__perf = { worst: 0, over50: [] }
+    g.__perfGc?.disconnect()
+    g.__perf = { worst: 0, over50: [], gc: [], t0: performance.now() }
+    if (g.__redlogPerfMarks) g.__redlogPerfMarks.length = 0
+    const Observer = (globalThis as unknown as { PerformanceObserver?: new (cb: (list: { getEntries(): Array<{ startTime: number; duration: number; detail?: { kind?: number } }> }) => void) => { observe(o: object): void; disconnect(): void } }).PerformanceObserver
+    if (Observer) try {
+      const gc = new Observer(list => { for (const e of list.getEntries()) if (e.duration >= 5) g.__perf.gc.push({ label: `gc kind ${e.detail?.kind ?? '?'}`, at: e.startTime, ms: e.duration }) })
+      gc.observe({ entryTypes: ['gc'] })
+      g.__perfGc = gc
+    } catch { /* No GC entries here: the marks still attribute. */ }
     let previous = performance.now()
     g.__perfTick = setInterval(() => {
       const now = performance.now(), delay = now - previous - 10
-      previous = now
       if (delay > g.__perf.worst) g.__perf.worst = delay
-      if (delay > 50) g.__perf.over50.push(Math.round(delay))
+      if (delay > 50) g.__perf.over50.push({ at: previous, ms: Math.round(delay) })
+      previous = now
     }, 10)
   })
 }
-async function readTicker(app: ElectronApplication): Promise<{ worstMs: number; over50: number; longest: number[] }> {
+async function readTicker(app: ElectronApplication): Promise<{ worstMs: number; over50: number; longest: number[]; stalls: Attributed[] }> {
   return app.evaluate(() => {
-    const p = (globalThis as unknown as { __perf: { worst: number; over50: number[] } }).__perf
-    return { worstMs: Math.round(p.worst), over50: p.over50.length, longest: [...p.over50].sort((a, b) => b - a).slice(0, 5) }
+    const g = globalThis as unknown as { __perf: { worst: number; over50: Stall[]; gc: Mark[]; t0: number }; __redlogPerfMarks?: Mark[] }
+    const p = g.__perf, marks = [...(g.__redlogPerfMarks ?? []), ...p.gc]
+    const longest = [...p.over50].sort((a, b) => b.ms - a.ms).slice(0, 5)
+    // A mark is in a delay when the two overlap (a point: when it lies inside, or right at its end).
+    const stalls = longest.map(s => ({
+      atMs: Math.round(s.at - p.t0), ms: s.ms,
+      during: marks.filter(m => m.at <= s.at + s.ms + 15 && m.at + m.ms >= s.at - 5)
+        .sort((a, b) => b.ms - a.ms).slice(0, 8).map(m => `${m.label} ${Math.round(m.ms)} ms @${Math.round(m.at - p.t0)}`)
+    }))
+    return { worstMs: Math.round(p.worst), over50: p.over50.length, longest: longest.map(s => s.ms), stalls }
   })
 }
-async function phase<T>(app: ElectronApplication, run: () => Promise<T>): Promise<{ result: T; totalMs: number; worstMs: number; over50: number; longest: number[] }> {
+async function phase<T>(app: ElectronApplication, run: () => Promise<T>): Promise<{ result: T; totalMs: number; worstMs: number; over50: number; longest: number[]; stalls: Attributed[] }> {
   await startTicker(app)
   const start = performance.now()
   const result = await run()
@@ -115,6 +137,8 @@ async function phase<T>(app: ElectronApplication, run: () => Promise<T>): Promis
 }
 
 test('main-process worst delay on a ~200k-row project', async () => {
+  // Marks name what ran in each long delay (src/core/perf-marks.ts).
+  process.env.REDLOG_PERF_MARKS = '1'
   test.setTimeout(3 * 60 * 60_000)
   const tmpHome = makeTempHome('redlog-perf-200k-')
   const report: Record<string, unknown> = { platform: process.platform, arch: process.arch, cpus: os.cpus().length, loadavg: os.loadavg().map(n => n.toFixed(2)), requestedRows: ROWS }
