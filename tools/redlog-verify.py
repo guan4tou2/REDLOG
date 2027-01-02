@@ -5,7 +5,9 @@ redlog-verify — standalone RedLog evidence-bundle verifier.
 Reads `manifest.json`, `events.jsonl`, `events_logged.jsonl` and
 `operators.json` from a bundle directory (or a .zip file) and validates:
 
-  1. Manifest checksum and the delivered files against declared SHA-256 digests.
+  1. Manifest checksum and the delivered files against declared SHA-256 digests,
+     the shipped verifier and its wrappers included. A changed verifier can
+     print anything: take this script from a source you trust to find that out.
   2. Complete chains: event links, hashes, head and available signatures.
      Projections: counts/identities and unchanged row hashes/signatures;
      omitted source rows and transformed source payloads cannot be verified.
@@ -1629,8 +1631,12 @@ def _source_section_problem(*, bundle_dir, source, rows, events_path, position_i
     return {"logged": src_logged, "loggedCarried": carried, "remasked": remasked}
 
 
+# What a bundle ships to check itself with.
+SHIPPED_VERIFIER = frozenset(("redlog-verify.py", "verify.sh", "verify.cmd"))
+
+
 def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = False,
-                  require_seal: bool = False, unreadable_members=None) -> int:
+                  require_seal: bool = False, unreadable_members=None, special_members=frozenset()) -> int:
     manifest_path = bundle_dir / "manifest.json"
     events_path = bundle_dir / "events.jsonl"
 
@@ -1729,13 +1735,19 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
     files_unreadable = set()
     listed = set()
     actual: Dict[str, str] = {}
-    # Signing wrappers and the manifest itself are not chain evidence.
-    SELF = {"manifest.json", "manifest.sha256", "manifest.hmac", "redlog-verify.py", "verify.sh", "verify.cmd"}
+    SELF = {"manifest.json", "manifest.sha256", "manifest.hmac"}
+    verifier_absent: List[str] = []
     for entry in file_entries:
         rel, want = entry.get("path"), entry.get("sha256")
         if isinstance(rel, str):
             listed.add(rel)
         if not rel or not want or rel in SELF:
+            continue
+        # The shipped verifier and its wrappers are not evidence, and mail filters
+        # strip scripts: a copy without one verifies. A changed one fails (#370).
+        if (rel in SHIPPED_VERIFIER and not os.path.lexists(bundle_dir / rel)
+                and bundle_dir / rel not in unreadable_members and bundle_dir / rel not in special_members):
+            verifier_absent.append(rel)
             continue
         target = _in_bundle(bundle_dir, rel)
         # A path outside the bundle is treated as missing, and never opened.
@@ -2823,6 +2835,8 @@ def verify_bundle(bundle_dir: Path, verbose: bool = False, hash_only: bool = Fal
                 print(f"  sha256 differs  : {rel}")
         else:
             print(f"Manifest files   : {files_checked} verified (sha256 matches)")
+        if verifier_absent:
+            print(f"                   not in this copy: {', '.join(sorted(verifier_absent))} (not evidence)")
     for line in failures:
         print(f"FAILED           : {line}")
     for line in malformed:
@@ -2913,13 +2927,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                     raise CannotCheck(f"cannot read ZIP: {exc}") from exc
                 root = Path(tmp)
                 unreadable_members = {}
+                # Members not extracted because they are not regular files: in
+                # the archive, so not absent from it.
+                special_members = set()
                 with zf:
                     for member in zf.infolist():
+                        # RedLog exports archive paths relative to the root.
+                        parts = [part for part in member.filename.split("/") if part not in ("", ".", "..")]
                         # zipfile extracts Unix special files as plain bytes.
                         # Their archive metadata, not the extraction, defines their kind.
                         if not member.is_dir():
                             file_type = stat.S_IFMT(member.external_attr >> 16) if member.create_system == 3 else 0
                             if (file_type and file_type != stat.S_IFREG) or member.external_attr & 0x10:
+                                special_members.add(root.joinpath(*parts))
                                 continue
                         try:
                             zf.extract(member, root)
@@ -2927,8 +2947,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                             print(f"VERIFICATION FAILED: damaged ZIP member: {exc}", file=sys.stderr)
                             return 1
                         except (OSError, RuntimeError, NotImplementedError) as exc:
-                            # RedLog exports archive paths relative to the root.
-                            parts = [part for part in member.filename.split("/") if part not in ("", ".", "..")]
                             if parts:
                                 unreadable_members[root.joinpath(*parts)] = f"ZIP member {member.filename}: {exc}"
                 entries = set(root.iterdir())
@@ -2939,7 +2957,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     if entry.is_dir():
                         root = entry
                 return verify_bundle(root, verbose=args.verbose, hash_only=args.hash_only,
-                                     require_seal=args.require_seal, unreadable_members=unreadable_members)
+                                     require_seal=args.require_seal, unreadable_members=unreadable_members,
+                                     special_members=special_members)
 
         if stat.S_ISDIR(mode):
             return verify_bundle(target, verbose=args.verbose, hash_only=args.hash_only,

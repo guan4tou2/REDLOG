@@ -153,7 +153,7 @@ redlog-cli chain verify --full
 ## Retention & export
 
 - All anchors stay in `<project>/timeline.db` for the life of the project.
-- **Evidence bundle** (`redlog-cli export bundle`) — produces a self-contained directory with `events.jsonl`, `chain_anchors.json`, `operators.json`, `screenshots/`, `casts/`, `manifest.json` (SHA-256 per file + chain head + latest anchor + signing operator), `manifest.sha256`, and **`manifest.hmac`** (HMAC-SHA-256 of `manifest.json` keyed by the primary operator's `token_hash`, the SHA-256 of the operator token that was current when the bundle was exported). Its `token_hash_prefix`, and `signedBy.tokenHashPrefix` in the manifest, are the first 16 hex characters of that hash: they name the token in force at export, not the current one. The HMAC is checked by hand, by anyone holding that token: `sha256(token) == token_hash`, then the HMAC over `manifest.json`. The shipped verifiers (the app's and `redlog-verify.py`) do not read `manifest.hmac`; they check the chain, the file digests and the event signatures, which a token rotation does not change. After a token rotation (Settings, About) RedLog keeps neither the old token nor its hash, so the hand check of a bundle exported before it needs the old token, kept by the operator. Off-machine tampering flips both the SHA and the HMAC. **The bundle carried
+- **Evidence bundle** (`redlog-cli export bundle`) — produces a self-contained directory with `events.jsonl`, `chain_anchors.json`, `operators.json`, `screenshots/`, `casts/`, `manifest.json` (SHA-256 per file + chain head + latest anchor + signing operator), `manifest.sha256`, and **`manifest.hmac`** (HMAC-SHA-256 of `manifest.json` keyed by the primary operator's `token_hash`, the SHA-256 of the operator token that was current when the bundle was exported). Its `token_hash_prefix`, and `signedBy.tokenHashPrefix` in the manifest, are the first 16 hex characters of that hash: they name the token in force at export, not the current one. The HMAC is checked by hand, by anyone holding that token: `sha256(token) == token_hash`, then the HMAC over `manifest.json`. The shipped verifiers (the app's and `redlog-verify.py`) do not read `manifest.hmac`; they check the chain, the file digests and the event signatures, which a token rotation does not change. After a token rotation (Settings, About) RedLog keeps neither the old token nor its hash, so the HMAC of a bundle exported before it can be checked only with the old token, if the operator kept it; [After a token rotation](#after-a-token-rotation) has the check that needs no token. Off-machine tampering flips both the SHA and the HMAC. **The bundle carried
 `quickmarks.json` until bundleVersion 3.** Those rows were private bookmarks —
 never chained, never signed, editable in place, and never opened by the bundled
 verifier — so the tampering they permitted was on-machine and pre-export, which
@@ -202,6 +202,7 @@ UTF-8 terminal.
 | AI transcripts (v4 opt-in, unmasked) | the first `cumulative_bytes` against `cumulative_sha256` of each `agent.transcript_snapshot` — a prefix, because the transcript keeps growing after the snapshot | authenticated prefix; bytes after it are not |
 | AI transcripts (v5, by approval) | the masked bytes against `files[].sha256` of the export's `system.raw_transcripts_approved` row; its `sourceBytes`/`sourceSha256` against a `agent.transcript_snapshot` in the bundle | authenticated when the approval row is signed; the masked bytes are the approval's, not the chain's |
 | `events_logged.jsonl` | the logged-tier digest (`tiers.loggedDigest`, chained as `system.logged_tier_digest` on direct exports), recomputed when the delivered tier is the whole digested tier and untransformed | not chained or signed per row; from v4 its bytes are sealed |
+| `redlog-verify.py`, `verify.sh`, `verify.cmd` | their `sha256` in the manifest (v4: under the seal). Changed: exit 1. Absent: reported, not a failure, because mail filters strip scripts | as the manifest. A changed verifier can print anything, so this is found only by a verifier from a trusted source |
 | everything else in the manifest | the seal (v4) | as strong as the seal's signature |
 
 The manifest's own `sha256` is no longer what an attachment is judged by: it is
@@ -285,6 +286,33 @@ included.
 (exit 5). A bundle of an earlier version verifies exactly as it always did and
 is reported `NOT SEALED`; that is a statement, not a failure, unless the
 recipient passes `--require-seal`. The app's own reading follows the same rule.
+
+### After a token rotation
+
+RedLog does not keep retired token hashes: the hash is the HMAC key, so anyone
+who could read the project database could forge `manifest.hmac` for an older
+bundle (#351, owner, 2027-01-02). To check that an older bundle is one this
+project exported, use its seal. A rotation changes neither the chain nor the
+signing key, and this also works for rotations made before this was written.
+
+1. Run `tools/redlog-verify.py` from the RedLog repository on the bundle. It
+   must exit 0 (3 for an unsigned project, 6 after an unendorsed key change) and say `Seal : SEALED` or
+   `CONSISTENT`. This ties the rows and the manifest to the seal.
+2. Read `id` and `hash` of the seal, the last line of the bundle's
+   `events.jsonl`. The `id` is a UUID. If it is anything else, stop: the bundle
+   wrote it, and the next step puts it in a command.
+3. In the project that exported it, look up that row:
+
+       sqlite3 -readonly "<project>/timeline.db" "SELECT hash FROM events WHERE id = '<id>'"
+
+The same hash means this project sealed these rows and this manifest. Files the
+manifest does not list are not covered. No row, or another
+hash, means it did not. Both steps are needed: a bundle made elsewhere can pass
+the first on its own.
+
+A bundle of version 3 or earlier has no seal. Its HMAC still needs the token
+that was current at export. Neither does this apply to a re-export (version 6),
+whose seal is not written to a project's chain.
 
 ### Withheld rows (bundle version 5)
 

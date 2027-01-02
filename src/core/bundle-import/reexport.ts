@@ -578,6 +578,8 @@ const README = [
   '',
   'This is bundle version 6. A verifier older than this one stops at the version instead',
   'of checking it. Run `bash verify.sh` (or `verify.cmd` on Windows) to check it.',
+  'A changed verifier can print anything: if you do not trust how this bundle reached you,',
+  'check it with `tools/redlog-verify.py` from the RedLog repository instead.',
   '',
 ].join('\n')
 

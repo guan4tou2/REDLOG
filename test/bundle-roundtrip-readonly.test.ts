@@ -176,14 +176,11 @@ function dropLine(file: string, pick: (n: number) => number): void {
   fs.writeFileSync(file, lines.join('\n') + '\n')
 }
 
-/** The verifier and its two wrappers. Both verifiers leave them out of the
- *  file check on purpose (`SELF` in bundle-verify.ts and redlog-verify.py):
- *  they are not chain evidence, and a verifier cannot vouch for itself. A
- *  recipient takes the verifier from a source they trust. */
-const WRAPPERS = new Set(['redlog-verify.py', 'verify.sh', 'verify.cmd'])
+/** The verifier and its two wrappers, as the bundle ships them (#370). */
+const SHIPPED_VERIFIER = ['redlog-verify.py', 'verify.sh', 'verify.cmd']
 
 function cases(): Array<{ name: string; dir: () => string }> {
-  const listed = manifestOf(bundle).files.map((f) => f.path).filter((rel) => !WRAPPERS.has(rel))
+  const listed = manifestOf(bundle).files.map((f) => f.path)
   const flips = [...new Set(['manifest.json', ...listed])].map((rel) => ({
     name: `one byte flipped in ${rel}`, dir: () => tampered((d) => flipByte(path.join(d, rel)))
   }))
@@ -208,19 +205,46 @@ function cases(): Array<{ name: string; dir: () => string }> {
 }
 
 describe('a flipped byte or a removed entry anywhere fails both verifiers', () => {
-  it('the sweep covers every listed file but the verifier and its wrappers, and the removals', () => {
+  it('the sweep covers every listed file, the shipped verifier and its wrappers included, and the removals', () => {
     const listed = manifestOf(bundle).files.map((f) => f.path)
     expect(listed).toContain('events.jsonl')
-    expect(listed.filter((rel) => WRAPPERS.has(rel)).sort()).toEqual([...WRAPPERS].sort())
-    expect(cases().length).toBeGreaterThanOrEqual(listed.length - WRAPPERS.size + 5)
+    expect(listed).toEqual(expect.arrayContaining(SHIPPED_VERIFIER))
+    expect(cases().length).toBeGreaterThanOrEqual(listed.length + 5)
   })
 
-  python.it('a changed verifier or wrapper is not caught by the bundle itself, in either verifier (pinned)', { timeout: 30_000 }, () => {
-    for (const rel of WRAPPERS) {
+  python.it('names a changed verifier or wrapper, in both verifiers (#370)', { timeout: 30_000 }, () => {
+    for (const rel of SHIPPED_VERIFIER) {
       const dir = tampered((d) => flipByte(path.join(d, rel)))
-      expect(verifyBundleDir(dir).category, rel).toBe('verified')
-      expect(pythonRun(TOOLS_VERIFIER, dir).status, rel).toBe(0)
+      const verdict = verifyBundleDir(dir)
+      expect(verdict, rel).toMatchObject({ category: 'failed', problems: [`manifest file sha256 differs: ${rel}`] })
+      const r = pythonRun(TOOLS_VERIFIER, dir)
+      expect(r.status, r.out).toBe(1)
+      expect(r.out).toContain(`sha256 differs  : ${rel}`)
     }
+  })
+
+  python.it('a changed verifier listed again with its new digest breaks the seal', { timeout: 30_000 }, () => {
+    const dir = tampered((d) => {
+      const file = path.join(d, 'redlog-verify.py')
+      flipByte(file)
+      const m = manifestOf(d)
+      m.files.find((f) => f.path === 'redlog-verify.py')!.sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+      const text = JSON.stringify(m, null, 2)
+      fs.writeFileSync(path.join(d, 'manifest.json'), text)
+      fs.writeFileSync(path.join(d, 'manifest.sha256'), crypto.createHash('sha256').update(text).digest('hex') + '\n')
+    })
+    expect(verifyBundleDir(dir).category).toBe('sealMismatch')
+    expect(pythonRun(TOOLS_VERIFIER, dir).status).toBe(5)
+  })
+
+  // Mail filters strip .cmd and .sh. A copy without them misleads nobody, so
+  // it verifies as it always did, and the report says what is not there.
+  python.it('a copy without the verifier or its wrappers still verifies, and the report names them', { timeout: 30_000 }, () => {
+    const dir = tampered((d) => { for (const rel of SHIPPED_VERIFIER) fs.rmSync(path.join(d, rel)) })
+    expect(verifyBundleDir(dir).category).toBe('verified')
+    const r = pythonRun(TOOLS_VERIFIER, dir)
+    expect(r.status, r.out).toBe(0)
+    expect(r.out).toContain('not in this copy: redlog-verify.py, verify.cmd, verify.sh')
   })
 
   it('the app verifier refuses every tampered copy', { timeout: 60_000 }, () => {
@@ -231,5 +255,49 @@ describe('a flipped byte or a removed entry anywhere fails both verifiers', () =
   python.it('tools/redlog-verify.py refuses every tampered copy', { timeout: 120_000 }, () => {
     const passed = cases().map((c) => ({ name: c.name, ...pythonRun(TOOLS_VERIFIER, c.dir()) })).filter((r) => r.status === 0)
     expect(passed.map((r) => r.name)).toEqual([])
+  })
+})
+
+// #351 (owner, 2027-01-02): RedLog keeps no retired token hash, which is the
+// HMAC key. An older bundle is checked against its seal on the project's chain.
+describe('after the operator token is rotated', () => {
+  const sealOf = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, 'events.jsonl'), 'utf8').trimEnd().split('\n').at(-1)!) as { id: string; hash: string }
+  // The query docs/audit-trail.md "After a token rotation" gives.
+  const onChain = (seal: { id: string; hash: string }) =>
+    (getDB().prepare('SELECT hash FROM events WHERE id = ?').get(seal.id) as { hash: string } | undefined)?.hash === seal.hash
+
+  it('the old bundle still verifies and its seal is on the project\'s chain, although the HMAC key is gone', { timeout: 30_000 }, () => {
+    const before = ops.getPrimaryOperatorTokenHash()!
+    const hmac = fs.readFileSync(path.join(bundle, 'manifest.hmac'), 'utf8')
+    expect(hmac).toContain(`token_hash_prefix=${before.slice(0, 16)}`)
+    expect(ops.updateOperatorToken('op-rt', ops.generateToken())).toBe(true)
+    expect(hmac).not.toContain(ops.getPrimaryOperatorTokenHash()!.slice(0, 16))
+
+    expect(verifyBundleDir(bundle).category).toBe('verified')
+    if (PY) expect(pythonRun(TOOLS_VERIFIER, bundle).status).toBe(0)
+    expect(onChain(sealOf(bundle))).toBe(true)
+  })
+
+  it('a bundle another project made under the same names verifies on its own, but its seal is not on this chain', () => {
+    closeHttpBodyIndex(); closeDB()
+    const other = path.join(root, 'other')
+    fs.mkdirSync(other)
+    fs.copyFileSync(path.join(project, 'config.yaml'), path.join(other, 'config.yaml'))
+    initDB(other); bindDBEngagement(ENG)
+    ops.createOperator({ id: 'op-rt', name: 'op-rt', token: ops.generateToken(), isPrimary: true })
+    events.insertEvent('shell', { _ingest: { target_via: 'explicit' }, subtype: 'command_start', command: 'id', command_id: 'x' }, { operatorId: 'op-rt', targetId: DELIVERED_TARGET })
+    const meta = { id: ENG, name: 'roundtrip', path: other, createdAt: 1, lastOpened: 1 }
+    const plan = buildExportPlan(meta as never, { format: 'bundle' })
+    const forged = exportBundle(ENG, {
+      scope: plan.scopeSnapshot, snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds),
+      exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+      delivery: { summary: plan.delivery, chainHead: plan.chainHead }, attachments: plan.attachments,
+      outRoot: path.join(root, 'forged')
+    }).outDir
+    closeHttpBodyIndex(); closeDB()
+    initDB(project); bindDBEngagement(ENG)
+    expect(verifyBundleDir(forged).category).toBe('verified')
+    expect(onChain(sealOf(forged))).toBe(false)
+    expect(onChain(sealOf(bundle))).toBe(true)
   })
 })
