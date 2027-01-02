@@ -346,7 +346,7 @@ const api: RedLogAPI = {
   },
   data: {
     resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => ipcRenderer.invoke('data:resolveExportPlan', request, options),
-    executeExportPlan: (input: { planId: string; destDir?: string }) => ipcRenderer.invoke('data:executeExportPlan', input),
+    executeExportPlan: (input: { planId: string; destDir?: string; singleFile?: boolean }) => ipcRenderer.invoke('data:executeExportPlan', input),
     rawTranscriptPreview: (planId: string) => ipcRenderer.invoke('data:rawTranscriptPreview', planId),
     approveRawTranscripts: (input: { planId: string; files: Array<{ path: string; sha256: string }>; locale: 'en' | 'zh-TW' }) => ipcRenderer.invoke('data:approveRawTranscripts', input),
     withdrawRawTranscripts: (planId: string) => ipcRenderer.invoke('data:withdrawRawTranscripts', planId) as Promise<boolean>,
@@ -356,7 +356,7 @@ const api: RedLogAPI = {
     revealExport: (target: string) => ipcRenderer.invoke('data:revealExport', target) as Promise<boolean>
   },
   bundleView: {
-    pickAndImport: () => ipcRenderer.invoke('bundleView:pickAndImport'),
+    pickAndImport: (source: 'folder' | 'file') => ipcRenderer.invoke('bundleView:pickAndImport', source),
     cancel: () => ipcRenderer.invoke('bundleView:cancel'),
     open: (id: string) => ipcRenderer.invoke('bundleView:open', id),
     close: () => ipcRenderer.invoke('bundleView:close'),

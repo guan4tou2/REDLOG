@@ -138,6 +138,38 @@ it('seals a planned bundle built in the production worker, through main, and the
     expect(r.stdout).toMatch(/Seal\s+: CONSISTENT, SIGNATURE NOT VERIFIED .*after rows recorded past the export boundary/)
   }
 })
+// C3.2: the same bundle in one file. Extracted with the one command the user
+// guide gives, it verifies as the folder does.
+it('hands a planned bundle over as one .redlog file that extracts to a bundle the recipient verifier accepts', async () => {
+  const plan = buildExportPlan(project, { format: 'bundle' })
+  const result = await runExportTask({ kind: 'bundle', project, approvedPlan: plan, engagementId: 'p', singleFile: true, options: {
+    snapshot: plan.snapshot, includeEventIds: new Set(plan.selectedEventIds), attachments: plan.attachments,
+    exportPlan: { id: plan.id, fingerprint: plan.fingerprint, counts: plan.counts, request: plan.request },
+    delivery: { summary: plan.delivery, chainHead: plan.chainHead },
+    outRoot: path.join(dir, 'exports')
+  }, attachmentDigest: plan.attachmentDigest })
+  if (!('artifactPath' in result)) throw new Error('artifact missing')
+  // The one file is all that is left: no folder, no staging.
+  expect(path.basename(result.artifactPath)).toMatch(/^bundle-.*\.redlog$/)
+  expect(fs.readdirSync(path.join(dir, 'exports'))).toEqual([path.basename(result.artifactPath)])
+  const { stageRedlogFile } = await import('../src/core/bundle-import/archive')
+  const { IMPORT_LIMITS } = await import('../src/core/bundle-import/limits')
+  const { verifyBundleDir } = await import('../src/core/bundle-verify')
+  const extracted = path.join(dir, 'extracted')
+  await stageRedlogFile(result.artifactPath, extracted, IMPORT_LIMITS, null)
+  expect(verifyBundleDir(extracted).seal).toBe('sealed')
+  const python = ['python3', 'python'].find((bin) => spawnSync(bin, ['--version']).status === 0)
+  if (python) {
+    const byPython = path.join(dir, 'by-python')
+    const unpacked = spawnSync(python, ['-m', 'zipfile', '-e', result.artifactPath, byPython], { encoding: 'utf8' })
+    expect(unpacked.status, unpacked.stdout + unpacked.stderr).toBe(0)
+    const names = (root: string) => (fs.readdirSync(root, { recursive: true }) as string[]).sort()
+    expect(names(byPython)).toEqual(names(extracted))
+    for (const name of names(extracted)) if (fs.statSync(path.join(extracted, name)).isFile()) expect(digest(path.join(byPython, name)), name).toBe(digest(path.join(extracted, name)))
+    const r = spawnSync(python, ['-I', path.resolve('tools/redlog-verify.py'), '--hash-only', byPython], { encoding: 'utf8' })
+    expect(r.status, r.stdout + r.stderr).toBe(0)
+  }
+})
 it('cancels a running event file after project switch and refuses it on a completion policy change', async () => {
   let allowed = true
   const running = runExportTask(events(), () => allowed)

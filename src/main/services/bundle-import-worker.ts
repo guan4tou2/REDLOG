@@ -15,7 +15,7 @@
 // First: SQLite reads URI filenames only if this ran before better-sqlite3 loaded.
 import '../../core/db/sqlite-uri-env'
 import fs from 'node:fs'
-import { importBundleFolder, ImportRefused } from '../../core/bundle-import/import'
+import { importBundleFolder, importRedlogFile, ImportRefused, type ImportOptions } from '../../core/bundle-import/import'
 import type { BundleImportJob, BundleImportReply } from './bundle-import-protocol'
 
 /** Free bytes on the volume of `dir`, or null when it cannot be read. */
@@ -27,9 +27,9 @@ function freeBytes(dir: string): number | null {
   } catch { return null }
 }
 
-function run(job: BundleImportJob, send: (reply: BundleImportReply) => void): void {
+async function run(job: BundleImportJob, send: (reply: BundleImportReply) => void): Promise<void> {
   try {
-    const view = importBundleFolder(job.source, job.viewsRoot, {
+    const opts: ImportOptions = {
       projectsRoot: job.projectsRoot,
       id: job.viewId,
       freeBytes,
@@ -39,7 +39,11 @@ function run(job: BundleImportJob, send: (reply: BundleImportReply) => void): vo
         if (job._crashAt === stage) process.exit(70)
         if (job._holdAt?.stage === stage) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, job._holdAt.ms)
       }
-    })
+    }
+    // A link, or nothing there any more, is neither: the file import refuses it.
+    const view = fs.lstatSync(job.source, { throwIfNoEntry: false })?.isDirectory()
+      ? importBundleFolder(job.source, job.viewsRoot, opts)
+      : await importRedlogFile(job.source, job.viewsRoot, opts)
     send({ t: 'done', id: view.id, category: view.verdict.category, rows: view.lines['events.jsonl'] + view.lines['events_logged.jsonl'], inexact: view.inexact })
   } catch (error) {
     if (error instanceof ImportRefused) send({ t: 'refused', stage: error.stage, reason: error.reason, detail: error.detail })
@@ -55,7 +59,7 @@ function run(job: BundleImportJob, send: (reply: BundleImportReply) => void): vo
 let started = false
 const parentPort = (process as unknown as { parentPort?: { on: (e: 'message', fn: (m: { data: BundleImportJob }) => void) => void; postMessage: (m: BundleImportReply) => void } }).parentPort
 if (parentPort) {
-  parentPort.on('message', (m) => { if (!started) { started = true; run(m.data, (r) => parentPort.postMessage(r)) } })
+  parentPort.on('message', (m) => { if (!started) { started = true; void run(m.data, (r) => parentPort.postMessage(r)) } })
 } else if (process.send) {
-  process.on('message', (job: BundleImportJob) => { if (!started) { started = true; run(job, (r) => process.send!(r)) } })
+  process.on('message', (job: BundleImportJob) => { if (!started) { started = true; void run(job, (r) => process.send!(r)) } })
 }

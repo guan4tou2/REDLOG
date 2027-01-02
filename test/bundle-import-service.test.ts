@@ -21,6 +21,7 @@ import { sweepUnfinishedViews, VIEW_COMPLETE, type ImportProgress } from '../src
 import { stageBundleFolder } from '../src/core/bundle-import/stage'
 import { IMPORT_LIMITS } from '../src/core/bundle-import/limits'
 import { ImportRefused } from '../src/core/bundle-import/refusal'
+import { writeRedlogFile } from '../src/core/redlog-file'
 import { requires } from './helpers/requires'
 import { exportRealBundle, copyBundle, corpusFolder, removeCorpusFolders, editManifest } from './helpers/bundle-corpus'
 
@@ -66,6 +67,19 @@ describeDB('the import in its own process', () => {
     const id = (outcome as { id: string }).id
     expect(entries(views)).toEqual([id])
     expect(fs.existsSync(path.join(views, id, VIEW_COMPLETE))).toBe(true)
+  }, 30_000)
+
+  it('imports a single .redlog file, and refuses a broken one by its reason', async () => {
+    const views = viewsRoot(), dir = corpusFolder()
+    writeRedlogFile(bundle, path.join(dir, 'a.redlog'))
+    const stages: ImportProgress[] = []
+    const outcome = await importer(views).start(path.join(dir, 'a.redlog'), (s) => stages.push(s))
+    expect(outcome).toMatchObject({ ok: true, category: 'verified', inexact: 2 })
+    expect(stages).toEqual(['staging', 'verifying', 'recheck'])
+    const kept = entries(views)
+    fs.writeFileSync(path.join(dir, 'b.redlog'), 'not an archive')
+    expect(await importer(views).start(path.join(dir, 'b.redlog'))).toMatchObject({ ok: false, error: 'refused', stage: 'stage', reason: 'archive' })
+    expect(entries(views)).toEqual(kept)
   }, 30_000)
 
   it('a refused bundle answers its stage and reason, and leaves no folder', async () => {
@@ -280,6 +294,18 @@ describeDB('bundleView IPC', () => {
       ['bundleView:progress', { stage: 'staging' }], ['bundleView:progress', { stage: 'verifying' }], ['bundleView:progress', { stage: 'recheck' }]
     ])
   }, 30_000)
+
+  it('asks for a file only when the page says file, and takes no path from it', async () => {
+    const views = viewsRoot()
+    const pickFolder = vi.fn(async () => null), pickFile = vi.fn(async () => null)
+    const h = register({ getMainWindow: () => null, importer: importer(views), pickFolder, pickFile })
+    const pick = h.get('bundleView:pickAndImport')!
+    await pick({ sender: sender() }, 'file')
+    expect([pickFolder.mock.calls.length, pickFile.mock.calls.length]).toEqual([0, 1])
+    expect(await pick({ sender: sender() }, bundle)).toEqual({ ok: false, error: 'not-picked' })
+    expect([pickFolder.mock.calls.length, pickFile.mock.calls.length]).toEqual([1, 1])
+    expect(entries(views)).toEqual([])
+  })
 
   it('no folder picked: not-picked; a second press while one runs: busy', async () => {
     const views = viewsRoot()

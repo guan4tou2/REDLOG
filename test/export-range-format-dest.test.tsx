@@ -105,6 +105,31 @@ describe('Export menu: range, remembered format, destination', () => {
     await waitFor(() => expect(execute).toHaveBeenCalledWith({ planId: 'plan-1', destDir: '/Volumes/evidence' }))
   })
 
+  it('offers one file for an evidence bundle only, off until chosen, without planning again', async () => {
+    const resolve = (window as unknown as { redlog: { data: { resolveExportPlan: ReturnType<typeof vi.fn> } } }).redlog.data.resolveExportPlan
+    resolve.mockImplementation(async (request: { format: 'bundle' | 'json' }) => ({ ok: true, plan: { ...plan(), request: { ...plan().request, format: request.format } } }))
+    draw(); open()
+    const single = (): HTMLInputElement | null => screen.queryByLabelText('Single file (.redlog)') as HTMLInputElement | null
+    await screen.findByTestId('export-confirm')
+    expect(single()!.checked).toBe(false)
+    const planned = resolve.mock.calls.length
+    fireEvent.click(single()!)
+    expect(resolve.mock.calls.length).toBe(planned)
+    // Another format has no such choice, and is sent none.
+    fireEvent.change(screen.getByLabelText('Other formats'), { target: { value: 'json' } })
+    expect(single()).toBeNull()
+    fireEvent.click(await screen.findByTestId('export-confirm'))
+    await waitFor(() => expect(execute).toHaveBeenCalledWith({ planId: 'plan-1' }))
+    cleanup(); install()
+    const again = (window as unknown as { redlog: { data: { resolveExportPlan: ReturnType<typeof vi.fn> } } }).redlog.data.resolveExportPlan
+    again.mockImplementation(resolve.getMockImplementation()!)
+    localStorage.clear(); draw(); open()
+    await screen.findByTestId('export-confirm')
+    fireEvent.click(single()!)
+    fireEvent.click(screen.getByTestId('export-confirm'))
+    await waitFor(() => expect(execute).toHaveBeenCalledWith({ planId: 'plan-1', singleFile: true }))
+  })
+
   it('sends no folder when the operator did not change it, and a cancelled picker changes nothing', async () => {
     pick.mockResolvedValueOnce(null)
     draw(); open()

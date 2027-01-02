@@ -562,7 +562,7 @@ export interface RedLogAPI {
   data: {
     resolveExportPlan: (request: ExportRequest, options?: { splitGroups?: string[] }) => Promise<ExportPlanResponse>
     /** `destDir`: a folder returned by `pickExportDir`; omitted means the project's exports folder. */
-    executeExportPlan: (input: { planId: string; destDir?: string }) => Promise<ExportPlanResult>
+    executeExportPlan: (input: { planId: string; destDir?: string; singleFile?: boolean }) => Promise<ExportPlanResult>
     /** Spec 080: the AI transcript sessions a whole-project bundle plan could
      *  carry, each masked as the export would write it. */
     rawTranscriptPreview: (planId: string) => Promise<RawTranscriptPreview>
@@ -584,7 +584,7 @@ export interface RedLogAPI {
   bundleView: {
     /** A folder dialog, then the import. `refused` names the rule that held;
      *  `import-failed` carries no detail. */
-    pickAndImport: () => Promise<import('../main/ipc/bundle-view').BundleImportResult>
+    pickAndImport: (source: 'folder' | 'file') => Promise<import('../main/ipc/bundle-view').BundleImportResult>
     /** Stop the running import; resolves once its folder is gone. */
     cancel: () => Promise<{ ok: boolean }>
     /** Open a finished import read-only: the live project closes first and

@@ -6,7 +6,7 @@ import { REFUSAL_REASONS, type ImportStage, type RefusalReason } from '../../cor
 export interface BundleImportJob {
   /** The new view's id, chosen by main; `created` and `done` must name it. */
   viewId: string
-  /** The folder the operator picked. */
+  /** The folder or `.redlog` file the operator picked. */
   source: string
   viewsRoot: string
   projectsRoot: string

@@ -425,7 +425,7 @@ test.describe('packaged app', () => {
       // build shows the entry and the native module load there.
       await test.step('the exported bundle imports as a read-only view', async () => {
         await app.evaluate(({ dialog }, d) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d as string] }) }, bundleDir)
-        const r = await page.evaluate(async () => window.redlog.bundleView.pickAndImport()) as { ok: boolean; id?: string; category?: string }
+        const r = await page.evaluate(async () => window.redlog.bundleView.pickAndImport('folder')) as { ok: boolean; id?: string; category?: string }
         expect(r.ok, `import failed: ${JSON.stringify(r)}`).toBe(true)
         expect(['verified', 'notAuthenticated', 'keyChangeUnendorsed']).toContain(r.category)
         // Under REDLOG_E2E the app moves userData into HOME (src/main/index.ts):

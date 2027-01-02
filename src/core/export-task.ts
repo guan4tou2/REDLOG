@@ -8,13 +8,16 @@ import { exportBundle, type ExportBundleOpts, type LoggedTierDigest, type SealWr
 import { loggedTierDigest } from './db/events'
 import { writeApiHar, writeApprovedHar, type ApiHarQuery, type ApiHarWritten, type HarWriteOptions } from './har-export-stream'
 import type { RedLogConfig } from './config'
+import { writeRedlogFile } from './redlog-file'
 import { deliveryBasis, exportChainHead } from './delivery/record'
 import { writeApprovedEvents, type EventFileFormat, type EventFileMetadata } from './export-events-file'
 
 export type ExportTask = (
   | { kind: 'plan'; project: ProjectMeta; request: ExportRequest; splitGroups?: readonly string[] }
   | { kind: 'validate'; project: ProjectMeta; plan: ExportPlan }
-  | { kind: 'bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts; approvedPlan?: ExportPlan; attachmentDigest: string }
+  | { kind: 'bundle'; project: ProjectMeta; engagementId: string; options: ExportBundleOpts; approvedPlan?: ExportPlan; attachmentDigest: string
+    /** Hand over the finished folder as one `.redlog` file (redlog-file.ts). */
+    singleFile?: boolean }
   | { kind: 'har'; project: ProjectMeta; outDir: string; options: HarWriteOptions; approvedPlan?: ExportPlan }
   /** JSON / NDJSON / Timeline slice: selection, redaction, digest and file writing
    * all happen inside the worker. `outDir` is the final folder; the runner swaps
@@ -62,7 +65,9 @@ export function executeExportTask(task: ExportTask, env: { sealWriter?: SealWrit
     }
     const artifactPath = exportBundle(task.engagementId, { ...task.options, pluginLiterals: task.pluginLiterals, sealWriter: env.sealWriter }).outDir
     if (exportAttachmentDigest(artifactPath, task.options.attachments ?? []) !== task.attachmentDigest) throw new Error('source-unavailable')
-    return { artifactPath }
+    if (!task.singleFile) return { artifactPath }
+    writeRedlogFile(artifactPath, `${artifactPath}.redlog`)
+    return { artifactPath: `${artifactPath}.redlog` }
   }
   const artifactPath = path.join(task.outDir, `redlog-${randomUUID()}.har`)
   if (!task.approvedPlan) throw new Error('HAR requires an approved plan')

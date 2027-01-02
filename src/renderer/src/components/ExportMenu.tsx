@@ -439,7 +439,7 @@ const FORMAT_KEY = 'redlog.export.format'
 
 /** Codes the export IPC returns that mean something specific to the operator;
  *  anything else is shown as the raw message alone. */
-const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination', 'raw-transcripts-policy-changed'])
+const KNOWN_RUN_ERRORS: ReadonlySet<string> = new Set(['source-unavailable', 'policy-changed', 'invalid-destination', 'raw-transcripts-policy-changed', 'single-file-too-large'])
 
 /** The view's request without its transcript reading, which only Markdown carries. */
 function withoutReading(request: ExportRequest | undefined): Omit<ExportRequest, 'transcriptMode'> | undefined {
@@ -470,6 +470,8 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
   // Freeze the declarative selection, never the currently loaded row ids.
   // Live view changes behind the dialog must not change what is reviewed.
   const selection = useRef<{ subset: ExportSubset; request?: ExportRequest; disabledReason?: string } | null>(null)
+  // How a bundle is handed over, not what is in it: the plan stays the same.
+  const [singleFile, setSingleFile] = useState(false)
   const [destDir, setDestDir] = useState<string | null>(null)
   const [defaultDir, setDefaultDir] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -685,7 +687,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
     setRunError(null)
     try {
       if (!resolvedPlan) throw new Error('export plan unavailable')
-      const result = await window.redlog.data.executeExportPlan({ planId: resolvedPlan.id, ...(destDir ? { destDir } : {}) })
+      const result = await window.redlog.data.executeExportPlan({ planId: resolvedPlan.id, ...(destDir ? { destDir } : {}), ...(singleFile && resolvedPlan.request.format === 'bundle' ? { singleFile } : {}) })
       if (!result.ok) throw new Error(result.error)
       const path = result.artifactPath
       if (!path) throw new Error(t('toast.exportFailedWhy'))
@@ -891,6 +893,7 @@ export function ExportMenu({ totalCount, onOpenScopeSettings }: ExportMenuProps)
             {draft.range === 'all' && subsetNarrows(selection.current!.subset)
               && <p data-testid="export-range-current" className="px-3 pb-1 text-xs text-redlog-text-dim">{t('export.range.allHint')}</p>}
             <p className="px-3 pb-2 text-xs text-redlog-text-faint">{t(`export.formatHelp.${draft.format}`)}</p>
+            {draft.format === 'bundle' && <Toggle on={singleFile} setOn={setSingleFile} label={t('export.singleFile')} disabled={busy} />}
             {totalCount === 0 && <p className="px-3 pb-2 text-xs text-redlog-text-faint">{t('export.empty')}</p>}
             {capability.piiScrubbing && resolvedPlan && !resolvedPlan.redactionPreview && <Toggle on={draft.scrubPii} setOn={scrubPii => updateDraft({ ...draft, scrubPii })} label={t('export.scrubPii')} disabled={busy} />}
             <div className="border-t border-redlog-border mt-2 pt-2" aria-busy={previewLoading}>
