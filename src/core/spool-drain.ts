@@ -207,7 +207,7 @@ export function drainSpoolOnce(
     const inPause = observedInRecordedPause(data, pauses, clock())
     if (inPause === 'unknown') return false
     if (inPause) {
-      if (agentType === 'shell') noteStartRefusedAsPaused(data)
+      noteStartRefusedAsPaused(agentType, data)
       return { outcome: 'rejected', reason: inPause }
     }
     // Through ingest(), like every other producer. Spooling is not rare — the

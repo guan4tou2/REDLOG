@@ -38,6 +38,7 @@ import { DERIVED, currentEntrance, isInProcessEntrance, stripReserved, withEntra
 import { terminalIdentity } from './ingest/terminal'
 import { fieldNumber, fieldText } from './ingest/field-text'
 import { BUILTIN_TERMINAL_TAG } from './kinds/types'
+import { kindTagOf } from './kinds/tag'
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 // core/ cannot import main/, so the pieces that live there are handed in.
@@ -222,8 +223,8 @@ export function ingestEvent(
  *  by the spool drain, whose end can still arrive through the API. The end
  *  repeats what was typed, and its whole-second `duration_sec` can place a start
  *  made just before a resume after it: the end goes with its start. */
-export function noteStartRefusedAsPaused(data: Record<string, unknown>): void {
-  const commandId = data.subtype === 'command_start' ? commandIdOf(data) : null
+export function noteStartRefusedAsPaused(agentType: string, data: Record<string, unknown>): void {
+  const commandId = kindTagOf(agentType, data) === 'shell:command_start' ? commandIdOf(data) : null
   if (!commandId) return
   dropStateOfClosedProject()
   remember(commandId, { filed: false, target: null, seen: new Set(), startPaused: true })
@@ -238,7 +239,7 @@ function observedInEndedPause(given: Record<string, unknown>): boolean {
   // The end of a command whose output went out as its own rows carries none of
   // it: one typed before a pause and ended after it is written. Its start is
   // when it was typed, not its first output.
-  const data = given.subtype === 'command_end' && given.output_streamed === true ? { ...given, output_started_at: undefined } : given
+  const data = given.output_streamed === true ? { ...given, output_started_at: undefined } : given
   const { times } = observedTimes(data, now)
   // The common case, without reading the whole pause record.
   if (times.length === 0) return false
@@ -313,7 +314,7 @@ export function ingest(input: IngestInput): IngestResult {
   // sender's outbox lags (#306). Its source time can only refuse it. A time
   // before the pause does not let an item in while paused (the gate below).
   if (entrance.door === 'legacy-api' && !PAUSE_EXEMPT_AGENT_TYPES.has(agentType) && !input.bypassPause
-      && ((agentType === 'shell' && data.subtype === 'command_end' && lateByCommand.get(commandIdOf(data) ?? '')?.startPaused)
+      && ((kindTagOf(agentType, data) === 'shell:command_end' && lateByCommand.get(commandIdOf(data) ?? '')?.startPaused)
         || observedInEndedPause(data))) {
     return refusedAsPaused()
   }
@@ -461,8 +462,8 @@ export function ingest(input: IngestInput): IngestResult {
 
   function refusedAsPaused(): IngestResult {
     // Not one typed before the pause: its end is judged by its own times.
-    if (agentType === 'shell' && data.subtype === 'command_start'
-        && observedInRecordedPause(data, recordedPauses(), Date.now()) !== null) noteStartRefusedAsPaused(data)
+    if (kindTagOf(agentType, data) === 'shell:command_start'
+        && observedInRecordedPause(data, recordedPauses(), Date.now()) !== null) noteStartRefusedAsPaused(agentType, data)
     return { event: null, skipped: 'paused', companions: [] }
   }
 
