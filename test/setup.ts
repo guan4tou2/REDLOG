@@ -66,17 +66,21 @@ process.env.REDLOG_KEYS_DIR = keysDir
 // without moving HOME, and a test must never run the developer's own
 // `~/.zshenv`. An empty ZDOTDIR per file makes every zsh a test starts read
 // nothing of the operator's. A test about ZDOTDIR itself deletes this first.
-// HOME too, on POSIX: an empty one per file, with no RedLog in it, as on a CI
+// The home directory too: an empty one per file, with no RedLog in it, as on a CI
 // runner. Code
 // that looks under the operator's home found the developer's own RedLog there:
 // with RedLog's zsh hook installed in ~/.redlog, every file that lists the
 // hooks asked zsh for ZDOTDIR, 13 files CI runs offline started zsh on a Mac,
 // and the unit track's check failed them (docs/TESTING.md, "Two tracks"). A
-// test about the home directory sets HOME itself. Windows keeps USERPROFILE.
-if (process.platform !== 'win32') {
+// test about the home directory sets HOME itself.
+//
+// USERPROFILE on Windows, which is what os.homedir() reads there: a test that
+// moved only HOME (private-modes) replaced the developer's own
+// ~/.redlog/api-token and api-port (2027-01-02).
+{
   const home = path.join(scratch, 'home')
   fs.mkdirSync(home, { mode: 0o700 })
-  process.env.HOME = home
+  process.env[process.platform === 'win32' ? 'USERPROFILE' : 'HOME'] = home
 }
 const zdotdir = path.join(scratch, 'zdotdir')
 fs.mkdirSync(zdotdir, { mode: 0o700 })
