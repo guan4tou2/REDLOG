@@ -4,15 +4,17 @@
 // Random pause intervals × random observation times × random door × random
 // arrival time. The rule:
 //   - a live door (API, in-process) is judged by receipt: refused while
-//     recording is paused, written otherwise — whatever time the producer
-//     claims, usable or not;
+//     recording is paused, whatever time the producer claims;
+//   - what reaches the API while recording is also refused if its usable
+//     source time lies inside a recorded pause (#306). The in-process door is
+//     judged by receipt alone;
 //   - the spool drain does not run while paused; after the pause, a file is
 //     refused only if its usable source time lies inside a recorded pause, and
 //     written otherwise (no source time, or a rejected one, counts as none);
 //   - a marker is written whenever it arrives (FR-084).
 // For every world:
 //   1. no row other than a marker was RECEIVED during a pause (created_at);
-//   2. no spooled row's usable source time lies inside a recorded pause;
+//   2. no spooled or API row's usable source time lies inside a recorded pause;
 //   3. every item is written exactly as the rule says, exactly once.
 //
 // Seeded and deterministic: the clock is faked, every choice in a world comes
@@ -37,6 +39,7 @@ let ops: typeof import('../src/core/db/operators')
 let ingestMod: typeof import('../src/core/ingest')
 let busMod: typeof import('../src/core/event-bus')
 let drainMod: typeof import('../src/core/spool-drain')
+let LEGACY_API: typeof import('../src/core/ingest/stamp').LEGACY_API
 if (sqlite.ok) {
   db = await import('../src/core/db/index')
   events = await import('../src/core/db/events')
@@ -44,6 +47,7 @@ if (sqlite.ok) {
   ingestMod = await import('../src/core/ingest')
   busMod = await import('../src/core/event-bus')
   drainMod = await import('../src/core/spool-drain')
+  LEGACY_API = (await import('../src/core/ingest/stamp')).LEGACY_API
 }
 
 const SEED = 0x071_0215
@@ -139,7 +143,7 @@ sqlite.describe(`the pause property (${WORLDS * ITEMS} seeded cases)`, () => {
         switch (item.door) {
           case 'api':
           case 'api-bad-time':
-            ingestMod.ingest({ agentType: 'shell', data: { ...data, source_timestamp: item.door === 'api' ? item.observed : badTime }, ...id })
+            ingestMod.ingest({ agentType: 'shell', data: { ...data, source_timestamp: item.door === 'api' ? item.observed : badTime }, ...id, entrance: LEGACY_API })
             break
           case 'in-process':
             ingestMod.ingestEvent('shell', { ...data, source_timestamp: item.observed }, id)
@@ -174,16 +178,16 @@ sqlite.describe(`the pause property (${WORLDS * ITEMS} seeded cases)`, () => {
         const key = r.type === 'marker' ? String(r.data.title) : String(r.data.command).replace(/^true /, '')
         written.set(key, (written.get(key) ?? 0) + 1)
         if (r.type === 'shell' && inside(r.createdAt, closed)) failures.push(`world ${w}: shell row ${key} received at ${r.createdAt - BASE}, inside a pause`)
-        if (r.type === 'shell' && (r.data._ingest as { door?: string } | undefined)?.door === 'legacy-handoff' && typeof r.data.source_timestamp === 'number'
+        if (r.type === 'shell' && (r.data._ingest as { door?: string } | undefined)?.door !== 'in-process' && typeof r.data.source_timestamp === 'number'
           && r.data.source_timestamp > 1.4e12 && inside(r.data.source_timestamp, closed)) {
-          failures.push(`world ${w}: spooled row ${key} observed at ${r.data.source_timestamp - BASE}, inside a recorded pause`)
+          failures.push(`world ${w}: row ${key} observed at ${r.data.source_timestamp - BASE}, inside a recorded pause`)
         }
       }
       for (const item of items) {
         cases++
         const live = item.door === 'api' || item.door === 'api-bad-time' || item.door === 'in-process'
         const expected = item.door === 'marker' ? 1
-          : live ? (pausedAtArrival.get(item.n) ? 0 : 1)
+          : live ? (pausedAtArrival.get(item.n) || (item.door === 'api' && inside(item.observed, closed)) ? 0 : 1)
           : item.door === 'spool' ? (inside(item.observed, closed) ? 0 : 1)
           : 1
         const got = written.get(command(item)) ?? 0
@@ -209,7 +213,7 @@ sqlite.describe(`the pause property (${WORLDS * ITEMS} seeded cases)`, () => {
   })
 
   for (let w = 0; w < WORLDS; w++) {
-    sqlite.it(`world ${w}: nothing received during a pause; no spooled row observed in a recorded pause; each item as the rule says`, () => {
+    sqlite.it(`world ${w}: nothing received during a pause; no spooled or API row observed in a recorded pause; each item as the rule says`, () => {
       const failures = world(w)
       expect(failures.slice(0, 10), `${failures.length} violation(s)`).toEqual([])
     }, 120_000)

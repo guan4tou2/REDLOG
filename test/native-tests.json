@@ -97,6 +97,7 @@
     "test/mitm-transport.test.ts",
     "test/operator-key-history.test.ts",
     "test/operator-pii.test.ts",
+    "test/pause-live-boundary.test.ts",
     "test/pcap-source-timestamp.test.ts",
     "test/pcap-spool-names.test.ts",
     "test/plugin-safety-boundaries.test.ts",

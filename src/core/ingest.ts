@@ -33,10 +33,12 @@ import { MARKER_TEXT_FIELDS } from './marker-text'
 import { extractBodyToSidecar, extractTextToSidecar } from './http-body-store'
 import { linkBodyEvent } from './derived-ops'
 import { noteDbError, notePipelineWarning } from './capture-health'
+import { observedInRecordedPause, observedTimes, recordedPauses } from './recording-state'
 import { DERIVED, currentEntrance, isInProcessEntrance, stripReserved, withEntrance, type IngestEntrance, type TargetVia } from './ingest/stamp'
 import { terminalIdentity } from './ingest/terminal'
 import { fieldNumber, fieldText } from './ingest/field-text'
 import { BUILTIN_TERMINAL_TAG } from './kinds/types'
+import { kindTagOf } from './kinds/tag'
 
 // ── Injected collaborators ──────────────────────────────────────────────────
 // core/ cannot import main/, so the pieces that live there are handed in.
@@ -217,6 +219,36 @@ export function ingestEvent(
   return ingest({ agentType, data, ...opts }).event
 }
 
+/** Note a command_start refused because it was typed in a pause: by ingest, or
+ *  by the spool drain, whose end can still arrive through the API. The end
+ *  repeats what was typed, and its whole-second `duration_sec` can place a start
+ *  made just before a resume after it: the end goes with its start. */
+export function noteStartRefusedAsPaused(agentType: string, data: Record<string, unknown>): void {
+  const commandId = kindTagOf(agentType, data) === 'shell:command_start' ? commandIdOf(data) : null
+  if (!commandId) return
+  dropStateOfClosedProject()
+  remember(commandId, { filed: false, target: null, seen: new Set(), startPaused: true })
+}
+
+/** Was this item, arriving while recording, observed in a pause that is over?
+ *  Judged as the spool drain judges a file. Where the record has no answer yet
+ *  (the resume row is still being written), this session's last resume is the
+ *  end of the pause. */
+function observedInEndedPause(given: Record<string, unknown>): boolean {
+  const now = Date.now()
+  // The end of a command whose output went out as its own rows carries none of
+  // it: one typed before a pause and ended after it is written. Its start is
+  // when it was typed, not its first output.
+  const data = given.output_streamed === true ? { ...given, output_started_at: undefined } : given
+  const { times } = observedTimes(data, now)
+  // The common case, without reading the whole pause record.
+  if (times.length === 0) return false
+  const earliest = Math.min(...times)
+  if (earliest >= Math.max(eventBus.resumedAt, lastRecordingResumeTime())) return false
+  const state = observedInRecordedPause(data, recordedPauses(), now)
+  return state === 'unknown' ? earliest < eventBus.resumedAt : state !== null
+}
+
 // ── The pipeline ────────────────────────────────────────────────────────────
 
 export function ingest(input: IngestInput): IngestResult {
@@ -275,7 +307,16 @@ export function ingest(input: IngestInput): IngestResult {
   if (delayedCapture && !input.bypassPause && !input.spoolJudged
       && typeof outputAt === 'number' && Number.isFinite(outputAt)
       && outputAt <= Math.max(eventBus.resumedAt, lastRecordingResumeTime())) {
-    return { event: null, skipped: 'paused', companions: [] }
+    return refusedAsPaused()
+  }
+
+  // The API: what was typed in a pause can arrive after it, because the
+  // sender's outbox lags (#306). Its source time can only refuse it. A time
+  // before the pause does not let an item in while paused (the gate below).
+  if (entrance.door === 'legacy-api' && !PAUSE_EXEMPT_AGENT_TYPES.has(agentType) && !input.bypassPause
+      && ((kindTagOf(agentType, data) === 'shell:command_end' && lateByCommand.get(commandIdOf(data) ?? '')?.startPaused)
+        || observedInEndedPause(data))) {
+    return refusedAsPaused()
   }
 
   // 1. Pause gate. Nothing below may run while paused: the derivations emit
@@ -283,7 +324,7 @@ export function ingest(input: IngestInput): IngestResult {
   //    keep out — a scope_violation names the target of a command that was
   //    never recorded. insertEvent has the same gate; this one is earlier.
   if (!PAUSE_EXEMPT_AGENT_TYPES.has(agentType) && !input.bypassPause && eventBus.paused) {
-    return { event: null, skipped: 'paused', companions: [] }
+    return refusedAsPaused()
   }
 
   // 1b. RedLog's own plumbing never enters the record. The shell adapters
@@ -419,6 +460,13 @@ export function ingest(input: IngestInput): IngestResult {
     throw Object.assign(marked, { committedEvent: event })
   }
 
+  function refusedAsPaused(): IngestResult {
+    // Not one typed before the pause: its end is judged by its own times.
+    if (kindTagOf(agentType, data) === 'shell:command_start'
+        && observedInRecordedPause(data, recordedPauses(), Date.now()) !== null) noteStartRefusedAsPaused(agentType, data)
+    return { event: null, skipped: 'paused', companions: [] }
+  }
+
   function afterCommit(event: RedLogEvent): IngestResult {
   // What the row's target is as STORED: the late-output bookkeeping, the
   // companions and the loot below read it from the row that landed, so what
@@ -450,7 +498,7 @@ export function ingest(input: IngestInput): IngestResult {
       const entry = lateByCommand.get(commandId)
       if (entry) { entry.filed = true; entry.target = landed.target } else remember(commandId, { filed: true, target: landed.target, seen: new Set() })
     } else if (lateCommandId && data.final === true) {
-      lateByCommand.delete(commandId)
+      if (!late?.startPaused) lateByCommand.delete(commandId)
     } else if (lateCommandId && !late?.transient && (data.late === true || data.streamed === true) && typeof data.seq === 'number') {
       const entry = late ?? lateByCommand.get(commandId)
       if (entry && lateByCommand.get(commandId) === entry) entry.seen.add(data.seq)
@@ -584,6 +632,8 @@ interface LateCommand {
   stored?: { after: number; highest: number }
   /** Rebuilt while a lookup failed: used for this row, never kept. */
   transient?: true
+  /** Typed in a pause, its start refused for it: its end is refused too. */
+  startPaused?: true
 }
 const lateByCommand = new Map<string, LateCommand>()
 const LATE_TARGET_MAX = 256

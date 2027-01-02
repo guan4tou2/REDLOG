@@ -1,11 +1,12 @@
 // What this project RECORDED about pauses (Spec 071 FR-082 as revised
 // 2026-11-13, T015).
 //
-// Used by one door only: the hook-spool drain, which runs only while
-// recording, and asks this of a file's source time once the pause it may have
-// been observed in is over. Live doors do not ask it: they are judged by
-// whether recording is paused when the item arrives (core/ingest.ts), because
-// a producer's time is a claim, not a fact.
+// Used by two doors. The hook-spool drain, which runs only while recording,
+// asks this of a file's source time once the pause it may have been observed
+// in is over. The API asks it of an item that arrives while recording (#306):
+// a shell's outbox lags, so what was typed in a pause can arrive after it. A
+// producer's time is a claim, not a fact, so there it can only refuse an item:
+// nothing is written during a pause whatever time it claims (core/ingest.ts).
 //
 // The answer comes from the project's `system.recording_paused` /
 // `recording_resumed` rows — which main writes on every toggle and on every
@@ -269,6 +270,56 @@ export function spanBeganIn(pauses: RecordedPauses, from: number, to: number): E
   if (states.includes('paused')) return 'paused'
   if (states.includes('unknown') || (pauses.unknownFrom !== null && began(pauses.unknownFrom))) return 'unknown'
   return states.length ? 'pause-end-unknown' : null
+}
+
+/** A usable source time, by the rule the row's timestamp uses (FR-004), or
+ *  null — a rejected one counts as none. */
+function usableSourceTime(value: unknown, now: number): number | null {
+  return value !== undefined && value !== null && sourceTimeRejection(value, now) === null ? value as number : null
+}
+
+/** The usable times an item gives for what it carries. */
+export interface ObservedTimes {
+  /** Its own time. */
+  at: number | null
+  /** A command_end's output start, when the producer gave one. */
+  outputStarted: number | null
+  /** Every moment to judge: `at`, and for a command_end its start. */
+  times: number[]
+}
+
+/** When an item was observed. A command's end carries what was typed, and its
+ *  output, from before its own time: its start is the output's start when the
+ *  producer gave one, else its end less its duration. */
+export function observedTimes(data: Record<string, unknown>, now: number): ObservedTimes {
+  const at = usableSourceTime(data.source_timestamp, now)
+  const times: number[] = at !== null ? [at] : []
+  if (data.subtype !== 'command_end') return { at, outputStarted: null, times }
+  const outputStarted = usableSourceTime(data.output_started_at, now)
+  const duration = typeof data.duration_sec === 'number' && Number.isFinite(data.duration_sec) && data.duration_sec >= 0 ? data.duration_sec : null
+  const started = outputStarted ?? (at !== null && duration !== null ? at - duration * 1000 : null)
+  if (started !== null) times.push(started)
+  return { at, outputStarted, times }
+}
+
+/** Was this item observed inside a pause the project recorded? 'paused' or
+ *  'pause-end-unknown' to refuse it, 'unknown' when the record cannot say yet,
+ *  null to write it. */
+export function observedInRecordedPause(data: Record<string, unknown>, pauses: RecordedPauses, now: number): Exclude<RecordingState, 'recording'> | null {
+  // A producer's record of its own loss is evidence about capture, not
+  // captured content: never refused as paused.
+  if (data.subtype === 'capture_gap') return null
+  const { at, outputStarted, times } = observedTimes(data, now)
+  const states: string[] = times.map((t) => stateAt(pauses, t))
+  // Output that began before a pause and ended after it: refused whole.
+  const spanned = outputStarted !== null && at !== null && outputStarted < at ? spanBeganIn(pauses, outputStarted, at) : null
+  if (spanned) states.push(spanned)
+  if (states.includes('paused')) return 'paused'
+  if (states.includes('unknown')) return 'unknown'
+  // No usable time at all: nothing places it, unless the record is still open.
+  if (times.length === 0 && pauses.unknownFrom !== null) return 'unknown'
+  if (states.includes('pause-end-unknown')) return 'pause-end-unknown'
+  return null
 }
 
 /** The [start, end) intervals known to be paused, for judging a producer's

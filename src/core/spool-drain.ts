@@ -34,11 +34,10 @@ import {
   type PlannedFile, type SpoolLoss, type SpoolOutcome, type SpoolReplayEvent, type SpoolReplayOptions, type SpoolReplayResult
 } from './spool-replay'
 import { isKindAllowed } from './external-event-policy'
-import { ingest, committedEventOf } from './ingest'
+import { ingest, committedEventOf, noteStartRefusedAsPaused } from './ingest'
 import { isPauseJudgedGap, queueGapAgainstPauses } from './queue-gap'
-import { sourceTimeRejection } from './db/events'
 import { getDB, dbReadOnly } from './db/index'
-import { recordedPauses, stateAt, spanBeganIn, pausedIntervals, reachesUnknown, type RecordedPauses } from './recording-state'
+import { recordedPauses, observedInRecordedPause, pausedIntervals, reachesUnknown } from './recording-state'
 import { eventBus } from './event-bus'
 import { noteDbError } from './capture-health'
 import { LEGACY_HANDOFF } from './ingest/stamp'
@@ -165,44 +164,6 @@ function lossOf(group: SpoolLoss, files: PlannedFile[]): SpoolLoss {
   }
 }
 
-/** A usable source time, by the rule the row's timestamp uses (FR-004), or
- *  null — a rejected one counts as none. */
-function usableSourceTime(value: unknown, now: number): number | null {
-  return value !== undefined && value !== null && sourceTimeRejection(value, now) === null ? value as number : null
-}
-
-/** Was this spooled item observed inside a pause the project recorded?
- *  'paused' or 'pause-end-unknown' to refuse it, 'unknown' when the record
- *  cannot say yet, null to write it. */
-function observedInRecordedPause(data: Record<string, unknown>, pauses: RecordedPauses, now: number): 'paused' | 'pause-end-unknown' | 'unknown' | null {
-  // A producer's record of its own loss is evidence about capture, not
-  // captured content: never refused as paused.
-  if (data.subtype === 'capture_gap') return null
-  const at = usableSourceTime(data.source_timestamp, now)
-  const times: number[] = []
-  if (at !== null) times.push(at)
-  let spanned: ReturnType<typeof spanBeganIn> = null
-  if (data.subtype === 'command_end') {
-    // A command's end carries what was typed, and its output, from before its
-    // own time. Its start is the output's start when the producer gave one,
-    // else its end less its duration.
-    const outputStarted = usableSourceTime(data.output_started_at, now)
-    const duration = typeof data.duration_sec === 'number' && Number.isFinite(data.duration_sec) && data.duration_sec >= 0 ? data.duration_sec : null
-    const started = outputStarted ?? (at !== null && duration !== null ? at - duration * 1000 : null)
-    if (started !== null) times.push(started)
-    // Output that began before a pause and ended after it: refused whole.
-    if (outputStarted !== null && at !== null && outputStarted < at) spanned = spanBeganIn(pauses, outputStarted, at)
-  }
-  const states: string[] = times.map((t) => stateAt(pauses, t))
-  if (spanned) states.push(spanned)
-  if (states.includes('paused')) return 'paused'
-  if (states.includes('unknown')) return 'unknown'
-  // No usable time at all: nothing places it, unless the record is still open.
-  if (times.length === 0 && pauses.unknownFrom !== null) return 'unknown'
-  if (states.includes('pause-end-unknown')) return 'pause-end-unknown'
-  return null
-}
-
 /** One drain of `directory` for the open project: up to `limit` files after
  *  `after`. Null while recording is paused. With a `session`, counted files
  *  wait for `session.commit()` (main commits once per drain, across slices);
@@ -245,7 +206,10 @@ export function drainSpoolOnce(
     if (!data) return true
     const inPause = observedInRecordedPause(data, pauses, clock())
     if (inPause === 'unknown') return false
-    if (inPause) return { outcome: 'rejected', reason: inPause }
+    if (inPause) {
+      noteStartRefusedAsPaused(agentType, data)
+      return { outcome: 'rejected', reason: inPause }
+    }
     // Through ingest(), like every other producer. Spooling is not rare — the
     // built-in terminal sources its adapter into a fresh pty within a second of
     // the pane opening, which is exactly when the API may not be up yet — so

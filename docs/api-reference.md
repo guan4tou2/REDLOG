@@ -157,7 +157,7 @@ stamp to pin the engagement.
 
 **Auto-processing for `shell` events:** target extraction, scope violation checks, cleanup detection (history -c, shred, etc.), file transfer detection, loot scanning, plugin command tagging, redaction. No `pivot` row is written ([2026-12-25 decision](records/2026-12-25/DECISIONS.md) §1); tunnels are read from the command rows for display.
 
-**Responses:** `201` (created), `200` (recording paused — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
+**Responses:** `201` (created), `200` (recording paused, or the event's `source_timestamp` lies inside a recorded pause — event skipped), `400` (invalid body), `403` (disallowed event type or marker amendment), `409` (duplicate or changed engagement), `413` (body size/nesting limit). Invalid or disallowed events do not mark capture as failed. A failure to write an accepted event is reported in capture health.
 
 The `201` of a shell `command_start` whose target the project's scope explicitly excludes (an `excludeTargets` rule matched) carries one extra key, `scope_excluded`, first in the body: `{"scope_excluded":"<target>", ...event}`. It is only in the response, never stored or published, and only when the target is made of `A-Za-z0-9._:-` (at most 253 characters). Every other answer is unchanged. The bash and zsh hooks use it to print one line at the next prompt.
 
