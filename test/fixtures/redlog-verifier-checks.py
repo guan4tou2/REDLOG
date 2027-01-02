@@ -286,6 +286,30 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             archive.write_bytes(archive.read_bytes().replace(b"is intact", b"is broken"))
             self.check(archive, 1, "VERIFICATION FAILED: damaged ZIP member")
 
+    def test_zip_with_a_special_wrapper_member_is_not_one_without_it(self):
+        # #370: unzip makes a link or a file of these; the archive has the wrapper.
+        for shape in ("absent", "link", "directory bit"):
+            with self.subTest(shape=shape), tempfile.TemporaryDirectory() as temp:
+                bundle = Path(temp) / "bundle"
+                unpack(FIXTURES / "provenance-vectors" / "bundle.json.gz", bundle)
+                archive = Path(temp) / "bundle.zip"
+                with zipfile.ZipFile(archive, "w") as target:
+                    for file in sorted(p for p in bundle.rglob("*") if p.is_file() and p.name != "verify.sh"):
+                        target.write(file, file.relative_to(bundle).as_posix())
+                    member = zipfile.ZipInfo("verify.sh")
+                    if shape == "link":
+                        member.create_system = 3
+                        member.external_attr = 0o120777 << 16
+                        target.writestr(member, "evil.sh")
+                    elif shape == "directory bit":
+                        member.create_system = 0
+                        member.external_attr = 0x10
+                        target.writestr(member, "echo verified")
+                if shape == "absent":
+                    self.assertIn("not in this copy: verify.sh", self.check(archive, 0, "RedLog bundle verification report"))
+                else:
+                    self.assertIn("missing         : verify.sh", self.check(archive, 1, "VERIFICATION FAILED"))
+
     @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX wrapper requires bash")
     def test_posix_wrapper_passes_only_real_verdicts(self):
         with tempfile.TemporaryDirectory() as temp:

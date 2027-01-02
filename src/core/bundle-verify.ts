@@ -661,7 +661,9 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
       return verdict('malformed', ['v4 manifest file list is malformed (each path once, with sha256 and bytes)'])
     }
   }
-  const SELF = new Set(['manifest.json', 'manifest.sha256', 'manifest.hmac', 'redlog-verify.py', 'verify.sh', 'verify.cmd'])
+  const SELF = new Set(['manifest.json', 'manifest.sha256', 'manifest.hmac'])
+  /** What a bundle ships to check itself with (bundle-export.ts writeVerifierFiles). */
+  const SHIPPED_VERIFIER = new Set(['redlog-verify.py', 'verify.sh', 'verify.cmd'])
   const actual = new Map<string, string>()
   const filesBad: string[] = [], filesMissing: string[] = []
   const listed = new Set<string>()
@@ -669,6 +671,9 @@ function verify(dir: string, opts: BundleVerifyOptions, attachments: BundleVerdi
     const rel = entry.path, want = entry.sha256
     if (typeof rel === 'string') listed.add(rel)
     if (typeof rel !== 'string' || !rel || !want || SELF.has(rel)) continue
+    // The shipped verifier and its wrappers are not evidence, and mail filters
+    // strip scripts: a copy without one verifies. A changed one fails (#370).
+    if (SHIPPED_VERIFIER.has(rel) && !fs.lstatSync(path.join(dir, rel), { throwIfNoEntry: false })) continue
     const file = inBundle(dir, rel, opts)
     if (file === null || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { filesMissing.push(rel); continue }
     const got = opts.selfCheck ? String(want) : hashFile(file).sha256
