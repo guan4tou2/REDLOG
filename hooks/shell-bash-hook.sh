@@ -209,9 +209,9 @@ _redlog_class_of() {
     if [[ -e "$f" ]]; then key+="1"; else key+="0"; fi
   done
   key+="|$home|${SHELL:-}"
-  if _redlog_class_unchanged "$key" "${files[@]}"; then
-    sig=$_REDLOG_CLASS_SIG
-  else
+  # Unchanged: the signature is not copied or compared either. It is 6 KB, and
+  # that was 0.5 ms of every command on bash 3.2.
+  if ! _redlog_class_unchanged "$key" "${files[@]}"; then
     # Touched before the read: a write after this moment is newer than it.
     # Only by the shell itself: a subshell that touched it would make the
     # shell trust a read it never made.
@@ -229,11 +229,11 @@ _redlog_class_of() {
     done
     _redlog_text=""
     sig+="$home|${SHELL:-}"
-  fi
-  if [[ "$sig" != "$_REDLOG_CLASS_SIG" ]]; then
-    _REDLOG_CLASS_SIG=$sig
-    _REDLOG_CLASS_LINES=()
-    _REDLOG_CLASS_VALUES=()
+    if [[ "$sig" != "$_REDLOG_CLASS_SIG" ]]; then
+      _REDLOG_CLASS_SIG=$sig
+      _REDLOG_CLASS_LINES=()
+      _REDLOG_CLASS_VALUES=()
+    fi
   fi
   for (( i = 0; i < ${#_REDLOG_CLASS_LINES[@]}; i++ )); do
     if [[ "${_REDLOG_CLASS_LINES[i]}" == "$line" ]]; then
@@ -513,7 +513,7 @@ _redlog_history_tail() {
   local f=$_REDLOG_HIST_FILE rc _redlog_text
   if [[ -n "$f" ]] && (( BASH_SUBSHELL == 0 )) && [[ -f "$f" && ! -L "$f" ]]; then
     { HISTTIMEFORMAT='' builtin history "$1" && printf '\0'; } 2>/dev/null 1<>"$f" && rc=0 || rc=$?
-    _redlog_read_text "$f"
+    _redlog_read_to_nul "$f"
     _redlog_hist=$_redlog_text
     _redlog_blank_file "$f"
     return $rc
@@ -1004,7 +1004,7 @@ _redlog_trap_plan() {
       _REDLOG_TRAP_SEEN=1
       return 0
     fi
-    _redlog_read_text "$current"
+    _redlog_read_to_nul "$current"
     _redlog_blank_file "$current"
     # Without the `#` the prompt command wrote last, what is there is not the
     # answer (a full disk): nothing is known about the trap, so it is left.

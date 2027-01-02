@@ -146,7 +146,8 @@ for (const kind of kinds) {
         'echo body | $PAGER',
         'echo "$PAGER" | grep -c p.sh'
       ])
-      expect(report.steps[2].output).toBe('131')
+      // bash 3.2 redraws the typed line for the width it did not expect.
+      expect(report.steps[2].output.split('\n').at(-1)).toBe('131')
       expect(report.steps[4].output).toBe('MY-PAGER set later\nbody')
       expect(endOf('echo body | $PAGER')).toMatchObject({ output_disposition: 'interactive' })
     }, 120_000)

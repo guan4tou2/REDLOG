@@ -347,7 +347,24 @@ _redlog_is_running() {
 # `$(<file)` gives — by the `read` builtin. bash forks for `$(<file)` (zsh does
 # not), and this runs twice an event. Fails, leaving it empty, when the file
 # cannot be read.
+#
+# bash 3.2 reads `-d ''` one byte per system call and a line 128 bytes at a
+# time, so there it goes by lines (#25).
 _redlog_read_text() {
+  if [[ -z "${_REDLOG_BASH32:-}" ]]; then _redlog_read_to_nul "$1"; return; fi
+  local _redlog_row=""
+  _redlog_text=""
+  {
+    while IFS= read -r _redlog_row; do _redlog_text+=$_redlog_row$'\n'; done <"$1"
+  } 2>/dev/null
+  _redlog_text+=$_redlog_row
+  [[ -r "$1" ]] || return 1
+  while [[ "$_redlog_text" == *$'\n' ]]; do _redlog_text=${_redlog_text%$'\n'}; done
+  return 0
+}
+
+# The same up to a NUL, for a file that this shell wrote one into.
+_redlog_read_to_nul() {
   _redlog_text=""
   { IFS= read -r -d '' _redlog_text <"$1"; } 2>/dev/null
   [[ -r "$1" ]] || return 1
