@@ -2,7 +2,7 @@
 
 > **狀態**：current（未結：#25）  
 > **範圍**：shell hook 加在每一條指令上的時間  
-> **最後核對**：2027-01-02 於 `main@f5e2fce` 之上量測（Linux；macOS 與 bash 3.2 尚未重量）
+> **最後核對**：2027-01-02 於 `main@f5e2fce` 之上量測（Linux；macOS 只有高負載下的數字）
 
 ## 發生了什麼
 
@@ -33,12 +33,25 @@
 
 bash 3.2.57 是在同一台 Linux 從 GNU 原始碼編譯的，不是 macOS 的 `/bin/bash`。它剩下的成本分散在直譯的 hook 程式，沒有單一大宗；讀小檔改成逐行讀，分類檔沒變時不再複製與比對 6 KB 的簽章。
 
-還沒達到 10 ms 的：bash 3.2 錄輸出的指令。未量：macOS 與 Windows PowerShell。shell 剛開、備用 relay 還沒好之前的第一道指令仍是舊的成本。這幾項結清前 #25 不算完成。
+macOS（Darwin 27.3.0 arm64、10 核心、每種狀態 200 道指令，擁有者於 2027-01-02 量測）。當時負載 20–45，CPU 被其他程序占用，**不能當驗收數字**：
+
+| 狀態 | zsh 5.9.3 | bash 3.2.57 |
+|---|---|---|
+| recording | 11.4／72.1 | 14.1／34.5 |
+| native | 2.4／5.7 | 5.1／37.2 |
+| no-project | 2.3／-3.4 | 7.5／19.8 |
+| down-spool | 10.9／103.0 | 10.9／52.5 |
+| down-no-project | 6.1／2.9 | 9.0／50.2 |
+| stopped | 3.0／8.2 | 11.1／145.3 |
+
+同一台 Mac 的 recording 前後對照（60 道指令，只完成一輪；修改前負載約 32，修改後 77–88）：zsh 332.5／1247.3 → 13.2／51.8，bash 3.2 為 154.6／237.2 → 16.3／59.8。
+
+還沒達到 10 ms 的：bash 3.2 錄輸出的指令。還缺：macOS 在低負載下的驗收數字，以及 Windows PowerShell。shell 剛開、備用 relay 還沒好之前的第一道指令仍是舊的成本。這幾項結清前 #25 不算完成。
 
 ## 守衛
 
 - [test/zsh-latency.pty.test.ts](../../test/zsh-latency.pty.test.ts)：以同一個 driver 跑裝 hook 與不裝 hook 的 shell，報差值，並有一個今天的數字不得超過的上限。需要 `REDLOG_PERF=1` 才跑：共用 CI runner 上的計時不當 gate，所以 CI 不擋這一類回歸。
-- [test/warm-relay.pty.test.ts](../../test/warm-relay.pty.test.ts)：以計數而非計時守住「備好之後，指令不再啟動 relay 程序」，CI 會跑。同時守住輸出完整、備用 relay 被殺掉後仍照錄、shell 結束後不留程序與目錄。
+- [test/warm-relay.pty.test.ts](../../test/warm-relay.pty.test.ts)：以計數而非計時守住「備好之後，指令不再啟動 relay 程序」，CI 會跑。同時守住輸出完整、備用 relay 被殺掉後仍照錄、shell 結束後不留程序與目錄，包括 shell 已結束但還沒被回收的情況（#495 審查時在 macOS 發現它會空轉）。
 
 ## 牽涉的模組
 

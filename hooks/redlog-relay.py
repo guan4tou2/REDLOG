@@ -1397,7 +1397,10 @@ def warm(argv):
         write_text(os.path.join(ctl, "tty"), tty + "\n")
         while watch.alive() and os.path.isdir(ctl):
             fds = [taken_r] + ([watch.fd] if watch.fd is not None else [])
-            if taken_r not in select.select(fds, [], [], watch.poll)[0]:
+            ready = select.select(fds, [], [], watch.poll)[0]
+            if watch.fd in ready:
+                break  # gone, even where nobody has reaped it yet
+            if taken_r not in ready:
                 continue
             waiting = None
             if b"q" in os.read(taken_r, 64):

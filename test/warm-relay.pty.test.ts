@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { requires } from './helpers/requires'
 import { findShellTarget, hookPath, relaysLeftBy, runInShell, runZsh, startCollector, type CapturedEvent, type ShellTarget, type ZshReport } from './helpers/zsh-pty'
@@ -165,3 +166,46 @@ for (const kind of kinds) {
     }, 120_000)
   })
 }
+
+// A shell that has exited stays in the process table until its parent reaps
+// it, and `kill -0` answers for it until then. The server kept looping on a
+// descriptor that stays readable, at full CPU. Found in review of #495 on macOS.
+const UNREAPED = String.raw`
+import os, subprocess, sys, tempfile, time
+ctl = os.path.join(tempfile.mkdtemp(prefix='redlog-unreaped-'), 'redlog-relay.1.ctl')
+master, slave = os.openpty()
+owner = subprocess.Popen(['cat'], stdin=subprocess.PIPE)
+def stdio():
+    os.dup2(slave, 1)
+    os.dup2(slave, 3)
+server = subprocess.Popen([sys.executable, 'hooks/redlog-relay.py', 'warm', '--ctl', ctl, '--err-fd', '3',
+                           '--owner', str(owner.pid), '--source', 'auto-relay', '--captured-by', 'auto-relay',
+                           '--home', os.path.dirname(ctl)],
+                          stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=False, preexec_fn=stdio)
+def until(check, seconds):
+    end = time.monotonic() + seconds
+    while not check() and time.monotonic() < end:
+        time.sleep(0.02)
+    return check()
+try:
+    up = until(lambda: os.path.exists(os.path.join(ctl, 'tty')), 15)
+    os.close(owner.stdin.fileno())
+    def unreaped():
+        state = subprocess.run(['ps', '-o', 'stat=', '-p', str(owner.pid)], capture_output=True, text=True).stdout
+        return state.strip().startswith('Z')
+    zombie = until(unreaped, 5)
+    ended = until(lambda: server.poll() is not None, 5)
+    still = unreaped()
+    print('up=%s zombie=%s ended=%s still-unreaped=%s ctl-left=%s' % (up, zombie, ended, still, os.path.exists(ctl)))
+finally:
+    if server.poll() is None:
+        server.kill()
+    owner.wait()
+    server.wait()
+`
+describe.skipIf(process.platform === 'win32' || !pty.ok)('the server of the relays kept ahead', () => {
+  it('ends with its shell, also where nobody has reaped the shell', () => {
+    const run = spawnSync('python3', ['-c', UNREAPED], { encoding: 'utf8', timeout: 40_000 })
+    expect(run.stdout.trim(), run.stderr).toBe('up=True zombie=True ended=True still-unreaped=True ctl-left=False')
+  }, 60_000)
+})
