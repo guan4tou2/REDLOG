@@ -7,3 +7,8 @@
   two small idle Python processes for this. (#25)
 - **zsh keeps the output of a line with `exit` in a subshell.** A line such as
   `( make; exit 1 )` was recorded without its output.
+- **Long output is recorded whole on macOS while RedLog is busy.** What waited
+  to be sent was limited by the number of reads, and macOS makes small ones, so
+  a command that printed more than about 64 KB at once could lose part of its
+  record.
+- **A Python upgrade under an open terminal no longer records a command twice.**

@@ -169,6 +169,7 @@ for (const kind of kinds) {
       { name: 'output that goes on for more than a second', line: 'echo early; sleep 1.5; echo late; sleep 0.3; echo end', last: 'end', body: 'early\nlate\nend\n' }
     ]) {
       it(`loses nothing when Python is removed under it: ${late.name}`, async () => {
+        collector.events.length = 0
         const during = `rm -rf "$HOME/py"; ${late.line}`
         const report = await run([READY, during, late.line, READY, 'echo ahead-of-the-new-python', MODES], [
           // Only while the copy is there; after that, the machine's own.
@@ -191,7 +192,6 @@ for (const kind of kinds) {
         expect(endOf('echo ahead-of-the-new-python')).toMatchObject({ stdout: 'ahead-of-the-new-python\n' })
         // Emptied by the second READY: the server was started again, and used.
         expect(report.steps.at(-1)!.output).not.toMatch(/\bpty\b/)
-        collector.events.length = 0
       }, 120_000)
     }
 

@@ -446,6 +446,8 @@ class ForegroundOutput:
     the retained prefix and following bytes move to the same ordered output
     records used for background jobs. Refused/paused bytes are never replayed.
     """
+    WAITING_BYTES = 64 * 65536
+
     def __init__(self, opts, streams):
         self.streams = streams
         self.sender = LateOutput({**opts, "foreground": True, "max_bytes": 65536})
@@ -453,7 +455,10 @@ class ForegroundOutput:
         self.active = False
         self.started = time.monotonic()
         self.threshold = min(16384, max(1, int(opts["max_bytes"])))
-        self.pending = queue.Queue(maxsize=64)
+        # Bounded by bytes, not by reads: one read is 64 KB or, from a pty on
+        # macOS, about 1 KB.
+        self.pending = queue.Queue()
+        self.fed = self.taken = 0  # one writer each: the pump, and `drain`
         self.stopping = threading.Event()
         self.thread = None
         self.dropped = 0
@@ -508,10 +513,11 @@ class ForegroundOutput:
     def feed(self, name, raw, observed=None):
         if not raw:
             return
-        try:
-            self.pending.put_nowait((name, raw, observed if observed is not None else int(time.time() * 1000)))
-        except queue.Full:
+        if self.fed - self.taken + len(raw) > self.WAITING_BYTES:
             self.dropped += len(raw)
+            return
+        self.fed += len(raw)
+        self.pending.put_nowait((name, raw, observed if observed is not None else int(time.time() * 1000)))
 
     def tick(self):
         self.maybe_start()
@@ -523,6 +529,7 @@ class ForegroundOutput:
             except queue.Empty:
                 self.sender.tick()
                 continue
+            self.taken += len(raw)
             self.sender.observed = observed
             self.sender.feed(name, raw)
             self.sender.tick()
