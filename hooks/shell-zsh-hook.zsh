@@ -423,9 +423,9 @@ _redlog_pagers_restore() {
   _REDLOG_PAGER_SAVED=()
 }
 
-_redlog_divert() {
+# A relay started for this command alone, in `$1`; waits until it is up.
+_redlog_divert_start() {
   local dir=$1 i=0
-  exec {_REDLOG_SAVED_OUT}>&1 {_REDLOG_SAVED_ERR}>&2 || return 1
   local home=$HOME
   [[ -n "${_REDLOG_DIR:-}" ]] && home="${_REDLOG_DIR:h}"
   # The command id, source and home let the relay send what a background job
@@ -457,14 +457,35 @@ _redlog_divert() {
     # outcome here, so the fallback is chosen by whether the builtin exists.
     if (( $+builtins[zselect] )); then zselect -t 1; else command sleep 0.01; fi
   done
+}
+
+_redlog_divert() {
+  local dir
+  exec {_REDLOG_SAVED_OUT}>&1 {_REDLOG_SAVED_ERR}>&2 || return 1
   local -a pts
-  # The relay may never have written `pts` (it timed out above). `$(<file)` then
-  # reports "no such file or directory" from the shell itself, which a `2>` on
-  # the substitution does not catch and which lands in the operator's terminal.
-  # Read it only when it is there; an empty `pts` falls to the failure path.
-  [[ -s "$dir/pts" ]] && pts=("${(@f)$(<"$dir/pts")}")
+  # From the warm relay nothing is started (`_redlog_warm_take`).
+  if _redlog_warm_take "$_REDLOG_CMD_ID"; then
+    dir=$_redlog_relay_dir
+    pts=("$_redlog_pts" "$_redlog_pts")
+  else
+    dir="${${TMPDIR:-/tmp}%/}/redlog-relay.$$.$RANDOM$RANDOM"
+    # Made new or not used: one that was there already is not this shell's.
+    if mkdir -m 700 "$dir" 2>/dev/null; then
+      _redlog_divert_start "$dir"
+      # The relay may never have written `pts` (it timed out). `$(<file)` then
+      # reports "no such file or directory" from the shell itself, which a `2>`
+      # on the substitution does not catch and which lands in the operator's
+      # terminal. Read it only when it is there; an empty `pts` falls to the
+      # failure path.
+      [[ -s "$dir/pts" ]] && pts=("${(@f)$(<"$dir/pts")}")
+    else
+      dir="" _REDLOG_RELAY_PID=""
+    fi
+  fi
+  _REDLOG_RELAY_DIR=$dir
   if [[ -n "$pts[1]" && -n "$pts[2]" ]] && exec 1>|"$pts[1]" 2>|"$pts[2]"; then
     : >"$dir/opened"
+    _redlog_relay_wake "$dir"
     _redlog_pagers_off "$dir"
     # Restore descriptors and drain the command before prompt/theme hooks draw.
     # Preserve their relative order; only our cleanup must run first.
@@ -541,11 +562,10 @@ _redlog_preexec() {
     # The shell's pid is in the name so a later shell can tell whose it was.
     # A full template, not `-t`: BSD mktemp's `-t` ignores $TMPDIR, and the
     # sweep (shell-common.sh) looks for leftovers in $TMPDIR.
-    if _REDLOG_RELAY_DIR=$(mktemp -d "${${TMPDIR:-/tmp}%/}/redlog-relay.$$.XXXXXX" 2>/dev/null) \
-       && _redlog_divert "$_REDLOG_RELAY_DIR"; then
+    if _redlog_divert; then
       :
     else
-      rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
+      [[ -n "$_REDLOG_RELAY_DIR" ]] && rm -rf "$_REDLOG_RELAY_DIR" 2>/dev/null
       _REDLOG_RELAY_DIR=""
       # Said at the end as `not-captured`: the relay was meant to run and did
       # not (it also declines a shell whose stdout and stderr are different
@@ -572,7 +592,7 @@ _redlog_precmd() {
   if [[ -z "${_REDLOG_TOOLS_REPORTED:-}" ]]; then _redlog_report_tools; fi
   # No command, but a send may still have dropped something (a project-switch
   # row, `redlog stop` itself): said here, or at the end below.
-  [[ -n "$_REDLOG_LAST_CMD" ]] || { _redlog_warn_unsaved; return 1; }
+  [[ -n "$_REDLOG_LAST_CMD" ]] || { _redlog_warn_unsaved; _redlog_warm_start; return 1; }
 
   local duration=0
   [[ -n "$_REDLOG_CMD_START" ]] && duration=$(( EPOCHSECONDS - _REDLOG_CMD_START ))
@@ -587,6 +607,7 @@ _redlog_precmd() {
       # Only this hook knows the command has finished. A transient EOF/EIO on
       # either PTY must not close a master while the command can still write.
       : >"$_REDLOG_RELAY_DIR/closed"
+      _redlog_relay_wake "$_REDLOG_RELAY_DIR"
       if _redlog_outbox_ready; then
         # The sender builds the body from the part and removes the
         # directory: none of it on the prompt (#25). The wait for the part
@@ -628,6 +649,7 @@ _redlog_precmd() {
   _REDLOG_CMD_CAPTURE=""
   # After descriptors and events, so the notice reflects the last send.
   _redlog_warn_unsaved 1
+  _redlog_warm_start
   return $exit_code
 }
 
@@ -817,10 +839,14 @@ _redlog_outbox_await
 # carries metadata only.
 _redlog_zshexit() {
   local exit_code=$? last_status=${pipestatus[-1]:-0}
+  # A subshell that says `exit` runs this too, and everything here is the
+  # shell's: `( make; exit 1 )` removed the work directory of the line it was
+  # part of, and the line was recorded without its output.
+  (( ZSH_SUBSHELL == 0 )) || return 0
   # The line as the shell's own words, one space apart: `exit` followed by
   # anything but the end of its command is an `exit` that names a status.
   local words=" ${(j: :)${(z)_REDLOG_LAST_CMD:-}} "
-  if (( ZSH_SUBSHELL == 0 )) && [[ -n "${_REDLOG_LAST_CMD:-}" ]] && [[ -t 0 ]] \
+  if [[ -n "${_REDLOG_LAST_CMD:-}" ]] && [[ -t 0 ]] \
      && (( exit_code != 129 )) && [[ " ${_REDLOG_LAST_CMD//[^[:alnum:]_]/ } " == *" "(exit|logout)" "* ]] \
      && { (( exit_code != 1 || last_status == 1 )) || [[ "$words" == *" "(exit|logout)" "[^\;\&\|\)\}]* ]] }; then
     local duration=0
@@ -837,6 +863,7 @@ _redlog_zshexit() {
     cygwin*|msys*|win32*) ;;
     *) [[ -e "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" ]] && rm -f "${_REDLOG_DIR:-$HOME/.redlog}/.reply.$$" 2>/dev/null ;;
   esac
+  _redlog_warm_stop
   _redlog_outbox_finish
   return 0
 }

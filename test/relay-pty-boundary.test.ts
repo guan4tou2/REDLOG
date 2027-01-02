@@ -203,6 +203,43 @@ sys.exit(relay.pty_pipe(sys.argv[1:]))
     }
   })
 
+  // macOS hands a pty over about 1 KB at a read. What waits for RedLog was
+  // limited to 64 reads, whatever their size: `seq 1 20000` lost 2.5 KB of its
+  // record on a CI runner (#495) while the terminal showed all of it.
+  it('keeps every byte of many small reads while RedLog is slow to answer, and stays bounded', () => {
+    const script = `
+import importlib.util, json, sys, time
+spec = importlib.util.spec_from_file_location('relay', 'hooks/redlog-relay.py')
+relay = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(relay)
+def capture():
+    made = relay.ForegroundOutput({'command_id': 'c', 'source': 's', 'captured_by': 'auto-relay', 'max_bytes': 1 << 23, 'home': '/nonexistent', 'merged': True}, {})
+    sent = []
+    def send(payload):
+        time.sleep(0.05)
+        sent.append(payload['data'])
+        return 'accepted'
+    made.sender._send = send
+    made.active = True
+    made.thread = relay.threading.Thread(target=made.drain, daemon=True)
+    return made, sent
+small, sent = capture()
+small.thread.start()
+for i in range(400):
+    small.feed('merged', b'%01023d\\n' % i)
+small.finish()
+print(json.dumps({'kept': sum(d['bytes'] for d in sent), 'dropped': sent[-1]['dropped_bytes']}))
+# Nothing takes it here: it has to stop growing, and to count the rest.
+big, _ = capture()
+for i in range(100):
+    big.feed('merged', b'x' * 65536)
+print(json.dumps({'bounded': 0 < big.dropped < 100 * 65536}))
+`
+    const run = spawnSync('python3', ['-c', script], { encoding: 'utf8', timeout: 30_000 })
+    expect(run.stdout.trim().split('\n').map((l) => JSON.parse(l) as unknown), run.stderr)
+      .toEqual([{ kept: 400 * 1024, dropped: 0 }, { bounded: true }])
+  })
+
   it('finish builds a merged row from the one part and does not wait for a stderr part', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-relay-finish-'))
     try {
