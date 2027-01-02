@@ -470,6 +470,34 @@ test.describe.serial('view-reachability', () => {
     }
   })
 
+  // The window buttons of Windows take the main row's room at 800 wide, so the
+  // views move to the context row there and not on Linux. A larger scale puts them there on
+  // every OS: the tabs' rings were cut above, and the first one's on its left.
+  test('the views keep their whole focus ring in the context row', async ({}) => {
+    test.setTimeout(60_000)
+    await openView(page, 'dashboard')
+    await resizeMainWindow(app, 800, 720)
+    try {
+      await page.evaluate(() => { document.body.style.setProperty('--app-zoom', '1.2') })
+      await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+      await expect(page.getByTestId('context-row').getByTestId('view-nav')).toBeVisible()
+      const cut = await page.getByTestId('context-tabs').evaluate((tabs) => {
+        const row = tabs.closest('[data-testid="context-row"]') as HTMLElement
+        const zoom = tabs.getBoundingClientRect().width / (tabs as HTMLElement).offsetWidth
+        const reach = 4 * zoom - 0.5
+        const t = tabs.getBoundingClientRect()
+        const r = row.getBoundingClientRect()
+        return [...tabs.querySelectorAll('[data-view-btn]')].map((b) => ({ id: b.getAttribute('data-view-btn'), b: b.getBoundingClientRect() }))
+          .filter(({ b }) => b.top - r.top < reach || r.bottom - b.bottom < reach || b.left - t.left < reach || t.right - b.right < reach)
+          .map(({ id }) => id)
+      })
+      expect(cut).toEqual([])
+    } finally {
+      await page.evaluate(() => { document.body.style.removeProperty('--app-zoom') })
+      await resizeMainWindow(app, ...initialSize)
+    }
+  })
+
   test('the transcript is reached through the View menu', async () => {
     await page.locator('nav [data-view-btn="search"]').first().click()
     await chooseFeedView(page, 'io')
