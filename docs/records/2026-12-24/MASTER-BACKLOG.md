@@ -55,7 +55,7 @@
     3. 沒有在 Electron 實機量過 20 萬筆專案，也沒有量 Windows。
 - [ ] **C3.2 匯入他人紀錄包唯讀檢視（Import & Verify Bundle）與核心設定補齊**：
   - 在 `ProjectPicker` 新增「**匯入紀錄包檢視（唯讀）**」，選取他人匯出的 Bundle v5 自動驗證雜湊鏈與簽章，並以唯讀模式直接用 `Feed` / `Targets` / `Timeline` 查閱，不污染本機進行中專案。
-  - **單檔 `.redlog` 匯出**（排在匯入檢視的第一張 PR〔#315〕之後）：把 Bundle v5 原樣打包成一個標準壓縮檔。它與 `ProjectPicker` 的「匯入紀錄包檢視（唯讀＋自動驗鏈）」配對。既有的資料夾 Bundle v5 匯出保留。沒有第二種 schema；TS 與 Python verifier 仍是僅有的兩個 verifier。容器格式（zip 或 tar.gz）留給實作的 PR 決定；Windows 使用者多半直接開 zip，所以 zip 極可能是預設。限制：
+  - ~~**單檔 `.redlog` 匯出**~~ 已完成（容器為 ZIP；Python verifier 不變，[操作手冊](../../USER-GUIDE.md)給出一行解壓指令；解壓上限 200 倍；重新匯出仍只寫資料夾）。原本的範圍（排在匯入檢視的第一張 PR〔#315〕之後）：把 Bundle v5 原樣打包成一個標準壓縮檔。它與 `ProjectPicker` 的「匯入紀錄包檢視（唯讀＋自動驗鏈）」配對。既有的資料夾 Bundle v5 匯出保留。沒有第二種 schema；TS 與 Python verifier 仍是僅有的兩個 verifier。容器格式（zip 或 tar.gz）留給實作的 PR 決定；Windows 使用者多半直接開 zip，所以 zip 極可能是預設。限制：
     1. 匯入時解壓到暫存區，套用 #315 的複製規則：不收連結；不收絕對路徑與 `..`；正規化檔名；大小以實際解出的位元組計；有解壓炸彈上限；有檔案數上限。
     2. 壓縮檔內的 seal 與 manifest 與資料夾匯出逐位元組相同。解開後得到的資料夾，verifier 照原樣驗證通過。
     3. Python verifier 直接接受 `.redlog`，或文件給出一行解壓指令。由實作的 PR 擇一，並維持 TS 與 Python 對等。

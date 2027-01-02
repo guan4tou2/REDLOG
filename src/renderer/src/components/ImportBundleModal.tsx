@@ -1,6 +1,7 @@
-// C3.2(a) PR B2c: import someone else's bundle folder and open it read-only
+// C3.2(a) PR B2c: import someone else's bundle, a folder or one `.redlog`
+// file, and open it read-only
 // (#315 "What the operator gets"). Before anything starts the dialog says
-// recording stops, and which open project closes. The folder is picked in a
+// recording stops, and which open project closes. The bundle is picked in a
 // native dialog in main; the renderer never sends a path. A refusal names its
 // stage and what the rule found; anything else is said without detail.
 //
@@ -55,11 +56,11 @@ export function ImportBundleModal({ open, onClose, onOpened }: {
     return window.redlog.bundleView.onProgress(({ stage }) => setPhase((p) => (p.at === 'importing' ? { at: 'importing', stage } : p)))
   }, [open])
 
-  const start = async (): Promise<void> => {
+  const start = async (from: 'folder' | 'file'): Promise<void> => {
     if (busy) return
     setPhase({ at: 'importing', stage: null })
     let result: BundleImportResult
-    try { result = await window.redlog.bundleView.pickAndImport() } catch { setPhase({ at: 'failed' }); return }
+    try { result = await window.redlog.bundleView.pickAndImport(from) } catch { setPhase({ at: 'failed' }); return }
     if (!result.ok) {
       if (result.error === 'not-picked') setPhase({ at: 'ready' })
       else if (result.error === 'cancelled') setPhase({ at: 'cancelled' })
@@ -122,7 +123,8 @@ export function ImportBundleModal({ open, onClose, onOpened }: {
         {phase.at === 'importing'
           ? <Button type="button" level="secondary" data-testid="import-bundle-cancel" onClick={cancel}>{t('bundleView.cancelImport')}</Button>
           : <Button type="button" level="secondary" disabled={busy} onClick={close}>{t('common.cancel')}</Button>}
-        <Button ref={pickRef} level="primary" data-testid="import-bundle-pick" disabled={busy} onClick={() => void start()}>
+        <Button type="button" level="secondary" data-testid="import-bundle-pick-file" disabled={busy} onClick={() => void start('file')}>{t('bundleView.pickFile')}</Button>
+        <Button ref={pickRef} level="primary" data-testid="import-bundle-pick" disabled={busy} onClick={() => void start('folder')}>
           {phase.at === 'ready' ? t('bundleView.pick') : t('bundleView.pickAnother')}
         </Button>
       </div>

@@ -9,6 +9,8 @@ export const REFUSAL_REASONS = Object.freeze([
   // The copy into staging (gap 1).
   'not-a-folder', 'link', 'hard-link', 'not-a-file', 'name', 'name-collision',
   'too-many-files', 'too-large', 'too-deep', 'no-space', 'source-changed', 'other-volume',
+  // Extracting a single-file bundle (archive.ts).
+  'archive', 'expansion',
   // The verifier's verdict, and what is checked around it (B1).
   'version', 'manifest-path', 'verify-failed', 'not-utf8', 'not-canonical',
   'too-many-rows', 'line-too-long', 'json-too-deep', 'unknown-column',

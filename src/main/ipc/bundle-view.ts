@@ -1,8 +1,10 @@
-// C3.2(a), #315 revision 3: import a bundle folder as a read-only view, and
+// C3.2(a), #315 revision 3: import a bundle as a read-only view, and
 // open and close it (PR B2a). The preload exposes only the import until the
 // renderer's view screens land (PR B2c).
 //
-//   bundleView:pickAndImport  folder dialog, then the import in its worker.
+//   bundleView:pickAndImport  ('folder' | 'file') the folder dialog or the
+//                             `.redlog` file dialog, then the import in its
+//                             worker. The renderer never names a path.
 //                             Answers the outcome; a refusal names its stage
 //                             and reason, anything else is `import-failed`
 //                             with no detail.
@@ -35,7 +37,7 @@
 //   bundleView:reexportCancel stops the running re-export; answers once its
 //                             folders are gone.
 
-import { dialog, type BrowserWindow } from 'electron'
+import { dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import type { GatedIpc } from './gate'
 import type { BundleImporter, BundleImportOutcome } from '../services/bundle-import-service'
 import type { ImportProgress } from '../../core/bundle-import/import'
@@ -95,23 +97,29 @@ export interface BundleViewIpcDeps {
   reexport?: ReexportDeps
   /** Test seam: the folder dialog. */
   pickFolder?: (win: BrowserWindow | null) => Promise<string | null>
+  /** Test seam: the `.redlog` file dialog. */
+  pickFile?: (win: BrowserWindow | null) => Promise<string | null>
 }
 
-async function pickBundleFolder(win: BrowserWindow | null): Promise<string | null> {
-  const options = { properties: ['openDirectory' as const] }
+async function pickPath(win: BrowserWindow | null, options: OpenDialogOptions): Promise<string | null> {
   const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
   return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
 }
 
+const pickBundleFolder = (win: BrowserWindow | null): Promise<string | null> => pickPath(win, { properties: ['openDirectory'] })
+// Its own dialog: Windows and Linux cannot offer files and folders in one.
+const pickRedlogFile = (win: BrowserWindow | null): Promise<string | null> => pickPath(win, { properties: ['openFile'], filters: [{ name: 'RedLog', extensions: ['redlog'] }] })
+
 export function registerBundleViewIpc(ipc: GatedIpc, deps: BundleViewIpcDeps): void {
   const pick = deps.pickFolder ?? pickBundleFolder
+  const pickFile = deps.pickFile ?? pickRedlogFile
   // Set from the dialog on: a second press while the first is picking is busy too.
   let picking = false
-  ipc.handle('bundleView:pickAndImport', async (event): Promise<BundleImportResult> => {
+  ipc.handle('bundleView:pickAndImport', async (event, from: unknown): Promise<BundleImportResult> => {
     if (picking || deps.importer.busy()) return { ok: false, error: 'busy' }
     picking = true
     try {
-      const source = await pick(deps.getMainWindow())
+      const source = await (from === 'file' ? pickFile : pick)(deps.getMainWindow())
       if (!source) return { ok: false, error: 'not-picked' }
       const progress = (stage: ImportProgress): void => {
         if (!event.sender.isDestroyed()) event.sender.send('bundleView:progress', { stage })

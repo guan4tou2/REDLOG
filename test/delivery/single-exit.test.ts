@@ -1445,7 +1445,7 @@ const CHANNELS: Record<string, IpcLabel> = {
   'bundleView:reexport': 'no-event-content:re-exports a finished bundle view to a folder chosen in a dialog, in its worker; the response is the output folder, whether it was signed and a count, or a fixed refusal code',
   'bundleView:reexportCancel': 'no-event-content:stops the running re-export; the response is whether one was running',
   'bundleView:reexportSigners': 'no-event-content:this machine\'s signing keys (operator ids and public keys), the live projects\' ids and names, a default for each, and whether the view can be re-exported; no row content',
-  'bundleView:pickAndImport': 'no-event-content:a folder chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
+  'bundleView:pickAndImport': 'no-event-content:a folder or .redlog file chosen in a dialog, imported as a view in its worker; the response is the view id, verdict category and counts, or the refusal\'s stage, reason and sanitized detail',
   'config:importProfile': 'no-event-content:reads a profile file the operator picks and writes it as the config; the response is the import result',
   'config:patch': 'no-event-content:writes config.yaml and logs a system:config_changed row; the response is the new config and its revision',
   'config:save': 'no-event-content:writes the whole config and logs a system:config_changed row; the response is the save result',

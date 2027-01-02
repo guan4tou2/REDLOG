@@ -71,6 +71,12 @@ function recheckHeld(held: Held[], rel: string): void {
   }
 }
 
+/** Why a bundle that states it holds `stated` bytes does not fit, or null. */
+export function stagingSpaceProblem(stated: number, limits: ImportLimits, freeBytes: number | null): string | null {
+  return freeBytes !== null && freeBytes < Math.min(stated, limits.totalBytes) * 3 + 64 * 1024 ** 2
+    ? 'not enough free disk space for the copy and the database built from it' : null
+}
+
 /** Copy the bundle folder `src` into `dest`, which must not exist yet.
  *  `freeBytes` is the space on dest's volume, null when it cannot be read. */
 export function stageBundleFolder(src: string, dest: string, limits: ImportLimits, freeBytes: number | null,
@@ -97,9 +103,8 @@ export function stageBundleFolder(src: string, dest: string, limits: ImportLimit
   const held: Held[] = [{ abs: src, dev: root.st.dev, ino: root.st.ino }]
   try {
     scan(src, 0)
-    if (freeBytes !== null && freeBytes < Math.min(stated, limits.totalBytes) * 3 + 64 * 1024 ** 2) {
-      refuse('no-space', 'not enough free disk space for the copy and the database built from it')
-    }
+    const space = stagingSpaceProblem(stated, limits, freeBytes)
+    if (space) refuse('no-space', space)
     fs.mkdirSync(dest, { mode: 0o700 })
     count = 0
     const walk = (abs: string, rel: string, out: string, depth: number): void => {

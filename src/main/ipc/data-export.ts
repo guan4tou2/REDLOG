@@ -397,7 +397,7 @@ export function registerDataExportIpc(
   // as an approval no export used.
   ipc.handle('data:withdrawRawTranscripts', (_e, planId: unknown) => typeof planId === 'string' && rawApprovals.delete(planId))
 
-  ipc.handle('data:executeExportPlan', async (_e, input?: { planId?: string; destDir?: string }) => {
+  ipc.handle('data:executeExportPlan', async (_e, input?: { planId?: string; destDir?: string; singleFile?: boolean }) => {
     const project = ctx.getActiveProject()
     if (!project) return { ok: false as const, error: 'no-active-project' }
     if (!input?.planId) return { ok: false as const, error: 'invalid-request' }
@@ -468,7 +468,7 @@ export function registerDataExportIpc(
           attachments: plan.attachments,
           outRoot: destination.dir,
           ...(rawApproval && { rawTranscripts: { approvalEventId: rawApproval.eventId } })
-        }, attachmentDigest: plan.attachmentDigest }, deliveryAllowed)
+        }, attachmentDigest: plan.attachmentDigest, singleFile: input.singleFile === true }, deliveryAllowed)
         if (!('artifactPath' in result)) throw new Error('Invalid bundle result')
         artifactPath = result.artifactPath
       } else if (plan.request.format === 'har') {

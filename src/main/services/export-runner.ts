@@ -139,7 +139,9 @@ export const runExportTask: ExportTaskRunner = async (input, isAllowed = () => t
       return { artifactPath: target }
     }
     const target = path.join(outDir, `${path.parse(artifact).name}-${randomUUID()}${path.extname(artifact)}`)
-    if (fs.lstatSync(artifact).isDirectory()) fs.renameSync(artifact, target)
+    // A bundle is moved, as a folder or as one `.redlog` file: a USB drive's
+    // file system may have no links, and it takes the folder.
+    if (input.kind === 'bundle' || fs.lstatSync(artifact).isDirectory()) fs.renameSync(artifact, target)
     else { fs.linkSync(artifact, target); fs.unlinkSync(artifact) }
     return 'apiHar' in reply ? { artifactPath: target, apiHar: reply.apiHar } : { artifactPath: target }
   } finally {

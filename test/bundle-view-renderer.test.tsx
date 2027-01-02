@@ -72,6 +72,15 @@ describe('the import dialog', () => {
     fireEvent.click(screen.getByTestId('import-bundle-pick'))
     await waitFor(() => expect(onOpened).toHaveBeenCalledWith({ id: 'view-abc', name: 'Bundle view', readOnly: true }))
     expect(api.bundleView.open).toHaveBeenCalledWith('abc')
+    expect(api.bundleView.pickAndImport).toHaveBeenCalledWith('folder')
+  })
+
+  it('offers a .redlog file beside the folder', async () => {
+    const api = bridge()
+    draw()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose .redlog file' }))
+    await waitFor(() => expect(api.bundleView.open).toHaveBeenCalledWith('abc'))
+    expect(api.bundleView.pickAndImport).toHaveBeenCalledWith('file')
   })
 
   it('a refusal names its stage and shows the detail as text', async () => {
