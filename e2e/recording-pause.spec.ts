@@ -147,6 +147,24 @@ test.describe.serial('recording pause semantics', () => {
     }, { timeout: 5000 }).toEqual(['excluded'])
   })
 
+  test('a command typed while paused and delivered after the resume is not recorded (#306)', async () => {
+    await setRecording(false)
+    const typedAt = Date.now()
+    await setRecording(true)
+    const late = { command: 'typed-in-the-pause', command_id: 'late-306' }
+    for (const data of [
+      { subtype: 'command_start', ...late, source_timestamp: typedAt },
+      { subtype: 'command_end', ...late, source_timestamp: Date.now(), duration_sec: 0, exit_code: 0 }
+    ]) {
+      const res = await post('shell', data)
+      expect({ status: res.status, recording: (await res.json() as { recording?: boolean }).recording }).toEqual({ status: 200, recording: false })
+    }
+    expect((await post('shell', { subtype: 'command_start', command: 'typed-after-it', source_timestamp: Date.now() })).status).toBe(201)
+    const stored = JSON.stringify(await allEvents<unknown>())
+    expect(stored).toContain('typed-after-it')
+    expect(stored).not.toContain('typed-in-the-pause')
+  })
+
   test('the pause/resume rows name their origin', async () => {
     // UI path (the toggle above went through the preload bridge).
     const rows = systemRows

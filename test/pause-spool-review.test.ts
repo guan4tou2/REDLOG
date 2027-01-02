@@ -5,7 +5,9 @@
 //     recording is paused now the item is refused. A producer's own time is a
 //     claim, not a fact, and a rule that trusted it wrote paused content under
 //     a slow producer clock (P8), a delayed relay chunk (P12) and a clock that
-//     stepped back (P1).
+//     stepped back (P1). Since #306 the API also refuses, while recording, what
+//     claims a time inside a recorded pause (test/pause-live-boundary.test.ts);
+//     the probes below use the in-process door, which does not.
 //   - the SPOOL drain does not run while paused. After a resume or a reopen it
 //     refuses a file only when its source time, if usable, lies inside a pause
 //     this project RECORDED (an unresumed one ends at the reopen); everything
