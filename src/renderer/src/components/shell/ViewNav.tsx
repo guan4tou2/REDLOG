@@ -17,7 +17,8 @@ export function ViewTabs({ view, projectId, onNavigate, compact = false }: {
   view: string
   projectId: string
   onNavigate: (view: string) => void
-  /** Drawn in the 34px context row rather than the 44px main row. */
+  /** Drawn in the context row rather than the 44px main row: 36px, so a 28px
+   *  tab has the 4px its focus ring needs above and below it. */
   compact?: boolean
 }): JSX.Element {
   const { t } = useI18n()
@@ -25,7 +26,7 @@ export function ViewTabs({ view, projectId, onNavigate, compact = false }: {
   const shell = shellViewFor(view)
   const fresh = useFreshEvents(shell === 'timeline', projectId)
   return (
-    <nav data-testid="view-nav" aria-label={t('shell.views')} className={`flex shrink-0 items-center gap-4 ${compact ? 'h-[34px]' : 'h-11'}`}>
+    <nav data-testid="view-nav" aria-label={t('shell.views')} className={`flex shrink-0 items-center gap-4 ${compact ? 'h-9' : 'h-11'}`}>
       {TOP_VIEWS.map((id) => {
         const current = shell === id
         const chord = shortcutNumberFor(id)
@@ -116,8 +117,9 @@ export function ContextRow({ view, projectId, onNavigate, status }: {
       : 'flex max-h-[50vh] min-h-[34px] min-w-0 flex-1 flex-wrap items-[safe_center] gap-x-4 gap-y-1 overflow-y-auto px-pad'}>
       {/* Grows rather than scrolls: a scroll box this short clipped the tabs'
           tops and drew a scrollbar over them. Sideways it clips (not a scroll
-          container), and pr-3 holds the last tab's widened hit area. */}
-      {narrow && <div data-testid="context-tabs" className={`flex min-h-[34px] shrink-0 items-end gap-x-5 pe-3 ${oneLine ? 'flex-nowrap' : 'min-w-0 max-w-full flex-wrap overflow-x-clip'}`}>
+          container), and pr-3 holds the last tab's widened hit area, -ms-1 ps-1
+          the first tab's focus ring. */}
+      {narrow && <div data-testid="context-tabs" className={`flex min-h-[34px] shrink-0 items-end gap-x-5 -ms-1 ps-1 pe-3 ${oneLine ? 'flex-nowrap' : 'min-w-0 max-w-full flex-wrap overflow-x-clip'}`}>
         <ViewTabs view={view} projectId={projectId} onNavigate={onNavigate} compact />
       </div>}
       {/* The Feed's reading controls (UI v2 §9.2) are portalled in here. */}
