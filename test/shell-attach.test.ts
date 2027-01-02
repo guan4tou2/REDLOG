@@ -188,6 +188,18 @@ for (const shell of ['bash', 'zsh'] as const) {
       expect(r.rc, r.out + r.err).toBe(1)
     })
 
+    // Both limits leave curl with 28; only the time it took to connect tells
+    // "never reached" from "took the file and did not answer".
+    it('a timeout after connecting says so; one before connecting is not reachable', async () => {
+      const timedOut = (connect: string): string => `curl() { cat >/dev/null; printf '\\n${connect} 000'; return 28; }; redlog attach a.txt`
+      const answered = await attach(await freePort(), { 'a.txt': 'x' }, timedOut('0.000312'))
+      expect(answered.err).toContain('RedLog did not answer within 60 s; check the project before attaching again: a.txt')
+      expect(answered.rc, answered.out + answered.err).toBe(1)
+      const refused = await attach(await freePort(), { 'a.txt': 'x' }, timedOut('0.000000'))
+      expect(refused.err).toContain('RedLog is not reachable; nothing was attached')
+      expect(refused.err).not.toContain('did not answer')
+    })
+
     it('RedLog not reachable: no port file at all', async () => {
       const r = await attach(null, { 'a.txt': 'x' }, 'redlog attach a.txt')
       expect(r.err).toContain('RedLog is not reachable; nothing was attached')
