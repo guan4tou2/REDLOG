@@ -76,7 +76,7 @@
     }
   },
   "win32": {
-    "skippedCases": 1060,
+    "skippedCases": 1062,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -92,7 +92,7 @@
       "test/bash-auto-capture-jobs.pty.test.ts": 6,
       "test/bash-auto-capture-nested.pty.test.ts": 5,
       "test/bash-auto-capture-relay-fail.pty.test.ts": 2,
-      "test/bash-hook-prompt-command.test.ts": 32,
+      "test/bash-hook-prompt-command.test.ts": 33,
       "test/bash-redlog-command.pty.test.ts": 20,
       "test/bash-subshell-line.pty.test.ts": 4,
       "test/bash-tool-report.pty.test.ts": 5,
@@ -138,7 +138,7 @@
       "test/runtime-preflight.test.ts": 1,
       "test/secret-patterns-linear.test.ts": 1,
       "test/shell-actual-identity.test.ts": 7,
-      "test/shell-attach.test.ts": 13,
+      "test/shell-attach.test.ts": 14,
       "test/shell-cwd-escaping.test.ts": 43,
       "test/shell-hook-double-source.test.ts": 2,
       "test/shell-hook-noninteractive.test.ts": 9,
