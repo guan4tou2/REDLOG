@@ -233,7 +233,12 @@ export function findShellTarget(): ShellTarget | null {
   }
   if (!wslProbe(WSL_DISTRO, ['zsh', 'python3'])) return null
   return {
-    prefix: ['wsl', '-d', WSL_DISTRO, '--'],
+    // Without WSL_DISTRO_NAME the hook reads the harness HOME and nothing else,
+    // as on CI's Linux. With it, a shell that could not reach the collector
+    // (NAT networking, or a run with no RedLog at all) resolved the real
+    // Windows profile and spooled the test's commands into the developer's
+    // ~/.redlog, under the project open there (2027-01-02).
+    prefix: ['wsl', '-d', WSL_DISTRO, '--', 'env', '-u', 'WSL_DISTRO_NAME'],
     toShellPath: toWslPath,
     label: `wsl ${WSL_DISTRO}`
   }

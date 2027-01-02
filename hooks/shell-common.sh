@@ -2035,7 +2035,7 @@ _redlog_attach() {
     printf '%s\n' 'usage: redlog attach <file>...' >&2
     return 2
   fi
-  local arg f sent payload reply code body rest value token="" base="" term curl_rc failed=0
+  local arg f sent payload reply code body rest value token="" base="" term curl_rc connected failed=0
   local q='"' rb='}' nl=$'\n'
   if _redlog_api_endpoint; then
     base=$_redlog_api_base; token=$_redlog_api_token
@@ -2075,9 +2075,11 @@ _redlog_attach() {
     # not inside the `$(...)`, for the reason `_redlog_status_get` gives.
     reply=$(_redlog_curl_authed "$token" --noproxy '*' -s --connect-timeout 2 --max-time 60 \
       -X POST -H 'Content-Type: application/json' --data-binary @- \
-      -w '\n%{http_code}' "$base/api/artifact" 2>/dev/null <<<"$payload")
+      -w '\n%{time_connect} %{http_code}' "$base/api/artifact" 2>/dev/null <<<"$payload")
     curl_rc=$?
     code=${reply##*"$nl"}
+    connected=${code%% *}
+    code=${code##* }
     body=${reply%"$nl"*}
     [[ "$reply" == *"$nl"* ]] || body=""
     case "$code" in
@@ -2097,7 +2099,10 @@ _redlog_attach() {
         return 1
         ;;
       000|"")
-        if [[ $curl_rc -eq 28 ]]; then
+        # 28 is either limit. Git for Windows' curl needs about 2 s to be refused
+        # by a local port nobody listens on, which is the connect limit: with no
+        # connection made (a time of zero), nothing was sent.
+        if [[ $curl_rc -eq 28 && "$connected" == *[1-9]* ]]; then
           printf '%s\n' "[redlog] attach: RedLog did not answer within 60 s; check the project before attaching again: $arg" >&2
           failed=1; continue
         fi

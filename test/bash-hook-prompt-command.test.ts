@@ -248,6 +248,16 @@ requires('posix-shell').describe('bash adapter when a prompt command is put in f
     expect(shown[1]).toBe(shown[0])
   })
 
+  // Both at once (#36): Kali's line replaces the value while the prompt runs, so
+  // the piece behind the hook's was no longer there to be seen when it armed.
+  // `history -a` was recorded in place of the first line typed, with its status.
+  it('records each typed line when Kali\'s rc also has a piece put behind the hook\'s', () => {
+    const out = runRcAround(['PROMPT_COMMAND="PROMPT_COMMAND=echo"'], ['PROMPT_COMMAND="$PROMPT_COMMAND; history -a"'], ['false', '(exit 3)', 'echo ok'])
+    const ends = [...out.matchAll(/EVENT command_end \[([^\]]*)\] X.*?"exit_code":(\d+)/g)].map((m) => [m[1], Number(m[2])])
+    expect(ends.filter(([c]) => c !== 'exit')).toEqual([['false', 1], ['(exit 3)', 3], ['echo ok', 0]])
+    expect(out).not.toContain('[history -a]')
+  })
+
   it('does the same for a piece joined with a newline, as bash-preexec writes it', () => {
     const out = runRcAround([PRECMD], [`PROMPT_COMMAND="myprecmd"$'\\n'"$PROMPT_COMMAND"$'\\n'":"`], typed)
     expect(startsOf(out)).toEqual(typed)

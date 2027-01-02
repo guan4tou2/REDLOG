@@ -903,7 +903,11 @@ _redlog_debug_trap() {
 # (`_redlog_record_untraced_line`), with its status and without its output,
 # rather than the piece being recorded in its place. A value with none of
 # REDLOG's pieces left was replaced while this prompt ran (Kali's), and the
-# prompt that ran was REDLOG's, ending here: that one is armed as before.
+# prompt that ran was REDLOG's, ending here: that one is armed as before, unless
+# a piece stood behind `_redlog_arm` when the prompt began (`_REDLOG_PC_TAIL`).
+# Kali's rc with `PROMPT_COMMAND="$PROMPT_COMMAND; history -a"` after the hook is
+# both at once: the value is `echo` by the time it is looked at here, and
+# `history -a` still runs (#36).
 # 0: in shape. 2: `_redlog_arm` is in it but something comes after it. 1: any
 # other shape (a piece in front, or none of REDLOG's left).
 _redlog_prompt_command_shape() {
@@ -942,6 +946,7 @@ _redlog_arm() {
     # Something runs after this, at this prompt: see above.
     (( shape != 2 )) || return 0
   fi
+  [[ -z "${_REDLOG_PC_TAIL:-}" ]] || return 0
   _REDLOG_TRAP_ARMED=1
 }
 
@@ -1261,6 +1266,15 @@ _redlog_send_command_end() {
 _redlog_prompt_command() {
   local exit_code=$?
   _REDLOG_TRAP_ARMED=
+  # Whether a piece runs behind `_redlog_arm` at this prompt. Read now: one of
+  # the operator's own may replace the value before `_redlog_arm` looks at it.
+  _REDLOG_PC_TAIL="${PROMPT_COMMAND[*]-}"
+  _REDLOG_PC_TAIL="${_REDLOG_PC_TAIL%"${_REDLOG_PC_TAIL##*[![:space:];]}"}"
+  case "$_REDLOG_PC_TAIL" in
+    *_redlog_arm|'') _REDLOG_PC_TAIL="" ;;
+    *_redlog_arm*) _REDLOG_PC_TAIL=1 ;;
+    *) _REDLOG_PC_TAIL="" ;;
+  esac
   # First, before anything below can run a trap of the operator's: the cleanup
   # finds the stuck trap through bash's note of the last trap it started, and
   # an ERR trap that runs to its end erases that note (measured: after one,
