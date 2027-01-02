@@ -7,7 +7,7 @@ builder; spec 052 needs the same capture from `preexec`, for every command,
 and two implementations of "record a command's output" would drift. One lives
 here, both callers use it (research.md D2, Principle III).
 
-Five modes, two callers:
+Its modes, two callers:
 
     redlog-relay.py run --event-out PATH [--max-bytes N] [--cwd DIR]
                         [--captured-by NAME] [--command-id ID]
@@ -24,6 +24,11 @@ Five modes, two callers:
         by anything here and keeps its terminal, stdin and job control. What
         it is handed in place of the terminal is a pseudo-terminal, not a pipe
         — see `pty_pipe`.
+
+    redlog-relay.py warm --ctl DIR --err-fd N --owner PID [...]
+
+        The same relay as `pty`, without its start-up: one process per shell
+        that forks a `pty` relay for each command the shell asks for (`warm`).
 
     redlog-relay.py pager NAME WORK_DIR [ARG...]
 
@@ -99,8 +104,8 @@ def trace(event, detail=""):
     issue. A write failure is ignored: tracing must not change the command."""
     if not _TRACE:
         return
-    import datetime
     try:
+        import datetime
         try:
             if os.path.getsize(_TRACE) > _TRACE_MAX_BYTES:
                 os.replace(_TRACE, _TRACE + ".1")
@@ -110,7 +115,7 @@ def trace(event, detail=""):
         stamp = now.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (now.microsecond // 1000)
         with open(_TRACE, "a") as out:
             out.write("%s relay %s %spid=%d\n" % (stamp, event, detail + " " if detail else "", os.getpid()))
-    except OSError:
+    except (OSError, ImportError):
         pass
 
 # `env FOO=bar cmd` — the assignments belong to the wrapper, not the command.
@@ -238,7 +243,7 @@ class LateOutput:
             if not LateOutput._read_endpoint(client):
                 return None
             return client
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             return None
 
     @staticmethod
@@ -349,8 +354,13 @@ class LateOutput:
             return "refused"
         if not self.client:
             return "refused"
-        import urllib.error
-        import urllib.request
+        try:
+            import urllib.error
+            import urllib.request
+        except ImportError:
+            # Python was upgraded or removed under a command that was running.
+            # Counted as dropped; the terminal goes on.
+            return "refused"
 
         if self.client["opener"] is None:
             self.client["opener"] = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -436,6 +446,8 @@ class ForegroundOutput:
     the retained prefix and following bytes move to the same ordered output
     records used for background jobs. Refused/paused bytes are never replayed.
     """
+    WAITING_BYTES = 64 * 65536
+
     def __init__(self, opts, streams):
         self.streams = streams
         self.sender = LateOutput({**opts, "foreground": True, "max_bytes": 65536})
@@ -443,7 +455,10 @@ class ForegroundOutput:
         self.active = False
         self.started = time.monotonic()
         self.threshold = min(16384, max(1, int(opts["max_bytes"])))
-        self.pending = queue.Queue(maxsize=64)
+        # Bounded by bytes, not by reads: one read is 64 KB or, from a pty on
+        # macOS, about 1 KB.
+        self.pending = queue.Queue()
+        self.fed = self.taken = 0  # one writer each: the pump, and `drain`
         self.stopping = threading.Event()
         self.thread = None
         self.dropped = 0
@@ -462,9 +477,13 @@ class ForegroundOutput:
         # the shell can still spool that record. This bounded loopback
         # connection check has a 5 ms ceiling, not the HTTP retry deadline.
         import errno
-        import socket
-        from urllib.parse import urlsplit
         try:
+            # Python may have been upgraded or removed since this process
+            # started. Without these the record stays inline, and the bytes go
+            # on to the terminal.
+            import socket
+            import urllib.request  # noqa: F401 - what `_send` will need
+            from urllib.parse import urlsplit
             port = urlsplit(self.sender.client['url']).port
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 probe.setblocking(False)
@@ -472,7 +491,7 @@ class ForegroundOutput:
                 ready = status == 0 or (status in (errno.EINPROGRESS, errno.EWOULDBLOCK)
                     and bool(select.select([], [probe], [], 0.005)[1])
                     and probe.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, ImportError):
             ready = False
         if not ready:
             self.enabled = False
@@ -494,10 +513,11 @@ class ForegroundOutput:
     def feed(self, name, raw, observed=None):
         if not raw:
             return
-        try:
-            self.pending.put_nowait((name, raw, observed if observed is not None else int(time.time() * 1000)))
-        except queue.Full:
+        if self.fed - self.taken + len(raw) > self.WAITING_BYTES:
             self.dropped += len(raw)
+            return
+        self.fed += len(raw)
+        self.pending.put_nowait((name, raw, observed if observed is not None else int(time.time() * 1000)))
 
     def tick(self):
         self.maybe_start()
@@ -509,6 +529,7 @@ class ForegroundOutput:
             except queue.Empty:
                 self.sender.tick()
                 continue
+            self.taken += len(raw)
             self.sender.observed = observed
             self.sender.feed(name, raw)
             self.sender.tick()
@@ -781,10 +802,12 @@ def parse(argv):
         "owner": None,
         "notify": None,
         "shell": None,
+        "ctl": None,
     }
     flags = {
         "--shell": "shell",
         "--dir": "dir",
+        "--ctl": "ctl",
         "--err-fd": "err_fd",
         "--owner": "owner",
         "--notify": "notify",
@@ -932,8 +955,6 @@ def pty_pipe(argv):
     closed its copies before this process even observes the hand-over. Once
     drained, release ours so remaining writers can still determine real EOF.
     """
-    import fcntl
-    import termios
     # A process group of our own. The adapters start this from a command
     # substitution so that the shell's `$!` and job list stay the operator's
     # (#851), which leaves it in the group it was forked in. Job control used
@@ -952,7 +973,65 @@ def pty_pipe(argv):
     # the descriptor, so the relay lets go of everything it was not handed.
     # `--err-fd` is 3 by contract; the pty pairs are opened below, after this.
     os.closerange(4, 4096)
-    opts = normalise(parse(argv)[0])
+    return pty_relay(normalise(parse(argv)[0]))
+
+
+def open_wake(directory):
+    """A FIFO in the work directory the shell writes a byte to when it has
+    written `opened` or `closed`, so that neither is found by polling: the
+    prompt waits for the part this process writes after `closed`, and the poll
+    below was up to 50 ms of every recorded command (#25). Read-write, so it
+    never reads as closed. None where there can be no FIFO; the files are
+    polled for as well, and an adapter from before this writes only those."""
+    path = os.path.join(directory, "wake")
+    try:
+        # `done` is the same the other way: see `write_part`.
+        os.mkfifo(os.path.join(directory, "done"), 0o600)
+        os.mkfifo(path, 0o600)
+        return os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    except (OSError, AttributeError):
+        return None
+
+
+def write_part(directory, payload):
+    """The record of what the command printed, and word of it to a prompt that
+    is waiting. Opening `done` fails while nobody waits, which is fine: a
+    prompt looks for the part itself before it waits, and after."""
+    write_json(os.path.join(directory, "stdout.json"), payload)
+    try:
+        fd = os.open(os.path.join(directory, "done"), os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return
+    try:
+        os.write(fd, b"1\n")
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def wait_ready(fds, wake, timeout):
+    """`select` on the masters, cut short by the shell's wake. What is returned
+    is the masters alone: a wake says "look", not what there is to see."""
+    ready = select.select(fds + ([wake] if wake is not None else []), [], [], timeout)[0]
+    if wake is not None and wake in ready:
+        try:
+            os.read(wake, 64)
+        except OSError:
+            pass
+        ready = [fd for fd in ready if fd != wake]
+    return ready
+
+
+def pty_relay(opts, warm=None):
+    """One command's relay, from options already parsed: what `pty_pipe`
+    describes. `warm` is a relay started before its command: `hold` is called
+    when everything that does not depend on the command is ready, and returns
+    once there is one, with its options (None: there will be none); `answer` is
+    called with the slave's path, in place of the `--notify` byte, once the
+    shell may go on."""
+    import fcntl
+    import termios
     directory = opts["dir"]
     err_fd = int(opts["err_fd"])
     same_output = same_file(1, err_fd)
@@ -978,6 +1057,15 @@ def pty_pipe(argv):
     attrs = termios.tcgetattr(slave)
     attrs[1] &= ~termios.OPOST
     termios.tcsetattr(slave, termios.TCSANOW, attrs)
+    names = [os.ttyname(slave)] * 2
+    # Before the shell is told it may go on: it reads these when it switches
+    # the pager variables, right after it opens the pty.
+    write_pager_wrappers(directory)
+    wake = open_wake(directory)
+    if warm is not None:
+        opts = warm.hold(opts)
+        if opts is None:
+            return 0
     # "merged" is the stream's name; its part file is `stdout.json`.
     legs = [{
         "name": "merged",
@@ -985,12 +1073,6 @@ def pty_pipe(argv):
         "slave": slave,
         "stream": Stream(os.fdopen(master, "rb", buffering=0, closefd=False), sys.stdout.buffer, opts["max_bytes"]),
     }]
-    names = [os.ttyname(slave)] * 2
-    # Before the shell is told it may go on: it reads these when it switches
-    # the pager variables, right after it opens the pty.
-    write_pager_wrappers(directory)
-
-    capture = ForegroundOutput(opts, {leg["name"]: leg["stream"] for leg in legs})
 
     def sync_size():
         size = window_size()
@@ -1003,8 +1085,14 @@ def pty_pipe(argv):
                 pass
 
     sync_size()
-    write_text(os.path.join(directory, "pts"), "\n".join(names))
-    notify_shell(opts)
+    if warm is None:
+        write_text(os.path.join(directory, "pts"), "\n".join(names))
+        notify_shell(opts)
+    else:
+        warm.answer(names[0])
+    # After the shell may go on: this reads three files, and the operator need
+    # not wait for that. Nothing is read from the pty before the loop below.
+    capture = ForegroundOutput(opts, {leg["name"]: leg["stream"] for leg in legs})
 
     # The shell is slow to say it has opened them, or has died; either way
     # this must not wait for ever.
@@ -1023,13 +1111,13 @@ def pty_pipe(argv):
     while not os.path.exists(opened):
         if time.time() > deadline:
             return 1
-        time.sleep(0.005)
+        wait_ready([], wake, 0.005)
     while legs:
         if late is None:
             capture.tick()
         # Also notice the file-based completion signal promptly. Waiting a
         # quarter second here would add that delay to every short command.
-        ready, _, _ = select.select([leg["master"] for leg in legs], [], [], 0.05)
+        ready = wait_ready([leg["master"] for leg in legs], wake, 0.05)
         # A resize while a command is running: the shell's own terminal is
         # resized, and only the foreground process group is told. This
         # process is not in it, so it looks.
@@ -1070,7 +1158,7 @@ def pty_pipe(argv):
                 # A leg whose record was already written as a snapshot is not
                 # written again: what came after went out as chunks.
                 if leg["stream"].late is None and os.path.isdir(directory):
-                    write_json(os.path.join(directory, "stdout.json"), {
+                    write_part(directory, {
                         "stream": leg["name"],
                         "text": leg["stream"].text(),
                         "bytes": leg["stream"].total,
@@ -1112,7 +1200,7 @@ def pty_pipe(argv):
             late = capture if capture.active else LateOutput(opts)
             for leg in legs:
                 stream = leg["stream"]
-                write_json(os.path.join(directory, "stdout.json"), {
+                write_part(directory, {
                     "stream": leg["name"],
                     "text": stream.text(),
                     "bytes": stream.total,
@@ -1133,6 +1221,286 @@ def pty_pipe(argv):
     elif capture.active:
         capture.finish()
     return 0
+
+
+# ── The warm relay (#25) ────────────────────────────────────────────────────
+#
+# Starting python3 and compiling this file was ~60 ms in front of every recorded
+# command, on the operator's prompt. So each shell starts it once, behind its
+# first prompt, and this process keeps one relay ahead: forked, its pty and its
+# directory made, waiting for the command it is for. What a command gets is
+# unchanged: a relay process and a pty of its own, its id known before its
+# first byte, EOF when its last writer has closed.
+#
+# The control directory, `redlog-relay.<shell pid>.<random>.ctl` in $TMPDIR:
+#   req  FIFO, the shell writes one JSON line: {"command_id", "max_bytes",
+#        "pagers": {name: value}}, or {"quit": true}
+#   rep  FIFO, the relay answers `<command id> <relay pid> <slave path>
+#        <work directory>`, or `-` where the shell must start its own
+#   tty  the terminal this process was started on, written last: it is ready.
+#        The shell compares its own fd 1 and 2 with it before every request,
+#        because a relay can only write where this process could.
+# Both FIFOs are held open read-write here, so a line written to one waits for
+# its reader and neither side blocks on opening it. The waiting relay reads
+# `req` itself, and tells this process, which then forks the next.
+#
+# Neither holds any command's output. When they are gone, or anything about
+# them is in doubt, the shell starts a `pty` relay as it always did.
+
+
+class OwnerWatch:
+    """Ends the wait when the shell goes, so that the terminal it was closed in
+    is not held open by this process: a kqueue on macOS and the BSDs, a pidfd
+    on Linux. `poll` is how long a wait may be where there is neither."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.fd = self.kq = None
+        try:
+            if hasattr(select, "kqueue"):
+                self.kq = select.kqueue()
+                self.kq.control([select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                                               flags=select.KQ_EV_ADD, fflags=select.KQ_NOTE_EXIT)], 0, 0)
+                self.fd = self.kq.fileno()
+            elif hasattr(os, "pidfd_open"):
+                self.fd = os.pidfd_open(pid)
+        except OSError:
+            self.fd = self.kq = None
+        self.poll = 0.5 if self.fd is None else 30
+
+    def alive(self):
+        try:
+            os.kill(self.pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+
+
+def load_for_forks():
+    """Everything a relay may import while its command runs. This process is as
+    old as its shell, and an upgrade of Python in between takes the standard
+    library away: an import in a fork then fails in the middle of a command,
+    and with it went the rest of the output. Returns the library's own file,
+    to see whether it is still there (None where there is no such file)."""
+    import datetime  # noqa: F401
+    import encodings.ascii  # noqa: F401
+    import encodings.idna  # noqa: F401
+    import encodings.latin_1  # noqa: F401
+    import fcntl  # noqa: F401
+    import http.client  # noqa: F401
+    import pathlib  # noqa: F401
+    import plistlib  # noqa: F401 - terminal_app.py
+    import shutil  # noqa: F401
+    import socket  # noqa: F401
+    import stat  # noqa: F401
+    import subprocess  # noqa: F401
+    import termios  # noqa: F401
+    import urllib.error  # noqa: F401
+    import urllib.parse  # noqa: F401
+    import urllib.request  # noqa: F401
+    library = getattr(os, "__file__", None)
+    return library if library and os.path.exists(library) else None
+
+
+class WarmRelay:
+    """The forked side: one relay, ready before its command (`pty_relay`)."""
+
+    def __init__(self, req, parent, ctl, taken, library):
+        self.req, self.parent, self.ctl, self.taken = req, parent, ctl, taken
+        self.library = library
+        self.command_id = None
+
+    def hold(self, opts):
+        buf = b""
+        while b"\n" not in buf:
+            # `parent` reads as closed when the process that forked this died.
+            if self.parent in select.select([self.req, self.parent], [], [])[0]:
+                # Nobody else will take the control directory away, and the
+                # shell tells by it that there is nothing here to ask.
+                import shutil
+                shutil.rmtree(self.ctl, ignore_errors=True)
+                return None
+            try:
+                buf += os.read(self.req, 65536)
+            except BlockingIOError:
+                continue
+        try:
+            request = json.loads(buf.split(b"\n", 1)[0].decode("utf-8", "surrogateescape"))
+            if request.get("quit"):
+                os.write(self.taken, b"q")
+                return None
+            self.command_id = request["command_id"]
+            if self.library and not os.path.exists(self.library):
+                return self.refuse()
+            opts = normalise({**opts, "command_id": self.command_id, "max_bytes": request["max_bytes"]})
+            pagers = {name: request["pagers"][name] for name in PAGER_NAMES if name in request["pagers"]}
+        except (ValueError, AttributeError, KeyError, TypeError):
+            # Not answered: the shell stops waiting and starts its own.
+            os.write(self.taken, b"t")
+            return None
+        # The scripts hold the operator's values as they were when this process
+        # was started; the command gets the ones they have now. A directory a
+        # cleaner of $TMPDIR took from under a shell left open is made again,
+        # and one of that name that someone else made since is not used.
+        directory = opts["dir"]
+        try:
+            try:
+                held = os.lstat(directory)
+            except FileNotFoundError:
+                os.makedirs(directory, 0o700)
+                held = os.lstat(directory)
+            import stat
+            if not stat.S_ISDIR(held.st_mode) or held.st_uid != os.geteuid():
+                return self.refuse()
+            if pagers != {name: os.environ[name] for name in PAGER_NAMES if name in os.environ} \
+                    or not os.path.exists(os.path.join(directory, "pager-PAGER")):
+                for name in PAGER_NAMES:
+                    os.environ.pop(name, None)
+                os.environ.update(pagers)
+                write_pager_wrappers(directory)
+        except OSError:
+            return self.refuse()
+        self.directory = opts["dir"]
+        return opts
+
+    def refuse(self):
+        """Say at once that the shell has to start its own, rather than leave
+        it waiting. It ends this server too, and starts another at its next
+        prompt. Nothing is held for the command, so None, as for none."""
+        self.reply("-")
+        os.write(self.taken, b"q")
+        return None
+
+    def reply(self, line):
+        fd = os.open(os.path.join(self.ctl, "rep"), os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            os.write(fd, os.fsencode(line + "\n"))
+        finally:
+            os.close(fd)
+
+    def answer(self, slave):
+        self.reply("%s %d %s %s" % (self.command_id, os.getpid(), slave, self.directory))
+        # After the answer: the next relay is made while the command runs.
+        os.write(self.taken, b"t")
+        for fd in (self.req, self.parent, self.taken):
+            os.close(fd)
+
+
+def warm(argv):
+    """Keep one relay ahead of one shell until the shell goes, or says `quit`."""
+    import gc
+    import shutil
+    import signal
+    try:
+        os.setpgid(0, 0)
+    except OSError:
+        pass
+    os.closerange(4, 4096)
+    opts = parse(argv)[0]
+    ctl = opts["ctl"]
+    owner = int(opts["owner"])
+    # The same rule as `pty_relay`'s, asked once for all: stdout and stderr are
+    # one terminal. Anything else is served by a relay started on the spot.
+    try:
+        if not os.isatty(1) or not same_file(1, int(opts["err_fd"])) or "\n" in ctl:
+            return 1
+        tty = os.ttyname(1)
+        os.mkdir(ctl, 0o700)
+    except OSError:
+        return 1
+    # Ended by the shell when an answer did not come: still tidied up below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # A relay that has ended must not answer `kill -0` as a zombie would.
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    waiting = None  # the relay that has no command yet: (pid, its directory)
+    made = 0
+    try:
+        for name in ("req", "rep"):
+            os.mkfifo(os.path.join(ctl, name), 0o600)
+        req = os.open(os.path.join(ctl, "req"), os.O_RDWR | os.O_NONBLOCK)
+        rep = os.open(os.path.join(ctl, "rep"), os.O_RDWR | os.O_NONBLOCK)
+        taken_r, taken_w = os.pipe()
+        parent_r, parent_w = os.pipe()
+        watch = OwnerWatch(owner)
+        library = load_for_forks()
+        gc.freeze()
+
+        server = os.getpid()
+
+        def relay_ahead():
+            directory = "%s.%d" % (ctl[:-len(".ctl")] if ctl.endswith(".ctl") else ctl, made)
+            pid = os.fork()
+            if pid:
+                return pid, directory
+            code = 1
+            try:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                # A group of its own: no signal meant for one relay finds
+                # another. Of this process's descriptors, only the terminal
+                # and what `WarmRelay` is given.
+                os.setpgid(0, 0)
+                for fd in [rep, taken_r, parent_w] + ([watch.fd] if watch.fd is not None else []):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass  # a kqueue is not inherited
+                os.mkdir(directory, 0o700)
+                code = pty_relay({**opts, "dir": directory}, WarmRelay(req, parent_r, ctl, taken_w, library))
+                # No command, or one whose shell gave up on this relay and
+                # started another: nothing else will remove the directory.
+                if not os.path.exists(os.path.join(directory, "opened")) \
+                        and not os.path.exists(os.path.join(directory, "closed")):
+                    shutil.rmtree(directory, ignore_errors=True)
+            except BaseException as error:
+                trace("warm-relay", repr(error))
+            finally:
+                # A server that somebody stopped cannot see the shell go. This
+                # one does nothing to a server that runs.
+                if os.getppid() == server:
+                    try:
+                        os.kill(server, signal.SIGCONT)
+                    except OSError:
+                        pass
+                # Not `sys.exit`: nothing of the parent's is this process's to
+                # unwind, the control directory least of all.
+                os._exit(code)
+
+        waiting = relay_ahead()
+        write_text(os.path.join(ctl, "tty"), tty + "\n")
+        while watch.alive() and os.path.isdir(ctl):
+            fds = [taken_r] + ([watch.fd] if watch.fd is not None else [])
+            ready = select.select(fds, [], [], watch.poll)[0]
+            if watch.fd in ready:
+                break  # gone, even where nobody has reaped it yet
+            if taken_r not in ready:
+                continue
+            waiting = None
+            if b"q" in os.read(taken_r, 64):
+                return 0
+            made += 1
+            waiting = relay_ahead()
+        if select.select([taken_r], [], [], 0)[0]:
+            waiting = None  # taken as the shell went: it ends by itself
+        return 0
+    finally:
+        if waiting is not None:
+            try:
+                os.kill(waiting[0], signal.SIGKILL)
+            except OSError:
+                pass
+            shutil.rmtree(waiting[1], ignore_errors=True)
+        for name in ("req", "rep", "tty"):
+            try:
+                os.unlink(os.path.join(ctl, name))
+            except OSError:
+                pass
+        try:
+            os.rmdir(ctl)
+        except OSError:
+            pass
 
 
 # What a person reads is not what the terminal was sent. Colour and cursor
@@ -3030,6 +3398,15 @@ def sender_cmd(argv):
     sender = OutboxSender(opts)
     # Ready: the shell waits for this file before it trusts the outbox.
     sender._save_status()
+    # What it imports later, while the library it was started from is there: a
+    # Python upgrade under an open shell ended it between a row that was
+    # delivered and the note that it was, and the next one sent it again.
+    import encodings.ascii  # noqa: F401
+    import encodings.idna  # noqa: F401
+    import encodings.latin_1  # noqa: F401
+    import http.client  # noqa: F401
+    import secrets  # noqa: F401
+    import shutil  # noqa: F401
     return sender.run()
 
 
@@ -3037,7 +3414,7 @@ def main():
     modes = {"run": run, "pty": pty_pipe, "finish": finish,
              "classify": classify, "policy": policy_field,
              "state": state_cmd, "detect": detect_cmd, "boot": boot_cmd,
-             "pager": pager_mode, "sender": sender_cmd}
+             "pager": pager_mode, "sender": sender_cmd, "warm": warm}
     mode = modes.get(sys.argv[1]) if len(sys.argv) > 1 else None
     if mode is None:
         sys.stderr.write(__doc__)

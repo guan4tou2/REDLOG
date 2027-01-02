@@ -347,7 +347,24 @@ _redlog_is_running() {
 # `$(<file)` gives — by the `read` builtin. bash forks for `$(<file)` (zsh does
 # not), and this runs twice an event. Fails, leaving it empty, when the file
 # cannot be read.
+#
+# bash 3.2 reads `-d ''` one byte per system call and a line 128 bytes at a
+# time, so there it goes by lines (#25).
 _redlog_read_text() {
+  if [[ -z "${_REDLOG_BASH32:-}" ]]; then _redlog_read_to_nul "$1"; return; fi
+  local _redlog_row=""
+  _redlog_text=""
+  {
+    while IFS= read -r _redlog_row; do _redlog_text+=$_redlog_row$'\n'; done <"$1"
+  } 2>/dev/null
+  _redlog_text+=$_redlog_row
+  [[ -r "$1" ]] || return 1
+  while [[ "$_redlog_text" == *$'\n' ]]; do _redlog_text=${_redlog_text%$'\n'}; done
+  return 0
+}
+
+# The same up to a NUL, for a file that this shell wrote one into.
+_redlog_read_to_nul() {
   _redlog_text=""
   { IFS= read -r -d '' _redlog_text <"$1"; } 2>/dev/null
   [[ -r "$1" ]] || return 1
@@ -487,6 +504,10 @@ _redlog_json_quote() {
 # No process: a string without a control character, the usual case, is the two
 # substitutions above; one with them is walked a control character at a time.
 _redlog_json_escape() {
+  # Nothing to escape, as in most paths and every id. Before `LC_ALL`, which
+  # costs more than the rest of this (#25). A letter that is not ASCII may pass
+  # where the locale sorts it among these; it would be left as it is below too.
+  case "$1" in *[!A-Za-z0-9\ ./_:=,@%+-]*) ;; *) _redlog_json=$1; return 0 ;; esac
   local LC_ALL=C
   local s="$1" out="" head c n
   s=${s//\\/\\\\}
@@ -1180,18 +1201,158 @@ _redlog_outbox_finish() {
   return 0
 }
 
+# --- The warm relay (#25) ---
+#
+# A recorded command needs a relay before it runs, and starting one is python3
+# starting: ~60 ms on the operator's prompt. So one process per shell, started
+# behind the first prompt that has a project to record into, keeps one relay
+# ahead of the operator (`warm` in redlog-relay.py, which documents the control
+# directory). Each command still has a relay and a pty of its own.
+#
+# It is only ever a shortcut. Where it is not running, has died, is not on the
+# terminal this shell writes to now (`exec >log`) or does not answer in time,
+# the adapter starts a relay on the spot, as it always did.
+#
+# Kept when the file is sourced again in the same shell. Only the name for a
+# shell this process becomes with `exec` is exported.
+_REDLOG_WARM_CTL=${_REDLOG_WARM_CTL:-} _REDLOG_WARM_PID=${_REDLOG_WARM_PID:-}
+_REDLOG_WARM_TTY=${_REDLOG_WARM_TTY:-} _REDLOG_WARM_STARTS=${_REDLOG_WARM_STARTS:-0}
+_REDLOG_RELAY_PID=${_REDLOG_RELAY_PID:-} _redlog_pts="" _redlog_relay_dir=""
+
+# `exec zsh`: the process that started the old shell's server is this shell,
+# so nothing would end it. The pid in the name says it was this process's.
+_redlog_warm_retire() {
+  local ctl=${_REDLOG_WARM_XCTL:-}
+  unset _REDLOG_WARM_XCTL
+  [[ -z "$_REDLOG_WARM_CTL" && "${ctl##*/}" == "redlog-relay.$$."*.ctl ]] || return 0
+  [[ -O "$ctl" && -p "$ctl/req" ]] && { printf '{"quit":true}\n' 1<>"$ctl/req"; } 2>/dev/null
+  return 0
+}
+_redlog_warm_retire
+
+# Called at every prompt, and returns at the first test once it runs. Three
+# starts at most: a relay from before `warm`, or a shell whose stdout is not a
+# terminal, ends at once every time.
+_redlog_warm_start() {
+  # Once it has been seen up, its directory has to be there as well: a dead
+  # process nobody has reaped still answers `kill -0`.
+  [[ -n "$_REDLOG_WARM_PID" ]] && kill -0 "$_REDLOG_WARM_PID" 2>/dev/null \
+    && [[ -z "$_REDLOG_WARM_TTY" || -p "$_REDLOG_WARM_CTL/req" ]] && return 0
+  (( _REDLOG_WARM_STARTS < 3 )) || return 0
+  case "${OSTYPE:-}" in cygwin*|msys*|win32*) return 0 ;; esac
+  [[ "${REDLOG_EXTERNAL_SESSION:-}" != 1 && -t 1 && -t 2 ]] || return 0
+  if [[ -n "${ZSH_VERSION:-}" ]]; then
+    (( ZSH_SUBSHELL == 0 )) || return 0
+    setopt localoptions nobgnice
+  else
+    (( BASH_SUBSHELL == 0 )) || return 0
+  fi
+  _redlog_has_project && _redlog_is_running && _redlog_is_recording || return 0
+  _REDLOG_WARM_STARTS=$(( _REDLOG_WARM_STARTS + 1 ))
+  local tmp=${TMPDIR:-/tmp} home=$HOME
+  [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
+  _REDLOG_WARM_CTL="${tmp%/}/redlog-relay.$$.${RANDOM}${RANDOM}.ctl" _REDLOG_WARM_TTY=""
+  # From a command substitution, so that it is no job of this shell and `$!`
+  # stays the operator's (#851).
+  { _REDLOG_WARM_PID=$(
+    python3 "$_REDLOG_RELAY" warm --ctl "$_REDLOG_WARM_CTL" --err-fd 3 --owner $$ \
+      --source "$_REDLOG_EVENT_SOURCE" --captured-by auto-relay --home "$home" \
+      >&8 3>&9 8>&- 9>&- </dev/null 2>/dev/null &
+    printf '%s' "$!"
+  ); } 8>&1 9>&2
+  export _REDLOG_WARM_XCTL=$_REDLOG_WARM_CTL
+}
+
+# The relay that is waiting, for the command `$1`. Leaves its slave's path in
+# `_redlog_pts`, its pid in `_REDLOG_RELAY_PID` and its work directory in
+# `_redlog_relay_dir`. No process is started here. Fails where the shortcut
+# cannot be used.
+_redlog_warm_take() {
+  local ctl=$_REDLOG_WARM_CTL tty="" line="" id="" name val set _redlog_json
+  _redlog_pts=""
+  [[ -n "$ctl" && -n "$_REDLOG_WARM_PID" ]] || return 1
+  if [[ -z "$_REDLOG_WARM_TTY" ]]; then
+    # Its last act of starting. Ours, or another user's directory of that name.
+    [[ -s "$ctl/tty" && -O "$ctl" && ! -L "$ctl" ]] || return 1
+    { IFS= read -r tty <"$ctl/tty"; } 2>/dev/null
+    _REDLOG_WARM_TTY=$tty
+  fi
+  [[ -n "$_REDLOG_WARM_TTY" && /dev/fd/1 -ef "$_REDLOG_WARM_TTY" && /dev/fd/2 -ef "$_REDLOG_WARM_TTY" ]] || return 1
+  # Dead: started again at the next prompt.
+  kill -0 "$_REDLOG_WARM_PID" 2>/dev/null && [[ -p "$ctl/req" && -p "$ctl/rep" ]] || { _REDLOG_WARM_PID=""; return 1; }
+  line="{\"command_id\":\"$1\",\"max_bytes\":\"$_REDLOG_MAX_BYTES\",\"pagers\":{"
+  local sep=""
+  for name in PAGER GIT_PAGER MANPAGER SYSTEMD_PAGER; do
+    eval "set=\${$name+1} val=\${$name-}"
+    [[ -n "$set" ]] || continue
+    _redlog_json_escape "$val"
+    line+="$sep\"$name\":\"$_redlog_json\"" sep=,
+  done
+  line+="}}"
+  # Well under what a FIFO holds on any system, so the write never waits.
+  (( ${#line} < 2048 )) || return 1
+  { printf '%s\n' "$line" 1<>"$ctl/req"; } 2>/dev/null || return 1
+  { IFS=' ' read -r -t 1 id _REDLOG_RELAY_PID _redlog_pts _redlog_relay_dir 0<>"$ctl/rep"; } 2>/dev/null
+  [[ "$id" == "$1" && -n "$_redlog_pts" && -d "$_redlog_relay_dir" ]] && return 0
+  # A refusal, no answer in time, or an old one: its next answer could be this
+  # one's. Continued as well: a stopped process acts on no signal but that.
+  kill "$_REDLOG_WARM_PID" 2>/dev/null
+  kill -CONT "$_REDLOG_WARM_PID" 2>/dev/null
+  _REDLOG_WARM_PID="" _redlog_pts=""
+  return 1
+}
+
+# As the shell exits. The server would see it go; this frees the terminal now.
+_redlog_warm_stop() {
+  [[ -n "$_REDLOG_WARM_PID" && -p "$_REDLOG_WARM_CTL/req" ]] || return 0
+  if [[ -n "${ZSH_VERSION:-}" ]]; then (( ZSH_SUBSHELL == 0 )) || return 0
+  else (( BASH_SUBSHELL == 0 )) || return 0
+  fi
+  { printf '{"quit":true}\n' 1<>"$_REDLOG_WARM_CTL/req"; } 2>/dev/null
+  # One that somebody stopped would outlive the shell and keep its directory.
+  kill -CONT "$_REDLOG_WARM_PID" 2>/dev/null
+  # Until it has tidied up, a few ms, so that a closed terminal leaves nothing
+  # in $TMPDIR; 0.3 s at most, and the next shell's sweep after that.
+  local i=0
+  while [[ -d "$_REDLOG_WARM_CTL" ]] && (( i++ < 30 )) && kill -0 "$_REDLOG_WARM_PID" 2>/dev/null; do
+    if [[ -n "${ZSH_VERSION:-}" ]] && (( $+builtins[zselect] )); then zselect -t 1
+    else sleep 0.01 2>/dev/null || break
+    fi
+  done
+  _REDLOG_WARM_PID=""
+  return 0
+}
+
+# Tells a relay to look at its directory now instead of at its next poll.
+_redlog_relay_wake() {
+  [[ -p "$1/wake" ]] && { printf . 1<>"$1/wake"; } 2>/dev/null
+  return 0
+}
+
 # Until the relay has written its part, `$1/stdout.json`: what `finish` waited
 # for on the prompt, without starting it. The relay writes the part once it has
 # copied the command's last bytes to the terminal, so the prompt is not drawn
 # ahead of them. A few hundred checks first, which is where it nearly always
-# is; then 10 ms at a time, up to the drain timeout of 5 s, and not at all for
+# is; then waiting on it, up to the drain timeout of 5 s, and not at all for
 # a relay (`$2`, its pid) that has died or a directory that has gone.
 _redlog_relay_await_part() {
-  local part="$1/stdout.json" i=0
+  local part="$1/stdout.json" i=0 _redlog_text
   while (( i++ < 300 )); do
     [[ -e "$part" || ! -d "$1" ]] && return 0
   done
+  # Then until the relay says so through `done`, a second at a time. Opened
+  # before the part is looked for again: a relay that writes the part after
+  # that look finds the FIFO open.
   i=0
+  while [[ -p "$1/done" ]] && (( i++ < 5 )); do
+    {
+      [[ -e "$part" ]] && return 0
+      [[ -n "${2:-}" ]] && ! kill -0 "$2" 2>/dev/null && return 0
+      IFS= read -r -t 1 _redlog_text <&3
+    } 2>/dev/null 3<>"$1/done"
+  done
+  # A relay from before `done`.
+  (( i == 0 )) || return 0
   while (( i++ < 500 )); do
     [[ -e "$part" || ! -d "$1" ]] && return 0
     [[ -n "${2:-}" ]] && ! kill -0 "$2" 2>/dev/null && return 0
@@ -1257,9 +1418,6 @@ _redlog_send_event() {
   local reachable=0 port="" token=""
   if _redlog_is_running; then
     reachable=1
-    _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
-    _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
-    _redlog_text=""
     # RedLog's API binds 127.0.0.1 and refuses any other Host (#284), so that
     # is where the token goes, whatever an inherited _REDLOG_HOST says. Under
     # WSL that means mirrored networking or a forward to 127.0.0.1; the
@@ -1293,6 +1451,12 @@ _redlog_send_event() {
   # is the sender's now, and this shell's only when there is no sender.
   if _redlog_outbox_ready && _redlog_outbox_put "$subtype" "$command" "$extra" "$shell_name"; then
     return 0
+  fi
+
+  if [[ "$reachable" == 1 ]]; then
+    _redlog_read_text "$_REDLOG_DIR/api-port"; port=$_redlog_text
+    _redlog_read_text "$_REDLOG_DIR/api-token"; token=$_redlog_text
+    _redlog_text=""
   fi
 
   # The body never travels as an argument. One argument is capped at 128 KiB
