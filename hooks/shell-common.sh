@@ -1294,8 +1294,10 @@ _redlog_warm_take() {
   { printf '%s\n' "$line" 1<>"$ctl/req"; } 2>/dev/null || return 1
   { IFS=' ' read -r -t 1 id _REDLOG_RELAY_PID _redlog_pts _redlog_relay_dir 0<>"$ctl/rep"; } 2>/dev/null
   [[ "$id" == "$1" && -n "$_redlog_pts" && -d "$_redlog_relay_dir" ]] && return 0
-  # No answer in time, or an old one: its next answer could be this one's.
+  # A refusal, no answer in time, or an old one: its next answer could be this
+  # one's. Continued as well: a stopped process acts on no signal but that.
   kill "$_REDLOG_WARM_PID" 2>/dev/null
+  kill -CONT "$_REDLOG_WARM_PID" 2>/dev/null
   _REDLOG_WARM_PID="" _redlog_pts=""
   return 1
 }
@@ -1307,6 +1309,8 @@ _redlog_warm_stop() {
   else (( BASH_SUBSHELL == 0 )) || return 0
   fi
   { printf '{"quit":true}\n' 1<>"$_REDLOG_WARM_CTL/req"; } 2>/dev/null
+  # One that somebody stopped would outlive the shell and keep its directory.
+  kill -CONT "$_REDLOG_WARM_PID" 2>/dev/null
   # Until it has tidied up, a few ms, so that a closed terminal leaves nothing
   # in $TMPDIR; 0.3 s at most, and the next shell's sweep after that.
   local i=0

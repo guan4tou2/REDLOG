@@ -78,7 +78,7 @@
     }
   },
   "win32": {
-    "skippedCases": 1073,
+    "skippedCases": 1079,
     "mustRun": [
       "test/csp-production.test.ts",
       "test/bundle-requires.test.ts",
@@ -168,7 +168,7 @@
       "test/tmux-pane.pty.test.ts": 4,
       "test/tool-detection-shell.test.ts": 8,
       "test/tool-detection.test.ts": 3,
-      "test/warm-relay.pty.test.ts": 13,
+      "test/warm-relay.pty.test.ts": 19,
       "test/zsh-auto-capture.pty.test.ts": 19,
       "test/zsh-auto-capture-jobs.pty.test.ts": 7,
       "test/zsh-auto-capture-nested.pty.test.ts": 8,

@@ -31,6 +31,8 @@
 | down-no-project | 2.5／3.1 | 2.5／3.2 | 9.8／10.8 | 6.4／9.2 | 13.7／15.7 | 8.5／10.9 |
 | stopped | 1.1／1.2 | 1.3／1.8 | 6.4／7.3 | 3.3／3.9 | 7.8／9.0 | 6.7／7.9 |
 
+第二輪審查修正之後重量 recording（100 道指令，與修正前交錯各兩輪，取較差的一輪）：zsh 5.0／8.3，bash 5.2 為 8.5／10.6，bash 3.2 為 13.1／16.6；同時量的修正前版本是 5.1／8.7、8.4／10.9、13.1／16.1。修正沒有讓它變慢，差別是機器當時的狀態。所以 bash 5.2 的 p95 要當作在 10 ms 上下，不是穩定低於。
+
 bash 3.2.57 是在同一台 Linux 從 GNU 原始碼編譯的，不是 macOS 的 `/bin/bash`。它剩下的成本分散在直譯的 hook 程式，沒有單一大宗；讀小檔改成逐行讀，分類檔沒變時不再複製與比對 6 KB 的簽章。
 
 macOS（Darwin 27.3.0 arm64、10 核心、每種狀態 200 道指令，擁有者於 2027-01-02 量測）。當時負載 20–45，CPU 被其他程序占用，**不能當驗收數字**：
@@ -48,10 +50,14 @@ macOS（Darwin 27.3.0 arm64、10 核心、每種狀態 200 道指令，擁有者
 
 還沒達到 10 ms 的：bash 3.2 錄輸出的指令。還缺：macOS 在低負載下的驗收數字，以及 Windows PowerShell。shell 剛開、備用 relay 還沒好之前的第一道指令仍是舊的成本。這幾項結清前 #25 不算完成。
 
+## 備用 relay 跟 shell 一樣老
+
+備用 relay 從啟動到用上可能隔好幾天。`redlog-relay.py` 原本在指令執行中才 import 幾個模組；這段期間 Python 被升級或移除，import 就失敗，relay 中斷，畫面停住，紀錄是空的（#495 第二輪審查，macOS 與 Linux 都重現）。現在 `load_for_forks` 在第一次 fork 前載入全部；標準函式庫已經不在時，備用 relay 立刻拒絕，由 shell 用現在的 Python 當場啟動一個。**在 relay 或 sender 裡新增 import 時，要一併加進去。** 送出事件的 sender 有同一個問題（會把同一筆再送一次），也一併修了。
+
 ## 守衛
 
 - [test/zsh-latency.pty.test.ts](../../test/zsh-latency.pty.test.ts)：以同一個 driver 跑裝 hook 與不裝 hook 的 shell，報差值，並有一個今天的數字不得超過的上限。需要 `REDLOG_PERF=1` 才跑：共用 CI runner 上的計時不當 gate，所以 CI 不擋這一類回歸。
-- [test/warm-relay.pty.test.ts](../../test/warm-relay.pty.test.ts)：以計數而非計時守住「備好之後，指令不再啟動 relay 程序」，CI 會跑。同時守住輸出完整、備用 relay 被殺掉後仍照錄、shell 結束後不留程序與目錄，包括 shell 已結束但還沒被回收的情況（#495 審查時在 macOS 發現它會空轉）。
+- [test/warm-relay.pty.test.ts](../../test/warm-relay.pty.test.ts)：以計數而非計時守住「備好之後，指令不再啟動 relay 程序」，CI 會跑。同時守住輸出完整、備用 relay 被殺掉後仍照錄、shell 結束後不留程序與目錄，包括 shell 已結束但還沒被回收的情況（#495 審查時在 macOS 發現它會空轉），以及執行中 Python 被移除、目錄被清掉或被別人佔用、server 被 SIGSTOP 的情況。
 
 ## 牽涉的模組
 

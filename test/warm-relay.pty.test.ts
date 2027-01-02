@@ -29,11 +29,18 @@ const pty = requires('pty')
 // python3. Not a shell function: bash would stay behind it as a process of its
 // own, holding the write end of `a | b`, and `$!` would name that process.
 const COUNTING = [
+  `REAL_PYTHON=$(command -v python3)`,
   `mkdir -p "$HOME/bin"`,
   `printf '%s\\n' '#!/bin/sh' 'case "$1" in *redlog-relay.py) echo "$2" >>"$HOME/modes" ;; esac' "exec '$(command -v python3)' \\"\\$@\\"" >"$HOME/bin/python3"`,
   `chmod +x "$HOME/bin/python3"`,
   `export PATH="$HOME/bin:$PATH"`
 ]
+// The library a python3 runs on, as another `PYTHONHOME`. Double quotes only.
+const COPY_STDLIB = [
+  'import os, shutil, sys, sysconfig',
+  'skip = shutil.ignore_patterns("site-packages", "dist-packages", "test", "tests", "idlelib", "tkinter", "ensurepip", "config-*", "*.a")',
+  'for name in {sysconfig.get_path("stdlib"), sysconfig.get_path("platstdlib")}: shutil.copytree(name, os.path.join(sys.argv[1], "lib", "python%d.%d" % sys.version_info[:2]), ignore=skip, dirs_exist_ok=True)'
+].join('\n')
 // Until the warm relay of this shell is up, so that no case races its start.
 const READY = 'i=0; while [ ! -s "$_REDLOG_WARM_CTL/tty" ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done; : > "$HOME/modes"'
 const MODES = 'sort "$HOME/modes" | uniq -c | tr -s " " | tr "\\n" ";"; echo'
@@ -153,6 +160,60 @@ for (const kind of kinds) {
       expect(endOf('echo body | $PAGER')).toMatchObject({ output_disposition: 'interactive' })
     }, 120_000)
 
+    // The server lives as long as the shell, and a Python upgrade removes the
+    // standard library it was started from (#495, second review). A relay that
+    // imported something after that died in the middle of a command: the screen
+    // stopped, and the row was empty. A copy of the library stands in for it.
+    for (const late of [
+      { name: 'more than is kept inline', line: 'seq 1 20000', last: '20000', body: Array.from({ length: 20000 }, (_, i) => `${i + 1}\n`).join('') },
+      { name: 'output that goes on for more than a second', line: 'echo early; sleep 1.5; echo late; sleep 0.3; echo end', last: 'end', body: 'early\nlate\nend\n' }
+    ]) {
+      it(`loses nothing when Python is removed under it: ${late.name}`, async () => {
+        const during = `rm -rf "$HOME/py"; ${late.line}`
+        const report = await run([READY, during, late.line, READY, 'echo ahead-of-the-new-python', MODES], [
+          // Only while the copy is there; after that, the machine's own.
+          `printf '%s\\n' '#!/bin/sh' 'case "$1" in *redlog-relay.py) echo "$2" >>"$HOME/modes"; [ -d "$HOME/py" ] && export PYTHONHOME="$HOME/py" ;; esac' "exec '$REAL_PYTHON' \\"\\$@\\"" >"$HOME/bin/python3"`,
+          `"$REAL_PYTHON" -c '${COPY_STDLIB}' "$HOME/py"`
+        ])
+        for (const [step, command] of [[1, during], [2, late.line]] as const) {
+          const shown = report.steps[step].output
+          expect(shown.split('\n').at(-1), `the screen after ${command}`).toBe(late.last)
+          const rows = collector.events.filter((e) => e.data.subtype === 'command_end' && e.data.command === command)
+          expect(rows, command).toHaveLength(1)
+          const streamed = collector.events
+            .filter((e) => e.data.subtype === 'command_output' && e.data.command_id === rows[0].data.command_id)
+            .sort((a, b) => Number(a.data.seq) - Number(b.data.seq))
+          const body = streamed.map((e) => String(e.data.stdout ?? '')).join('') + String(rows[0].data.stdout ?? '')
+          expect(body.length, `the record of ${command}`).toBe(late.body.length)
+          expect(body).toBe(late.body)
+          expect(streamed.at(-1)?.data).toMatchObject({ final: true, dropped_bytes: 0 })
+        }
+        expect(endOf('echo ahead-of-the-new-python')).toMatchObject({ stdout: 'ahead-of-the-new-python\n' })
+        // Emptied by the second READY: the server was started again, and used.
+        expect(report.steps.at(-1)!.output).not.toMatch(/\bpty\b/)
+        collector.events.length = 0
+      }, 120_000)
+    }
+
+    it('makes its directory again when a cleaner took it, and does not use one somebody else put there', async () => {
+      // The command that does it has relay n; the one that waits is n + 1.
+      const next = 'sleep 0.3; for d in "${_REDLOG_WARM_CTL%.ctl}".[0-9]*; do n="$d"; done; rm -rf "$n"'
+      const report = await run([
+        READY,
+        next,
+        'echo after-the-cleaner',
+        MODES,
+        READY,
+        `${next}; mkdir "$HOME/theirs"; ln -s "$HOME/theirs" "$n"`,
+        'echo not-into-theirs',
+        'ls "$HOME/theirs" | wc -l | tr -d " "'
+      ])
+      expect(endOf('echo after-the-cleaner')).toMatchObject({ stdout: 'after-the-cleaner\n', completeness: 'complete' })
+      expect(report.steps[3].output).not.toMatch(/\bpty\b/)
+      expect(endOf('echo not-into-theirs')).toMatchObject({ stdout: 'not-into-theirs\n', completeness: 'complete' })
+      expect(report.steps.at(-1)!.output).toBe('0')
+    }, 120_000)
+
     it('leaves no process and no directory behind, whether the shell exits or is killed', async () => {
       // The terminal closed on a running command, and the same with a shell
       // that outlives the hangup and is then killed outright: no exit trap.
@@ -160,6 +221,8 @@ for (const kind of kinds) {
         const report = await run([READY, { hangup }])
         if (hangup !== 'sleep 30') expect(report.steps.at(-1)!.output).toBe('signal 9')
       }
+      // Somebody stopped the server: the shell continues it as it exits.
+      await run([READY, 'kill -STOP "$_REDLOG_WARM_PID"', { hangup: 'sleep 30' }])
       expect(await relaysLeftBy(kind.target!, reports)).toEqual([])
       const left = await runInShell(kind.target!, `i=0; while ls '${tmp}' | grep -q '[.]ctl$' && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; ls '${tmp}' | grep '[.]ctl$'; true`)
       expect(left.stdout).toBe('')
