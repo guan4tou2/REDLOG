@@ -89,10 +89,18 @@ const orderRc = (adapter: boolean): string => [
     `import os, runpy, select, sys`,
     `gate = os.environ["REDLOG_849_GATE"]`,
     `original = select.select`,
+    `held = os.path.expanduser("~/gate849.held")`,
+    // The relay's read loop, told by its 50 ms: a warm relay selects before it
+    // has a command, and the process that forks it selects too.
     `def first_select(*args):`,
-    `    select.select = original`,
-    `    with open(gate, "rb", buffering=0) as fifo:`,
-    `        assert fifo.read(1) == b"1"`,
+    `    if len(args) == 4 and args[3] == 0.05:`,
+    `        select.select = original`,
+    `        try:`,
+    `            os.close(os.open(held, os.O_CREAT | os.O_EXCL))`,
+    `        except FileExistsError:`,
+    `            return original(*args)`,
+    `        with open(gate, "rb", buffering=0) as fifo:`,
+    `            assert fifo.read(1) == b"1"`,
     `    return original(*args)`,
     `select.select = first_select`,
     `sys.argv = sys.argv[1:]`,
@@ -104,7 +112,7 @@ const orderRc = (adapter: boolean): string => [
     // it never looked at its owner and never ended (#41). The mark is a file
     // because the relay is started from a command substitution, whose variables
     // the shell never sees.
-    `python3() { if [ "$2" = pty ] && [ ! -e "$HOME/gate849.held" ]; then : > "$HOME/gate849.held"; command python3 "$HOME/gate-select.py" "$@"; else command python3 "$@"; fi; }`
+    `python3() { case "$2" in pty|warm) command python3 "$HOME/gate-select.py" "$@" ;; *) command python3 "$@" ;; esac; }`
   ] : []),
   ''
 ].join('\n')

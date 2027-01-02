@@ -426,12 +426,11 @@ _redlog_divert() {
   # shell to know when the command is over, and its parent is a subshell that
   # is gone at once, so it is told which process the shell is (`$$` is this
   # shell's pid in a subshell too).
-  local relay_pid
   local home=$HOME
   [[ -n "${_REDLOG_DIR:-}" ]] && home=${_REDLOG_DIR%/*}
   # The command id, source and home let the relay send what a background job
   # prints after the prompt is back, attributed to this command.
-  relay_pid=$(
+  _REDLOG_RELAY_PID=$(
     python3 "$_REDLOG_RELAY" pty --dir "$dir" --err-fd 3 --notify "$dir/ready" \
       --max-bytes "$_REDLOG_MAX_BYTES" --command-id "$_REDLOG_CMD_ID" \
       --source "$_REDLOG_EVENT_SOURCE" --captured-by auto-relay --home "$home" \
@@ -439,18 +438,40 @@ _redlog_divert() {
       >&8 3>&9 8>&- 9>&- </dev/null 2>/dev/null &
     echo $!
   )
-  echo "$relay_pid" >"$dir/pid"
+  echo "$_REDLOG_RELAY_PID" >"$dir/pid"
   [[ -s "$dir/pts" ]] || read -r -t 5 -u 7 ready
   exec 7>&-
   [[ -s "$dir/pts" ]] && { IFS= read -r pts_out; IFS= read -r pts_err; } <"$dir/pts"
   if [[ -n "$pts_out" && -n "$pts_err" ]] && exec 1>|"$pts_out" 2>|"$pts_err"; then
     : >"$dir/opened"
+    _redlog_relay_wake "$dir"
     _redlog_pagers_off "$dir"
     return 0
   fi
   exec 1>&8 2>&9
   exec 8>&- 9>&-
   [[ -s "$dir/pid" ]] && kill "$(<"$dir/pid")" 2>/dev/null
+  return 1
+}
+
+# The same from the warm relay (`_redlog_warm_take`): nothing is started, and
+# on failure nothing has changed and the caller starts one on the spot.
+_redlog_divert_warm() {
+  local dir
+  [[ -e /dev/fd/8 || -e /dev/fd/9 ]] && return 1
+  _redlog_warm_take "$_REDLOG_CMD_ID" || return 1
+  dir=$_redlog_relay_dir
+  exec 8>&1 9>&2 || return 1
+  if exec 1>|"$_redlog_pts" 2>|"$_redlog_pts"; then
+    : >"$dir/opened"
+    _redlog_relay_wake "$dir"
+    _redlog_pagers_off "$dir"
+    _REDLOG_RELAY_DIR=$dir
+    return 0
+  fi
+  exec 1>&8 2>&9
+  exec 8>&- 9>&-
+  kill "$_REDLOG_RELAY_PID" 2>/dev/null
   return 1
 }
 
@@ -478,22 +499,37 @@ _redlog_divert() {
 # what a stopped terminal still paid per command. The builtin writes this
 # shell's own file, `.hist.<pid>.<random>` in the RedLog directory, made
 # owner-only as the hook loads; `read` takes it back with what `$( )` strips
-# stripped; and the file is emptied again at once, so the line does not stay
-# on disk. Without the file (no RedLog directory, a restricted shell, a
+# stripped; and the line is written over with blanks at once, so it does not
+# stay on disk. Without the file (no RedLog directory, a restricted shell, a
 # subshell that would share it), the fork, as before.
+#
+# Opened `1<>` and written over, never truncated: ext4 writes a file out when
+# one that was cut to nothing is closed, and that was 0.3-0.5 ms each time,
+# four times a command. What was read ends at a NUL, which no line holds, so
+# what an earlier and longer one left behind it (blanks) is not read.
 _REDLOG_HIST_FILE=${_REDLOG_HIST_FILE:-}
 _redlog_hist="" _redlog_line=""
 _redlog_history_tail() {
   local f=$_REDLOG_HIST_FILE rc _redlog_text
   if [[ -n "$f" ]] && (( BASH_SUBSHELL == 0 )) && [[ -f "$f" && ! -L "$f" ]]; then
-    { HISTTIMEFORMAT='' builtin history "$1" >|"$f"; } 2>/dev/null
-    rc=$?
+    { HISTTIMEFORMAT='' builtin history "$1" && printf '\0'; } 2>/dev/null 1<>"$f" && rc=0 || rc=$?
     _redlog_read_text "$f"
     _redlog_hist=$_redlog_text
-    { : >|"$f"; } 2>/dev/null
+    _redlog_blank_file "$f"
     return $rc
   fi
   _redlog_hist=$(HISTTIMEFORMAT='' builtin history "$1" 2>/dev/null)
+}
+
+# Writes blanks over what `_redlog_text` was read from, `$1`. A long one (a
+# pasted script) is cut off instead: the file does not keep its size.
+_redlog_blank_file() {
+  # Characters, and no locale has one of more than six bytes: counting bytes
+  # takes `LC_ALL=C`, and setting that twice costs more than the write.
+  if (( ${#_redlog_text} < 1024 )); then
+    { printf '%*s\0' "$(( ${#_redlog_text} * 6 ))" '' 1<>"$1"; } 2>/dev/null && return 0
+  fi
+  { : >|"$1"; } 2>/dev/null
 }
 
 # What a shell killed before its exit trap ran left: an empty file, but one
@@ -771,8 +807,10 @@ _redlog_trace_command() {
     _REDLOG_DIVERT_FAILED=1
     _REDLOG_CMD_CLASS=native
   elif [[ "$_REDLOG_CMD_CLASS" == "relayed" ]]; then
-    _REDLOG_RELAY_DIR="${TMPDIR:-/tmp}/redlog-relay.$$.$RANDOM$RANDOM"
-    if [[ "$(mkdir -m 700 "$_REDLOG_RELAY_DIR" 2>&1 && echo ok)" == ok ]] \
+    if _redlog_divert_warm; then
+      :
+    elif _REDLOG_RELAY_DIR="${TMPDIR:-/tmp}/redlog-relay.$$.$RANDOM$RANDOM" \
+       && [[ "$(mkdir -m 700 "$_REDLOG_RELAY_DIR" 2>&1 && echo ok)" == ok ]] \
        && _redlog_divert "$_REDLOG_RELAY_DIR"; then
       :
     else
@@ -870,8 +908,11 @@ _redlog_debug_trap() {
 # other shape (a piece in front, or none of REDLOG's left).
 _redlog_prompt_command_shape() {
   local v first last
+  # By its second element, not by `declare -p`, which is a fork at every prompt
+  # (#25). An array of one element runs as the string it holds, and is checked
+  # as one. Not by `${#...[@]}`: under `set -u` a string has none (5.2).
   if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )) \
-     && [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+     && [[ -n "${PROMPT_COMMAND[1]+set}" ]]; then
     first=${PROMPT_COMMAND[0]}
     last=${PROMPT_COMMAND[${#PROMPT_COMMAND[@]}-1]}
     if [[ "$last" != _redlog_arm ]]; then
@@ -908,7 +949,7 @@ _redlog_arm() {
 # trap per shell, and bash-preexec, starship's bash init and atuin all keep
 # their hook in it: a bare `trap '...' DEBUG` took theirs away without a word.
 # This decides, and sets `_REDLOG_TRAP_NEXT` to the trap to install, or to
-# nothing. `$1` is `trap -p DEBUG`.
+# nothing. `$1` is what `trap -p DEBUG` printed, or the file it is in.
 #
 #   - Nobody holds the trap: install REDLOG's.
 #   - Someone else does, and REDLOG is not in it: install theirs followed by
@@ -932,7 +973,7 @@ _redlog_arm() {
 # Two things about bash itself decide where this runs and how it reads the trap:
 #
 #   - The trap has to be both READ and SET at the prompt command's top level,
-#     which is why the prompt command carries `$(trap -p DEBUG)` and the `trap`
+#     which is why the prompt command carries `trap -p DEBUG` and the `trap`
 #     itself rather than a function doing either. A DEBUG trap is invisible
 #     inside a function, a sourced file and a `$( )` alike unless `functrace` is
 #     on (turning that on would change which commands the trap sees). And on
@@ -952,8 +993,25 @@ _redlog_arm() {
 # there; a `return` or a `$1` in it would meet the trap's own frame, and none of
 # the tools above do either.
 _redlog_trap_plan() {
-  local current=$1 body=""
+  local current=$1 body="" _redlog_text
   _REDLOG_TRAP_NEXT=""
+  if [[ -n "${_REDLOG_TRAP_FILE:-}" && "$current" == "$_REDLOG_TRAP_FILE" ]]; then
+    # REDLOG's own trap alone names it on its first line, and that is every
+    # prompt but a few. One line is one read; the whole text is a system call
+    # a character, and on bash 3.2 that is some 1,500 of them.
+    { IFS= read -r _redlog_text <"$current"; } 2>/dev/null
+    if [[ "$_redlog_text" == *_redlog_debug_trap* ]]; then
+      _REDLOG_TRAP_SEEN=1
+      return 0
+    fi
+    _redlog_read_text "$current"
+    _redlog_blank_file "$current"
+    # Without the `#` the prompt command wrote last, what is there is not the
+    # answer (a full disk): nothing is known about the trap, so it is left.
+    [[ "$_redlog_text" == *'#' ]] || return 0
+    current=${_redlog_text%'#'}
+    current=${current%$'\n'}
+  fi
   if [[ "$current" == *_redlog_debug_trap* ]]; then
     _REDLOG_TRAP_SEEN=1
     return 0
@@ -989,7 +1047,8 @@ _redlog_trap_plan() {
       # The words are the ones `_redlog_names_exit` knows; they are spelled out
       # again because a function call here is a simple command, and that
       # replaces PIPESTATUS (above).
-      _REDLOG_TRAP_NEXT='case "$BASH_COMMAND" in
+      # Its name is on the first line for `_redlog_trap_plan`, above.
+      _REDLOG_TRAP_NEXT='case "$BASH_COMMAND" in _redlog_debug_trap) ;;
         _redlog_exit_*) ;;
         exit|exit\ *|logout|logout\ *|"builtin exit"|"builtin exit "*|"builtin logout"|"builtin logout "*|"command exit"|"command exit "*|"command logout"|"command logout "*)
           case "$((_REDLOG_SEEN_EXIT = 1))" in esac ;;
@@ -1192,7 +1251,7 @@ _redlog_send_command_end() {
   if [[ -n "$relay_dir" ]]; then
     # A relayed end: the body comes from the relay's part, read by the sender
     # with these arguments; `extra` above is what is sent if it cannot be.
-    _redlog_relay_finish_args "$exit_code" "${duration:-0}" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE"
+    _redlog_relay_finish_args "$exit_code" "${duration:-0}" "$_REDLOG_CMD_ID" "$_REDLOG_LAST_CMD" "$_REDLOG_EVENT_SOURCE" "$_REDLOG_RELAY_PID"
     _REDLOG_SEND_RELAY_DIR=$relay_dir _REDLOG_SEND_FINISH=$_redlog_json
   fi
   _redlog_send_event "command_end" "$_REDLOG_LAST_CMD" "$extra"
@@ -1216,6 +1275,10 @@ _redlog_prompt_command() {
   # Nothing started and nothing was deliberately skipped (recording stopped):
   # the line, if there was one, is the untraced kind.
   local histnum
+  # The file the prompt command reads the DEBUG trap through, once the
+  # operator's own prompt command has run (`_REDLOG_PC_PLAN`).
+  _REDLOG_TRAP_FILE=$_REDLOG_HIST_FILE
+  [[ -f "$_REDLOG_TRAP_FILE" && ! -L "$_REDLOG_TRAP_FILE" ]] || _REDLOG_TRAP_FILE=""
   _redlog_history_number
   histnum=$_redlog_histnum
   if [[ -z "$_REDLOG_LAST_CMD" && -z "$_REDLOG_SKIP" ]]; then
@@ -1242,14 +1305,13 @@ _redlog_prompt_command() {
     exec 1>&8 2>&9
     exec 8>&- 9>&-
     : >"$_REDLOG_RELAY_DIR/closed"
+    _redlog_relay_wake "$_REDLOG_RELAY_DIR"
     _redlog_pagers_restore
     if [[ -n "$_REDLOG_LAST_CMD" ]] && _redlog_outbox_ready; then
       # The sender builds the body from the part and removes the directory:
       # none of it on the prompt (#25). The wait for the part stays: see the
       # zsh adapter's precmd.
-      local _redlog_text relay_pid=""
-      _redlog_read_text "$_REDLOG_RELAY_DIR/pid" && relay_pid=$_redlog_text
-      _redlog_relay_await_part "$_REDLOG_RELAY_DIR" "$relay_pid"
+      _redlog_relay_await_part "$_REDLOG_RELAY_DIR" "$_REDLOG_RELAY_PID"
       relay_dir=$_REDLOG_RELAY_DIR
     else
       local dur=$(( SECONDS - ${_REDLOG_CMD_START:-$SECONDS} ))
@@ -1281,6 +1343,7 @@ _redlog_prompt_command() {
     # An untraced line or `redlog stop` may still have dropped an event.
     _redlog_warn_unsaved
   fi
+  _redlog_warm_start
   return $exit_code
 }
 
@@ -1304,9 +1367,11 @@ _REDLOG_HISTNUM=$_redlog_histnum
 # they always did. `declare -p`, not `${PROMPT_COMMAND@a}`: the latter is a
 # syntax error on 3.2, and a sourced file that does not parse loads nothing.
 #
-# `$(trap -p DEBUG)` and the `trap` are commands of the prompt command, not a
-# function's, for the reason given at `_redlog_trap_plan`. The read costs one
-# `$( )` a prompt, as `history 1` already does twice. All of it runs disarmed.
+# `trap -p DEBUG` and the `trap` are commands of the prompt command, not a
+# function's, for the reason given at `_redlog_trap_plan`. `trap -p` writes the
+# file `history` is read through, as `_redlog_history_tail` does: in a `$( )`
+# it was a fork at every prompt (#25), and still is where there is no file
+# (`_REDLOG_TRAP_FILE`, set by `_redlog_prompt_command`). All of it runs disarmed.
 #
 # A function, because it runs again whenever the prompt command has stopped
 # carrying REDLOG's (see `_redlog_arm`). What it wraps is the value as it is
@@ -1318,7 +1383,8 @@ _REDLOG_HISTNUM=$_redlog_histnum
 # the operator's code element 0 was its own first element — the one now at
 # index 1 — so that is the one `x` stands in for; kept beside `x` it would run
 # again, replace element 0 again, and add an `x` at every prompt.
-_REDLOG_PC_PLAN='_redlog_trap_plan "$(trap -p DEBUG)"'
+_REDLOG_TRAP_FILE=""
+_REDLOG_PC_PLAN='{ trap -p DEBUG; printf "#\0"; } 2>/dev/null 1<>"${_REDLOG_TRAP_FILE:-/dev/null}" || :;_redlog_trap_plan "${_REDLOG_TRAP_FILE:-$(trap -p DEBUG)}"'
 _REDLOG_PC_SET='[[ -z "$_REDLOG_TRAP_NEXT" ]] || trap -- "$_REDLOG_TRAP_NEXT" DEBUG'
 _redlog_wrap_prompt_command() {
   local piece
@@ -1444,6 +1510,7 @@ _redlog_exit_cleanup() {
   if [[ -n "${_REDLOG_HIST_FILE:-}" ]] && (( BASH_SUBSHELL == 0 )); then
     rm -f "$_REDLOG_HIST_FILE" 2>/dev/null
   fi
+  _redlog_warm_stop
   _redlog_outbox_finish
   return 0
 }

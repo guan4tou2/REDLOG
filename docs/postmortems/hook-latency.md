@@ -2,7 +2,7 @@
 
 > **狀態**：current（未結：#25）  
 > **範圍**：shell hook 加在每一條指令上的時間  
-> **最後核對**：2026-12-25 於 `main@fa46fbfb` 讀 #25、#143、#209、#231 與 `test/zsh-latency.pty.test.ts`
+> **最後核對**：2027-01-02 於 `main@f5e2fce` 之上量測（Linux；macOS 與 bash 3.2 尚未重量）
 
 ## 發生了什麼
 
@@ -15,11 +15,28 @@
 - PowerShell 在 RedLog 不在時每條指令等滿兩次逾時（#143）；自己的期限被當成丟棄（#231）。
 - bash 的不記錄狀態沒有上限，每次 relay 啟動載入太多（#209）。
 
-其餘的延遲仍在 #25 追蹤；根因尚未全部確認。
+2027-01-02 在 Linux 重量後再找到的兩處：
+
+- 要錄輸出的指令，每一道都先啟動一個 python3 並編譯 `redlog-relay.py`，指令結束後再輪詢等它收尾。這是剩餘延遲的主要部分。現在每個 shell 在第一個提示字元之後啟動一個 `warm` 程序，隨時備好一個已開好 pty 的 relay（`hooks/shell-common.sh` §"The warm relay"）。每道指令仍有自己的 relay 與 pty；備用的那個不在、不可用或一秒內不回應時，照舊當場啟動一個。
+- bash 每個提示字元 fork 兩次（`$(trap -p DEBUG)`、`$(declare -p PROMPT_COMMAND)`），歷史暫存檔每次截斷又逼 ext4 寫出。
+
+同一台機器（Linux 6.18 x64、4 CPU）、同一工具、每種狀態 100 道指令，前後交錯各兩輪，hook 比裸 shell 多出的毫秒數（p50／p95，取兩輪中較差的一輪）：
+
+| 狀態 | zsh 5.9 前 | zsh 5.9 後 | bash 5.2 前 | bash 5.2 後 |
+|---|---|---|---|---|
+| recording | 131.4／161.2 | 4.8／8.0 | 146.0／160.6 | 8.0／9.7 |
+| native | 3.4／3.9 | 3.2／3.8 | 9.8／11.6 | 5.4／6.5 |
+| no-project | 3.3／3.9 | 3.1／4.3 | 9.9／11.0 | 6.1／6.9 |
+| down-spool | 131.1／152.0 | 4.7／7.8 | 140.8／159.1 | 8.2／10.1 |
+| down-no-project | 2.5／3.1 | 2.5／3.2 | 9.8／10.8 | 6.4／9.2 |
+| stopped | 1.1／1.2 | 1.3／1.8 | 6.4／7.3 | 3.3／3.9 |
+
+未量：macOS（bash 3.2、zsh）與 Windows PowerShell。shell 剛開、備用 relay 還沒好之前的第一道指令仍是舊的成本。這兩項結清前 #25 不算完成。
 
 ## 守衛
 
 - [test/zsh-latency.pty.test.ts](../../test/zsh-latency.pty.test.ts)：以同一個 driver 跑裝 hook 與不裝 hook 的 shell，報差值，並有一個今天的數字不得超過的上限。需要 `REDLOG_PERF=1` 才跑：共用 CI runner 上的計時不當 gate，所以 CI 不擋這一類回歸。
+- [test/warm-relay.pty.test.ts](../../test/warm-relay.pty.test.ts)：以計數而非計時守住「備好之後，指令不再啟動 relay 程序」，CI 會跑。同時守住輸出完整、備用 relay 被殺掉後仍照錄、shell 結束後不留程序與目錄。
 
 ## 牽涉的模組
 

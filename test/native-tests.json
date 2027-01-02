@@ -179,6 +179,7 @@
     "test/tool-detection.test.ts",
     "test/upstream-chain.test.tsx",
     "test/verify-skip-baseline.test.ts",
+    "test/warm-relay.pty.test.ts",
     "test/wsl-hook-rc.test.ts",
     "test/zsh-auto-capture-jobs.pty.test.ts",
     "test/zsh-auto-capture-nested.pty.test.ts",
