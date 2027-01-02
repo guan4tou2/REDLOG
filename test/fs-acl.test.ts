@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { generateOperatorKeyPair } from '../src/core/signing'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -105,6 +106,33 @@ describe.skipIf(!IS_WIN)('restrictToOwner under a parent that grants other local
 })
 
 // The arguments, on test/setup.ts's record. Runs on every platform.
+// A file made in a folder that grants nothing to inherit gets the process's
+// default entries, explicit: SYSTEM and, by elevation, Administrators or the
+// logon session (S-1-5-5-…, read and execute). restrictToOwner leaves explicit
+// entries, so each operator's private key kept them (#27).
+describe.skipIf(!IS_WIN)('a new operator\'s private key', () => {
+  it('has one entry: the current user, full control', () => {
+    useRealIcacls()
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'redlog-acl-keys-'))
+    const before = process.env.REDLOG_KEYS_DIR
+    process.env.REDLOG_KEYS_DIR = path.join(root, 'keys')
+    try {
+      for (const id of ['op-a', 'op-b']) {
+        const key = generateOperatorKeyPair(id).privateKeyPath
+        const out = aclListing(key)
+        const entries = aclEntries(key, out)
+        expect(entries, out).toHaveLength(1)
+        expect(isCurrentUser(entries[0]), out).toBe(true)
+        expect(entries[0], out).toMatch(/:\(F\)$/)
+        expect(fs.readFileSync(key, 'utf8').length).toBeGreaterThan(0)
+      }
+    } finally {
+      process.env.REDLOG_KEYS_DIR = before
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('restrictToOwner\'s icacls call', () => {
   let tmpDir: string
 
