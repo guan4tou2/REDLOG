@@ -41,8 +41,11 @@ function ensureKeysDir(): string {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   if (process.platform === 'win32') {
     // Once per directory identity (#669): every new operator came through here,
-    // and a directory removed and made again is restricted again.
-    try { restrictToOwnerOnce(dir) } catch { /* best-effort */ }
+    // and a directory removed and made again is restricted again. Inheritable:
+    // with nothing to inherit, a new key file got the process's default entries
+    // (SYSTEM, the logon session) as explicit ones, and restrictToOwner on the
+    // file leaves those (#27).
+    try { restrictToOwnerOnce(dir, 'inheritable') } catch { /* best-effort */ }
   } else {
     try { fs.chmodSync(dir, 0o700) } catch { /* pre-existing, permission denied */ }
   }

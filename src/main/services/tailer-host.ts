@@ -55,7 +55,7 @@ import { noteDbError, noteCaptureError, clearCaptureError } from '../../core/cap
 import { redactSecrets, outputIfPathHiddenByCommand } from '../../core/secret-redaction'
 import { jsonStringify } from '../../core/ingest/depth'
 import { isInsideDir } from '../../core/paths'
-import { identity, restrictToOwner } from '../../core/fs-acl'
+import { identity, restrictToOwner, restrictToOwnerOnce } from '../../core/fs-acl'
 import type { ProjectIdentity } from '../../core/project-runtime'
 import { compareCodeUnits } from '../../core/code-unit-order'
 import { ResumableSha256 } from '../../core/resumable-sha256'
@@ -366,6 +366,8 @@ const SIDECAR_ACL_MARKER = '.owner-only'
  *  Files already in the directory are restricted first. Restricting a
  *  directory strips the inherited entries from its children, and a file that
  *  has nothing explicit is left with an empty ACL, unreadable by its owner.
+ *  One that fails stops the pass; the next attempt goes on from there, and does
+ *  not start icacls again for the files already done (#27).
  *  New files inherit the owner grant from this directory. The marker lets
  *  us skip the pass only for the current grant and a known directory identity. */
 function secureSidecarDir(dir: string): void {
@@ -375,7 +377,7 @@ function secureSidecarDir(dir: string): void {
   const stamp = id === null ? '' : `inheritable:${id}`
   if (stamp && fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === stamp) return
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isFile()) restrictToOwner(path.join(dir, entry.name))
+    if (entry.isFile()) restrictToOwnerOnce(path.join(dir, entry.name))
   }
   restrictToOwner(dir, 'inheritable')
   fs.writeFileSync(marker, stamp)

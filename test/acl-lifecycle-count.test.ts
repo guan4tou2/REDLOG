@@ -97,7 +97,7 @@ sqlite.describe('icacls calls per lifecycle step on Windows', () => {
     // itself only when it is not one this process wrote (here, the first).
     expect(spawned(() => open(a))).toEqual([
       ownerGrant(path.join(a, 'api-token')), inheritableGrant(CRED_DIR), ownerGrant(TOKEN),
-      ownerGrant(KEYS), ownerGrant(path.join(KEYS, 'op.key'))
+      inheritableGrant(KEYS), ownerGrant(path.join(KEYS, 'op.key'))
     ])
     // A second project: only its own new token.
     expect(spawned(() => open(b))).toEqual([path.join(b, 'api-token')].map(ownerGrant))

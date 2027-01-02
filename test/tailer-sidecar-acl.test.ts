@@ -3,7 +3,8 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 
-import { clearIcacls, failNextIcacls, icaclsCalls } from './helpers/icacls'
+import { clearIcacls, failNextIcacls, icaclsCalls, installIcaclsRecorder } from './helpers/icacls'
+import { _replaceIcaclsForTests } from '../src/core/fs-acl'
 import { claudeCodeAdapter } from '../optional-plugins/claude-code/adapter'
 import { registerAdapter, configureHost, registerSession, catchUpSession, stopHost, _sessionsForTest } from '../src/main/services/tailer-host'
 import { getCaptureError, clearCaptureError } from '../src/core/capture-health'
@@ -126,6 +127,29 @@ describe('the AI sidecar directory on Windows', () => {
     expect(getCaptureError('agent-claude-code')?.message).toContain('icacls: access denied')
     const saved = fs.existsSync(sidecarDir) ? fs.readdirSync(sidecarDir).filter((n) => n.endsWith('.jsonl')) : []
     expect(saved).toEqual([])
+  })
+
+  it('goes on after an earlier file that failed, without doing the finished ones again', () => {
+    setPlatform('win32')
+    fs.mkdirSync(sidecarDir)
+    const [a, b, c] = ['a', 'b', 'c'].map((n) => path.join(sidecarDir, `claude-code-${n}.jsonl`))
+    for (const f of [a, b, c]) fs.writeFileSync(f, 'earlier')
+    const file = source(SID_A)
+    _replaceIcaclsForTests((args) => {
+      calls.push(args)
+      if (args[0] === b && calls.length === 2) throw new Error('icacls: access denied')
+    })
+    const calls: string[][] = []
+    try {
+      registerSession('claude-code', file)
+      expect(calls).toEqual([a, b].map(ownerGrant))
+      expect(_sessionsForTest().has(`claude-code:${SID_A}`)).toBe(false)
+      expect(fs.readdirSync(sidecarDir).sort()).toEqual([a, b, c].map((f) => path.basename(f)))
+
+      registerSession('claude-code', file)
+      expect(calls.slice(2)).toEqual([ownerGrant(b), ownerGrant(c), directoryGrant(sidecarDir)])
+      expect(_sessionsForTest().has(`claude-code:${SID_A}`)).toBe(true)
+    } finally { installIcaclsRecorder() }
   })
 
   it('is tried again after a failure, until it succeeds', () => {
