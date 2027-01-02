@@ -351,7 +351,9 @@ _redlog_is_running() {
 # bash 3.2 reads `-d ''` one byte per system call and a line 128 bytes at a
 # time, so there it goes by lines (#25).
 _redlog_read_text() {
-  if [[ -z "${_REDLOG_BASH32:-}" ]]; then _redlog_read_to_nul "$1"; return; fi
+  # `return $?`, not `return`: in an EXIT trap bash gives a bare one the status
+  # the shell is ending with, and `exit 3` made a good read look failed.
+  if [[ -z "${_REDLOG_BASH32:-}" ]]; then _redlog_read_to_nul "$1"; return $?; fi
   local _redlog_row=""
   _redlog_text=""
   {
